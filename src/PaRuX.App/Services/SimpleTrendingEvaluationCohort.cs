@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -16,7 +17,15 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         Func<SimpleCandidateEvaluation.Receipt, CancellationToken, Task<CandidateEvaluationJobStatus>> Check,
         Func<WorkflowQueueIdentity, IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> Compare,
         Func<DateTime> NowUtc);
+    internal sealed record RecoveryOption(int Index, GeneralChatCandidateReview Reviewed, string Need);
+    private sealed record RecoveryPlan(DateTimeOffset VerifiedUtc, CandidateShortlistEvidenceGap[] Gaps,
+        IReadOnlyList<RecoveryOption> Options);
     private readonly List<SimpleEvaluationComparison> _completed = [];
+    private IReadOnlyList<SimpleEvaluationComparison> _priorRecoveryReceipts = [];
+    private DateTimeOffset? _preparedRecoveryUtc;
+    private SimpleTrendingReview? _recoveryOrigin;
+    private RecoveryPlan? _recovery;
+    private bool _recoveryPreparationAttempted;
     private SimpleCandidateEvaluation.Receipt? _pending, _stopDispatched;
     private const int MaximumComparisonReads = 2;
     private static readonly TimeSpan ReceiptReadBudget = TimeSpan.FromSeconds(12);
@@ -59,10 +68,68 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     internal bool CanCompare => !_blocked && !_comparisonDelivered && _comparisonReads < MaximumComparisonReads
         && !Waiting && CompletedRuns == PlannedRuns;
 
+    internal bool MatchesCurrentReview(ModelDiscoveryCatalog? catalog, DateTime now,
+        Func<string, GeneralChatCandidateReview?> read) =>
+        (_recoveryOrigin ?? Review).Matches(catalog, now, read);
+
+    internal IReadOnlyList<RecoveryOption> RecoveryOptions(DateTime now) =>
+        !_blocked && !_recoveryPreparationAttempted && _recovery is { } plan
+        && RecoveryFresh(plan.VerifiedUtc, now) ? plan.Options : [];
+
+    private static bool RecoveryFresh(DateTimeOffset verified, DateTime now) =>
+        now.Kind == DateTimeKind.Utc &&
+        DiscoverMeasuredShortlistScope.IsManualReviewFresh(verified, new DateTimeOffset(now));
+
+    // Reconfirm the exact no-winner cohort with Core before preparing one
+    // previously reviewed challenger. The only possible outbound action here
+    // is a same-Core read; launch still requires StartNextAsync confirmation.
+    internal async Task<SimpleTrendingEvaluationCohort?> PrepareRecoveryAsync(RecoveryOption displayed,
+        bool confirmed, Ports ports, Func<bool> owns, CancellationToken ct)
+    {
+        if (!confirmed || !Current(ports, owns, ct) || _recovery is not { } original
+            || !RecoveryOptions(ports.NowUtc()).Any(item => ReferenceEquals(item, displayed))
+            || Interlocked.Exchange(ref _busy, 1) != 0) return null;
+        try
+        {
+            _recoveryPreparationAttempted = true;
+            bool IsCurrent() => Current(ports, owns, ct) && RecoveryFresh(original.VerifiedUtc, ports.NowUtc());
+            if (!IsCurrent() || await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null
+                || !IsCurrent() || Review.Select([0, 1]) is not { } exactPair) return null;
+
+            CandidateMeasuredShortlistRead? observed = null;
+            string? admitted = await exactPair.CompareAsync(true, IsCurrent, async (requests, token) =>
+            {
+                observed = await ports.Compare(Review.Peer, requests, token);
+                return observed;
+            }, italian: false, ct, requireAdmittedResult: true, utcNow: ports.NowUtc);
+            if (admitted is null || !IsCurrent() || observed is not { ReasonCode: CandidateShortlistEvidenceGap.CohortReason,
+                VerifiedUtc: { } fresh, EvidenceRecoveryItems: { Count: 2 } gaps }
+                || fresh < original.VerifiedUtc || !original.Gaps.SequenceEqual(gaps)
+                || await RecheckCompletedReceiptsAsync(ports, owns, ct) is not null
+                || !IsCurrent() || !RecoveryFresh(fresh, ports.NowUtc())
+                || Review.Select([displayed.Index]) is not { } single
+                || single.ReviewedAt(0) != displayed.Reviewed)
+                return null;
+
+            return new SimpleTrendingEvaluationCohort(single)
+            {
+                _preparedRecoveryUtc = fresh,
+                _recoveryOrigin = Review,
+                _priorRecoveryReceipts = _completed.ToArray()
+            };
+        }
+        catch (Exception) { return null; }
+        finally { Volatile.Write(ref _busy, 0); }
+    }
+
+    private bool CanStartPreparedRecovery(Ports ports) =>
+        _preparedRecoveryUtc is not { } frozen || RecoveryFresh(frozen, ports.NowUtc());
+
     internal async Task<string> StartNextAsync(GeneralChatCandidateReview displayed, bool confirmed,
         Ports ports, Func<bool> owns, CancellationToken ct)
     {
-        if (!confirmed || !Current(ports, owns, ct) || Next != displayed || Interlocked.Exchange(ref _busy, 1) != 0)
+        if (!confirmed || !Current(ports, owns, ct) || !CanStartPreparedRecovery(ports)
+            || Next != displayed || Interlocked.Exchange(ref _busy, 1) != 0)
             return "not_sent";
         bool sent = false;
         try
@@ -70,16 +137,36 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             if (_completed.Count > 0
                 && await RecheckCompletedReceiptsAsync(ports, owns, ct) is { } priorRefusal)
                 return priorRefusal;
+            if (_priorRecoveryReceipts.Count != 0
+                && await RecheckReceiptsAsync(_priorRecoveryReceipts, ports, owns, ct) is { } originalRefusal)
+                return originalRefusal;
             var evaluation = new SimpleCandidateEvaluation(displayed, Review.Peer);
-            var response = await evaluation.StartAsync(true, () => Current(ports, owns, ct) && Next == displayed,
-                ports.Observe, ports.CheckCapability, (peer, key, body, token) =>
+            string? recoveryRefusal = null;
+            async Task<SimpleCandidateEvaluation.Capability?> CheckCapability(WorkflowQueueIdentity peer, CancellationToken token)
+            {
+                var support = await ports.CheckCapability(peer, token);
+                // The normal capability read is asynchronous. Do not send a
+                // recovery request if the prior exact jobs changed during it.
+                if (_priorRecoveryReceipts.Count != 0
+                    && support?.Protocol == StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol
+                    && Current(ports, owns, token) && CanStartPreparedRecovery(ports))
+                    recoveryRefusal = await RecheckReceiptsAsync(_priorRecoveryReceipts, ports, owns, token);
+                return support;
+            }
+            var response = await evaluation.StartAsync(true,
+                () => Current(ports, owns, ct) && recoveryRefusal is null
+                    && (sent || CanStartPreparedRecovery(ports)) && Next == displayed,
+                ports.Observe, _priorRecoveryReceipts.Count == 0 ? ports.CheckCapability : CheckCapability,
+                (peer, key, body, token) =>
                 {
                     sent = true;
                     return ports.Start(peer, key, body, token);
                 }, ct);
+            if (!sent && recoveryRefusal is not null) return recoveryRefusal;
             if (response?.Accepted is { } receipt)
             {
-                if (_completed.Exists(previous => previous.Receipt.JobId == receipt.JobId))
+                if (_completed.Exists(previous => previous.Receipt.JobId == receipt.JobId)
+                    || _priorRecoveryReceipts.Any(previous => previous.Receipt.JobId == receipt.JobId))
                     return BlockUnknown(); // An accepted duplicate cannot prove a fresh evaluation.
                 _pending = receipt;
                 return "accepted";
@@ -174,8 +261,9 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             {
                 _pending = null;
                 // A distinct job acknowledgment is not proof of a fresh quality execution.
-                if (currentForCredit && _completed.Exists(previous =>
-                    previous.QualityInvocationId == completed.QualityInvocationId))
+                if (currentForCredit && (_completed.Exists(previous =>
+                    previous.QualityInvocationId == completed.QualityInvocationId)
+                    || _priorRecoveryReceipts.Any(previous => previous.QualityInvocationId == completed.QualityInvocationId)))
                 {
                     _blocked = true;
                     return "batch_no_winner_duplicate_quality";
@@ -222,7 +310,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             if (Review.Select(FileCount == 1 ? [0] : [0, 1]) is not { } readReview)
                 return null;
             bool timedOut = false;
-            bool requiresFreshRecovery = false;
+            CandidateShortlistEvidenceGap[]? recoveryGaps = null;
             string? candidateKey = null;
             DateTimeOffset? verifiedUtc = null;
             string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
@@ -231,7 +319,8 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                     var response = await ports.Compare(Review.Peer, requests, token);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     verifiedUtc = response.VerifiedUtc;
-                    requiresFreshRecovery = response.ReasonCode == CandidateShortlistEvidenceGap.CohortReason;
+                    if (response is { ReasonCode: CandidateShortlistEvidenceGap.CohortReason,
+                        EvidenceRecoveryItems: { Count: 2 } gaps }) recoveryGaps = gaps.ToArray();
                     return response;
                 }, italian, ct, key => candidateKey = key, requireAdmittedResult: true, utcNow: ports.NowUtc);
             if (timedOut || summary is null || !Current(ports, owns, ct)) return null;
@@ -242,7 +331,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 return null;
             // Keep the original result's window: observing the exact jobs again
             // cannot renew the time of the independently verified comparison.
-            if (candidateKey is not null || requiresFreshRecovery)
+            if (candidateKey is not null || recoveryGaps is not null)
             {
                 DateTime now = ports.NowUtc();
                 if (now.Kind != DateTimeKind.Utc ||
@@ -251,6 +340,17 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             }
 
             _comparisonDelivered = true;
+            // CompareAsync admitted the dated, pin-bound gap list against
+            // this exact pair and the known workload. Never make an incumbent
+            // (or a legacy undated hint) into a runnable challenger choice.
+            if (recoveryGaps is not null && verifiedUtc is { } checkedAt)
+            {
+                var options = new List<RecoveryOption>(2);
+                for (int i = 0; i < recoveryGaps.Length; i++)
+                    if (recoveryGaps[i].Recovery.Side == "challenger" && Review.ReviewedAt(i) is { } target)
+                        options.Add(new(i, target, recoveryGaps[i].Recovery.Need));
+                if (options.Count != 0) _recovery = new(checkedAt, recoveryGaps, options.AsReadOnly());
+            }
             // This receipt only opens the existing independent manual proof
             // review. It does not choose, schedule or promote anything.
             if (candidateKey is not null)
@@ -266,14 +366,18 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
     private Task<CandidateEvaluationJobStatus?> ReadJobAsync(SimpleCandidateEvaluation.Receipt receipt,
         Ports ports, Func<bool> owns, CancellationToken ct) =>
         CandidateUtilityReadFence.ReadAsync(token => ports.Check(receipt, token), ct, () => Current(ports, owns, ct));
-    private async Task<string?> RecheckCompletedReceiptsAsync(Ports ports, Func<bool> owns, CancellationToken ct)
+    private Task<string?> RecheckCompletedReceiptsAsync(Ports ports, Func<bool> owns, CancellationToken ct) =>
+        RecheckReceiptsAsync(_completed, ports, owns, ct);
+
+    private async Task<string?> RecheckReceiptsAsync(IReadOnlyList<SimpleEvaluationComparison> receipts, Ports ports,
+        Func<bool> owns, CancellationToken ct)
     {
         // At most ten exact completions (two files, five runs per file). A
         // common deadline bounds the whole receipt-read phase, not each read.
         // Never start another run or compare from only the most recent receipt.
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(ReceiptReadBudget);
-        foreach (var job in _completed)
+        foreach (var job in receipts)
         {
             CandidateEvaluationJobStatus? status;
             try { status = await ReadJobAsync(job.Receipt, ports, owns, budget.Token); }

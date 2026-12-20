@@ -598,12 +598,16 @@ public sealed class ModelDiscoverPolicyTests
         Assert.True(File.Exists(Path.Combine(root.FullName, "PaRuX.sln")));
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
         int entry = view.IndexOf("private async Task UseCandidateInChatAsync", StringComparison.Ordinal);
+        Assert.True(entry >= 0);
         int next = view.IndexOf("private static bool TryCopyCandidatePublisherChecksum", entry, StringComparison.Ordinal);
+        Assert.True(next > entry);
         string body = view[entry..next];
         Assert.Contains("ownsMeasuredComparison is null", body);
         Assert.Contains("IsManualReviewFresh(measuredVerifiedUtc, DateTimeOffset.UtcNow)", body);
         int confirmation = body.IndexOf("decision != ContentDialogResult.Primary", StringComparison.Ordinal);
-        int dispatch = body.IndexOf("UseReviewedLocalModelAsync", confirmation, StringComparison.Ordinal);
+        Assert.True(confirmation >= 0);
+        int dispatch = body.IndexOf("UseReviewedLocalModelWithIntentAsync", confirmation, StringComparison.Ordinal);
+        Assert.True(dispatch > confirmation);
         Assert.Contains("!IsCurrent() || !CanUseReviewedComparison()", body[confirmation..dispatch]);
         Assert.DoesNotContain("CanUseReviewedComparison()", body[dispatch..]);
         Assert.Contains("admittedLeader is null ? null : review.VerifiedUtc", view);

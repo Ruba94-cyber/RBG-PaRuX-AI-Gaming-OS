@@ -1,3 +1,9 @@
+## 2026-12-20 — Prepare a reviewed single challenger evaluation from the exact cohort
+
+Actual linked desktop batch, scope and callback source replays passed 454/454. The software rechecks current exact file pins, workload, eligible evidence gap and prior accepted receipts before preparing one follow-up; the existing separate Run confirmation batches no other evaluation. The receipt is rechecked both before and after capability and an expired or stale result does not request a run. Reopening the saved result cannot replay preparation; duplicate job or quality invocation IDs are refused. An older advanced Chat source-contract test now uses the existing WithIntent handler anchor while preserving the original pre-dispatch expiry assertions. These are point-in-time same-Core checks, not a physical ledger lock. Native WinUI, actual evaluation, Windows hardware and AUTO promotion remain NOT RUN.
+
+Integration range base `b3f9173`.
+
 ## 2026-12-20 — Check a fixed offline embedding asset for named Corporate operators
 
 Actual linked ASP.NET, SQLite, fixed length fixture and Settings callback replays passed 271/271. The one-use reviewed action is bound to the exact live Operator, current installation, same Core and card, and prevents overlapping checks. The production Windows lane checks one fixed MiniLM file using fixed-drive ancestor leases and a no-reparse/no-recall handle, and reads only file length. There is no requested path, enumeration, runtime, network or write. The ordinary owner package check keeps its prior semantics. Native Windows handles, actual protected package and WinUI remain NOT RUN.

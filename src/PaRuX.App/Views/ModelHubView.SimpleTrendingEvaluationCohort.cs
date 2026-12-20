@@ -14,7 +14,8 @@ namespace PaRuX.Views;
 public sealed partial class ModelHubView
 {
     private SimpleTrendingEvaluationCohort? _simpleCohort;
-    private Button? _simpleCohortSetup, _simpleCohortNext, _simpleCohortCheck, _simpleCohortStop, _simpleCohortCompare, _simpleCohortLeave;
+    private Button? _simpleCohortSetup, _simpleCohortNext, _simpleCohortCheck, _simpleCohortStop, _simpleCohortCompare,
+        _simpleCohortRecovery, _simpleCohortLeave;
 
     private StackPanel BuildSimpleCohortControls()
     {
@@ -38,6 +39,8 @@ public sealed partial class ModelHubView
             button => UseSimpleCohortAsync(button, "stop"));
         _simpleCohortCompare = Add("Compare saved evidence for these files…", "Confronta le evidenze salvate per questi file…", "Compare",
             button => UseSimpleCohortAsync(button, "compare"));
+        _simpleCohortRecovery = Add("Prepare one missing evaluation…", "Prepara una valutazione mancante…", "Recovery",
+            button => UseSimpleCohortAsync(button, "recovery"));
         _simpleCohortLeave = Add("Leave batch review", "Lascia il gruppo", "Leave", _ =>
         {
             if (_simpleCohort is not null)
@@ -71,6 +74,7 @@ public sealed partial class ModelHubView
         Show(_simpleCohortCheck, _simpleCohort?.Waiting == true);
         Show(_simpleCohortStop, _simpleCohort?.Stoppable is not null);
         Show(_simpleCohortCompare, _simpleCohort?.CanCompare == true);
+        Show(_simpleCohortRecovery, _simpleCohort?.RecoveryOptions(DateTime.UtcNow).Count > 0);
         Show(_simpleCohortLeave, _simpleCohort is not null);
         RenderSimpleManualAdoption();
     }
@@ -178,7 +182,7 @@ public sealed partial class ModelHubView
         bool OwnsStop() => CanShow() && PaRuXServerController.TryReadReviewedCoreIdentity() == batch.Review.Peer;
         bool Owns() => CanShow() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
             && !_recommendationTransitionInFlight && TryGetShortlistInventoryPeer() == batch.Review.Peer
-            && batch.Review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
+            && batch.MatchesCurrentReview(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
         var ports = new SimpleTrendingEvaluationCohort.Ports(PaRuXServerController.TryReadReviewedCoreIdentity,
             CheckEvaluationOnlyCapabilityAsync, (peer, key, request, ct) =>
             {
@@ -221,6 +225,59 @@ public sealed partial class ModelHubView
             {
                 string observed = await batch.CheckAsync(ports, OwnsStop, Owns, operation.Token);
                 message = DescribeSimpleCohortResult(observed);
+            }
+            else if (action == "recovery")
+            {
+                var options = batch.RecoveryOptions(DateTime.UtcNow);
+                if (!Owns() || _simpleEvaluationUnconfirmed || options.Count == 0)
+                { result.Text = DescribeSimpleCohortResult("recovery_unavailable"); return; }
+                var picker = new ComboBox
+                {
+                    Header = T("Exact reviewed challenger", "Candidato esatto esaminato"),
+                    MaxDropDownHeight = 220,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    ItemsSource = options.Select(option =>
+                    {
+                        var file = option.Reviewed.File;
+                        return file.RepoId + " · " + file.LocalFile.FileName
+                            + "\n" + file.Revision + " · SHA-256: " + file.Sha256 + "\n"
+                            + (option.Need == "fresh_quality_runs"
+                                ? T("Needs fresh-process quality evidence", "Servono prove di qualità con processi nuovi")
+                                : T("Needs completed performance evidence", "Serve una prova prestazionale completa"));
+                    }).ToArray(),
+                    SelectedIndex = options.Count == 1 ? 0 : -1
+                };
+                AutomationProperties.SetAutomationId(picker, "ModelHub_Start_CohortRecoveryFile");
+                var explanation = new TextBlock
+                {
+                    Text = T("Recheck both exact files and today's evidence before preparing one evaluation. This does not start a run, change Chat, download or promote anything. The full comparison may still need other evidence.",
+                        "Ricontrolla entrambi i file esatti e le prove correnti prima di preparare una valutazione. Non avvia prove, non modifica la chat, non scarica né promuove nulla. Per completare il confronto potrebbero servire altre prove."),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = root, Title = T("Prepare one follow-up evaluation", "Prepara una valutazione di verifica"),
+                    Content = new StackPanel { Spacing = 6, Children = { explanation, picker } },
+                    PrimaryButtonText = T("Recheck and prepare", "Ricontrolla e prepara"),
+                    CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = picker.SelectedIndex >= 0,
+                    DefaultButton = ContentDialogButton.Close
+                };
+                AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_CohortRecoveryDialog");
+                picker.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = picker.SelectedIndex >= 0;
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Owns()
+                    || picker.SelectedIndex < 0 || picker.SelectedIndex >= options.Count) return;
+                result.Text = T("Rechecking the exact comparison before preparing…",
+                    "Verifica del confronto esatto prima della preparazione…");
+                var prepared = await batch.PrepareRecoveryAsync(options[picker.SelectedIndex], true, ports, Owns, operation.Token);
+                if (!CanShow()) return;
+                if (prepared is null || !Owns())
+                { result.Text = DescribeSimpleCohortResult("recovery_unavailable"); return; }
+                PublishSimpleEvaluationComparison(null);
+                _simpleCohort = prepared;
+                result.Text = prepared.DescribeProgress(StartItalian) + "\n" + T(
+                    "Follow-up ready. Nothing has started. Review and confirm the exact run separately.",
+                    "Valutazione preparata. Non è stato avviato nulla. Esamina e conferma separatamente la prova esatta.");
+                return;
             }
             else if (action == "compare" && batch.CanCompare)
             {
@@ -316,6 +373,8 @@ public sealed partial class ModelHubView
             "Nessun vincitore. Una valutazione già completata non ha più la stessa evidenza. Lascia questo gruppo ed esamina di nuovo i file esatti. Nessun’altra prova richiesta."),
         "status_unavailable" or "previous_unverified" => T("The exact evaluation status is unavailable. No next run was requested.",
             "Lo stato della valutazione esatta non è disponibile. Nessuna prova successiva richiesta."),
+        "recovery_unavailable" => T("The same evidence gap could not be reconfirmed. Nothing was started. Open a new comparison to review current evidence.",
+            "Non è stato possibile riconfermare la stessa prova mancante. Non è stato avviato nulla. Apri un nuovo confronto per verificare le prove correnti."),
         "comparison_can_retry" => T("The exact comparison did not return a result. You can explicitly retry once without repeating the evaluations.",
             "Il confronto esatto non ha restituito un risultato. Puoi riprovare una volta senza ripetere le valutazioni."),
         "comparison_unavailable" => T("The exact batch comparison is unavailable; no winner was inferred.",

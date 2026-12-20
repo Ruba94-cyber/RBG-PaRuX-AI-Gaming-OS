@@ -13,6 +13,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
     private sealed class Fixture
     {
         internal readonly SimpleTrendingEvaluationCohort Batch;
+        internal readonly ModelDiscoveryCatalog Catalog;
+        internal readonly Dictionary<string, GeneralChatCandidateReview> Rows;
         internal readonly List<StartCandidateEvaluationJobRequest> Starts = [];
         internal readonly Dictionary<string, CandidateEvaluationJobStatus> Jobs = new();
         internal bool Owned = true, CancelledStart, ReplacePrevious, DropStatus, DropComparison, TimeBudget;
@@ -31,8 +33,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
 
         internal Fixture(int[] selected, bool repeated)
         {
-            var catalog = new ModelDiscoveryCatalog { LastSuccessUtc = Now, LastBroadSuccessUtc = Now };
-            var rows = new Dictionary<string, GeneralChatCandidateReview>();
+            var catalog = Catalog = new ModelDiscoveryCatalog { LastSuccessUtc = Now, LastBroadSuccessUtc = Now };
+            var rows = Rows = new Dictionary<string, GeneralChatCandidateReview>();
             foreach (char suffix in new[] { 'a', 'b' })
             {
                 string key = new(suffix, 64);
@@ -1028,6 +1030,223 @@ public sealed class SimpleTrendingEvaluationCohortTests
         Assert.Single(fixture.Jobs);
         Assert.False(fixture.Batch.CanCompare);
         Assert.Equal(0, fixture.CompareCount);
+    }
+
+    [Theory]
+    [InlineData("fresh")]
+    [InlineData("forged option")]
+    [InlineData("declined")]
+    [InlineData("new peer")]
+    [InlineData("retired")]
+    [InlineData("expired")]
+    [InlineData("wrong workload")]
+    [InlineData("wrong pin")]
+    [InlineData("different gap")]
+    [InlineData("host no longer exact")]
+    [InlineData("reply lost")]
+    [InlineData("old cohort job reused")]
+    [InlineData("old cohort quality reused")]
+    [InlineData("expires before explicit start")]
+    [InlineData("expires during capability")]
+    [InlineData("original peer file retired before start")]
+    public async Task Preparation_rechecks_the_exact_dated_cohort_and_never_queues_a_rerun(string scenario)
+    {
+        var f = await CompletedRecoveryFixture();
+        var options = f.Batch.RecoveryOptions(f.ObservedUtc);
+        var option = Assert.Single(options); // A also needs incumbent evidence: never an automatic candidate for rerun.
+        Assert.Equal("b.gguf", option.Reviewed.File.LocalFile.FileName);
+        if (scenario == "forged option") option = option with { };
+        if (scenario == "retired") f.Owned = false;
+        if (scenario == "new peer") f.Observed = null;
+        if (scenario == "expired") f.ObservedUtc = f.ObservedUtc.AddMinutes(2).AddTicks(1);
+        if (scenario == "wrong workload")
+            f.Comparison = f.Comparison! with { WorkloadVersion = 999 };
+        if (scenario == "wrong pin")
+        {
+            var gaps = f.Comparison!.EvidenceRecoveryItems!.ToArray();
+            gaps[1] = gaps[1] with { ReviewedPublisherPin = new(new string('e', 64), 1024) };
+            f.Comparison = f.Comparison with { EvidenceRecoveryItems = gaps };
+        }
+        if (scenario == "different gap")
+        {
+            var gaps = f.Comparison!.EvidenceRecoveryItems!.ToArray();
+            gaps[1] = gaps[1] with { ReasonCode = "quality_insufficient_runs", Recovery = new("challenger", "fresh_quality_runs") };
+            f.Comparison = f.Comparison with { EvidenceRecoveryItems = gaps };
+        }
+        if (scenario == "host no longer exact")
+            f.Comparison = new("NoWinner", "comparison_environment_not_exact", [], null, null, null, null);
+        if (scenario == "reply lost") f.DropComparison = true;
+        var prepared = await f.Batch.PrepareRecoveryAsync(option, scenario != "declined", f.Ports, () => f.Owned, default);
+        Assert.Equal(2, f.Starts.Count); // Preparing or checking never admits an evaluation.
+        bool neverRead = scenario is "forged option" or "declined" or "new peer" or "retired" or "expired";
+        Assert.Equal(neverRead ? 1 : 2, f.CompareCount);
+        if (scenario is not ("fresh" or "old cohort job reused" or "old cohort quality reused" or "expires before explicit start" or "expires during capability"
+            or "original peer file retired before start"))
+        {
+            Assert.Null(prepared);
+            if (!neverRead)
+            {
+                Assert.Empty(f.Batch.RecoveryOptions(f.ObservedUtc));
+                Assert.Null(await f.Batch.PrepareRecoveryAsync(option, true, f.Ports, () => f.Owned, default));
+                Assert.Equal(2, f.CompareCount);
+            }
+            return;
+        }
+
+        Assert.NotNull(prepared);
+        Assert.Equal(1, prepared.PlannedRuns);
+        Assert.Equal(0, prepared.CompletedRuns);
+        Assert.False(prepared.CanCompare);
+        Assert.Equal(option.Reviewed, prepared.Next);
+        Assert.Equal("not_sent", await prepared.StartNextAsync(option.Reviewed, false, f.Ports, () => f.Owned, default));
+        Assert.Equal(2, f.Starts.Count);
+        if (scenario == "expires before explicit start") f.ObservedUtc = f.ObservedUtc.AddMinutes(2).AddTicks(1);
+        f.ReuseJobId = scenario == "old cohort job reused";
+        var startPorts = f.Ports;
+        if (scenario == "expires during capability") startPorts = startPorts with
+        {
+            CheckCapability = (_, _) =>
+            {
+                f.ObservedUtc = f.ObservedUtc.AddMinutes(2).AddTicks(1);
+                return Task.FromResult<SimpleCandidateEvaluation.Capability?>(new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol));
+            }
+        };
+        Assert.True(prepared.MatchesCurrentReview(f.Catalog, f.ObservedUtc, f.Rows.GetValueOrDefault));
+        if (scenario == "original peer file retired before start") f.Rows.Remove(new string('a', 64));
+        string start = await prepared.StartNextAsync(option.Reviewed, true, startPorts,
+            () => f.Owned && prepared.MatchesCurrentReview(f.Catalog, f.ObservedUtc, f.Rows.GetValueOrDefault), default);
+        Assert.Equal(scenario switch { "old cohort job reused" => "start_unconfirmed",
+            "expires before explicit start" or "original peer file retired before start" => "not_sent",
+            "expires during capability" => "review_changed_before_dispatch", _ => "accepted" }, start);
+        Assert.Equal(scenario is "expires before explicit start" or "expires during capability"
+            or "original peer file retired before start" ? 2 : 3, f.Starts.Count);
+        if (scenario == "old cohort quality reused")
+        {
+            f.Terminal("Completed");
+            f.Jobs.Values.Last().QualityInvocationId = f.Jobs.Values.First().QualityInvocationId;
+            Assert.Equal("batch_no_winner_duplicate_quality", await prepared.CheckAsync(f.Ports, () => f.Owned, default));
+            Assert.Equal(0, prepared.CompletedRuns);
+        }
+    }
+
+    [Theory]
+    [InlineData("before")]
+    [InlineData("during capability")]
+    [InlineData("missing during capability")]
+    [InlineData("valid")]
+    public async Task Confirmed_follow_up_rechecks_original_jobs_before_and_after_capability_without_duplicates(string when)
+    {
+        var f = await CompletedRecoveryFixture();
+        var option = Assert.Single(f.Batch.RecoveryOptions(f.ObservedUtc));
+        var prepared = Assert.IsType<SimpleTrendingEvaluationCohort>(
+            await f.Batch.PrepareRecoveryAsync(option, true, f.Ports, () => f.Owned, default));
+        Assert.Empty(f.Batch.RecoveryOptions(f.ObservedUtc));
+        Assert.Null(await f.Batch.PrepareRecoveryAsync(option, true, f.Ports, () => f.Owned, default));
+        Assert.Equal(2, f.CompareCount);
+        Assert.Equal(2, f.Starts.Count);
+
+        var firstReceipt = f.Jobs.Values.First();
+        int reads = f.Checks;
+        int capabilityChecks = 0;
+        if (when == "before") firstReceipt.QualityInvocationId = new string('1', 32);
+        var ports = f.Ports with
+        {
+            CheckCapability = (_, _) =>
+            {
+                capabilityChecks++;
+                if (when == "during capability") firstReceipt.QualityInvocationId = new string('1', 32);
+                if (when == "missing during capability") f.DropStatus = true;
+                return Task.FromResult<SimpleCandidateEvaluation.Capability?>(new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol));
+            }
+        };
+        string result = await prepared.StartNextAsync(option.Reviewed, true, ports, () => f.Owned, default);
+        Assert.Equal(when switch
+        {
+            "valid" => "accepted",
+            "missing during capability" => "previous_unverified",
+            _ => "previous_evidence_changed"
+        }, result);
+        Assert.Equal(when == "before" ? 0 : 1, capabilityChecks);
+        Assert.Equal(when switch { "before" => 1, "valid" => 4, _ => 3 }, f.Checks - reads);
+        Assert.Equal(when == "valid" ? 3 : 2, f.Starts.Count);
+        if (when == "valid")
+        {
+            var accepted = Assert.IsType<SimpleCandidateEvaluation.Receipt>(prepared.Stoppable);
+            Assert.Equal("not_sent", await prepared.StartNextAsync(option.Reviewed, true, ports, () => f.Owned, default));
+            Assert.Equal(accepted, prepared.Stoppable);
+            Assert.Equal(3, f.Starts.Count);
+        }
+    }
+
+    [Fact]
+    public void Model_hub_prepares_recovery_separately_from_the_existing_explicit_run_action()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views",
+            "ModelHubView.SimpleTrendingEvaluationCohort.cs"));
+        int entry = view.IndexOf("else if (action == \"recovery\")", StringComparison.Ordinal);
+        Assert.True(entry >= 0);
+        int next = view.IndexOf("else if (action == \"compare\" && batch.CanCompare)", entry, StringComparison.Ordinal);
+        Assert.True(next > entry);
+        string prepare = view[entry..next];
+        Assert.Contains("dialog.ShowAsync() != ContentDialogResult.Primary || !Owns()", prepare);
+        Assert.Contains("batch.PrepareRecoveryAsync(options[picker.SelectedIndex], true, ports, Owns, operation.Token)", prepare);
+        Assert.Contains("if (prepared is null || !Owns())", prepare);
+        Assert.Contains("_simpleCohort = prepared", prepare);
+        Assert.Contains("batch.MatchesCurrentReview(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview)", view);
+        Assert.DoesNotContain("StartNextAsync", prepare);
+        Assert.DoesNotContain("StartReviewedSimpleEvaluationAsync", prepare);
+        string saved = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views",
+            "ModelHubView.SimpleTrendingReview.cs"));
+        Assert.Contains("review.CompareAsync(true, ReviewCurrent, ReadComparison", saved);
+        Assert.DoesNotContain("_simpleCohort =", saved);
+        Assert.DoesNotContain("PrepareRecoveryAsync", saved);
+    }
+
+    [Fact]
+    public async Task An_undated_legacy_recovery_can_explain_but_never_prepare_an_evaluation()
+    {
+        var f = await TwoCompletedRuns();
+        f.Comparison = new("NoWinner", "quality_insufficient_runs", [], null, null, null, null)
+        {
+            EvidenceRecovery = new("challenger", "fresh_quality_runs"),
+            EvidenceRecoveryChallengerKey = new string('b', 64)
+        };
+        Assert.Contains("b.gguf", await f.Compare());
+        Assert.Empty(f.Batch.RecoveryOptions(f.ObservedUtc));
+        Assert.Equal(2, f.Starts.Count);
+    }
+
+    private static async Task<Fixture> CompletedRecoveryFixture()
+    {
+        var f = await TwoCompletedRuns();
+        string first = new('a', 64), second = new('b', 64);
+        f.Comparison = new("NoWinner", CandidateShortlistEvidenceGap.CohortReason,
+            [], new DateTimeOffset(f.ObservedUtc), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, null)
+        {
+            EvidenceRecoveryItems =
+            [
+                new(first, new(first, 1024), "quality_insufficient_runs", new("both", "fresh_quality_runs")),
+                new(second, new(second, 1024), "performance_evidence_incomplete_or_incomparable", new("challenger", "completed_performance"))
+            ]
+        };
+        Assert.Contains("Both comparisons need evidence", await f.Compare());
+        return f;
+    }
+
+    private static async Task<Fixture> TwoCompletedRuns()
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        return f;
     }
 
 }
