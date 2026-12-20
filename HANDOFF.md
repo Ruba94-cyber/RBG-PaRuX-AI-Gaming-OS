@@ -1,3 +1,9 @@
+## 2026-12-20 — Optimize scoped import matching for large incremental repository changes
+
+The indexed graph now uses a bounded ordinal multi-pattern selector only for larger exact ASCII term groups, with SQLite's existing lower semantics and scoped legacy fallback when rows contain NUL or terms are outside the bound. Sixteen real SQLite and incremental C++ checks passed; the same pooled native handle was independently reused without retaining the connection-local matcher. In matched synthetic 24,000-row SQLite selector tests, 1050 sparse terms reduced median from 8135 to 32.4 milliseconds; 256 dense terms from 426 to 123 milliseconds. Data and encountered order matched; fallback timing was noisy. This does not measure full sync, Windows, external LSP or native 50,000-file acceptance.
+
+Integration range base `b1164e2`.
+
 ## 2026-12-20 — Retire a positive model comparison when its exact evidence changes
 
 An actual-launch positive comparison observes the same bounded scoped ledger after the incumbent identity awaits and again after endpoint recalibration and any optional witness work. A retired or unavailable scope becomes NoWinner, independently of optional speed; unrelated scope and legacy negatives retain existing behavior. Whole Server semantic verification used an unrelated offline JS type-only stub, and the actual Core evidence/store and final publication tests passed 160 versus 153 on unchanged comparable source. Windows, actual processes, inference and promotion remain NOT RUN.

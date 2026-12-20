@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 
@@ -1058,16 +1059,45 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var result = new HashSet<TopologyImportReferrer>();
         if (values.Length == 0) return result.ToList();
+        var matcher = CreateLargeImportReferrerMatcher(values);
         lock (_gate)
         {
             using SqliteConnection connection = Open();
-            for (int offset = 0; offset < values.Length; offset += 200)
+            if (matcher is not null)
             {
-                string[] batch = values.Skip(offset).Take(200).ToArray();
+                connection.CreateFunction<string, int>("parux_topology_import_batch", matcher, isDeterministic: true);
+                // SQLite instr() can see beyond an embedded NUL whereas a
+                // managed function argument may be marshalled only to that
+                // boundary. Sort a detected NUL before any ordinary match and
+                // use the literal SQL path for the entire scope in that case.
+                const string match = "CASE WHEN instr(CAST(import_spec AS BLOB), X'00') > 0 THEN -2 "
+                    + "ELSE parux_topology_import_batch(lower(import_spec)) END";
+                using SqliteCommand command = connection.CreateCommand();
+                // One scoped pass. Accepted rows sort by their earliest legacy
+                // batch then by the same binary source/spec key as that query.
+                command.CommandText = "SELECT source, import_spec, " + match + " AS matched_batch "
+                    + "FROM repo_topology_import_refs WHERE " + ScopeRangeSql + " AND " + match + " <> -1 "
+                    + "ORDER BY matched_batch, source COLLATE BINARY, import_spec COLLATE BINARY;";
+                AddScopeRange(command, sourcePrefix);
+                using SqliteDataReader reader = command.ExecuteReader();
+                var matched = new List<TopologyImportReferrer>();
+                if (!reader.Read()) return matched;
+                if (reader.GetInt32(2) >= 0)
+                {
+                    do { matched.Add(new TopologyImportReferrer(reader.GetString(0), reader.GetString(1))); }
+                    while (reader.Read());
+                    return matched;
+                }
+            }
+
+            for (int offset = 0; offset < values.Length; offset += ImportReferrerBatchSize)
+            {
+                string[] batch = values.Skip(offset).Take(ImportReferrerBatchSize).ToArray();
                 using SqliteCommand command = connection.CreateCommand();
                 string[] parameters = batch.Select((_, index) => "$t" + index).ToArray();
                 command.CommandText = "SELECT DISTINCT source, import_spec FROM repo_topology_import_refs WHERE " + ScopeRangeSql + " AND ("
-                    + string.Join(" OR ", parameters.Select(parameter => "instr(lower(import_spec), lower(" + parameter + ")) > 0")) + ");";
+                    + string.Join(" OR ", parameters.Select(parameter => "instr(lower(import_spec), lower(" + parameter + ")) > 0"))
+                    + ");";
                 AddScopeRange(command, sourcePrefix);
                 for (int index = 0; index < batch.Length; index++) command.Parameters.AddWithValue(parameters[index], batch[index]);
                 using SqliteDataReader reader = command.ExecuteReader();
@@ -1075,6 +1105,36 @@ AND NOT EXISTS (SELECT 1 FROM repo_topology_inputs t WHERE t.source = f.source A
             }
         }
         return result.ToList();
+    }
+
+    private const int ImportReferrerBatchSize = 200;
+
+    // SQLite's built-in lower() only case-folds ASCII. Use that same lowered
+    // input, and admit only printable ASCII terms whose invariant lower is
+    // identical. All other terms retain the original SQLite comparison.
+    private static Func<string, int>? CreateLargeImportReferrerMatcher(string[] values)
+    {
+        if (values.Length <= ImportReferrerBatchSize || values.Length > 4096) return null;
+        int chars = 0;
+        foreach (string value in values)
+        {
+            if (value.Length > 256 || (chars += value.Length) > 65536) return null;
+            foreach (char character in value)
+                if (character is < ' ' or > '~') return null;
+        }
+
+        string[] lowered = values.Select(value => value.ToLowerInvariant()).ToArray();
+        var all = SearchValues.Create(lowered, StringComparison.Ordinal);
+        SearchValues<string>[] batches = lowered.Chunk(ImportReferrerBatchSize)
+            .Select(batch => SearchValues.Create(batch, StringComparison.Ordinal)).ToArray();
+        return value =>
+        {
+            ReadOnlySpan<char> text = value.AsSpan();
+            if (!text.ContainsAny(all)) return -1;
+            for (int batch = 0; batch < batches.Length; batch++)
+                if (text.ContainsAny(batches[batch])) return batch;
+            return -1;
+        };
     }
 
     internal sealed record TopologyImportReferrer(string Source, string ImportSpec);
