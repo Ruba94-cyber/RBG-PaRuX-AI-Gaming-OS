@@ -77,7 +77,11 @@ internal sealed class WorkflowKeptDraft
         previous = null;
         if (current != Core) return false;
         if (_previous is not { } saved) return true;
-        if (history?.Core != Core || history.Rows.Any(row => row.PreviousVersionId == saved.Id)) return false;
+        // An aliased predecessor or duplicate history ID is not a unique current
+        // basis. Keep the local draft intact without reopening the old revision.
+        if (history?.Core != Core || !HasUniqueId(history, saved.Id)
+            || history.Rows.Any(row => string.Equals(row.PreviousVersionId, saved.Id, StringComparison.OrdinalIgnoreCase)))
+            return false;
         previous = MatchPrevious(history, saved);
         return previous is not null;
     }

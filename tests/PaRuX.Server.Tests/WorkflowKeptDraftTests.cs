@@ -45,6 +45,9 @@ public sealed class WorkflowKeptDraftTests
     [InlineData("peer-changed", false)]
     [InlineData("wrong-history-peer", false)]
     [InlineData("edit-exists", false)]
+    [InlineData("aliased-successor", false)]
+    [InlineData("aliased-basis", false)]
+    [InlineData("unrelated-legacy-row", true)]
     [InlineData("different-goal", false)]
     [InlineData("missing-row", false)]
     public void Reopening_requires_the_same_attested_peer_and_exact_current_revision(string scenario, bool allowed)
@@ -56,7 +59,16 @@ public sealed class WorkflowKeptDraftTests
         var replacement = Peer with { BootstrapUtcTicks = 99 };
         if (scenario == "different-goal") after.Steps[1].Goal = "changed";
         var snapshot = new WorkflowAuthoringSnapshot(scenario == "wrong-history-peer" ? replacement : Peer,
-            scenario switch { "missing-row" => [], "edit-exists" => [after, newer], _ => [after] });
+            scenario switch
+            {
+                "missing-row" => [],
+                "edit-exists" => [after, newer],
+                "aliased-successor" => [after, new WorkflowDto
+                    { Id = "workflow-v3", PreviousVersionId = after.Id.ToUpperInvariant(), VersionNumber = 3 }],
+                "aliased-basis" => [after, new WorkflowDto { Id = after.Id.ToUpperInvariant(), Steps = after.Steps }],
+                "unrelated-legacy-row" => [after, new WorkflowDto { Id = "WORKFLOW-V9", PreviousVersionId = "WORKFLOW-V8" }],
+                _ => [after]
+            });
         Assert.Equal(allowed, draft.TryResolve(scenario == "peer-changed" ? replacement : Peer, snapshot, out var basis));
         if (allowed)
         {

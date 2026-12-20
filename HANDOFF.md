@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep ambiguous workflow revisions from reopening local drafts
+
+Actual linked kept-draft admission, authoring history, editing and SQLite workflow persistence passed 56/56 versus 54/56 on the exact original baseline. The original reopened a stale basis for a case-aliased successor or duplicate case-aliased revision. Ordinary legacy rows and the exact detachment flow remain compatible. The scoped replay reported dependency version-unification warnings from its fixture assembly references. No live Core, dispatch, device pairing or Windows was run.
+
+Base `216bc53`.
+
 ## 2026-12-20 — Keep quoted filenames from hijacking document questions
 
 Actual linked KnowledgeIndex and SQLite/FTS passed 29/29 versus 28/29 on the exact original implementation. The prior automatic search returned filename evidence instead of the calibration instructions when the filename was quoted in an ordinary question. The new path retrieves the body passage while preserving bare quoted filename and quoted content-term lookup. A multiword phrase ending in a filename remains an exact term. No live model, real Office data or native Windows run.
