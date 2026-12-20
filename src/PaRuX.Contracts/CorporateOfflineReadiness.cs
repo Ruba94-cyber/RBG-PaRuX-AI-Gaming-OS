@@ -2,7 +2,7 @@ using System.Text;
 
 namespace PaRuX.Contracts;
 
-internal enum LegacyStarterInventory { Ordinary, LimitExceeded, AmbiguousNames }
+internal enum LegacyStarterInventory { Ordinary, LimitExceeded, AmbiguousNames, UnconfirmedFiles }
 internal enum RetrievalAssetObservation { Missing, Present, Incomplete, Unconfirmed }
 
 /// <summary>
@@ -24,6 +24,7 @@ public sealed record CorporateOfflineReadiness(
     internal RetrievalAssetObservation E5Assets { get; init; }
     internal RetrievalAssetObservation FallbackRerankerAssets { get; init; }
     internal RetrievalAssetObservation MmarcoAssets { get; init; }
+    private enum ChatFileObservation { NotUsable, Plausible, Unconfirmed }
     internal const int MaximumLegacyStarterCandidates = 512;
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
@@ -104,6 +105,10 @@ public sealed record CorporateOfflineReadiness(
                     " La cartella contiene troppi candidati GGUF per una scelta automatica. Nel catalogo modelli scegli esplicitamente un GGUF locale approvato.",
                 (LegacyStarterInventory.LimitExceeded, false) =>
                     " There are too many GGUF candidates for automatic selection. In Model Hub, explicitly choose an approved local GGUF.",
+                (LegacyStarterInventory.UnconfirmedFiles, true) =>
+                    " Alcuni file GGUF locali non sono verificabili. Nel catalogo modelli scegli un GGUF locale approvato e accessibile.",
+                (LegacyStarterInventory.UnconfirmedFiles, false) =>
+                    " Some local GGUF files could not be verified. In Model Hub, choose an accessible, approved local GGUF.",
                 (_, true) =>
                     " Non è stato possibile scegliere automaticamente per la presenza di nomi di file equivalenti in Windows. Nel catalogo modelli scegli esplicitamente un GGUF locale approvato.",
                 _ =>
@@ -167,14 +172,7 @@ public sealed record CorporateOfflineReadiness(
                 FallbackRerankerAssets = RetrievalAssetObservation.Unconfirmed,
                 MmarcoAssets = RetrievalAssetObservation.Unconfirmed
             };
-        if (string.IsNullOrWhiteSpace(dataRoot))
-            return new(false, false, false, false, null)
-            {
-                MiniLmAssets = RetrievalAssetObservation.Unconfirmed,
-                E5Assets = RetrievalAssetObservation.Unconfirmed,
-                FallbackRerankerAssets = RetrievalAssetObservation.Unconfirmed,
-                MmarcoAssets = RetrievalAssetObservation.Unconfirmed
-            };
+        if (string.IsNullOrWhiteSpace(dataRoot)) return UnconfirmedRoot();
         try
         {
             dataRoot = CorporateModelImportPolicy.GetApprovedLocalPath(dataRoot, readDriveType);
@@ -190,7 +188,7 @@ public sealed record CorporateOfflineReadiness(
             return UnconfirmedRoot();
         }
 
-        StarterCandidate chat = ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
+        StarterCandidate chat = ObserveChatModelCandidate(Path.Combine(dataRoot, "models"), readAttributes, readDriveType: readDriveType);
         string? selected = Path.GetFileName(chat.Candidate);
 
         var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
@@ -254,12 +252,6 @@ public sealed record CorporateOfflineReadiness(
         }
     }
 
-    private static bool Nonempty(string path, long minimumBytes)
-    {
-        try { return File.Exists(path) && new FileInfo(path).Length >= minimumBytes; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
-    }
-
     /// <summary>A bounded file plausibility check, shared by first-run guidance and Core.
     /// A named package default that is absent or unusable never silently becomes another model.
     /// Only the established unpinned legacy search skips incomplete candidates.</summary>
@@ -293,7 +285,8 @@ public sealed record CorporateOfflineReadiness(
             {
                 if (!SafeGgufName(name)) return new(null, true, false);
                 string pinned = Path.Combine(modelsDirectory, name!);
-                return PlausibleGguf(pinned, readAttributes) ? new(pinned, false, false) : new(null, true, false);
+                return ObserveGguf(pinned, readAttributes) == ChatFileObservation.Plausible
+                    ? new(pinned, false, false) : new(null, true, false);
             }
 
             IEnumerable<string> legacy = enumerateLegacy is null
@@ -312,12 +305,18 @@ public sealed record CorporateOfflineReadiness(
                 string leaf = Path.GetFileName(path);
                 if (SafeGgufName(leaf) && !seen.Add(leaf)) ambiguous.Add(leaf);
             }
-            string? winner = candidates.Where(path =>
+            bool unconfirmed = false;
+            foreach (string path in candidates.Where(path =>
                     SafeGgufName(Path.GetFileName(path)) && !ambiguous.Contains(Path.GetFileName(path)))
-                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(path => PlausibleGguf(path, readAttributes));
-            return new(winner, false, false, winner is null && ambiguous.Count != 0
-                ? LegacyStarterInventory.AmbiguousNames : LegacyStarterInventory.Ordinary);
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            {
+                ChatFileObservation observation = ObserveGguf(path, readAttributes);
+                if (observation == ChatFileObservation.Plausible) return new(path, false, false);
+                unconfirmed |= observation == ChatFileObservation.Unconfirmed;
+            }
+            // An inaccessible candidate is not an authoritative empty inventory.
+            return new(null, false, false, ambiguous.Count != 0 ? LegacyStarterInventory.AmbiguousNames
+                : unconfirmed ? LegacyStarterInventory.UnconfirmedFiles : LegacyStarterInventory.Ordinary);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -376,17 +375,29 @@ public sealed record CorporateOfflineReadiness(
         && name.Equals(name.Trim(), StringComparison.Ordinal)
         && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c));
 
-    private static bool PlausibleGguf(string path, Func<string, FileAttributes> readAttributes)
+    private static ChatFileObservation ObserveGguf(string path, Func<string, FileAttributes> readAttributes)
     {
         try
         {
-            if ((readAttributes(path) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
-                return false;
-            return Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
+            FileAttributes attributes = readAttributes(path);
+            if ((attributes & CorporatePackagePathObservation.UnavailableLocalPath) != 0)
+                return ChatFileObservation.Unconfirmed;
+            if ((attributes & FileAttributes.Directory) != 0)
+                return ChatFileObservation.NotUsable;
+
+            // Require minimum length and the signature from one bounded open
+            // observation. This is still plausibility, not a loaded model.
+            using FileStream stream = new(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read, bufferSize: 4096, FileOptions.SequentialScan);
+            if (stream.Length < 65536) return ChatFileObservation.NotUsable;
+            Span<byte> header = stackalloc byte[4];
+            return stream.ReadAtLeast(header, header.Length, false) != header.Length
+                ? ChatFileObservation.Unconfirmed
+                : header.SequenceEqual("GGUF"u8) ? ChatFileObservation.Plausible : ChatFileObservation.NotUsable;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            return ChatFileObservation.Unconfirmed;
         }
     }
 }
