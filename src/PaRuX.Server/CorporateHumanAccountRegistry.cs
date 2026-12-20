@@ -60,12 +60,37 @@ internal sealed class CorporateHumanAccountRegistry
     internal (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt)? RevokeSessions(
         string? expectedInstallationId, long expectedRevision, string? accountId, long expectedGeneration)
     {
-        if (!string.Equals(InstallationId, expectedInstallationId, StringComparison.Ordinal)
-            || Revision != expectedRevision || Revision == long.MaxValue || !IsCanonicalId(accountId)
-            || !_accounts.TryGetValue(accountId!, out CorporateHumanAccount? account)
-            || account.SessionGeneration != expectedGeneration || account.SessionGeneration == long.MaxValue)
+        if (ReviewedAccount(expectedInstallationId, expectedRevision, accountId, expectedGeneration) is not { } account)
+            return null;
+        return InvalidateSessions(account);
+    }
+
+    /// <summary>Derives one new snapshot with both the access change and revocation generation.
+    /// No session consumer or persistence is wired here; a future protected store must commit
+    /// the complete snapshot with its attributable audit event as one transaction.</summary>
+    internal (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt)? ChangeAccess(
+        string? expectedInstallationId, long expectedRevision, string? accountId, long expectedGeneration,
+        CorporateHumanRole role, bool enabled)
+    {
+        if (role is not (CorporateHumanRole.Viewer or CorporateHumanRole.Operator)
+            || ReviewedAccount(expectedInstallationId, expectedRevision, accountId, expectedGeneration) is not { } account
+            || (account.Role == role && account.Enabled == enabled))
             return null;
 
+        return InvalidateSessions(account with { Role = role, Enabled = enabled });
+    }
+
+    private CorporateHumanAccount? ReviewedAccount(string? expectedInstallationId, long expectedRevision,
+        string? accountId, long expectedGeneration) =>
+        string.Equals(InstallationId, expectedInstallationId, StringComparison.Ordinal)
+        && Revision == expectedRevision && Revision < long.MaxValue && IsCanonicalId(accountId)
+        && _accounts.TryGetValue(accountId!, out CorporateHumanAccount? account)
+        && account.SessionGeneration == expectedGeneration && account.SessionGeneration < long.MaxValue
+            ? account : null;
+
+    private (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt) InvalidateSessions(
+        CorporateHumanAccount account)
+    {
         long nextGeneration = account.SessionGeneration + 1;
         var next = new Dictionary<string, CorporateHumanAccount>(_accounts, StringComparer.Ordinal)
         {

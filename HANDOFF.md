@@ -1,3 +1,9 @@
+## 2026-12-20 — Derive Corporate access changes with session revocation
+
+Actual linked registry, metadata codec and xUnit passed 38/38, including reviewed role, disable and re-enable transitions, stale review refusal, and exact generation round-trip. No protected transaction, persistence, authentication, session, permissions or native Windows run.
+
+Base `fb2f862`.
+
 ## 2026-12-20 — Keep semantic queries on their original provider selection
 
 Actual linked KnowledgeIndex, disposable SQLite and xUnit passed 16/16 versus 13/16 on the exact original baseline, including four selection cases and twelve existing rerank regressions. Provider replacement or a switch-and-return cannot publish the prior semantic results. No real model, native ONNX, Windows or timing benchmark was run.
