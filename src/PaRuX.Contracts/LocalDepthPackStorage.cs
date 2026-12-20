@@ -300,6 +300,47 @@ public static class LocalDepthPackStorage
             () => ReadVerifiedHeldAssetStamp(stream.SafeFileHandle, asset.Length, stampDomain), ct);
     }
 
+    internal sealed record VerifiedHeldAsset(string Stamp, IReviewedAssetLease Lease);
+
+    // Explicit verification only. The caller already approved reading this exact
+    // publisher-pinned asset once. No new lookup or digest is done after return.
+    internal static VerifiedHeldAsset VerifyAndHoldWindowsAsset(string directory, LocalDepthAsset asset, byte[] domain,
+        Action<Stream>? verifyStructure, CancellationToken ct)
+    {
+        RequireWindows();
+        ct.ThrowIfCancellationRequested();
+        if (asset.Name is "" or "." or ".." || asset.Name.IndexOfAny(['/', '\\', ':']) >= 0)
+            throw InvalidLocation();
+        FolderLease? parent = null;
+        FileStream? stream = null;
+        try
+        {
+            parent = FolderLease.Open(directory, createMissing: false, ct);
+            FileStream opened = stream = OpenSource(parent, asset);
+            string? ReadStamp() => ReadVerifiedHeldAssetStamp(opened.SafeFileHandle, asset.Length, domain);
+            string before = ReadStamp() ?? throw InvalidLocation();
+            if (VerifyHeldAsset(stream, asset, before, ReadStamp, ct) is null)
+                throw InvalidLocation();
+            if (verifyStructure is not null)
+            {
+                stream.Position = 0;
+                verifyStructure(stream);
+            }
+            ct.ThrowIfCancellationRequested();
+            var lease = new ReviewedAssetLease(parent, stream, asset, domain, before);
+            if (!lease.StillMatches()) throw InvalidLocation();
+            var verified = new VerifiedHeldAsset(before, lease);
+            stream = null;
+            parent = null;
+            return verified;
+        }
+        finally
+        {
+            try { stream?.Dispose(); }
+            finally { parent?.Dispose(); }
+        }
+    }
+
     private static string? ReadVerifiedHeldAssetStamp(SafeFileHandle file, long length, byte[] stampDomain)
     {
         Span<byte> record = stackalloc byte[56];

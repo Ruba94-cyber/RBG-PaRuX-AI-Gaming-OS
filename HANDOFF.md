@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the exact guided Image files through Verify completion
+
+Source-linked existing worker and evidence/digest: 20 passed versus 11 inherited. The inert file-object fixtures cover same-name, size and timestamp replacement; alternate companions; cancellation; and one digest pass per approved asset. Full hosted entry fixture, real native sharing and any Image generation: NOT RUN.
+
+Integration range base `1786343`.
+
 ## 2026-12-20 — Split a saved text-only comic panel into two exact authored beats
 
 Production-linked parser, draft, source wiring and actual isolated SQLite history: 64 passed versus 43 inherited. The same titled other conversation and existing media survive reopen and restore; a failed write or final visit retirement rolls back instead of publishing. No generation or history policy changes. Native Windows, WinUI and rendering: NOT RUN. Example: Split comic panel 2: First caption | Second caption | New image description.

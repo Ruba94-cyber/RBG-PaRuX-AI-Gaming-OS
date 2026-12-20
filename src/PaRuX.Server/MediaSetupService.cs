@@ -30,12 +30,16 @@ public sealed class MediaSetupService
     private bool _running;
     private MediaSetupStatus _last = new();
     private readonly Dictionary<string, MediaSetupStatus> _latestByType = new(StringComparer.Ordinal);
+    // The optional Image evidence is a historical local Verify result, not a live runtime grant.
     internal sealed record CompanionCheck(string? Checkpoint, string? Stamp, DateTime Utc,
-        GuidedMediaDiscoveryPin? DiscoveryPin, Guid? MusicReviewId);
+        GuidedMediaDiscoveryPin? DiscoveryPin, Guid? MusicReviewId,
+        GuidedImageVerificationEvidence.Receipt? GuidedImageReceipt);
     private readonly Dictionary<string, CompanionCheck> _companionChecks = new(StringComparer.Ordinal);
     private string _lastType = "image";
 
     internal Func<string, bool, MediaSetupPlan>? PlanOverride { get; init; }
+    internal Func<GuidedMediaDiscoveryPin, GuidedImageVerificationEvidence.Selection?>? ObserveGuidedImageSelectionOverride { get; init; }
+    internal Func<GuidedImageVerificationEvidence.Selection, CancellationToken, GuidedImageVerificationEvidence>? VerifyGuidedImageOverride { get; init; }
     internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
     internal Func<string, CancellationToken, Task<string>>? MusicVerifyOverride { get; init; }
     internal Func<string, GuidedMediaDiscoveryPin, CancellationToken, Task<FileStream>>? InstalledDiscoveryVerifyOverride { get; init; }
@@ -540,6 +544,13 @@ public sealed class MediaSetupService
             {
                 if (step.State == MediaSetupStepState.Blocked) { Finish("blocked", step.Detail, step.Detail, step.Id); return; }
             }
+            if (request.VerifyOnly && request.Discover && type == "image" && plannedInstalledPin is { } imagePin
+                && acquisition is null && (VerifyGuidedImageOverride is not null || (OperatingSystem.IsWindows() && PlanOverride is null))
+                && ObserveGuidedImageSelection(imagePin) is { } currentImage)
+            {
+                await VerifyGuidedImageSetupAsync(request, currentImage, ct);
+                return;
+            }
             // An installed same-name checkpoint may be a user's different copy.
             // Before repairing dependencies, hold the exact publisher file without changing it.
             bool repairInstalledPinnedCheckpoint = request.Discover && !request.VerifyOnly
@@ -735,6 +746,62 @@ public sealed class MediaSetupService
                 if (_queuedTypes.Count > 0) StartRunLocked(_queuedTypes.Dequeue());
                 else _running = false;
             }
+        }
+    }
+
+    private GuidedImageVerificationEvidence.Selection? ObserveGuidedImageSelection(GuidedMediaDiscoveryPin pin)
+    {
+        if (ObserveGuidedImageSelectionOverride is { } observe) return observe(pin);
+        try
+        {
+            return GuidedImageVerificationEvidence.Selection.Observe(pin, MediaCompanionPlanReader.Build("image", observeOnly: true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private async Task VerifyGuidedImageSetupAsync(SetupRequest request,
+        GuidedImageVerificationEvidence.Selection selected, CancellationToken ct)
+    {
+        string step = VerificationStepId("image");
+        using var watch = new GamingHardOffWatch(GamingHardOffWatch.MarkerActive, ct);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(watch.Token);
+        budget.CancelAfter(StepTimeout);
+        CancellationToken token = budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            Update(step, "Verifying the exact installed Image checkpoint and companions (no downloads).", 0, 0);
+            using GuidedImageVerificationEvidence held = await Task.Run(() =>
+                VerifyGuidedImageOverride is { } verify ? verify(selected, token)
+                    : GuidedImageVerificationEvidence.Verify(Path.Combine(LocalAiPaths.ComfyApp, "models"),
+                        selected, LocalDepthPackStorage.VerifyAndHoldWindowsAsset, token), token);
+            MediaSetupPlan after = PlanFor("image", discover: request.Discover, ct: token, observeOnly: true);
+            GuidedMediaDiscoveryPin pin = selected.Main;
+            var current = ObserveGuidedImageSelection(pin);
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (GamingHardOffWatch.MarkerActive())
+                    throw new MediaSetupException(step, "Gaming Mode stopped the local Image verification.");
+                if (!CanVerifyOnly(after, "image") || InstalledDiscoveryPin(after, "image") != pin
+                    || !string.Equals(request.VerificationStamp, after.CompanionInventoryStamp, StringComparison.Ordinal)
+                    || held.TrySeal(current, token) is not { } evidence)
+                    throw GuidedImageVerificationEvidence.Refused();
+                Finish("completed", SetupCompleteMessage("image"), null, null, true, pin.FileName,
+                    after.CompanionInventoryStamp, pin, evidence);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new MediaSetupException(step, watch.Triggered
+                ? "Gaming Mode stopped the local Image verification." : "The local Image verification did not finish in time.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new MediaSetupException(step, GuidedImageVerificationEvidence.Refused().Message);
         }
     }
 
@@ -1239,7 +1306,7 @@ public sealed class MediaSetupService
 
     private void Finish(string state, string message, string? error, string? stepId,
         bool checkedCompanions = false, string? checkpoint = null, string? stamp = null,
-        GuidedMediaDiscoveryPin? discoveryPin = null)
+        GuidedMediaDiscoveryPin? discoveryPin = null, GuidedImageVerificationEvidence.Receipt? imageReceipt = null)
     {
         lock (_gate)
         {
@@ -1247,7 +1314,7 @@ public sealed class MediaSetupService
             _latestByType[_lastType] = _last;
             if (checkedCompanions)
                 _companionChecks[_lastType] = new(checkpoint, stamp, DateTime.UtcNow, discoveryPin,
-                    _lastType == "music" ? Guid.NewGuid() : null);
+                    _lastType == "music" ? Guid.NewGuid() : null, imageReceipt);
         }
     }
 

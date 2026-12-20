@@ -8,7 +8,7 @@ internal sealed class MediaCompanionActivationLease : IDisposable
 {
     private const int MaximumCompanions = 16;
 
-    private sealed record Pin(string Role, string Folder, string FileName, long Size, string Sha256,
+    internal sealed record Pin(string Role, string Folder, string FileName, long Size, string Sha256,
         string Repository, string RepositoryPath, string Revision, string? ClipType);
     private readonly string _type, _family, _file;
     private readonly Pin[] _pins;
@@ -60,7 +60,7 @@ internal sealed class MediaCompanionActivationLease : IDisposable
         !_disposed && _files.Count == _pins.Length && plan.Type == _type && plan.FamilyId == _family
         && plan.MainFileName == _file && ReadPins(plan) is { } pins && _pins.SequenceEqual(pins);
 
-    private static Pin[]? ReadPins(MediaCompanionPlan plan)
+    internal static Pin[]? ReadPins(MediaCompanionPlan plan)
     {
         if (plan.Support != "supported" || plan.Type is not ("image" or "edit" or "video")
             || string.IsNullOrWhiteSpace(plan.FamilyId) || plan.Missing is not { Count: 0 }
