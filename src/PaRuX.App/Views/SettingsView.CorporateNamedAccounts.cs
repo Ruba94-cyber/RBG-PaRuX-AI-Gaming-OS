@@ -15,8 +15,8 @@ public sealed partial class SettingsView
     private StackPanel BuildCorporateNamedAccountsSection()
     {
         StackPanel section = OwnerSection("Privacy & Network", T("LOCAL USER ACCOUNTS", "ACCOUNT UTENTE LOCALI"),
-            T("Review named accounts stored on this PC. This list is separate from paired devices. Login and account changes are not available here.",
-              "Consulta gli account nominativi salvati su questo PC. L’elenco è separato dai dispositivi abbinati. Da qui non è possibile accedere né modificare gli account."),
+            T("Review or create a disabled named account on this PC. These accounts are separate from paired devices. Sign-in is not available here.",
+              "Consulta o crea un account nominativo disabilitato su questo PC. Questi account sono separati dai dispositivi abbinati. L’accesso non è disponibile qui."),
             out var list, out var status, "Settings_CorporateNamedAccounts");
         var button = new Button { Content = T("Review local accounts", "Verifica gli account locali") };
         AutomationProperties.SetAutomationId(button, "Settings_CorporateNamedAccounts_Review");
@@ -162,6 +162,14 @@ public sealed partial class SettingsView
                 setup.Click += async (_, _) => await SetupAsync(setup, installation);
                 list.Children.Add(setup);
             }
+            if (review.State == CorporateNamedAccountReview.Reviewed)
+            {
+                var enroll = new Button { Content = T("Review a new disabled account", "Verifica un nuovo account disabilitato") };
+                AutomationProperties.SetAutomationId(enroll, "Settings_CorporateNamedAccounts_Enroll");
+                enroll.Click += async (_, _) => await EnrollDisabledCorporateAccountAsync(button, enroll, list, status,
+                    VisibleRoot, Owns, peer, visit);
+                list.Children.Add(enroll);
+            }
             foreach (CorporateNamedAccountRow account in review.Accounts)
             {
                 string name = account.DisplayName ?? T("Name withheld", "Nome non mostrato");
@@ -181,4 +189,129 @@ public sealed partial class SettingsView
             if (Owns()) button.IsEnabled = true;
         }
     }
+    private async Task EnrollDisabledCorporateAccountAsync(Button refresh, Button enroll, StackPanel list, TextBlock status,
+        Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit)
+    {
+        bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
+        if (!refresh.IsEnabled || !enroll.IsEnabled || visibleRoot() is not { } root || !Current()) return;
+        refresh.IsEnabled = enroll.IsEnabled = false;
+        try
+        {
+            var name = new TextBox { Header = T("Display name", "Nome visualizzato"), MaxLength = 80 };
+            var role = new ComboBox { Header = T("Local account role", "Ruolo dell’account locale"), SelectedIndex = 0 };
+            string viewer = T("Viewer", "Lettore"), localOperator = T("Operator", "Operatore");
+            role.Items.Add(viewer);
+            role.Items.Add(localOperator);
+            role.SelectedIndex = 0;
+            var proposalFields = new StackPanel();
+            proposalFields.Children.Add(name);
+            proposalFields.Children.Add(role);
+            var proposal = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Review a disabled account", "Verifica un account disabilitato"),
+                Content = proposalFields, PrimaryButtonText = T("Review", "Verifica"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            if (await proposal.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+            string? displayName = CorporateNamedAccountEnrollment.NormalizeDisplayName(name.Text);
+            name.Text = string.Empty;
+            if (displayName is null || role.SelectedIndex is not (0 or 1))
+            {
+                status.Text = T("Use a display name of up to 80 characters without paths or addresses.",
+                    "Usa un nome di massimo 80 caratteri senza percorsi o indirizzi.");
+                return;
+            }
+            bool isViewer = role.SelectedIndex == 0;
+            string wireRole = isViewer ? CorporateNamedAccountReview.Viewer : CorporateNamedAccountReview.Operator;
+            var review = await OwnerRecordsClient.Current.ReviewDisabledCorporateEnrollmentAtPeerAsync(
+                peer, displayName, wireRole, visit.Token);
+            if (!Current()) return;
+            if (review.State != CorporateNamedAccountEnrollment.Ready || review.Review is not string nonce)
+            {
+                status.Text = review.State == CorporateNamedAccountEnrollment.Duplicate
+                    ? T("This display name is already in use.", "Questo nome visualizzato è già in uso.")
+                    : T("Enrollment could not be reviewed. Review local accounts again.",
+                        "Impossibile verificare la creazione. Verifica di nuovo gli account locali.");
+                return;
+            }
+
+            var password = new PasswordBox
+            {
+                Header = T("Initial password (15–128 characters)", "Password iniziale (15–128 caratteri)"),
+                MaxLength = 128, PasswordRevealMode = PasswordRevealMode.Hidden
+            };
+            var repeat = new PasswordBox
+            {
+                Header = T("Repeat initial password", "Ripeti la password iniziale"),
+                MaxLength = 128, PasswordRevealMode = PasswordRevealMode.Hidden
+            };
+            var credentials = new StackPanel();
+            credentials.Children.Add(new TextBlock
+            {
+                Text = $"{displayName} · {(isViewer ? viewer : localOperator)}",
+                TextWrapping = TextWrapping.Wrap
+            });
+            credentials.Children.Add(new TextBlock
+            {
+                Text = T("Only set this account’s new password. Do not reuse your own password. This creates a disabled account and does not allow sign-in.",
+                    "Imposta una nuova password per questo account. Non riutilizzare la tua. L’account sarà disabilitato e non potrà accedere."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            credentials.Children.Add(password);
+            credentials.Children.Add(repeat);
+            var confirm = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Create this disabled account?", "Creare questo account disabilitato?"),
+                Content = credentials, PrimaryButtonText = T("Create disabled account", "Crea account disabilitato"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            CorporateNamedAccountEnrollment result;
+            try
+            {
+                if (!Current() || await confirm.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                string secret = password.Password;
+                bool matches = string.Equals(secret, repeat.Password, StringComparison.Ordinal);
+                password.Password = repeat.Password = string.Empty;
+                if (!matches || secret.Length is < 15 or > 128)
+                {
+                    status.Text = T("Passwords must match and be 15–128 characters. Nothing was sent.",
+                        "Le password devono corrispondere e avere 15–128 caratteri. Non è stato inviato nulla.");
+                    return;
+                }
+                if (!Current()) return;
+                result = await OwnerRecordsClient.Current.ConfirmDisabledCorporateEnrollmentAtPeerAsync(
+                    peer, nonce, secret, visit.Token);
+            }
+            finally
+            {
+                password.Password = repeat.Password = string.Empty;
+            }
+
+            if (!Current()) return;
+            list.Children.Clear();
+            status.Text = result.State switch
+            {
+                CorporateNamedAccountEnrollment.Created => T("Disabled account created. Review local accounts to see it.",
+                    "Account disabilitato creato. Verifica gli account locali per vederlo."),
+                CorporateNamedAccountEnrollment.InvalidPassword => T("The password was not accepted. Review local accounts again.",
+                    "La password non è stata accettata. Verifica di nuovo gli account locali."),
+                _ => T("Enrollment was not confirmed. Review local accounts again before another action.",
+                    "Creazione non confermata. Verifica di nuovo gli account locali prima di procedere.")
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (owns())
+            {
+                list.Children.Clear();
+                status.Text = T("Enrollment could not be confirmed. Review local accounts again; nothing was retried.",
+                    "Impossibile confermare la creazione. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
+            }
+        }
+        finally
+        {
+            if (owns()) refresh.IsEnabled = enroll.IsEnabled = true;
+        }
+    }
+
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
 using PaRuX.Contracts;
 using PaRuX.Server.Knowledge;
 using Xunit;
@@ -159,6 +160,14 @@ public sealed class CorporateNamedAccountReviewTests
         Assert.Contains("MaximumResponseBytes, peer: peer", reader);
         Assert.Contains("review.IsDisplayable()", reader);
         Assert.DoesNotContain("EnsureRunning", reader);
+        Assert.Contains("HttpMethod.Post, CorporateNamedAccountEnrollment.Route", reader);
+        Assert.Contains("CorporateNamedAccountEnrollment.MaximumResponseBytes, peer: peer", reader);
+        Assert.Contains("ReviewDisabledCorporateEnrollmentAtPeerAsync", named);
+        Assert.Contains("PasswordRevealMode = PasswordRevealMode.Hidden", named);
+        Assert.Contains("password.Password = repeat.Password = string.Empty", named);
+        Assert.DoesNotContain("Clipboard", named);
+        Assert.DoesNotContain("Log.", named);
+
         Assert.Contains("HttpMethod.Post, CorporateNamedAccountSetup.Route", reader);
         Assert.Contains("CorporateNamedAccountSetup.MaximumBytes,", reader);
         Assert.DoesNotContain("allowExplicitRetry: true", reader);
@@ -386,24 +395,256 @@ public sealed class CorporateNamedAccountReviewTests
         Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>(),
             endpoint => endpoint.RoutePattern.RawText == path);
 
-    private static async Task<(int Status, string Body)> Setup(WebApplication app, string payload, HttpContext? context = null)
+    private static Task<(int Status, string Body)> Setup(WebApplication app, string payload, HttpContext? context = null) =>
+        Post(app, CorporateNamedAccountSetup.Route, payload, context);
+
+    private static async Task<(int Status, string Body)> Post(WebApplication app, string path, string payload, HttpContext? context,
+        Action<string, string, string>? audit = null)
     {
         context ??= Principal("desktop");
-        var route = Route(app, CorporateNamedAccountSetup.Route);
+        var route = Route(app, path);
         Assert.Equal(new[] { "POST" }, route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
         Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
         await using var body = new MemoryStream();
         await using var request = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(payload));
-        context.Request.Path = CorporateNamedAccountSetup.Route;
+        context.Request.Path = path;
         context.Request.Method = HttpMethods.Post;
         context.Request.ContentType = "application/json";
         context.Request.Body = request; // Also tests bounds without a Content-Length header.
         context.SetEndpoint(route);
         context.RequestServices = app.Services;
         context.Response.Body = body;
-        await route.RequestDelegate!(context);
+        if (audit is null) await route.RequestDelegate!(context);
+        else await CorporateAuditMiddleware.InvokeAsync(context, route.RequestDelegate!, audit);
         return (context.Response.StatusCode, System.Text.Encoding.UTF8.GetString(body.ToArray()));
     }
+
+    [Theory]
+    [InlineData("browser", "127.0.0.1", true)]
+    [InlineData("paired", "127.0.0.1", true)]
+    [InlineData("api-key", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Disabled_enrollment_routes_do_not_read_storage_for_denied_principals(string? principal, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException());
+        Assert.Equal(403, (await Enrollment(app, EnrollName("Fixture"), Principal(principal, remote))).Status);
+        Assert.Equal(403, (await Enrollment(app, EnrollSecret(new string('A', 32)), Principal(principal, remote))).Status);
+    }
+
+    [Theory]
+    [InlineData("""{"displayName":"Fixture","role":"viewer","password":"fixture"}""")]
+    [InlineData("""{"displayName":"Fixture","role":"owner"}""")]
+    [InlineData("""{"displayName":"Fixture","role":"viewer","enabled":true}""")]
+    [InlineData("""{"displayName":"   Fixture","role":"viewer"}""")]
+    [InlineData("""{"displayName":"fixture@example.invalid","role":"viewer"}""")]
+    [InlineData("""{"displayName":"Fixture","role":"viewer","role":"viewer"}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"fixture","password":"fixture"}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":null}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"fixture","role":"operator"}""")]
+    public async Task Enrollment_proposal_and_confirmation_have_disjoint_exact_bounded_shapes(string payload)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException());
+        Assert.Equal(400, (await Enrollment(app, payload)).Status);
+        Assert.Equal(400, (await Enrollment(app, payload.PadRight(1025))).Status);
+    }
+
+    [Fact]
+    public async Task Reviewed_enrollment_persists_one_disabled_account_and_one_sealed_audit_event_without_exposing_credentials()
+    {
+        using var sandbox = new Sandbox();
+        var builder = WebApplication.CreateBuilder();
+        using var logs = new EnrollmentLogCapture();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(logs);
+        builder.Logging.SetMinimumLevel(LogLevel.Trace);
+        await using var app = builder.Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var routeAudit = new List<string>();
+        void Record(string action, string subject, string detail) => routeAudit.Add($"{action} {subject} {detail}");
+        Assert.Equal("unavailable", Parse(await Enrollment(app, EnrollName("Fixture"))).State);
+        var vault = InitEnrollmentVault(sandbox);
+        var proposed = await Post(app, CorporateNamedAccountEnrollment.Route, EnrollName("Élodie Fixture", "operator"), null, Record);
+        Assert.DoesNotContain("Élodie Fixture", proposed.Body);
+        Assert.DoesNotContain(sandbox.InstallationId(), proposed.Body);
+        string review = Assert.IsType<string>(Parse(proposed).Review);
+        var owner = Principal("desktop");
+        Assert.Empty(vault.ReadReviewedAccounts(owner)!.Accounts);
+        const string password = "synthetic enrollment passphrase";
+        var confirmed = await Post(app, CorporateNamedAccountEnrollment.Route, EnrollSecret(review, password), null, Record);
+        Assert.Equal("created-disabled", Parse(confirmed).State);
+        Assert.DoesNotContain(password, confirmed.Body);
+        Assert.DoesNotContain(password, File.ReadAllText(sandbox.Database));
+        Assert.Equal("review-changed", Parse(await Enrollment(app, EnrollSecret(review))).State);
+        Assert.Equal("duplicate-name", Parse(await Enrollment(app, EnrollName("élodie fixture"))).State);
+
+        var snapshot = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(1, snapshot.Revision);
+        var account = Assert.Single(snapshot.Accounts).Value;
+        Assert.Equal("Élodie Fixture", account.DisplayName);
+        Assert.Equal(CorporateHumanRole.Operator, account.Role);
+        Assert.False(account.Enabled);
+        var audit = Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+        Assert.Equal(CorporateHumanAuditAction.EnrollDisabled, audit.Action);
+        Assert.Equal(account.Id, audit.AccountId);
+        Assert.False(audit.Enabled);
+        Assert.DoesNotContain(account.Id, confirmed.Body);
+        string verifier = ReadSyntheticVerifier(sandbox, account.Id);
+        Assert.NotEmpty(logs.Messages); // Exercise actual ASP.NET route/result logging.
+        Assert.Empty(routeAudit); // Private enrollment audit belongs in the scoped vault only.
+        string projected = (await Read(app, owner)).Body;
+        foreach (string secret in new[] { password, verifier, review, sandbox.InstallationId(), account.Id })
+        {
+            Assert.DoesNotContain(secret, projected, StringComparison.Ordinal);
+            if (secret != review) Assert.DoesNotContain(secret, proposed.Body, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, confirmed.Body, StringComparison.Ordinal);
+            Assert.DoesNotContain(logs.Messages, message => message.Contains(secret, StringComparison.Ordinal));
+        }
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("Élodie Fixture", StringComparison.Ordinal));
+        Assert.Empty((await Read(app, Principal("paired"))).Body);
+        await using var ordinary = WebApplication.CreateBuilder().Build();
+        ordinary.MapCorporateNamedAccountReview(() => false, () => throw new InvalidOperationException());
+        Assert.Empty((await Read(ordinary, Principal("desktop"))).Body);
+    }
+
+    private static string ReadSyntheticVerifier(Sandbox sandbox, string accountId)
+    {
+        using var database = new Microsoft.Data.Sqlite.SqliteConnection(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = sandbox.Database, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false
+            }.ConnectionString);
+        database.Open();
+        using var query = database.CreateCommand();
+        query.CommandText = "SELECT payload FROM vault WHERE singleton=1";
+        string sealedState = Assert.IsType<string>(query.ExecuteScalar());
+        string? contents = sandbox.Protector.Unprotect("parux.corporate-human-accounts.v1:" + sandbox.InstallationId(), sealedState);
+        Assert.NotNull(contents);
+        using var json = JsonDocument.Parse(contents);
+        return Assert.IsType<string>(json.RootElement.GetProperty("Verifiers").GetProperty(accountId).GetString());
+    }
+
+    private sealed class EnrollmentLogCapture : ILoggerProvider, ILogger
+    {
+        internal List<string> Messages { get; } = [];
+        public ILogger CreateLogger(string categoryName) => this;
+        public void Dispose() { }
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<T>(T state) where T : notnull => null;
+        public void Log<T>(LogLevel logLevel, EventId eventId, T state, Exception? exception,
+            Func<T, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task Competing_registry_edit_expiry_cancellation_owner_change_and_invalid_secret_cannot_enroll()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var clock = new SetupClock();
+        string ownerId = "fixture-owner";
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, sandbox.Protector, () => true, () => ownerId), clock);
+        async Task<string> Review() => Assert.IsType<string>(Parse(await Enrollment(app, EnrollName("First Fixture"))).Review);
+        async Task<string> Confirm(string review, string password = "synthetic enrollment passphrase") =>
+            Parse(await Enrollment(app, EnrollSecret(review, password))).State;
+        var owner = Principal("desktop");
+        string stale = await Review();
+        string install = sandbox.InstallationId();
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Enroll(owner, new(install, 0), "Other Fixture",
+            CorporateHumanRole.Viewer, "other fixture passphrase").Outcome);
+        Assert.Equal("review-changed", await Confirm(stale));
+
+        string expired = await Review();
+        clock.Advance();
+        Assert.Equal("review-changed", await Confirm(expired));
+        string cancelled = await Review();
+        using var abort = new CancellationTokenSource();
+        abort.Cancel();
+        var retired = Principal("desktop");
+        retired.RequestAborted = abort.Token;
+        Assert.Equal(403, (await Enrollment(app, EnrollSecret(cancelled), retired)).Status);
+        string superseding = await Review();
+        Assert.Equal("review-changed", await Confirm(cancelled));
+        ownerId = "a-different-fixture-owner";
+        Assert.Equal("review-changed", await Confirm(superseding));
+        ownerId = "fixture-owner";
+        string invalid = await Review();
+        Assert.Equal("invalid-password", await Confirm(invalid, "short"));
+        Assert.Equal("review-changed", await Confirm(invalid));
+        Assert.Equal("Other Fixture", Assert.Single(vault.ReadReviewedAccounts(owner)!.Accounts).Value.DisplayName);
+        Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+    }
+
+    [Fact]
+    public async Task Actual_enrollment_rolls_back_if_request_retires_during_sealed_SQLite_commit()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        using var cancellation = new CancellationTokenSource();
+        var protector = new PausedProtection(sandbox.Protector, cancellation.Cancel);
+        var owner = Principal("desktop");
+        var retiring = Principal("desktop");
+        retiring.RequestAborted = cancellation.Token;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, protector, () => true, () => "fixture-owner"));
+        string nonce = Assert.IsType<string>(Parse(await Enrollment(app, EnrollName("Fixture"))).Review);
+        Assert.Equal(403, (await Enrollment(app, EnrollSecret(nonce), retiring)).Status);
+        Assert.Empty(vault.ReadReviewedAccounts(owner)!.Accounts);
+        Assert.Empty(vault.ReadOwnerAudit(owner, 10)!.Entries);
+        Assert.Equal("review-changed", Parse(await Enrollment(app, EnrollSecret(nonce))).State);
+    }
+
+    [Fact]
+    public async Task Concurrent_enrollment_confirmation_does_not_duplicate_a_vault_event()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var pause = new PausedProtection(sandbox.Protector, () =>
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+        });
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, pause, () => true, () => "fixture-owner"));
+        string nonce = Assert.IsType<string>(Parse(await Enrollment(app, EnrollName("Fixture"))).Review);
+        var first = Task.Run(() => Enrollment(app, EnrollSecret(nonce)));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Equal("review-changed", Parse(await Enrollment(app, EnrollSecret(nonce))).State);
+            Assert.Equal("review-changed", Parse(await Enrollment(app, EnrollName("Other Fixture"))).State);
+        }
+        finally { release.Set(); }
+        Assert.Equal("created-disabled", Parse(await first).State);
+        var owner = Principal("desktop");
+        Assert.Single(vault.ReadReviewedAccounts(owner)!.Accounts);
+        Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+    }
+
+    private static CorporateHumanAccountVault InitEnrollmentVault(Sandbox sandbox)
+    {
+        var owner = Principal("desktop");
+        var issuer = sandbox.Open();
+        Assert.Equal(CorporateHumanSetupOutcome.Published, issuer.PublishReviewedSetup(owner, issuer.ReviewSetup(owner)!));
+        var vault = new CorporateHumanAccountVault(sandbox.Vault, sandbox.InstallationId(), sandbox.Protector, () => true);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Initialize(owner));
+        return vault;
+    }
+
+    private static Task<(int Status, string Body)> Enrollment(WebApplication app, string payload, HttpContext? context = null) =>
+        Post(app, CorporateNamedAccountEnrollment.Route, payload, context);
+
+    private static string EnrollName(string displayName, string role = "viewer") => JsonSerializer.Serialize(new { displayName, role });
+    private static string EnrollSecret(string review, string password = "synthetic enrollment passphrase") =>
+        JsonSerializer.Serialize(new { review, password });
 
     private static void AssertReview(string body, string expectedState)
     {

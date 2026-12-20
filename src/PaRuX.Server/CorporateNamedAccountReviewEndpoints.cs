@@ -17,6 +17,8 @@ internal static class CorporateNamedAccountReviewEndpoints
         // and no duplicate admission once the exact nonce is consumed.
         var setup = new SetupActions(corporate, bootstrap, clock ?? TimeProvider.System);
         app.MapPost(CorporateNamedAccountSetup.Route, (Func<HttpContext, Task<IResult>>)setup.RunAsync).RequireDesktopOwner();
+        var enrollment = new CorporateNamedAccountEnrollmentActions(corporate, bootstrap, clock ?? TimeProvider.System);
+        app.MapPost(CorporateNamedAccountEnrollment.Route, (Func<HttpContext, Task<IResult>>)enrollment.RunAsync).RequireDesktopOwner();
     }
 
     private static IResult Read(HttpContext context, Func<bool> corporate,

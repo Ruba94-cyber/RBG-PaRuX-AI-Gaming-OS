@@ -72,6 +72,31 @@ namespace PaRuX.Services
             return valid ? reply : throw new LocalAiException("Invalid local account setup response.");
         }
 
+        internal Task<CorporateNamedAccountEnrollment> ReviewDisabledCorporateEnrollmentAtPeerAsync(
+            WorkflowQueueIdentity peer, string displayName, string role, CancellationToken ct) =>
+            CorporateEnrollmentAsync(peer, new CorporateEnrollmentProposal(displayName, role), confirming: false, ct);
+
+        internal Task<CorporateNamedAccountEnrollment> ConfirmDisabledCorporateEnrollmentAtPeerAsync(
+            WorkflowQueueIdentity peer, string review, string password, CancellationToken ct) =>
+            CorporateEnrollmentAsync(peer, new CorporateEnrollmentConfirmation(review, password), confirming: true, ct);
+
+        private static async Task<CorporateNamedAccountEnrollment> CorporateEnrollmentAsync(
+            WorkflowQueueIdentity peer, object request, bool confirming, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            var result = await ReadAuditAsync<CorporateNamedAccountEnrollment>(HttpMethod.Post, CorporateNamedAccountEnrollment.Route,
+                request, ct, CorporateNamedAccountEnrollment.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+            bool valid = result.State switch
+            {
+                CorporateNamedAccountEnrollment.Ready => !confirming && CorporateNamedAccountSetup.IsReview(result.Review),
+                CorporateNamedAccountEnrollment.Duplicate => !confirming && result.Review is null,
+                CorporateNamedAccountEnrollment.Created or CorporateNamedAccountEnrollment.InvalidPassword => confirming && result.Review is null,
+                CorporateNamedAccountSetup.Changed or CorporateNamedAccountSetup.Unavailable => result.Review is null,
+                _ => false
+            };
+            return valid ? result : throw new LocalAiException("Invalid local account enrollment response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.
