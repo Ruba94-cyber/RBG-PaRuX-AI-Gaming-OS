@@ -19,14 +19,15 @@ public sealed class RuntimeTokenCounterTests
     private sealed class StubHandler : HttpMessageHandler
     {
         private readonly Func<string, HttpResponseMessage> _respond;
-        public int Requests { get; private set; }
+        private int _requests;
+        public int Requests => Volatile.Read(ref _requests);
 
         public StubHandler(Func<string, HttpResponseMessage> respond) => _respond = respond;
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Requests++;
+            Interlocked.Increment(ref _requests);
             string body = request.Content is null
                 ? string.Empty
                 : await request.Content.ReadAsStringAsync(cancellationToken);
@@ -111,7 +112,7 @@ public sealed class RuntimeTokenCounterTests
                 JsonSchema = """{"type":"object","properties":{"action":{"type":"string"}}}"""
             }))!.AsObject();
 
-        int? result = await counter.TryCountRenderedChatPromptAsync(
+        int? result = await counter.CountRenderedChatPromptCoreAsync(
             LocalRuntimeService.CurrentManagedProviderEndpoint,
             prepared, CancellationToken.None);
 
@@ -193,7 +194,7 @@ public sealed class RuntimeTokenCounterTests
             };
         }));
         var counter = new RuntimeTokenCounter(client);
-        int? result = await counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+        int? result = await counter.CountRenderedChatPromptCoreAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
             new System.Text.Json.Nodes.JsonObject { ["model"] = "fixture-model" }, default);
         Assert.Equal(agrees ? 42 : null, result);
     }
@@ -210,7 +211,7 @@ public sealed class RuntimeTokenCounterTests
         using var client = new HttpClient(new RenderedChatStub(_ => Task.FromResult(
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) })));
         var counter = new RuntimeTokenCounter(client);
-        int? actual = await counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+        int? actual = await counter.CountRenderedChatPromptCoreAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
             new System.Text.Json.Nodes.JsonObject { ["model"] = "fixture-model" }, default);
         Assert.Equal(expected, actual);
     }

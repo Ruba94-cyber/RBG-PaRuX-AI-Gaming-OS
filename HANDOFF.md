@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind final rendered prompt counts to the exact managed text launch
+
+Linked Core parser, scoped request and budget/accounting regressions: 108 passed versus 89 inherited. No startup or extra provider call; pool, Vision, legacy and unavailable scopes remain non-exact. Native Windows sockets, real credentials, GPU/runtime, model inference, MCP and full project tests: NOT RUN.
+
+Integration range base `74ff22b`.
+
 ## 2026-12-20 — Reconfirm the owned Playnite exit before requesting foreground
 
 Linked watcher, strict parser and bounded queue: 113 passed versus 93 inherited. Exact application/client callback stand-ins: 18 passed. No atomic native focus/process proof; real WinUI, Windows, Playnite, foreground, TV, display and controller: NOT RUN.

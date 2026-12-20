@@ -60,7 +60,7 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
         Assert.Null(rejected);
         Assert.Equal(0, handler.Requests);
 
-        int? counted = await counter.TryCountRenderedChatPromptAsync(
+        int? counted = await counter.CountRenderedChatPromptCoreAsync(
             LocalRuntimeService.CurrentManagedProviderEndpoint, payload, CancellationToken.None);
 
         Assert.Equal(777, counted);
@@ -106,18 +106,18 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
             ["stream"] = true
         };
         var reuse = new RenderedToolPromptReuse();
-        int? actual = await counter.TryCountRenderedChatPromptAsync(endpoint, body, default);
+        int? actual = await counter.CountRenderedChatPromptCoreAsync(endpoint, body, default);
         reuse.Observe(endpoint, runtime, runtime, body, actual);
         var exactFirst = (JsonObject)body.DeepClone();
         exactFirst["n_cache_reuse"] = 1024;
         int? first = reuse.Take(endpoint, runtime, exactFirst, default) ??
-            await counter.TryCountRenderedChatPromptAsync(endpoint, exactFirst, default);
+            await counter.CountRenderedChatPromptCoreAsync(endpoint, exactFirst, default);
         Assert.Equal(777, first);
         Assert.Equal(1, handler.Requests);
         exactFirst["messages"]!.AsArray().Add(new JsonObject { ["role"] = "tool", ["content"] = "inert fixture" });
         handler.ReturnedTokens = 900;
         int? second = reuse.Take(endpoint, runtime, exactFirst, default) ??
-            await counter.TryCountRenderedChatPromptAsync(endpoint, exactFirst, default);
+            await counter.CountRenderedChatPromptCoreAsync(endpoint, exactFirst, default);
         Assert.Equal(900, second);
         Assert.Equal(2, handler.Requests);
         Assert.Equal(2, handler.Body!["messages"]!.AsArray().Count);
@@ -182,7 +182,7 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
         var handler = new RawHandler(responseJson);
         var counter = new RuntimeTokenCounter(new HttpClient(handler));
 
-        int? counted = await counter.TryCountRenderedChatPromptAsync(
+        int? counted = await counter.CountRenderedChatPromptCoreAsync(
             LocalRuntimeService.ManagedProviderEndpoint,
             new JsonObject { ["messages"] = new JsonArray() },
             CancellationToken.None);
@@ -311,7 +311,7 @@ public sealed class RuntimeTokenCounterRenderedPromptTests
     }
 
     private static Task<int?> Invoke(RuntimeTokenCounter counter, CancellationToken ct) =>
-        counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+        counter.CountRenderedChatPromptCoreAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
             new JsonObject { ["messages"] = new JsonArray() }, ct);
 
     private sealed class ContentHandler(HttpContent content, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler

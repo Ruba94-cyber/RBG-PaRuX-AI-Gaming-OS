@@ -234,15 +234,43 @@ public sealed class RuntimeTokenCounter
     }
 
     internal async Task<int?> TryCountRenderedChatPromptAsync(
-        string providerEndpoint,
-        JsonObject providerPayload,
-        CancellationToken cancellationToken)
+        string providerEndpoint, JsonObject providerPayload, CancellationToken cancellationToken,
+        TextLaunchBinding? expectedLaunch = null, Func<bool>? stillAdmitted = null)
     {
-        string endpoint = (providerEndpoint ?? string.Empty).Trim().TrimEnd('/');
-        if (!string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint, StringComparison.OrdinalIgnoreCase))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ManagedRenderedPromptScope.Capture(providerEndpoint, LocalRuntimeService.CurrentManagedProviderEndpoint,
+            providerPayload, expectedLaunch) is not { } scope) return null;
+        bool Current(ManagedRenderedPromptScope candidate) =>
+            (stillAdmitted?.Invoke() ?? true) && !GamingHardOffWatch.MarkerActive() && !HotModelPoolCatalog.IsActive
+            && string.Equals(providerEndpoint.TrimEnd('/'), LocalRuntimeService.CurrentManagedProviderEndpoint,
+                StringComparison.Ordinal)
+            && ReferenceEquals(candidate.Launch, LocalAiProcessManager.ReadTextLaunchBinding())
+            && candidate.Launch.OwnsContextProbeCredential(candidate.Endpoint.Port)
+            && candidate.Launch.VerifyStillCurrent(LocalAiProcessManager.ReadTextLaunchBinding);
+        try
+        {
+            return await scope.CountAsync(providerPayload, Current, async (exact, payload, isCurrent, ct) =>
+            {
+                // Do not let the generic managed handler substitute a newly
+                // published peer (or the same-process benchmark listener).
+                using var http = new HttpClient(AttestedLoopbackHttp.CreateHandler(
+                    peer => exact.OwnsSocket(peer) && isCurrent()
+                        ? [exact.Launch.Identity] : Array.Empty<ExpectedPeerIdentity>(),
+                    allowUnattestedWhenPlatformUnsupported: false,
+                    connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy))
+                { Timeout = _http.Timeout, MaxResponseContentBufferSize = _http.MaxResponseContentBufferSize };
+                if (!isCurrent() || !exact.Launch.AuthorizeContextProbe(http, exact.Endpoint.Port) || !isCurrent())
+                    return null;
+                return await new RuntimeTokenCounter(http).CountRenderedChatPromptCoreAsync(
+                    exact.Endpoint.GetLeftPart(UriPartial.Authority), payload, ct).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             return null;
-        return await CountRenderedChatPromptCoreAsync(endpoint, providerPayload, cancellationToken)
-            .ConfigureAwait(false);
+        }
     }
 
     internal const int MaximumRenderedTokenResponseBytes = 4 * 1024;

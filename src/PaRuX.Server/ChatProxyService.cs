@@ -433,9 +433,14 @@ public sealed class ChatProxyService
 
         trace?.Mark("engine_prepare");
         var renderedToolPrompt = mcpTools.Count > 0 ? new RenderedToolPromptReuse() : null;
+        TextLaunchBinding? promptCountLaunch = ManagedPromptCountAvailable()
+            ? LocalAiProcessManager.ReadTextLaunchBinding() : null;
+        if (modelRoute?.ModelPath is { Length: > 0 } selectedPath
+            && !ExactTextModelProof.SameAbsolutePath(promptCountLaunch?.Descriptor?.ModelPath, selectedPath))
+            promptCountLaunch = null;
         ConversationWindowPlanner.WindowPlan? window = await FitConversationWindowAsync(
             request, mcpTools, structuredOutput, contextWindowSnapshot, enginePreparation, renderedToolPrompt,
-            cancellationToken, modelRoute?.ModelPath, mcpRoute)
+            promptCountLaunch, cancellationToken, modelRoute?.ModelPath, mcpRoute)
             .ConfigureAwait(false);
 
         trace?.Mark("window_fit");
@@ -449,7 +454,7 @@ public sealed class ChatProxyService
         if (mcpTools.Count > 0)
         {
             toolLoop = await CreateMcpToolLoopAsync(
-                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, renderedToolPrompt, mcpRoute!, cancellationToken)
+                request, mcpTools, advertisedToolNames, contextWindowSnapshot, downstream, renderedToolPrompt, promptCountLaunch, mcpRoute!, cancellationToken)
                 .ConfigureAwait(false);
             // Opened before the response starts so growth / transport failures keep their real status code.
             trace?.Mark("toolloop_created");
@@ -641,6 +646,7 @@ public sealed class ChatProxyService
         int contextTokens,
         LocalInferenceChatPreparation enginePreparation,
         RenderedToolPromptReuse? renderedToolPrompt,
+        TextLaunchBinding? promptCountLaunch,
         CancellationToken cancellationToken,
         string? modelPath = null,
         McpTurnRoute? mcpRoute = null) =>
@@ -653,7 +659,7 @@ public sealed class ChatProxyService
                 return _tokenCounter.PrepareWithBasisAsync(
                     mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint, request.Model ?? string.Empty, texts, token, modelPath);
             },
-            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, mcpRoute, token),
+            token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, promptCountLaunch, mcpRoute, token),
             cancellationToken);
 
     /// <summary>
@@ -857,6 +863,7 @@ public sealed class ChatProxyService
         JsonArray toolSchemas,
         LocalInferenceChatPreparation preparation,
         RenderedToolPromptReuse? renderedToolPrompt,
+        TextLaunchBinding? promptCountLaunch,
         McpTurnRoute? mcpRoute,
         CancellationToken cancellationToken)
     {
@@ -868,7 +875,7 @@ public sealed class ChatProxyService
         }
 
         string endpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
-        ExpectedPeerIdentity? before = renderedToolPrompt is not null ? ReadPromptCountLaunch() : null;
+        ExpectedPeerIdentity? before = renderedToolPrompt is not null ? ReadPromptCountLaunch(promptCountLaunch) : null;
         JsonObject payload;
         if (toolSchemas.Count > 0)
         {
@@ -877,22 +884,24 @@ public sealed class ChatProxyService
         }
         else payload = await PrepareProviderPayloadAsync(request, stream: false, cancellationToken).ConfigureAwait(false);
         mcpRoute?.RequireCurrent(cancellationToken);
-        int? count = await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, payload, cancellationToken).ConfigureAwait(false);
+        int? count = await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, payload, cancellationToken,
+            promptCountLaunch, () => ManagedPromptCountAvailable() && mcpRoute?.IsCurrent() != false).ConfigureAwait(false);
         mcpRoute?.RequireCurrent(cancellationToken);
-        renderedToolPrompt?.Observe(endpoint, before, ReadPromptCountLaunch(), payload, count);
+        renderedToolPrompt?.Observe(endpoint, before, ReadPromptCountLaunch(promptCountLaunch), payload, count);
         return count;
     }
 
-    private ExpectedPeerIdentity? ReadPromptCountLaunch() =>
-        !_runtime.UsesExternalProvider && LocalAiProcessManager.TryGetTextLaunchIdentity(out var identity) ? identity : null;
+    private bool ManagedPromptCountAvailable() =>
+        !_runtime.UsesExternalProvider && !_runtime.GamingMode && !_runtime.IsGamingEpochClosed;
 
-    private ExpectedPeerIdentity? VerifyPromptCountLaunch()
-    {
-        if (ReadPromptCountLaunch() is not { } recorded ||
-            LocalAiProcessManager.GetVerifiedTextLaunchProcessId() != recorded.ProcessId || ReadPromptCountLaunch() != recorded)
-            return null;
-        return recorded;
-    }
+    private ExpectedPeerIdentity? ReadPromptCountLaunch(TextLaunchBinding? expectedLaunch) =>
+        expectedLaunch is not null && ManagedPromptCountAvailable()
+            && ReferenceEquals(expectedLaunch, LocalAiProcessManager.ReadTextLaunchBinding()) ? expectedLaunch.Identity : null;
+
+    private ExpectedPeerIdentity? VerifyPromptCountLaunch(TextLaunchBinding? expectedLaunch) =>
+        ReadPromptCountLaunch(expectedLaunch) is { } recorded && !GamingHardOffWatch.MarkerActive()
+            && !HotModelPoolCatalog.IsActive && expectedLaunch!.OwnsContextProbeCredential(LocalAiPaths.TextPort)
+            && expectedLaunch.VerifyStillCurrent(LocalAiProcessManager.ReadTextLaunchBinding) ? recorded : null;
 
     internal static async Task<int?> CountDirectRenderedPromptAsync(
         ChatCompletionRequest request,
@@ -1322,6 +1331,7 @@ public sealed class ChatProxyService
         int contextTokens,
         HttpResponse downstream,
         RenderedToolPromptReuse? renderedToolPrompt,
+        TextLaunchBinding? promptCountLaunch,
         McpTurnRoute route,
         CancellationToken cancellationToken)
     {
@@ -1340,9 +1350,10 @@ public sealed class ChatProxyService
                     {
                         route.RequireCurrent(token);
                         int? reused = renderedToolPrompt is { HasProof: true }
-                            ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(), candidate, token) : null;
+                            ? renderedToolPrompt.Take(endpoint, VerifyPromptCountLaunch(promptCountLaunch), candidate, token) : null;
                         if (reused.HasValue) ChatPhaseTrace.Current?.MarkOnce("toolloop_count_reused");
-                        return reused ?? await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, candidate, token).ConfigureAwait(false);
+                        return reused ?? await _tokenCounter.TryCountRenderedChatPromptAsync(endpoint, candidate, token,
+                            promptCountLaunch, () => ManagedPromptCountAvailable() && route.IsCurrent()).ConfigureAwait(false);
                     },
                     async (candidate, token) =>
                     {

@@ -360,7 +360,8 @@ public sealed partial class LocalApiServerService
         if (error != null || prepared == null) return null;
         var counter = new RuntimeTokenCounter(_http);
         return await counter.TryCountRenderedChatPromptAsync(
-            _runtime.ProviderEndpoint, prepared.Body, cancellationToken)
+            _runtime.ProviderEndpoint, prepared.Body, cancellationToken, LocalAiProcessManager.ReadTextLaunchBinding(),
+            () => !_runtime.UsesExternalProvider && !_runtime.GamingMode && !_runtime.IsGamingEpochClosed)
             .ConfigureAwait(false);
     }
 
