@@ -1,3 +1,9 @@
+## 2026-12-20 — Refuse incompatible Wan 14B conditioning modes
+
+Actual linked media family detector and registry replays passed 19/19 versus 8/19 on the original code, including real synthetic GGUF headers. Long-form input modes and already-recognized abbreviations cannot silently dispatch as the existing Wan text-to-video family. Explicit publisher pipeline metadata can narrow admission, not enable unsupported execution. Existing Wan 5B TI2V, Wan 14B T2V and LTX positive controls pass. No model or runtime download, Windows WinUI, native media, GPU or resident release qualification was run.
+
+Integration range base `21188cf`.
+
 ## 2026-12-20 — Confirm own named Corporate access
 
 Actual linked owner routes, protected SQLite and Settings callback replays passed 243/243. Viewer and Operator can inspect only their own current safe local account name and role, only through the same attested Core with an active named session. Revoked or replaced accounts, retired cards and wrong peers cannot publish an identity; no account selector or downgrade to owner-only access is available. Ordinary owner administration and paired roles are unchanged. This verifies one dedicated read only; permission integration with other product operations and native Windows remain NOT RUN.

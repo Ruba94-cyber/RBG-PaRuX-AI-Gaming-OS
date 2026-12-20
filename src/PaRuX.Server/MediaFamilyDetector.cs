@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace PaRuX.Server;
 
 /// <summary>Outcome of identifying a checkpoint from its safetensors header. FamilyId is null when the file
@@ -18,6 +20,11 @@ internal sealed record MediaFamilyDetection(
 /// </summary>
 internal static class MediaFamilyDetector
 {
+    private const string Wan14BUnsupportedMode = "Wan 2.2 14B image-to-video and speech-to-video builds are not supported yet; PaRuX runs the 14B text-to-video experts only.";
+    private static readonly Regex WanUnsupportedModeLabel = new(
+        @"(?:^|[^a-z0-9])(?:(?:image|speech|sound|audio)[. -]+to[. -]+video|a2v)(?:$|[^a-z0-9])",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     public static MediaFamilyDetection DetectFile(string path, MediaCompanionRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
@@ -34,7 +41,7 @@ internal static class MediaFamilyDetector
             {
                 string hint = $"{arch} {ggufName} {Path.GetFileName(path)}";
                 MediaFamilyDetection detected = DetectByNameHint(hint, registry, pipelineTag: null, tensorCount);
-                if (detected.FamilyId is not null) return detected;
+                if (detected.FamilyId is not null || detected.Reason == Wan14BUnsupportedMode) return detected;
             }
             return Unidentified(registry, "Only .safetensors or valid diffusion .gguf headers can be read; this file did not match a media family.");
         }
@@ -79,8 +86,9 @@ internal static class MediaFamilyDetector
         {
             bool is14B = text.Contains("14b", StringComparison.Ordinal) || text.Contains("a14b", StringComparison.Ordinal);
             // The supported 14B family is the text-to-video graph only; an I2V or S2V build must not be routed to it.
-            if (is14B && (text.Contains("i2v", StringComparison.Ordinal) || text.Contains("s2v", StringComparison.Ordinal)))
-                return Unidentified(registry, "Wan 2.2 14B image-to-video and speech-to-video builds are not supported yet; PaRuX runs the 14B text-to-video experts only.");
+            if (is14B && (text.Contains("i2v", StringComparison.Ordinal) || text.Contains("s2v", StringComparison.Ordinal)
+                || WanUnsupportedModeLabel.IsMatch(text) || IsNamedUnsupportedVideoInput(pipelineTag)))
+                return Unidentified(registry, Wan14BUnsupportedMode);
             familyId = is14B ? "wan2.2-14b" : "wan2.2-ti2v-5b";
         }
         else if (text.Contains("ltx-video", StringComparison.Ordinal) || text.Contains("ltxv", StringComparison.Ordinal))
@@ -94,6 +102,9 @@ internal static class MediaFamilyDetector
         return new MediaFamilyDetection(family.Id, family.DisplayName, family.Support,
             family.IsSupported ? null : family.Reason, EmbedsTextEncoder: false, EmbedsVae: false, TensorCount: tensorCount);
     }
+
+    private static bool IsNamedUnsupportedVideoInput(string? pipelineTag) =>
+        pipelineTag?.Trim().ToLowerInvariant() is "image-to-video" or "speech-to-video" or "sound-to-video" or "audio-to-video";
 
     private static bool TryReadGgufInfo(string path, out string? architecture, out string? name, out long tensorCount)
     {
