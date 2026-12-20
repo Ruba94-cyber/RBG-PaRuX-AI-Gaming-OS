@@ -1,3 +1,9 @@
+## 2026-12-20 — Recheck the exact actual-launch incumbent before publishing a positive pair
+
+Production-linked final policy and exact existing ASP.NET callback with inert runtime/planning/proof: 25 passed (16 policy and 9 callback). The unchanged base passed 1 of 9 exact callbacks and disclosed stale positives in eight. No runtime was started or recommendation authority added. Real Windows/RTX, model load, inference and promotion: NOT RUN.
+
+Integration range base `64128ca`.
+
 ## 2026-12-20 — Retire the exact named-account session with its card
 
 Exact extracted Desktop callbacks: 12 passed versus 6 on the unchanged base. Selected production-linked ASP.NET and disposable SQLite regressions: 25 passed. The one bounded End has no retry or remote-success claim, never contacts a replacement Core and does not duplicate explicit sign-out. Real named account, app shutdown and native WinUI: NOT RUN.

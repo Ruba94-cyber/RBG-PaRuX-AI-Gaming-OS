@@ -123,6 +123,7 @@ internal static class CandidateUtilityEndpoints
             CandidateUtilityPolicyCalibrationService calibration,
             LocalAiProcessManager process,
             RuntimeManagerService runtime,
+            LocalRuntimeService local,
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
@@ -152,6 +153,9 @@ internal static class CandidateUtilityEndpoints
             // otherwise the two cannot be compared under one AUTO configuration.
             string? candidatePath = profile.ActualLaunchScope && ModelDownloadProvenanceManifestStore.IsSafeFileName(request.ManagedFileName)
                 ? Path.Combine(evidence.ModelsDirectory, request.ManagedFileName) : null;
+            CandidatePairPositivePublication.Scope? reviewedPublication = profile.ActualLaunchScope
+                ? new(process.GetVerifiedCurrentTextLaunchBinding(), ExecutionProfileStore.Current.RoutingRevision,
+                    local.CaptureGamingEpochRetirement()) : null;
             string? incumbentPath = NullIfEmpty(process.GetActiveTextModelPath());
             CandidateUtilityPolicyCalibrationService.EvaluationScope scope = await calibration.ResolveScopeAsync(
                 profile, candidatePath, cancellationToken).ConfigureAwait(false);
@@ -239,8 +243,27 @@ internal static class CandidateUtilityEndpoints
                 ReviewedPublisherPin = reviewedPublisherPin,
                 EvidenceRecovery = result.EvidenceRecovery
             };
-            return Results.Ok(CandidatePairProofWitnessRead.Attach(response, request.IncludeRecommendationProofWitness,
-                witness, proofReadBusy));
+            CandidateUtilityComparisonResponse observed = CandidatePairProofWitnessRead.Attach(response,
+                request.IncludeRecommendationProofWitness, witness, proofReadBusy);
+            bool PolicyCurrent()
+            {
+                try { return policies.Load().Policy is { } current && SamePolicy(policy, current); }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+                { return false; }
+            }
+            bool ReferenceCurrent(CandidateProofIdentity reference) =>
+                evidence.TryCaptureDecodeReferenceIdentity(incumbentPath) is { } liveReference
+                && CandidateProofIdentity.From(liveReference) == reference
+                && evidence.IsReviewedComparisonPublisherPinCurrent(reference.CandidateKey, reference.ManagedFileName,
+                    new CandidateUtilityReviewedPublisherPin(reference.LocalSha256, reference.SizeBytes));
+
+            return Results.Ok(CandidatePairPositivePublication.AtPublication(observed, reviewedPublication,
+                expectedDecodeReference is null ? null : CandidateProofIdentity.From(expectedDecodeReference),
+                result.VerifiedActiveReference, incumbentPath, quality.Environment.ConfigurationFingerprint,
+                process.GetVerifiedCurrentTextLaunchBinding, () => ExecutionProfileStore.Current.RoutingRevision,
+                () => process.GamingActive, () => IsDesktopLoopbackOwner(context), PolicyCurrent,
+                () => evidence.IsReviewedComparisonPublisherPinCurrent(request.CandidateKey, request.ManagedFileName, reviewedPublisherPin),
+                ReferenceCurrent, activeSource, cancellationToken));
         });
     }
 

@@ -1,0 +1,69 @@
+using PaRuX.Contracts;
+
+namespace PaRuX.Server;
+
+/// <summary>Last read-only publication fence for an actual-launch positive pair. No runtime is
+/// started or reprobed. A previously observed live launch must remain the same process publication.</summary>
+internal static class CandidatePairPositivePublication
+{
+    internal sealed record Scope(TextLaunchBinding? Launch, long RoutingRevision, Func<bool> GamingEpochRetired);
+
+    internal static CandidateUtilityComparisonResponse AtPublication(
+        CandidateUtilityComparisonResponse response, Scope? reviewedScope, CandidateProofIdentity? expectedReference,
+        CandidateProofIdentity? verifiedReference, string? referencePath, string plannedConfiguration,
+        Func<TextLaunchBinding?> readLaunch, Func<long> readRoutingRevision, Func<bool> gamingActive,
+        Func<bool> ownsReview, Func<bool> policyCurrent, Func<bool> challengerCurrent,
+        Func<CandidateProofIdentity, bool> referenceCurrent, IActiveTextModelIdentitySource active, CancellationToken ct)
+    {
+        if (reviewedScope is null || response.Disposition != "CandidateMeetsReferenceMargin") return response;
+
+        ct.ThrowIfCancellationRequested();
+        // Keep the established policy -> metadata lock order. An advisory read
+        // does not wait behind someone changing the reviewed evidence scope.
+        return CandidateUtilityPolicyStore.TryWithGate<CandidateUtilityComparisonResponse>(() =>
+        {
+            if (!Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot)) return Refuse("comparison_scope_changed");
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!ownsReview()) return Refuse("comparison_scope_changed");
+                if (GamingLost()) return Refuse("gaming_active");
+                if (reviewedScope.RoutingRevision != readRoutingRevision())
+                    return Refuse("comparison_environment_changed_during_comparison");
+                if (expectedReference is null || expectedReference != verifiedReference
+                    || string.IsNullOrEmpty(referencePath)
+                    || reviewedScope.Launch is not { Descriptor: { } descriptor }
+                    || descriptor.Fingerprint != plannedConfiguration
+                    || !CandidateLaunchScope.SamePath(descriptor.ModelPath, referencePath)
+                    || !ReferenceEquals(reviewedScope.Launch, readLaunch()))
+                    return Refuse("active_runtime_changed_during_comparison");
+
+                if (!policyCurrent()) return Refuse("comparison_policy_changed_during_comparison");
+                if (!challengerCurrent()) return Refuse("comparison_reviewed_pin_changed");
+                if (!referenceCurrent(expectedReference)
+                    || !active.IsSameLiveModel(referencePath, expectedReference.LocalSha256, healthy: true)
+                    || !ReferenceEquals(reviewedScope.Launch, readLaunch()))
+                    return Refuse("active_runtime_changed_during_comparison");
+
+                if (reviewedScope.RoutingRevision != readRoutingRevision())
+                    return Refuse("comparison_environment_changed_during_comparison");
+                if (GamingLost()) return Refuse("gaming_active");
+                ct.ThrowIfCancellationRequested();
+                return ownsReview() ? response : Refuse("comparison_scope_changed");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                or ArgumentException or NotSupportedException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return Refuse("comparison_scope_changed");
+            }
+            finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+        }) ?? Refuse("comparison_scope_changed");
+
+        bool GamingLost() => reviewedScope.GamingEpochRetired() || gamingActive();
+
+        CandidateUtilityComparisonResponse Refuse(string reason) => new(
+            "NoWinner", reason, response.Capability, RequiresHumanReview: true, IsRecommendation: false,
+            PromotionPerformed: false, RoutingChanged: false, Interpretation: "no_candidate_recommendation");
+    }
+}
