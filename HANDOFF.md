@@ -1,3 +1,9 @@
+## 2026-12-20 — Recheck resources at actual automatic RAG repair admission
+
+Actual linked SQLite, knowledge index and background recovery replay passed 22/22 versus 18/22 on the original code. Newly observed low or unreadable RAM, changed provider selection or Gaming during the resource check refuses the pending invocation and preserves exact stored data. Safe retry uses the same indexed passages; accepted earlier batch completion and manual/Stop/Gaming behavior remain as before. No actual ONNX provider, live Windows RAM, real files or WinUI was exercised.
+
+Integration range base `9fa0726`.
+
 ## 2026-12-20 — Review exact hunks in verified saved diffs
 
 Actual linked planner and source wiring replays passed 132/132, with 121 existing checks also passing on the original code. Exact selected-file headers and body counts are verified before bounded first/previous/next review, with old/new coordinates and explicit oversized records. Snapshot-bound controls reset on file, view, task or conversation change and cannot open the worktree or enable an effect. Only source-level wiring was exercised; native WinUI/FlaUI, editor integration, file Apply and rollback remain NOT RUN.

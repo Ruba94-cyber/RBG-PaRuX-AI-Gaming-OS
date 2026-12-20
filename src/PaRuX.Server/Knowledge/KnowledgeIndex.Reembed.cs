@@ -77,12 +77,13 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
     /// <paramref name="stopAfterEmptyBatches"/> (when above 0) ends the run after that many batches in a row in which no passage
     /// got a vector, i.e. the model still cannot run, instead of grinding through the whole index. <paramref name="beforeBatch"/> is
     /// awaited before each batch; returning false stops the run cleanly (memory pressure, Gaming, indexing busy): nothing is lost.
-    /// <paramref name="mayContinueBatch"/> is a nonblocking policy check before inference and before publication. A false
+    /// <paramref name="mayStartBatch"/> is the last resource admission before invoking the provider; it does not
+    /// invalidate a batch already admitted. <paramref name="mayContinueBatch"/> checks before inference and publication. A false
     /// result discards only the pending batch, without counting it as a failed inference or user cancellation.
     /// </summary>
     internal async Task<KnowledgeReembedResult> ReembedAsync(IProgress<KnowledgeReembedProgress>? progress, int maxChunks,
         CancellationToken ct, bool missingOnly, int stopAfterEmptyBatches, Func<CancellationToken, Task<bool>>? beforeBatch,
-        Func<bool>? mayContinueBatch = null)
+        Func<bool>? mayContinueBatch = null, Func<bool>? mayStartBatch = null)
     {
         var switchable = _embedder as SwitchableEmbedder;
         object? selection = switchable?.SelectionStamp;
@@ -130,10 +131,16 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                 }
                 if (batch.Count == 0 || mayContinueBatch?.Invoke() == false || !ProviderStillCurrent()) break;
                 ct.ThrowIfCancellationRequested();
+                List<string> texts = batch.Select(b => b.text).ToList();
+                // Resource sampling is not atomic with the provider selection or Gaming.
+                // Recheck both before invoking the pinned provider if we sampled resources.
+                if (mayStartBatch is not null &&
+                    (!mayStartBatch() || mayContinueBatch?.Invoke() == false || !ProviderStillCurrent())) break;
+                ct.ThrowIfCancellationRequested();
                 last = batch[^1].id;
 
                 IReadOnlyList<float[]?> vectors;
-                try { vectors = embedder.TryEmbedBatch(batch.Select(b => b.text).ToList()); }
+                try { vectors = embedder.TryEmbedBatch(texts); }
                 catch (Exception) { vectors = new float[]?[batch.Count]; }
                 ct.ThrowIfCancellationRequested();
                 if (mayContinueBatch?.Invoke() == false || !ProviderStillCurrent()) break;

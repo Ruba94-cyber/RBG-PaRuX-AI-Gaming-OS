@@ -75,6 +75,7 @@ public sealed class KnowledgeAutoRecoveryTests : IDisposable
     {
         public required KnowledgeJobService Svc { get; init; }
         public required KnowledgeIndex Index { get; init; }
+        public required KnowledgeSettingsStore Settings { get; init; }
         public required FlakyEmbedder Embedder { get; init; }
         public DateTime Now { get; set; } = new(2026, 11, 25, 10, 0, 0, DateTimeKind.Utc);
     }
@@ -84,14 +85,15 @@ public sealed class KnowledgeAutoRecoveryTests : IDisposable
         var settings = new KnowledgeSettingsStore(Path.Combine(_root, Guid.NewGuid().ToString("N") + ".json"));
         if (tweak != null) { KnowledgeSettings s = settings.Get(); tweak(s); settings.Save(s); }
         var catalog = new KnowledgeEmbedderCatalog(new IRetrievalEmbeddingProvider[] { e });
-        var sw = new SwitchableEmbedder(() => catalog.Resolve(null)!, () => !settings.Get().EmbeddingNeeded());
+        var sw = new SwitchableEmbedder(() => catalog.Resolve(null)!, () => !settings.Get().EmbeddingNeeded(),
+            () => settings.EmbeddingSelectionStamp);
         var index = new KnowledgeIndex(Path.Combine(_root, Guid.NewGuid().ToString("N") + ".db"),
             new KnowledgeIndexOptions { EmbedBatchSize = 2, ThrottleMilliseconds = 0 }, sw);
         _toDispose.Add(index);
         var svc = new KnowledgeJobService(new RagStore(new EmbeddingService(Path.Combine(_root, "emb-" + Guid.NewGuid().ToString("N"))), Path.Combine(_root, "rag-" + Guid.NewGuid().ToString("N"))),
             settings, null, index, new UnavailableOcrEngine("t"), e, null, catalog);
         _toDispose.Add(svc);
-        var rig = new Rig { Svc = svc, Index = index, Embedder = e };
+        var rig = new Rig { Svc = svc, Index = index, Settings = settings, Embedder = e };
         svc.GamingActive = () => false;
         svc.CorporateActive = () => false;
         svc.RamSnapshot = () => SystemRamSnapshot.TryCreate(16UL << 30, 8UL << 30);
@@ -319,6 +321,83 @@ public sealed class KnowledgeAutoRecoveryTests : IDisposable
         Assert.True(r.Svc.TryAutoRecoverTick());
         await Settle(r.Svc);
         Assert.Equal(0, r.Index.EmbeddingState().Missing);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_memory_pressure_defers_before_the_provider_and_retry_repairs_the_same_index(bool unreadable)
+    {
+        var e = new FlakyEmbedder { Healthy = false };
+        // A non-null observer makes the fixture record every invocation.
+        e.OnBatch = _ => { };
+        Rig r = NewRig(e);
+        await r.Index.IndexFolderAsync("s", Docs("late-pressure", 6), null, null, default);
+        int missing = r.Index.EmbeddingState().Missing;
+        int previousBatches = e.Batches;
+        Assert.True(missing > 0);
+        e.Healthy = true;
+        r.Svc.CorporateActive = () => true;
+        r.Svc.RecoveryBatchPause = TimeSpan.FromMilliseconds(1);
+        int memorySamples = 0;
+        r.Svc.RamSnapshot = () => ++memorySamples <= 2
+            ? SystemRamSnapshot.TryCreate(16UL << 30, 8UL << 30) // tick and early batch gate both admit
+            : unreadable ? null : SystemRamSnapshot.TryCreate(16UL << 30, 1UL << 30);
+
+        Assert.True(r.Svc.TryAutoRecoverTick());
+        await Settle(r.Svc);
+        Assert.Equal(previousBatches, e.Batches);
+        Assert.Equal("deferred", r.Svc.ReembedStatus.State);
+        Assert.Equal("memory_pressure", r.Svc.ReembedStatus.Error);
+        Assert.Equal("deferred", r.Svc.RecoveryStatus.State);
+        Assert.Equal("memory_pressure", r.Svc.RecoveryStatus.Reason);
+        Assert.Equal(0, r.Svc.RecoveryStatus.Attempts);
+        Assert.Equal(missing, r.Index.EmbeddingState().Missing);
+
+        r.Svc.RamSnapshot = () => SystemRamSnapshot.TryCreate(16UL << 30, 8UL << 30);
+        Assert.True(r.Svc.TryAutoRecoverTick());
+        await Settle(r.Svc);
+        Assert.Equal("idle", r.Svc.RecoveryStatus.State);
+        Assert.Equal(0, r.Index.EmbeddingState().Missing);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resource_sampling_cannot_overtake_a_changed_provider_or_Gaming(bool providerChanged)
+    {
+        var e = new FlakyEmbedder { Healthy = false, OnBatch = _ => { } };
+        Rig r = NewRig(e);
+        await r.Index.IndexFolderAsync("s", Docs("late-owner", 6), null, null, default);
+        int missing = r.Index.EmbeddingState().Missing;
+        int previousBatches = e.Batches;
+        Assert.True(missing > 0);
+        e.Healthy = true;
+        bool gaming = false;
+        int samples = 0;
+        r.Svc.GamingActive = () => gaming;
+        r.Svc.RamSnapshot = () =>
+        {
+            if (++samples == 3)
+            {
+                if (providerChanged)
+                {
+                    KnowledgeSettings settings = r.Settings.Get();
+                    settings.WorkspaceRetrievalModes["default"] = "keyword";
+                    r.Settings.Save(settings);
+                }
+                else gaming = true;
+            }
+            return SystemRamSnapshot.TryCreate(16UL << 30, 8UL << 30);
+        };
+
+        Assert.True(r.Svc.TryAutoRecoverTick());
+        await Settle(r.Svc);
+        Assert.Equal(previousBatches, e.Batches);
+        Assert.Equal(missing, r.Index.EmbeddingState().Missing);
+        Assert.Equal(providerChanged ? "superseded" : "deferred", r.Svc.ReembedStatus.State);
+        Assert.Equal(providerChanged ? "superseded" : "gaming", r.Svc.RecoveryStatus.Reason);
+        Assert.Equal(0, r.Svc.RecoveryStatus.Attempts);
     }
 
     [Fact]

@@ -485,30 +485,38 @@ public sealed partial class KnowledgeJobService : IDisposable
                 if (predecessor != null) { try { await predecessor.ConfigureAwait(false); } catch (Exception) { } }
                 try
                 {
-                    bool deferred = false, gamingDeferred = false;
+                    string? deferral = null;
                     bool MayContinueBatch()
                     {
                         if (!GamingActive()) return true;
-                        gamingDeferred = true;
-                        if (automatic) _lastDeferral = "gaming";
+                        deferral = "gaming";
                         return false;
                     }
 
                     Func<CancellationToken, Task<bool>>? beforeBatch = automatic ? async ct =>
                     {
-                        bool go = await RecoveryGateAsync(ct).ConfigureAwait(false);
-                        if (!go) deferred = true;
-                        return go;
+                        deferral = await RecoveryGateAsync(ct).ConfigureAwait(false);
+                        return deferral is null;
                     } : null;
+                    // The gate above may delay and the index may wait for a read. Reobserve
+                    // resources after that work, just before a background provider invocation.
+                    // Ordinary resource pressure does not cancel an already admitted batch.
+                    bool MayStartAutomaticBatch()
+                    {
+                        deferral = RecoveryDeferral();
+                        return deferral is null;
+                    }
+
                     KnowledgeReembedResult r = await Index.ReembedAsync(progress, KnowledgeIndex.DefaultReembedLimit,
                         cts.Token, missingOnly: automatic, stopAfterEmptyBatches: automatic ? 2 : 0,
-                        beforeBatch, MayContinueBatch).ConfigureAwait(false);
+                        beforeBatch, MayContinueBatch, automatic ? MayStartAutomaticBatch : null).ConfigureAwait(false);
                     string state = r.Cancelled ? "cancelled" : r.RecoveredFromCorruption ? "recovered"
-                        : gamingDeferred ? "deferred" : r.ProviderChanged ? "superseded" : r.Remaining > 0 ? "partial" : "done";
+                        : deferral is not null ? "deferred" : r.ProviderChanged ? "superseded" : r.Remaining > 0 ? "partial" : "done";
                     Publish(new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining,
-                        state == "deferred" ? "gaming_active" : null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
-                    if (automatic) OnAutoRecoveryFinished(r, deferred || gamingDeferred, cts.IsCancellationRequested);
-                    else if (!gamingDeferred && !r.ProviderChanged) OnManualReembedFinished(r);
+                        state == "deferred" ? deferral == "gaming" ? "gaming_active" : deferral : null,
+                        r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
+                    if (automatic) OnAutoRecoveryFinished(r, deferral, cts.IsCancellationRequested);
+                    else if (deferral is null && !r.ProviderChanged) OnManualReembedFinished(r);
                 }
                 catch (Exception ex)
                 {

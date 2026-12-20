@@ -44,7 +44,6 @@ public sealed partial class KnowledgeJobService
     private int _haltedAtMissing = -1;
     private string? _haltReason;
     private DateTime _haltedUtc;
-    private string? _lastDeferral;
     private volatile KnowledgeRecoveryStatus _recovery = new("idle", 0, 0, MaxAutoAttempts, null, DateTime.UtcNow);
 
     public KnowledgeRecoveryStatus RecoveryStatus => _recovery;
@@ -158,7 +157,7 @@ public sealed partial class KnowledgeJobService
     }
 
     /// <summary>Awaited before each batch of the repair: waits a bounded time while something forbids it, then stops cleanly.</summary>
-    private async Task<bool> RecoveryGateAsync(CancellationToken ct)
+    private async Task<string?> RecoveryGateAsync(CancellationToken ct)
     {
         for (int i = 0; ; i++)
         {
@@ -166,16 +165,15 @@ public sealed partial class KnowledgeJobService
             if (why == null)
             {
                 if (RecoveryBatchPause > TimeSpan.Zero) await Task.Delay(RecoveryBatchPause, ct).ConfigureAwait(false);   // low priority: yield between batches
-                return true;
+                return null;
             }
-            _lastDeferral = why;
             SetRecovery("deferred", _recovery.Missing, why);
-            if (i >= RecoveryPressureWaits) return false;
+            if (i >= RecoveryPressureWaits) return why;
             await Task.Delay(RecoveryPressureWait, ct).ConfigureAwait(false);
         }
     }
 
-    private void OnAutoRecoveryFinished(KnowledgeReembedResult r, bool deferred, bool cancelRequested)
+    private void OnAutoRecoveryFinished(KnowledgeReembedResult r, string? deferral, bool cancelRequested)
     {
         lock (_autoGate)
         {
@@ -186,7 +184,7 @@ public sealed partial class KnowledgeJobService
                 return;
             }
             if (r.ProviderChanged) { SetRecovery("waiting", r.Remaining, "superseded"); return; }
-            if (deferred) { SetRecovery("deferred", r.Remaining, _lastDeferral); return; }   // not a model failure: no attempt spent
+            if (deferral is not null) { SetRecovery("deferred", r.Remaining, deferral); return; }   // not a model failure: no attempt spent
             if (r.Remaining == 0)
             {
                 _autoFailures = 0; _autoRearms = 0;
