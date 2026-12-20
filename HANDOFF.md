@@ -1,3 +1,9 @@
+## 2026-12-20 — Bound desktop model fit by conservative physical RAM
+
+Actual linked Desktop hardware fit and Simple onboarding checks passed 80/80 versus 79/80 on the exact original estimator. The original incorrectly admitted a model when the reported RAM profile exceeded conservative capacity for the observed host. Valid tighter profile and live RAM caps, dedicated GPU and shared-memory regressions stayed green. Two native-adjacent server profile rows were outside this scoped replay. No actual Windows, hardware telemetry, download or model loading was run.
+
+Base `b284519`.
+
 ## 2026-12-20 — Require ordinary local sources for Gallery video previews
 
 Actual linked Gallery metadata admission and readiness plus focused source contracts passed 32/32. The exact original baseline passed 19/21 comparable cases, admitting a real redirected descendant in the disposable fixture and missing the shell thumbnail recheck. Seven fixed-only deferred/recall metadata cases verified refusal before descendant reads where applicable. No Windows, shell thumbnail extraction, player, live media or network was exercised.

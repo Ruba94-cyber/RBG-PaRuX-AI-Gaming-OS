@@ -251,9 +251,14 @@ namespace PaRuX.Services
                 .ToList();
 
             RuntimeAcceleratorProfile? accelerator = hardware.AcceleratorProfile;
+            long physicalRamBudget = CalculateUsableSystemRam(hardware.RamTotalBytes);
             long usableRam = accelerator?.UsableSystemRamBytes is long profileUsableRam
                 ? Math.Max(0, profileUsableRam)
-                : CalculateUsableSystemRam(hardware.RamTotalBytes);
+                : physicalRamBudget;
+            // A normalized profile may carry a different total than the host snapshot.
+            // Match Core's advisor: a profile can narrow the observed physical budget,
+            // but it cannot enlarge it or spend the reserve.
+            if (hardware.RamTotalBytes > 0) usableRam = Math.Min(usableRam, physicalRamBudget);
             // Match Core's first-model advisor: a valid physical-memory observation caps
             // the conservative budget. Available RAM already includes reclaimable memory;
             // it is not another reserve, and zero must not become an unknown sample.

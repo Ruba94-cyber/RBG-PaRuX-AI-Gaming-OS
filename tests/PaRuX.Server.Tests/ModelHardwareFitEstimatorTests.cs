@@ -66,6 +66,27 @@ public sealed class ModelHardwareFitEstimatorTests
     }
 
     [Theory]
+    [InlineData(24, 12, 8, ModelFitVerdict.Big)]
+    [InlineData(24, 6, 6, ModelFitVerdict.Big)]
+    [InlineData(5, 12, 5, ModelFitVerdict.Big)]
+    [InlineData(8, 12, 8, ModelFitVerdict.Fits)]
+    public void Onboarding_ram_budget_cannot_exceed_conservative_physical_capacity(
+        int profileGiB, int availableGiB, int expectedBudgetGiB, ModelFitVerdict expected)
+    {
+        var hardware = Hardware(16);
+        hardware.RamAvailableBytes = availableGiB * GiB;
+        hardware.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            SystemRamBytes = profileGiB > 8 ? 32 * GiB : 16 * GiB,
+            UsableSystemRamBytes = profileGiB * GiB
+        };
+        long size = (expected == ModelFitVerdict.Fits ? 6 : 8) * GiB;
+
+        Assert.Equal(expected, ModelHardwareFitEstimator.EstimateForOnboarding(size, hardware));
+        Assert.Equal(expectedBudgetGiB * GiB, ModelHardwareFitEstimator.Estimate(size, hardware).UsableSystemRamBytes);
+    }
+
+    [Theory]
     [InlineData("amd-zero", ModelFitVerdict.Big)]
     [InlineData("intel-pressured", ModelFitVerdict.Big)]
     [InlineData("ram-offload", ModelFitVerdict.Tight)]
