@@ -29,7 +29,10 @@ public sealed partial class ChatView
         var accepted = StoryboardStillComparison.Capture(owner, selection, limit);
         if (accepted is null)
         {
-            ShowTransientStatus(selection.WithPinnedReference
+            ShowTransientStatus(selection.PreviewOnly
+                ? T("This scene needs a recorded local PNG still to preview.",
+                    "Per l’anteprima serve un’immagine PNG locale registrata per questa scena.")
+                : selection.WithPinnedReference
                 ? T("Compare the active saved reference with a recorded still from this storyboard.",
                     "Confronta il riferimento salvato attivo con un’immagine registrata in questo storyboard.")
                 : T("The current storyboard needs two recorded local PNG stills to compare.",
@@ -91,28 +94,37 @@ public sealed partial class ChatView
             var first = await StoryboardStillComparison.ReadVerifiedAsync(accepted.First, AppPaths.AttachmentsDir,
                 AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
-            var second = first is null ? null : await StoryboardStillComparison.ReadVerifiedAsync(accepted.Second, AppPaths.AttachmentsDir,
+            var second = first is null || accepted.Second is null ? null
+                : await StoryboardStillComparison.ReadVerifiedAsync(accepted.Second, AppPaths.AttachmentsDir,
                 AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
-            if (first is null || second is null)
+            if (first is null || (accepted.Second is not null && second is null))
             {
-                ShowTransientStatus(T("Both exact local stills could not be verified. No comparison was opened.",
-                    "Non è stato possibile verificare entrambe le immagini locali. Nessun confronto aperto."));
+                ShowTransientStatus(selection.PreviewOnly
+                    ? T("The exact local still could not be verified. No preview was opened.",
+                        "Non è stato possibile verificare l’immagine locale esatta. Nessuna anteprima aperta.")
+                    : T("Both exact local stills could not be verified. No comparison was opened.",
+                        "Non è stato possibile verificare entrambe le immagini locali. Nessun confronto aperto."));
                 return;
             }
 
             BitmapImage firstImage = await Decode(accepted.First, first);
             if (!Current()) return;
-            BitmapImage secondImage = await Decode(accepted.Second, second);
-            if (!Current()) return;
-
             var images = new AdaptiveVideoReviewPanel();
             images.Children.Add(Panel(accepted.First, firstImage));
-            images.Children.Add(Panel(accepted.Second, secondImage));
+            if (accepted.Second is { } recordedSecond && second is not null)
+            {
+                BitmapImage secondImage = await Decode(recordedSecond, second);
+                if (!Current()) return;
+                images.Children.Add(Panel(recordedSecond, secondImage));
+            }
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
             {
-                Text = accepted.First.IsReference
+                Text = selection.PreviewOnly
+                    ? T("Viewing the exact recorded image for this scene. No image was generated or changed.",
+                        "Stai visualizzando l’immagine registrata per questa scena. Nessuna immagine è stata generata o modificata.")
+                    : accepted.First.IsReference
                     ? T("Compare the pinned reference and saved scene visually. The local files match their saved records; identity was not scored.",
                         "Confronta a vista il riferimento fissato e la scena salvata. I file locali corrispondono ai record salvati; l’identità non è stata valutata.")
                     : T("Compare visual continuity yourself. The local files match these saved scene records; identity was not scored.",
@@ -122,13 +134,16 @@ public sealed partial class ChatView
             body.Children.Add(images);
             dialog = new ContentDialog
             {
-                XamlRoot = root, Title = accepted.First.IsReference
+                XamlRoot = root, Title = selection.PreviewOnly
+                    ? T("Preview storyboard still", "Anteprima immagine dello storyboard")
+                    : accepted.First.IsReference
                     ? T("Compare reference and storyboard scene", "Confronta riferimento e scena dello storyboard")
                     : T("Compare storyboard stills", "Confronta immagini dello storyboard"),
                 Content = new ScrollViewer { Content = body, MaxHeight = 480 },
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
             };
-            AutomationProperties.SetAutomationId(dialog, "Chat_StoryboardStillComparison");
+            AutomationProperties.SetAutomationId(dialog, selection.PreviewOnly
+                ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
             if (!Current()) return;
             await dialog.ShowAsync();
             if (OwnsUnchangedDraft())
@@ -143,8 +158,10 @@ public sealed partial class ChatView
             or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
         {
             if (Current())
-                ShowTransientStatus(T("The recorded stills could not be compared locally.",
-                    "Non è stato possibile confrontare le immagini registrate in locale."));
+                ShowTransientStatus(selection.PreviewOnly
+                    ? T("The recorded still could not be previewed locally.", "Non è stato possibile aprire l’anteprima locale dell’immagine registrata.")
+                    : T("The recorded stills could not be compared locally.",
+                        "Non è stato possibile confrontare le immagini registrate in locale."));
         }
         finally
         {

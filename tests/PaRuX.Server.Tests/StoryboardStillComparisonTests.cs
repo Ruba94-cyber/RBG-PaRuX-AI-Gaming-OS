@@ -45,8 +45,8 @@ public sealed class StoryboardStillComparisonTests
     {
         var (chat, a, b) = RecordPair();
         var checkedPair = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, new(2, 1), Limit));
-        Assert.Equal((b.Id, a.Id), (checkedPair.First.Id, checkedPair.Second.Id));
-        Assert.Equal(("Boat", "Pier"), (checkedPair.First.Title, checkedPair.Second.Title));
+        Assert.Equal((b.Id, a.Id), (checkedPair.First.Id, checkedPair.Second!.Id));
+        Assert.Equal(("Boat", "Pier"), (checkedPair.First.Title, checkedPair.Second!.Title));
         Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(chat), Both, Limit));
         var prior = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, Both, Limit));
         a.FileName = "renamed.png";
@@ -188,10 +188,10 @@ public sealed class StoryboardStillComparisonTests
         var selection = new StoryboardStillComparison.Selection(0, 2, true);
         var result = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, selection, Limit));
         Assert.True(result.First.IsReference);
-        Assert.False(result.Second.IsReference);
+        Assert.False(result.Second!.IsReference);
         Assert.Equal((2, active.Id, PinDigest), (result.First.Number, result.First.Id, result.First.Sha256));
-        Assert.Equal((2, b.Id), (result.Second.Number, result.Second.Id));
-        Assert.NotEqual(a.Id, result.Second.Id);
+        Assert.Equal((2, b.Id), (result.Second!.Number, result.Second!.Id));
+        Assert.NotEqual(a.Id, result.Second!.Id);
         Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(chat), selection, Limit));
         Assert.Null(StoryboardStillComparison.Capture(chat, new(0, 3, true), Limit));
         active.FileName = "new.png";
@@ -228,6 +228,52 @@ public sealed class StoryboardStillComparisonTests
             Assert.Equal(original, await File.ReadAllBytesAsync(path));
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("Preview storyboard still 2!", 2)]
+    [InlineData("Mostra l’anteprima dell’immagine della scena 1 dello storyboard", 1)]
+    [InlineData("Mostra l'anteprima dell'immagine della scena 3 dello storyboard.", 3)]
+    [InlineData("Preview storyboard still", 0)]
+    [InlineData("Preview storyboard still 01", 0)]
+    [InlineData("Preview storyboard still 13", 0)]
+    [InlineData("Preview storyboard still 2 and publish", 0)]
+    [InlineData("Preview storyboard still 2?", -1)]
+    [InlineData("Preview storyboard stills in general", -1)]
+    public void A_single_saved_still_request_is_explicit_and_never_ages_into_model_input(string text, int scene)
+    {
+        Assert.Equal(scene < 0 ? null : new StoryboardStillComparison.Selection(0, scene, PreviewOnly: true),
+            StoryboardStillComparison.Parse(text));
+        Assert.Equal(scene < 0 ? null : Story, Parse(text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void One_scene_needs_only_its_own_current_receipt_and_never_borrows_a_still()
+    {
+        var (chat, a, b) = RecordPair();
+        var board = ReadStoryboard(chat)!;
+        chat.Messages.Add(Row(chat, Edit, "Other scene running", board.ScopeId, board.Scenes[1].RevisionId));
+        var selection = new StoryboardStillComparison.Selection(0, 1, PreviewOnly: true);
+        var selected = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, selection, Limit));
+        Assert.Equal(a.Id, selected.First.Id);
+        Assert.NotEqual(b.Id, selected.First.Id);
+        Assert.Null(selected.Second);
+        Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(chat), selection, Limit));
+        Assert.Null(StoryboardStillComparison.Capture(chat, selection with { First = 2 }, Limit));
+        Assert.Null(StoryboardStillComparison.Capture(chat, selection with { WithPinnedReference = true }, Limit));
+        chat.Messages.Add(Row(chat, Edit, "Selected scene running", board.ScopeId, board.Scenes[0].RevisionId));
+        Assert.Null(StoryboardStillComparison.Capture(chat, selection, Limit));
+    }
+
+    [Fact]
+    public void Single_preview_uses_the_same_retired_visit_fence_without_decoding_a_second_image()
+    {
+        var view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        Assert.Contains("first is null || accepted.Second is null ? null", view);
+        Assert.Contains("if (accepted.Second is { } recordedSecond && second is not null)", view);
+        Assert.Contains("Chat_StoryboardStillPreview", view);
+        Assert.Contains("if (OwnsUnchangedDraft())", view);
+        Assert.DoesNotContain("SaveAsync", view);
     }
 
     private static (Conversation, ChatAttachment A, ChatAttachment B) RecordPair()

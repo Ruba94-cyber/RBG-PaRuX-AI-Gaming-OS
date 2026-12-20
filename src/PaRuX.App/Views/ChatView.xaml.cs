@@ -4250,10 +4250,13 @@ namespace PaRuX.Views
             if (StoryboardStillComparison.Parse(slash.stripped) is { } stillPair)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
-                    ShowTransientStatus(T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
-                        "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
+                    ShowTransientStatus(stillPair.PreviewOnly
+                        ? T("Preview the still in its saved storyboard chat without attachments or a one-time skill.",
+                            "Apri l’anteprima nella chat salvata dello storyboard, senza allegati o competenze temporanee.")
+                        : T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
+                            "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
                 else if (stillPair.Second == 0)
-                    ShowTransientStatus(stillPair.WithPinnedReference
+                    ShowTransientStatus(stillPair.WithPinnedReference || stillPair.PreviewOnly
                         ? T("Use one storyboard scene number from 1 to 12.", "Indica un numero di scena da 1 a 12.")
                         : T("Use two different storyboard scene numbers from 1 to 12.",
                             "Indica due numeri di scena diversi, da 1 a 12."));

@@ -13,14 +13,18 @@ namespace PaRuX.Services;
 
 internal static class StoryboardStillComparison
 {
-    internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false);
+    internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png");
     internal sealed record Pair(string ChatId, string Scope, string? Activation, string PinId, int? PinIndex,
-        string PinDigest, Source First, Source Second);
+        string PinDigest, Source First, Source? Second);
 
     private static readonly Regex Command = new(
         @"\A(?:compare storyboard stills (?<first>[0-9]{1,2}) and (?<second>[0-9]{1,2})|confronta le immagini delle scene (?<first>[0-9]{1,2}) e (?<second>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex PreviewCommand = new(
+        @"\A(?:preview storyboard still (?<scene>[0-9]{1,2})|mostra l['’]anteprima dell['’]immagine della scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex ReferenceCommand = new(
@@ -33,6 +37,15 @@ internal static class StoryboardStillComparison
     {
         string text = input?.Trim() ?? string.Empty;
         if (text.EndsWith('?')) return null;
+        if (StartsCommand(text, "preview storyboard still")
+            || ((StartsCommand(text, "mostra l’anteprima dell’immagine della scena")
+                || StartsCommand(text, "mostra l'anteprima dell'immagine della scena"))
+                && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase)))
+        {
+            Match preview = text.Length <= 135 ? PreviewCommand.Match(text) : Match.Empty;
+            return preview.Success && Number(preview.Groups["scene"].Value, out int scene)
+                ? new(0, scene, PreviewOnly: true) : new(0, 0, PreviewOnly: true);
+        }
         if (StartsCommand(text, "compare the pinned character reference with storyboard scene")
             || StartsCommand(text, "confronta il riferimento fissato del personaggio con la scena"))
         {
@@ -63,14 +76,17 @@ internal static class StoryboardStillComparison
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
         if (owner.IsIncognito || selection.First == selection.Second
+            || (selection.PreviewOnly && (selection.WithPinnedReference || selection.First != 0))
             || ReadStoryboard(owner) is not { ScopeId: { } scope } board
             || CurrentComicPin(owner) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest } pin
             || !LocalStoryboardRenderArchive.IsCanonicalId(pinId) || !IsDigest(pinDigest)
             || (selection.WithPinnedReference && (selection.First != 0
                 || owner.Messages.Count(message => message.MessageId == pinId) != 1))
-            || (selection.WithPinnedReference ? Reference() : Read(selection.First)) is not { } first
-            || Read(selection.Second) is not { } second) return null;
-        return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest, first, second);
+            || Read(selection.Second) is not { } selected) return null;
+        if (selection.PreviewOnly)
+            return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest, selected, null);
+        if ((selection.WithPinnedReference ? Reference() : Read(selection.First)) is not { } first) return null;
+        return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest, first, selected);
 
         Source? Reference()
         {

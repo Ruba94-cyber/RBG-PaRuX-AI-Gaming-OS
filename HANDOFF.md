@@ -1,3 +1,9 @@
+## 2026-12-20 — Preview one exact saved storyboard still in Chat
+
+Actual linked storyboard command, receipt/byte verification and source-wiring xUnit passed 53/53 versus 44/53 on the exact original baseline. The single-scene preview uses only the selected extant receipt and does not start generation or save anything. Native WinUI, media rendering and paired devices were not run.
+
+Base `d91637a`.
+
 ## 2026-12-20 — Skip nonmatching saved-symbol path validation
 
 Actual linked SQLite reader and xUnit passed 54/54. In eight alternating runs per case on one prebuilt 50,000-path and 200,000-symbol graph, baseline to candidate medians were 365.67 to 192.35 ms (rare Unicode), 328.07 to 169.21 ms (no result), 314.78 to 163.07 ms (narrow ASCII), and 432.01 to 412.90 ms (common); exact ordered outcomes and truncation were unchanged. Same-thread managed allocations also fell for selective cases. This is lookup performance only; no native Windows, live indexing, LSP or competitor benchmark.
