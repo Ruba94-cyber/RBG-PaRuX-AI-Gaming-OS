@@ -1,3 +1,9 @@
+## 2026-12-20 — Estimate guided media fit only for the installed portable runtime vendor
+
+Simple image, edit, video and music offers no longer borrow capacity from other vendor adapters when a known managed portable runtime is installed. The pending offer binds the active package marker, and existing admission rechecks that marker and unambiguous dedicated capacity without promising an active device, measured free VRAM or runtime support. Old manual/Verify and clean CUDA bootstrap behavior is unchanged. Actual Server semantic compile (unrelated offline JS type-only stub) and root independently replayed 190 focused tests versus 180 inherited on exact unchanged source. Real Windows DXGI, GPU, ComfyUI, transfers and activation remain NOT RUN.
+
+Integration range base `fd9aaa3`.
+
 ## 2026-12-20 — Confirm the durable Storyboard receipt before opening its saved clip
 
 The exact current, named, or explicitly previous recorded scene is matched by value in a read-only bounded SQLite snapshot before opening and after the held file hash, just before player construction. Unrelated changes and supported older receipts remain eligible; replaced/deleted/recreated or retired selections do not open. Root independently replayed 156 focused checks with actual SQLite and an inert player, 133 inherited at base and 140 of 145 comparable red cases on unchanged production. Native WinUI, Windows playback and sharing, rendering and actual hardware remain NOT RUN.

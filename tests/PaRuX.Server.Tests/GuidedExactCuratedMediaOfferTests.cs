@@ -159,6 +159,70 @@ public sealed class GuidedExactCuratedMediaOfferTests
             MediaSetupPlanner.ReviewGuidedCheckpointOffer(catalogue, Published, reviewed, "image", fresh, bootstrap);
     }
 
+    [Theory]
+    [InlineData("image", "z-image-turbo-nvfp4")]
+    [InlineData("edit", "flux2-klein-4b")]
+    [InlineData("video", "wan2.2-ti2v-5b-fp16")]
+    public void Installed_managed_offer_uses_the_portable_build_capacity_for_review_and_admission(string type, string variantId)
+    {
+        var (family, curated) = Canonical(variantId);
+        var snapshot = Snapshot(PublisherRow(family, curated));
+        var catalogue = snapshot.CatalogueForGuidedSetup(Published);
+        var mixed = MediaHardware.From(GpuInventoryService.BuildStatus([
+            Adapter(0, 0x1002, 4), Adapter(1, 0x8086, 3), Adapter(2, 0x10de, 32)], "dxgi"), 32 * GiB);
+        ComfyBuildIdentity nvidia = new("vA", "nvidia");
+        ComfyBuildIdentity newer = new("vB", "nvidia");
+        var admitted = Plan(nvidia);
+        var step = Assert.Single(admitted.Steps, row => row.Id == type + "-checkpoint");
+        Assert.Equal(MediaSetupStepState.Pending, step.State);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(admitted, type));
+        Assert.NotEqual(MediaSetupPlanner.CheckpointOfferToken(admitted, type), MediaSetupPlanner.CheckpointOfferToken(Plan(newer), type));
+        Assert.Equal(MediaSetupPlanner.GuidedOfferReview.Ready, Review(nvidia));
+        foreach (ComfyBuildIdentity? retired in new ComfyBuildIdentity?[] { new("vB", "amd"), new("vB", "intel"), null })
+        {
+            Assert.Null(MediaSetupPlanner.CheckpointOfferToken(Plan(retired), type));
+            Assert.Equal(MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted, Review(retired));
+        }
+        // Already installed inventory/Verify and manually configured setup are
+        // not permission to promote a new downloaded offer.
+        var existing = MediaSetupPlanner.Plan(catalogue, mixed,
+            new MediaSetupFacts(true, true, new HashSet<string> { curated.FileName }, 0)
+            { CompanionCheckpointName = curated.FileName, SupportedCompanionCheckpointFamily = family.RegistryFamily },
+            _ => null, type, true, Published, true, mixed.ForInstalledComfyPortable(null));
+        Assert.Equal(MediaSetupStepState.Done, Assert.Single(existing.Steps, row => row.Id == type + "-checkpoint").State);
+
+        MediaSetupPlan Plan(ComfyBuildIdentity? build) => MediaSetupPlanner.Plan(catalogue, mixed,
+            new MediaSetupFacts(true, true, new HashSet<string>()), _ => null, type, true, Published, true,
+            mixed.ForInstalledComfyPortable(build), build);
+        MediaSetupPlanner.GuidedOfferReview Review(ComfyBuildIdentity? build) => MediaSetupPlanner.ReviewGuidedCheckpointOffer(
+            catalogue, Published, step, type, mixed.ForInstalledComfyPortable(build));
+    }
+
+    [Fact]
+    public void Ambiguous_same_vendor_uma_and_untrusted_inventory_cannot_borrow_capacity()
+    {
+        var amd = new ComfyBuildIdentity("vA", "amd");
+        var nvidia = Adapter(2, 0x10de, 32);
+        var discrete = Adapter(1, 0x1002, 16);
+        PaRuX.Contracts.GpuAdapterStatus integrated = Adapter(0, 0x1002, 8);
+        integrated.Name = "AMD Radeon 780M";
+        integrated.SharedSystemMemoryBytes = 16 * GiB;
+        Assert.Equal(16 * GiB, Scope([nvidia, discrete]));
+        Assert.Equal(16 * GiB, Scope([discrete, nvidia]));
+        Assert.Null(Scope([nvidia, discrete, integrated]));
+        Assert.Null(Scope([nvidia, integrated]));
+        Assert.Null(Scope([nvidia, Adapter(2, 0x1002, 32)]));
+        Assert.Null(Scope([nvidia, discrete], "unsupported-platform"));
+        Assert.Null(Scope([nvidia]));
+        long? Scope(PaRuX.Contracts.GpuAdapterStatus[] adapters, string source = "dxgi") =>
+            MediaHardware.From(GpuInventoryService.BuildStatus(adapters, source), 32 * GiB).ForInstalledComfyPortable(amd).VramBytes;
+    }
+
+    private static PaRuX.Contracts.GpuAdapterStatus Adapter(int index, uint vendor, int gib) => new()
+    {
+        Index = index, VendorId = vendor, DedicatedVideoMemoryBytes = gib * GiB
+    };
+
     [Fact]
     public void MediaSetupWiringRechecksFitBeforePreparationAndBeforeSavingTheSelection()
     {
@@ -175,7 +239,7 @@ public sealed class GuidedExactCuratedMediaOfferTests
         int commit = service.IndexOf("LocalAiPaths.TryCommitGuidedMediaOverride", activationBody, StringComparison.Ordinal);
         Assert.True(startReview >= 0 && transfer > startReview);
         Assert.True(finalReview >= 0 && commit > finalReview);
-        Assert.Contains("MediaCatalogueLive.DetectHardware().Hardware, request.RequiresCudaBootstrap", service);
+        Assert.Contains("? CurrentInstalledComfyOfferHardware(build) : MediaCatalogueLive.DetectHardware().Hardware,", service);
         Assert.Contains("request.RequiresCudaBootstrap || RequiresGuidedCudaBootstrap(plan)", service);
     }
 

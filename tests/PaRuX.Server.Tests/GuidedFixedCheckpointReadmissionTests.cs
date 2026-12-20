@@ -93,6 +93,59 @@ public sealed class GuidedFixedCheckpointReadmissionTests
         }
     }
 
+    [Theory]
+    [InlineData("stable", true)]
+    [InlineData("replacement", false)]
+    [InlineData("same-vendor-new-build", false)]
+    [InlineData("removed", false)]
+    [InlineData("adapter-removed", false)]
+    public async Task Established_music_rechecks_exact_runtime_and_capacity_before_the_model_step(string change, bool accepted)
+    {
+        using var directory = new Scratch();
+        var internet = new InternetSettingsService(directory.Path);
+        internet.SetEnabled(true);
+        DateTime batch = DateTime.UtcNow.AddMinutes(-5);
+        var candidate = Candidate("music", batch, 'a');
+        var reviewed = new ComfyBuildIdentity("v1", "nvidia");
+        var amd = new GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 32L << 30 };
+        var nvidia = new GpuAdapterStatus { Index = 1, VendorId = 0x10de, DedicatedVideoMemoryBytes = 16L << 30 };
+        MediaHardware hardware = From([amd, nvidia]);
+        int observed = 0, steps = 0;
+        var service = new MediaSetupService(new RuntimeInstallService(new LocalAiProcessManager(0)),
+            new ModelDownloadService(), internet: internet)
+        {
+            PlanOverride = (_, _) => MediaSetupPlanner.PlanGuidedMusic(true,
+                steps == 0 ? MusicCheckpointInventory.Missing : MusicCheckpointInventory.ExpectedSize,
+                hardware, candidate, batch, true, hardware.ForInstalledComfyPortable(reviewed), reviewed),
+            FixedOfferSnapshotOverride = () => Snapshot("music", candidate, batch),
+            InstalledComfyOfferBuildOverride = () => Interlocked.Increment(ref observed) == 1 ? reviewed : change switch
+            {
+                "replacement" => new ComfyBuildIdentity("v2", "amd"),
+                "same-vendor-new-build" => new ComfyBuildIdentity("v2", "nvidia"),
+                "removed" => null,
+                _ => reviewed
+            },
+            InstalledComfyOfferHardwareOverride = () => change == "adapter-removed" ? From([amd]) : hardware,
+            StepOverride = (step, _, _) =>
+            {
+                Assert.Equal(MediaSetupPlanner.MusicStepId, step.Id);
+                Interlocked.Increment(ref steps);
+                return Task.CompletedTask;
+            }
+        };
+        string offer = Assert.IsType<string>(service.GetStatus("music", discover: true).CheckpointOffer);
+        service.Start("music", discover: true, checkpointOffer: offer);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (service.IsBusy) await Task.Delay(10, deadline.Token);
+        Assert.Equal(2, observed);
+        Assert.Equal(accepted ? 1 : 0, steps);
+        if (!accepted)
+            Assert.Contains("no longer confirms estimated fit", service.GetStatus("music", discover: true).Message);
+
+        static MediaHardware From(GpuAdapterStatus[] adapters) =>
+            MediaHardware.From(GpuInventoryService.BuildStatus(adapters, "dxgi"), 32L << 30);
+    }
+
     private static MediaDiscoveryLive.Snapshot Snapshot(
         string type, MediaDiscoveredCandidate? candidate, DateTime time, string? error = null) =>
         new(MediaCatalogue.Shipped, (time, time, error, error is null ? "ok" : "failed_cached"),

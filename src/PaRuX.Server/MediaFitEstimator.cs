@@ -8,6 +8,22 @@ internal enum MediaFitClass { Fits, Offload, TooLarge, Unknown }
 internal sealed record MediaHardware(long? VramBytes, long? RamBytes)
 {
     private long? CudaBootstrapDedicatedVideoBytes { get; init; }
+    private long? NvidiaPortableDedicatedBytes { get; init; }
+    private long? AmdPortableDedicatedBytes { get; init; }
+    private long? IntelPortableDedicatedBytes { get; init; }
+
+    // Only a package-vendor capacity estimate for one unambiguous DXGI adapter.
+    // It does not identify a live runtime device, free VRAM, or driver support.
+    internal MediaHardware ForInstalledComfyPortable(ComfyBuildIdentity? active) => this with
+    {
+        VramBytes = active?.Variant switch
+        {
+            "nvidia" or "nvidia-cu126" => NvidiaPortableDedicatedBytes,
+            "amd" => AmdPortableDedicatedBytes,
+            "intel" => IntelPortableDedicatedBytes,
+            _ => null
+        }
+    };
 
     // Capacity planning for the known official CUDA-only portable installer. This
     // neither identifies an active device nor claims a CUDA/driver probe succeeded.
@@ -25,8 +41,23 @@ internal sealed record MediaHardware(long? VramBytes, long? RamBytes)
         }
         return new MediaHardware(vram, systemRamBytes is > 0 ? systemRamBytes : null)
         {
-            CudaBootstrapDedicatedVideoBytes = ReadCudaBootstrapCapacity(gpu)
+            CudaBootstrapDedicatedVideoBytes = ReadCudaBootstrapCapacity(gpu),
+            NvidiaPortableDedicatedBytes = ReadSinglePortableCapacity(gpu, GpuInventoryService.NvidiaVendorId),
+            AmdPortableDedicatedBytes = ReadSinglePortableCapacity(gpu, 0x1002),
+            IntelPortableDedicatedBytes = ReadSinglePortableCapacity(gpu, 0x8086)
         };
+    }
+
+    private static long? ReadSinglePortableCapacity(GpuInventoryStatus? gpu, uint vendor)
+    {
+        if (gpu is not { Available: true, Source: "dxgi", Error: null, Adapters: { } adapters }
+            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0)
+            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
+            return null;
+
+        var matches = adapters.Where(adapter => !adapter.IsSoftware && adapter.VendorId == vendor).Take(2).ToArray();
+        return matches.Length == 1 && !GpuMemoryTopology.IsSharedMemoryPrimary(matches[0])
+            ? matches[0].DedicatedVideoMemoryBytes : null;
     }
 
     private static long? ReadCudaBootstrapCapacity(GpuInventoryStatus? gpu)

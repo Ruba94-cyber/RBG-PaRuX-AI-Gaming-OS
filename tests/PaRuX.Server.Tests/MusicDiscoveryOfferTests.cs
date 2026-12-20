@@ -39,6 +39,27 @@ public sealed class MusicDiscoveryOfferTests
         Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(established, "music"));
     }
 
+    [Fact]
+    public void Installed_music_offer_does_not_borrow_the_other_vendor()
+    {
+        const long gib = 1L << 30;
+        var amd = new ComfyBuildIdentity("vA", "amd");
+        var nvidia = new ComfyBuildIdentity("vB", "nvidia-cu126");
+        var hardware = MediaHardware.From(GpuInventoryService.BuildStatus([
+            new GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 3 * gib },
+            new GpuAdapterStatus { Index = 1, VendorId = 0x10de, DedicatedVideoMemoryBytes = 16 * gib }
+        ], "dxgi"), 32 * gib);
+        MediaDiscoveredCandidate item = MusicDiscoveryOffer.FromListing(Repo(), [File()], Now)!;
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(Plan(nvidia), "music"));
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(Plan(amd), "music"));
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(Plan(null), "music"));
+        Assert.False(MediaSetupPlanner.GuidedMusicOfferFits(item, hardware.ForInstalledComfyPortable(amd)));
+        Assert.True(MediaSetupPlanner.PlanMusic(true, MusicCheckpointInventory.ExpectedSize).Ready);
+
+        MediaSetupPlan Plan(ComfyBuildIdentity? build) => MediaSetupPlanner.PlanGuidedMusic(true,
+            MusicCheckpointInventory.Missing, hardware, item, Now, true, hardware.ForInstalledComfyPortable(build), build);
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]

@@ -18,6 +18,7 @@ internal sealed record MediaSetupPlan(IReadOnlyList<MediaSetupStep> Steps, DateT
     string? HistoricalCheckpointName = null, DateTime? HistoricalCheckpointObservedUtc = null)
 {
     internal string? CompanionInventoryStamp { get; init; }
+    internal ComfyBuildIdentity? ReviewedOfferBuild { get; init; }
     internal bool Ready => Steps.All(s => s.State == MediaSetupStepState.Done);
 }
 
@@ -130,8 +131,15 @@ internal static class MediaSetupPlanner
         }
     });
 
+    private const string InstalledComfyOfferEstimate =
+        " This estimate uses the installed package's matching adapter capacity, not a loaded device or current free VRAM.";
+
+    internal const string InstalledComfyOfferUnverified =
+        "Simple setup could not confirm a single dedicated adapter for the installed ComfyUI package. Review the runtime in Runtime Manager or choose a model manually.";
+
     internal static MediaSetupPlan PlanGuidedMusic(bool comfyInstalled, MusicCheckpointInventory checkpoint, MediaHardware hardware,
-        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
+        MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable, MediaHardware? installedOfferHardware = null,
+        ComfyBuildIdentity? offerBuild = null)
     {
         MediaSetupPlan seed = PlanMusic(comfyInstalled, checkpoint);
         bool cudaBootstrap = !comfyInstalled;
@@ -142,21 +150,22 @@ internal static class MediaSetupPlanner
         bool listed = candidate is not null && MusicDiscoveryOffer.IsEligible(candidate)
             && lastSuccess is { } success && candidate.LastSeenUtc <= success;
         bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
-        MediaFitResult? fit = current ? MusicDiscoveryOffer.Estimate(candidate!, hardware) : null;
+        MediaFitResult? fit = current ? MusicDiscoveryOffer.Estimate(candidate!, installedOfferHardware ?? hardware) : null;
         MediaSetupStep step;
-        if (fit is not null && (fit.Class == MediaFitClass.Fits || fit.IsLightOffload))
+        if (fit is not null && AllowsGuidedFit(fit))
         {
             MediaDiscoveredCandidate chosen = candidate!;
             step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Pending,
                 chosen.SizeBytes, "Current publisher listing matches the reviewed AIO checkpoint. " + fit.Reason
-                    + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty),
+                    + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : installedOfferHardware is null ? string.Empty : InstalledComfyOfferEstimate),
                 chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
                 chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family)
             { PublisherFilePath = chosen.Path };
         }
         else
         {
-            string reason = fit is not null ? fit.Reason + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty) : !usable
+            string reason = current && installedOfferHardware is { VramBytes: null }
+                ? InstalledComfyOfferUnverified : fit is not null ? fit.Reason + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty) : !usable
                 ? "No current music listing is available. Refresh the catalogue when Internet access is permitted."
                 : "No currently listed checkpoint matches the supported music workflow.";
             step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked,
@@ -164,7 +173,8 @@ internal static class MediaSetupPlanner
         }
         bool historical = listed && !current;
         return new MediaSetupPlan(new[] { engine, step },
-            lastSuccess, historical ? candidate!.FileName : null, historical ? candidate!.LastSeenUtc : null);
+            lastSuccess, historical ? candidate!.FileName : null, historical ? candidate!.LastSeenUtc : null)
+        { ReviewedOfferBuild = offerBuild };
     }
 
     internal static string GuidedCheckpointStepId(string type) => type switch
@@ -267,14 +277,16 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan Plan(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds,
         string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null,
-        bool requireCurrentDiscovery = false)
+        bool requireCurrentDiscovery = false, MediaHardware? installedOfferHardware = null,
+        ComfyBuildIdentity? offerBuild = null)
     {
         // Only this discovery-first clean setup installs the known CUDA portable
         // build at the same time. Leave established runtime and legacy routes alone.
         bool cudaBootstrap = requireCurrentDiscovery && allowDiscovered && !facts.ComfyInstalled;
         if (cudaBootstrap) hw = hw.ForManagedCudaBootstrap();
         MediaSetupStep checkpoint = CheckpointStep(catalogue, hw, facts, lastJobSeconds, type,
-            allowDiscovered, discoveryLastSuccessUtc, requireCurrentDiscovery, out MediaCatalogueVariant? historicalCheckpoint);
+            allowDiscovered, discoveryLastSuccessUtc, requireCurrentDiscovery, installedOfferHardware,
+            out MediaCatalogueVariant? historicalCheckpoint);
         if (cudaBootstrap && (checkpoint.State == MediaSetupStepState.Pending
             || checkpoint.State == MediaSetupStepState.Blocked && allowDiscovered && discoveryLastSuccessUtc is not null))
             checkpoint = checkpoint with { Detail = checkpoint.Detail + CudaBootstrapFitNote(hw) };
@@ -301,6 +313,7 @@ internal static class MediaSetupPlanner
         return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint?.FileName,
             historicalCheckpoint?.Discovery?.LastObservedUtc)
         {
+            ReviewedOfferBuild = offerBuild,
             CompanionInventoryStamp = checkpoint.State == MediaSetupStepState.Done
                 && MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, checkpoint.FileName)
                     ? facts.CompanionInventoryStamp : null
@@ -357,7 +370,8 @@ internal static class MediaSetupPlanner
 
     private static MediaSetupStep CheckpointStep(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, Func<string, double?> lastJobSeconds, string type, bool allowDiscovered,
-        DateTime? batchObservedUtc, bool requireCurrentDiscovery, out MediaCatalogueVariant? historicalCheckpoint)
+        DateTime? batchObservedUtc, bool requireCurrentDiscovery, MediaHardware? installedOfferHardware,
+        out MediaCatalogueVariant? historicalCheckpoint)
     {
         historicalCheckpoint = null;
         string title = type switch { "video" => "Video model", "edit" => "Image editing model", _ => "Image model" };
@@ -388,7 +402,9 @@ internal static class MediaSetupPlanner
 
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
-        MediaEvaluatedVariant[] eligible = selection.Ranked.Where(IsGuidedDiscoveryOffer).ToArray();
+        MediaSelection offerSelection = installedOfferHardware is null ? selection : MediaSelectionEngine.Select(
+            catalogue, CapabilityFor(type), "standard", installedOfferHardware, facts.InstalledCheckpoints, lastJobSeconds);
+        MediaEvaluatedVariant[] eligible = offerSelection.Ranked.Where(IsGuidedDiscoveryOffer).ToArray();
         // A present but inactive checkpoint may be reviewed from a current
         // publisher listing. Keep it Pending: the guided executor must verify
         // bytes, loader and companions before activating it, like a new file.
@@ -418,7 +434,8 @@ internal static class MediaSetupPlanner
                 ? $"No Standard {type} model is eligible for guided setup. {selection.Explanation}"
                 : !allowDiscovered || batchObservedUtc is null
                     ? "No current discovery can be used. Refresh the catalogue when Internet access is permitted, or review models manually in Model Hub."
-                    : CurrentStandardFitRefusal(selection.Ranked, batchObservedUtc)
+                    : installedOfferHardware is { VramBytes: null } ? InstalledComfyOfferUnverified
+                    : CurrentStandardFitRefusal(offerSelection.Ranked, batchObservedUtc)
                         ?? "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
             if (requireCurrentDiscovery && selection.Ranked.Any(v => v.Installed
                 && v.Variant.IsDiscovered && v.Variant.Lane == "standard"))
@@ -436,7 +453,8 @@ internal static class MediaSetupPlanner
             ? ModelDiscoveryIdentity.PinnedUrl(chosen.Repository!, chosen.Revision!, chosen.Path!)
             : chosen.DownloadUrl;
         return new(checkpointId, title, MediaSetupStepState.Pending, chosen.SizeBytes ?? pick.Fit.WeightBytes,
-            chosen.Title + ": " + pick.Fit.Reason, chosen.FileName, chosen.Repository, download,
+            chosen.Title + ": " + pick.Fit.Reason + (installedOfferHardware is null ? string.Empty : InstalledComfyOfferEstimate),
+            chosen.FileName, chosen.Repository, download,
             chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily)
         {
             DiscoveryPin = requireCurrentDiscovery && chosen.IsDiscovered ? DiscoveryPin(pick) : null
@@ -477,8 +495,13 @@ internal static class MediaSetupPlanner
         };
     }
 
-    private static bool FitsGuidedSetup(MediaEvaluatedVariant value) =>
-        value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload;
+    private static bool AllowsGuidedFit(MediaFitResult fit) =>
+        fit.Class == MediaFitClass.Fits || fit.IsLightOffload;
+
+    internal static bool GuidedMusicOfferFits(MediaDiscoveredCandidate candidate, MediaHardware hw) =>
+        AllowsGuidedFit(MusicDiscoveryOffer.Estimate(candidate, hw));
+
+    private static bool FitsGuidedSetup(MediaEvaluatedVariant value) => AllowsGuidedFit(value.Fit);
 
     private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value) =>
         FitsGuidedSetup(value) && HasGuidedDiscoveryMetadata(value.Family, value.Variant);
@@ -563,8 +586,11 @@ internal static class MediaSetupPlanner
     {
         MediaSetupStep? step = plan.Steps.FirstOrDefault(s => s.Id == GuidedCheckpointStepId(type) && s.State == MediaSetupStepState.Pending);
         if (step is null || (type == "music" && step.IsDiscovered && MusicDiscoveryOffer.ReviewedStepPath(step) is null)) return null;
-        byte[] offer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
-            new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes, step.Sha256, step.License, step.IsDiscovered, step.FamilyId, step.RegistryFamilyId });
+        var file = new { type, step.FileName, step.RepoId, step.DownloadUrl, step.Revision, step.SizeBytes,
+            step.Sha256, step.License, step.IsDiscovered, step.FamilyId, step.RegistryFamilyId };
+        byte[] offer = plan.ReviewedOfferBuild is { } build
+            ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { file, build })
+            : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(file);
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(offer)).ToLowerInvariant();
     }
 }

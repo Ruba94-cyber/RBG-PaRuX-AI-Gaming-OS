@@ -22,7 +22,7 @@ public sealed class MediaSetupService
     private readonly object _gate = new();
     private sealed record SetupRequest(string Type, bool Discover, string? Offer, bool VerifyOnly, CancellationToken InternetEpoch,
         string? VerificationStamp, GuidedMediaDiscoveryPin? InstalledPin, CancellationToken ComfyInternetEpoch, LocalAiPaths.GuidedMediaOverrideSnapshot? PriorMediaOverride,
-        bool RequiresCudaBootstrap);
+        bool RequiresCudaBootstrap, ComfyBuildIdentity? ReviewedOfferBuild);
     private readonly Queue<SetupRequest> _queuedTypes = new();
     private CancellationTokenSource? _cts;
     // True from the moment a run is started until the drain under _gate finds nothing queued. Decisions read this flag
@@ -45,6 +45,9 @@ public sealed class MediaSetupService
     internal Func<string, GuidedMediaDiscoveryPin, CancellationToken, Task<FileStream>>? InstalledDiscoveryVerifyOverride { get; init; }
     internal Func<DateTime>? MusicStatusObservationClock { get; init; }
     internal Func<MediaDiscoveryLive.Snapshot>? FixedOfferSnapshotOverride { get; init; }
+
+    internal Func<ComfyBuildIdentity?>? InstalledComfyOfferBuildOverride { get; init; }
+    internal Func<MediaHardware>? InstalledComfyOfferHardwareOverride { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
         ThreedService? threed = null, CutoutService? cutout = null, InternetSettingsService? internet = null)
@@ -125,9 +128,11 @@ public sealed class MediaSetupService
             MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
             bool usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: _internet.GetEnabled);
             var (hardware, _, _) = MediaCatalogueLive.DetectHardware();
+            ComfyBuildIdentity? build = comfy ? ReadInstalledComfyOfferBuild() : null;
             return MediaSetupPlanner.WithMusicVerification(
                 MediaSetupPlanner.PlanGuidedMusic(comfy, checkpoint, hardware, snapshot.ReviewedMusic,
-                    snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable),
+                    snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable,
+                    comfy ? hardware.ForInstalledComfyPortable(build) : null, build),
                 checkpoint, stamp);
         }
         if (type != "speech") return CurrentPlan(type, discover, _internet.GetEnabled, observeOnly);
@@ -211,8 +216,31 @@ public sealed class MediaSetupService
             }
         }
         MediaSetupFacts facts = ReadFacts(type, observeOnly);
+        bool installedOffer = discover && facts.ComfyInstalled;
+        ComfyBuildIdentity? build = installedOffer ? ReadInstalledComfyOfferBuild() : null;
         return MediaSetupPlanner.Plan(catalogue, hw, facts,
-            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess, requireCurrentDiscovery: discover);
+            MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess, requireCurrentDiscovery: discover,
+            installedOfferHardware: installedOffer ? hw.ForInstalledComfyPortable(build) : null, offerBuild: build);
+    }
+
+    private static ComfyBuildIdentity? ReadInstalledComfyOfferBuild()
+    {
+        try
+        {
+            ComfyBuildIdentity? active = new ComfyRuntimeStore().GetActiveIdentity();
+            return active is not null && ComfyBuildCatalog.NormalizeVariant(active.Variant) == active.Variant
+                && active.Tag != "legacy" ? active : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    private MediaHardware CurrentInstalledComfyOfferHardware(ComfyBuildIdentity reviewed)
+    {
+        Func<ComfyBuildIdentity?> read = InstalledComfyOfferBuildOverride ?? ReadInstalledComfyOfferBuild;
+        ComfyBuildIdentity? before = read();
+        MediaHardware observed = InstalledComfyOfferHardwareOverride?.Invoke() ?? MediaCatalogueLive.DetectHardware().Hardware;
+        ComfyBuildIdentity? after = read();
+        return observed.ForInstalledComfyPortable(before == reviewed && after == reviewed ? reviewed : null);
     }
 
     internal static string NormalizeType(string? type) => type is "video" or "edit" or "speech" or "3d" or "music" or "cutout" ? type : "image";
@@ -386,7 +414,7 @@ public sealed class MediaSetupService
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
             verifyOnly && (type == "music" || installedPin is not null) ? current?.CompanionInventoryStamp : null,
             installedPin, supportsComfy ? currentEpoch : CancellationToken.None, prior,
-            RequiresGuidedCudaBootstrap(current));
+            RequiresGuidedCudaBootstrap(current), current?.ReviewedOfferBuild);
         if (verifyOnly && !CanVerifyOnly(current!, type)) return InventoryChanged();
         if (discoverSetup && !verifyOnly && type is ("image" or "edit" or "video")
             && current?.Steps.FirstOrDefault(step => step.Id == MediaSetupPlanner.GuidedCheckpointStepId(type)
@@ -622,6 +650,9 @@ public sealed class MediaSetupService
                         var snapshot = FixedOfferSnapshotOverride?.Invoke() ?? MediaDiscoveryLive.ReadSnapshot();
                         if (!MediaSetupPlanner.IsCurrentGuidedFixedCheckpointOffer(type, step, snapshot, DateTime.UtcNow))
                             throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; no model download was started.");
+                        if (type == "music" && request.ReviewedOfferBuild is { } musicBuild
+                            && !MediaSetupPlanner.GuidedMusicOfferFits(snapshot.ReviewedMusic!, CurrentInstalledComfyOfferHardware(musicBuild)))
+                            throw GuidedOfferHardwareChanged(step);
                         stepTimeout.Token.ThrowIfCancellationRequested();
                     }
                     if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
@@ -1104,7 +1135,7 @@ public sealed class MediaSetupService
         return plan;
     }
 
-    private static void RequireCurrentGuidedCheckpointOffer(SetupRequest request, MediaSetupStep step)
+    private void RequireCurrentGuidedCheckpointOffer(SetupRequest request, MediaSetupStep step)
     {
         if (!request.Discover || !step.IsDiscovered) return;
         // Passive local catalogue read only. The existing internet epoch, byte/companion
@@ -1113,13 +1144,18 @@ public sealed class MediaSetupService
         DateTime now = DateTime.UtcNow;
         var review = MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, now)
             ? MediaSetupPlanner.ReviewGuidedCheckpointOffer(snapshot.CatalogueForGuidedSetup(now), snapshot.Status.LastSuccess,
-                step, request.Type, MediaCatalogueLive.DetectHardware().Hardware, request.RequiresCudaBootstrap)
+                step, request.Type, request.ReviewedOfferBuild is { } build
+                    ? CurrentInstalledComfyOfferHardware(build) : MediaCatalogueLive.DetectHardware().Hardware,
+                request.RequiresCudaBootstrap)
             : MediaSetupPlanner.GuidedOfferReview.NotCurrent;
         if (review == MediaSetupPlanner.GuidedOfferReview.HardwareNotAdmitted)
-            throw new MediaSetupException(step.Id, "The detected hardware no longer meets the estimated fit for the reviewed model. Review setup again; the previous checkpoint was not changed.");
+            throw GuidedOfferHardwareChanged(step);
         if (review != MediaSetupPlanner.GuidedOfferReview.Ready)
             throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; the previous checkpoint was not changed.");
     }
+
+    private static MediaSetupException GuidedOfferHardwareChanged(MediaSetupStep step) => new(step.Id,
+        "The installed runtime or detected hardware no longer confirms estimated fit for the reviewed model. Review setup again; the previous checkpoint was not changed.");
 
     private async Task ActivatePreparedCheckpointAsync(SetupRequest request, PreparedGuidedCheckpoint prepared,
         MediaCompanionActivationLease heldCompanions, string verifiedStamp,
