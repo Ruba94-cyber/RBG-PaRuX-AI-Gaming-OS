@@ -37,6 +37,8 @@ namespace PaRuX.Services
                     if (!ReferenceEquals(_conversation, value))
                     {
                         _comicDiscussion = null;
+                        if (_conversation.Messages is { } oldMessages)
+                            foreach (var oldMessage in oldMessages) oldMessage.ChainedVideoImage = null;
                         _conversation = value;
                         Interlocked.Increment(ref _conversationRevision);
                     }
@@ -3630,6 +3632,7 @@ namespace PaRuX.Services
 
             Conversation turnConversation = dictationOwner ?? Conversation;
             long printableVisit = ConversationRevision;
+            long turnConversationRevision = ConversationRevision;
             long computerUseTurnRevision = ConversationRevision;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
             ChatMessage? turnUser = turnConversation.Messages.LastOrDefault(m => m.Role == "user");
@@ -3800,14 +3803,19 @@ namespace PaRuX.Services
                     string path = Path.Combine(outputFolder,
                         Guid.NewGuid().ToString("N") + extension);
                     File.WriteAllBytes(path, bytes);
-                    ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
+                    var saved = new ChatAttachment
                     {
                         FileName = image.FileName,
                         LocalPath = path,
                         MediaType = image.MediaType,
                         SizeBytes = bytes.LongLength
-                    }, reply.MediaJobId ?? Guid.NewGuid().ToString("N"), T("Generated locally · ", "Generato localmente · ") + image.Width + "×" + image.Height
+                    };
+                    string imageJobId = reply.MediaJobId ?? Guid.NewGuid().ToString("N");
+                    ChatMediaJobReconciler.ApplyCompleted(reply, saved, imageJobId, T("Generated locally · ", "Generato localmente · ") + image.Width + "×" + image.Height
                         + " · seed " + image.Seed);
+                    if (reply.MediaChainVideoPending && bytes.LongLength <= ChatMediaRetryPlanner.MaximumRetainedVideoSourceBytes)
+                        SaveChainedImageReceipt(turnConversation, turnConversationRevision, reply, saved, imageJobId,
+                            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), bytes.LongLength);
                     Persist();
                     // "Generate an image, then animate it": the second step reuses this image.
                     if (RouterService.HasFollowUpVideoStep(request.Content))
@@ -3912,6 +3920,7 @@ namespace PaRuX.Services
                         if (storyDeliveryCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != storyDeliveryCore)
                             throw new IOException("The reviewed Core changed before starting the storyboard clip.");
                     }
+                    Action? reviewedChainedDelivery = null;
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
@@ -3928,7 +3937,8 @@ namespace PaRuX.Services
                         pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope
                             : requiresStoryboardTail ? RequireReviewedStoryDeliveryCore : null,
                         firstPinnedVideoAttempt: pinsVideo,
-                        verifyBeforeTracking: requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null).ConfigureAwait(false);
+                        verifyBeforeTracking: requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null,
+                        captureInitialDelivery: verify => reviewedChainedDelivery = verify).ConfigureAwait(false);
                     RequireCurrentPinnedVideo();
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
@@ -4050,6 +4060,8 @@ namespace PaRuX.Services
                             }
                         }
                     }
+                    else if (reviewedChainedDelivery is not null)
+                        AttachReviewedChainedVideo(reply, video, reviewedChainedDelivery);
                     else
                     {
                         byte[] bytes = Convert.FromBase64String(video.Base64Data);

@@ -30,6 +30,7 @@ namespace PaRuX.Services
         public const string Completed = "completed";
         public const string Failed = "failed";
         public const string Cancelled = "cancelled";
+        internal const string RetainedImageVideoUnconfirmed = "retained-image-video-unconfirmed";
         internal const string StoryboardUnconfirmed = "storyboard-video-unconfirmed";
 
         public const string CancelledText = "Media generation was cancelled.";
@@ -131,7 +132,11 @@ namespace PaRuX.Services
             m.MediaProgressPercent = 100;
             m.MediaEtaSeconds = null;
             m.IsError = false;
-            if (IsVideo(m)) m.MediaChainVideoPending = false;
+            if (IsVideo(m))
+            {
+                m.MediaChainVideoPending = false;
+                m.ChainedVideoImage = null;
+            }
         }
 
         public static bool HasFinishedImage(ChatMessage m) =>
@@ -200,6 +205,7 @@ namespace PaRuX.Services
                     return new ChatMediaPresentation(true,
                         stage + " · " + Math.Clamp(m.MediaProgressPercent, 0, 100) + "%" + estimate,
                         null, false, string.Empty);
+                case RetainedImageVideoUnconfirmed:
                 case StoryboardUnconfirmed:
                     return new ChatMediaPresentation(false, null, m.MediaJobError, false, string.Empty);
                 case Cancelled:
@@ -359,9 +365,6 @@ namespace PaRuX.Services
         // A chained retry is image-to-video, never an implicit text-to-video retry. Keep
         // the bound equal to the Core recovered image budget and read one owned snapshot.
         internal const int MaximumRetainedVideoSourceBytes = 64 * 1024 * 1024;
-        internal static Task<string> ReadRetainedVideoSourceAsync(ChatMediaRetryPlan plan, CancellationToken ct) =>
-            ReadVideoSourceFileAsync(plan.SourceImagePath, ct, expectedSize: 0);
-
         private static async Task<string> ReadVideoSourceFileAsync(string? path, CancellationToken ct, long expectedSize)
         {
             ct.ThrowIfCancellationRequested();

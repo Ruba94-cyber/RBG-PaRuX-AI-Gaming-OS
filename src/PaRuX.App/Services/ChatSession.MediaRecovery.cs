@@ -23,10 +23,32 @@ namespace PaRuX.Services
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null,
-            Action<string>? captureJobId = null, bool firstPinnedVideoAttempt = false, Action? verifyBeforeTracking = null)
+            Action<string>? captureJobId = null, bool firstPinnedVideoAttempt = false, Action? verifyBeforeTracking = null,
+            WorkflowQueueIdentity? retainedVideoPeer = null, Action? retainedPostAttempted = null,
+            Action<string>? retainedKnownNegative = null, Action<Action>? captureInitialDelivery = null)
         {
             Conversation owner = Conversation;
+            long ownerVisit = ConversationRevision;
+            var initialChainedImage = kind == "video" && chainVideoPending && retainedVideoPeer is null
+                ? ChainedVideoImage.CaptureRetry(owner, reply, ownerVisit) : null;
+            var initialPeer = initialChainedImage is not null ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
             CancellationTokenSource? source = _cts;
+            string? initialAcceptedJob = null, initialNegative = null;
+            bool initialTracked = false, initialPostAttempted = false;
+            if (initialChainedImage is not null && initialPeer is null)
+                reply.ChainedVideoImage = null;
+            void RequireInitialImageVideo()
+            {
+                ct.ThrowIfCancellationRequested();
+                if (source?.Token != ct || !ReferenceEquals(source, _cts) || !ReferenceEquals(owner, Conversation)
+                    || ownerVisit != ConversationRevision || initialChainedImage != ChainedVideoImage.Capture(owner, reply, ownerVisit)
+                    || GamingManager.Current.IsActive || (initialTracked
+                        ? reply.MediaJobKind != "video" || reply.MediaJobState != ChatMediaJobReconciler.Running
+                            || reply.MediaJobId != initialAcceptedJob
+                        : ChainedVideoImage.CaptureRetry(owner, reply, ownerVisit) != initialChainedImage))
+                    throw new LocalAiException(T("The initial image video visit changed.",
+                        "La sessione video con l’immagine iniziale è cambiata."));
+            }
             var binding = source != null && source.Token == ct
                 && owner.Messages.Any(m => ReferenceEquals(m, reply))
                 ? new InlineMediaCancellation(owner, reply, source, Reattached: false) : null;
@@ -78,6 +100,11 @@ namespace PaRuX.Services
                 else
                 {
                     verifyBeforeTracking?.Invoke();
+                    if (initialPeer is not null)
+                    {
+                        RequireInitialImageVideo();
+                        initialTracked = true;
+                    }
                     ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
                     Persist();
                 }
@@ -86,12 +113,40 @@ namespace PaRuX.Services
                     ChatMediaJobReconciler.ReportProgress(reply, job);
                     progress.Report(job);
                 });
-                return await MediaJobClient.Current.RunAsync(request, tracked, ct, id =>
+                void RecordAcceptedJob(string id)
                 {
                     captureJobId?.Invoke(id);
+                    if (initialPeer is not null) initialAcceptedJob = id;
                     ChatMediaJobReconciler.SetJobId(reply, id);
                     Persist();
-                }, verifyBeforeCreate: verifyCreate).ConfigureAwait(false);
+                }
+                if (initialPeer is not null)
+                {
+                    void RequireReviewedInitial()
+                    {
+                        RequireInitialImageVideo();
+                        verifyCreate?.Invoke();
+                        if (PaRuXServerController.TryReadReviewedCoreIdentity() != initialPeer)
+                            throw new LocalAiException(T("The reviewed local Core changed.", "Il Core locale verificato è cambiato."));
+                    }
+                    var result = await MediaJobClient.Current.RunRetainedImageVideoAsync(request, tracked, initialPeer,
+                        RecordAcceptedJob, RequireReviewedInitial, () => initialPostAttempted = true, status =>
+                        {
+                            initialNegative = status;
+                            if (initialAcceptedJob is { } id)
+                                ChainedVideoImage.RecordInitialNegative(owner, reply, ownerVisit, id, status, ChainedPeer(initialPeer));
+                        }, ct).ConfigureAwait(false);
+                    RequireReviewedInitial();
+                    captureInitialDelivery?.Invoke(RequireReviewedInitial);
+                    return result;
+                }
+                return retainedVideoPeer is not null
+                    ? await MediaJobClient.Current.RunRetainedImageVideoAsync(request, tracked, retainedVideoPeer,
+                        RecordAcceptedJob, verifyCreate ?? throw new InvalidOperationException(),
+                        retainedPostAttempted ?? throw new InvalidOperationException(),
+                        retainedKnownNegative ?? throw new InvalidOperationException(), ct).ConfigureAwait(false)
+                    : await MediaJobClient.Current.RunAsync(request, tracked, ct, RecordAcceptedJob,
+                        verifyBeforeCreate: verifyCreate).ConfigureAwait(false);
             }
             catch (LocalAiException ex) when (reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
                 && string.IsNullOrEmpty(reply.MediaJobId)
@@ -99,6 +154,17 @@ namespace PaRuX.Services
             {
                 throw new LocalAiException(T("The local engine could not start this video. Check that the scene and video have the same aspect ratio and that the selected model supports image-to-video. ",
                     "Il motore locale non ha potuto avviare questo video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
+            }
+            catch (Exception error)
+            {
+                if (initialChainedImage is not null && reply.ChainedVideoImage == initialChainedImage.Receipt)
+                    reply.ChainedVideoImage = null;
+                if (error is MediaJobClient.ReviewedImageVideoStopUnconfirmedException stop)
+                    throw new LocalAiException(ReviewedStopMessage(stop));
+                if (initialPostAttempted && initialNegative is null)
+                    throw new LocalAiException(T("The first image video outcome is unconfirmed. This image retry was retired to prevent a duplicate job.",
+                        "L’esito del primo video da immagine non è confermato. Il tentativo è stato disabilitato per evitare un lavoro duplicato."));
+                throw;
             }
             finally
             {
@@ -118,7 +184,8 @@ namespace PaRuX.Services
 
         private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
             Action? verifySource = null, Action<string>? captureOutputDigest = null,
-            Action<ChatAttachment, string>? commitStoryboardClip = null, bool keepUnattachedStoryboardStage = false)
+            Action<ChatAttachment, string>? commitStoryboardClip = null, bool keepUnattachedStoryboardStage = false,
+            byte[]? reviewedVideoBody = null)
         {
             AppSettings settings = SettingsStore.Current.Data;
             bool pinnedEdit = verifySource is not null && !video;
@@ -133,11 +200,13 @@ namespace PaRuX.Services
             if (pinnedEdit && (encoded is not { Length: > 0 }
                 || encoded.Length > ((ChatCharacterReferencePolicy.MaximumBytes + 2) / 3) * 4))
                 throw new LocalAiException("The pinned image edit returned no bounded image payload.");
-            byte[] bytes = !string.IsNullOrEmpty(encoded)
+            if (reviewedVideoBody is not null && (!video || verifySource is null || reviewedVideoBody.LongLength is <= 0 or > ReviewedImageVideoWire.MaximumInlineBytes))
+                throw new LocalAiException("The reviewed video body could not be verified.");
+            byte[] bytes = reviewedVideoBody ?? (!string.IsNullOrEmpty(encoded)
                 ? Convert.FromBase64String(encoded)
                 : verifySource is null && !string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath)
                     ? File.ReadAllBytes(asset.FilePath)
-                    : throw new LocalAiException("The media job returned no readable file.");
+                    : throw new LocalAiException("The media job returned no readable file."));
             if (pinnedEdit && !ChatCharacterReferencePolicy.IsPinnedImageEditOutput(bytes, mediaType))
                 throw new LocalAiException("The pinned image edit returned an unexpected image format.");
             string folder = verifySource is not null ? (video ? AppPaths.GeneratedVideosDir : AppPaths.GeneratedImagesDir) : video
@@ -159,7 +228,12 @@ namespace PaRuX.Services
             if (StorageQuotaService.IsManagedPath(folder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
             if (commitStoryboardClip is null) Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
-            if (verifySource is null) File.WriteAllBytes(path, bytes);
+            if (verifySource is null)
+            {
+                File.WriteAllBytes(path, bytes);
+                if (captureOutputDigest is not null && bytes.LongLength <= ChatMediaRetryPlanner.MaximumRetainedVideoSourceBytes)
+                    captureOutputDigest(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+            }
             else
             {
                 string partial = path + ".partial";
@@ -530,6 +604,51 @@ namespace PaRuX.Services
                 DescribeAsset(asset, video, m.MediaJobKind is "edit" or "img2img"));
         }
 
+        private void AttachReviewedChainedVideo(ChatMessage reply, MediaAsset video, Action verify)
+        {
+            lock (_persistGate)
+            {
+                verify();
+                if (reply.MediaJobId is not { } exactId || !MediaJobReceiptPolicy.IsJobId(exactId)
+                    || !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
+                    throw new LocalAiException("The generated-image video did not return an exact video receipt.");
+                var received = MediaJobClient.TakeReviewedImageVideoBody(video, exactId)
+                    ?? throw new LocalAiException("The exact reviewed video body is not available.");
+                var saved = SaveMediaAsset(video, true, reply, verify, reviewedVideoBody: received);
+                ChatMediaJobReconciler.ApplyCompleted(reply, saved, exactId, DescribeAsset(video, true, false));
+            }
+        }
+
+        private static string ReviewedStopMessage(MediaJobClient.ReviewedImageVideoStopUnconfirmedException stop) =>
+            stop.Acknowledged
+                ? T("Core acknowledged the stop request; the video's terminal state is unconfirmed.",
+                    "Il Core ha ricevuto la richiesta di arresto; lo stato finale del video non è confermato.")
+                : T("Core did not confirm the stop request; the video may still be active.",
+                    "Il Core non ha confermato la richiesta di arresto; il video potrebbe essere ancora attivo.");
+
+        private static ChainedVideoPeerEvidence ChainedPeer(WorkflowQueueIdentity peer) =>
+            new(peer.ProcessId, peer.ProcessStartUtcTicks, peer.BootstrapUtcTicks,
+                peer.Endpoint.AbsoluteUri, peer.ImagePath, peer.BootstrapPath);
+
+        private void SaveChainedImageReceipt(Conversation owner, long visit, ChatMessage reply, ChatAttachment saved,
+            string imageJobId, string originalSha256, long originalSize)
+        {
+            lock (_persistGate)
+            {
+                if (!ReferenceEquals(owner, Conversation) || visit != ConversationRevision || owner.IsIncognito
+                    || ChatMediaRetryPlanner.FindOriginalRequest(owner.Messages, reply) is not { } predecessor)
+                    return;
+                ConversationBranching.EnsureMessageId(predecessor);
+                ConversationBranching.EnsureMessageId(reply);
+                var receipt = ChainedVideoImage.Issue(owner, reply, saved, imageJobId, visit, originalSha256, originalSize);
+                if (receipt is null) return;
+                PrepareConversationAttribution(owner);
+                if (HistoryStore.Save(owner, localCheckpoint: true)
+                    && ReferenceEquals(owner, Conversation) && visit == ConversationRevision)
+                    reply.ChainedVideoImage = receipt;
+            }
+        }
+
         /// <summary>Retries a failed/cancelled (or half-finished chained) media reply as a new job on the same message.</summary>
         public async Task RetryMediaAsync(ChatMessage reply)
         {
@@ -559,6 +678,16 @@ namespace PaRuX.Services
                 return;
             }
 
+            var retainedPeer = plan.RequiresRetainedVideoSource ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
+            var retainedImage = retainedPeer is not null ? ChainedVideoImage.CaptureRetry(owner, reply, visit, ChainedPeer(retainedPeer)) : null;
+            if (plan.RequiresRetainedVideoSource && (retainedImage is null || retainedPeer is null))
+            {
+                Status = T("The original generated image or its reviewed local Core could not be verified. No video was restarted.",
+                    "Impossibile verificare l’immagine generata originale o il Core locale verificato. Nessun video è stato riavviato.");
+                RaiseState();
+                return;
+            }
+
             var cts = new CancellationTokenSource();
             _cts = cts;
             IsBusy = true;
@@ -567,10 +696,29 @@ namespace PaRuX.Services
             RaiseState();
             bool scopedTrackingBegan = false, scopedResultHandled = false;
             string? scopedAcceptedJob = null;
+            bool retainedPostAttempted = false;
+            string? retainedKnownNegative = null;
+            bool retainedTrackingBegan = false;
+            string? retainedAcceptedJobId = null;
+            string? beforeRetainedState = reply.MediaJobState, beforeRetainedJobId = reply.MediaJobId;
             bool OwnsScopedOriginalVisit() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit
                 && ReferenceEquals(_cts, cts) && ReferenceEquals(_retryingMediaReply, reply);
             bool MayAttachScopedResult() => OwnsScopedOriginalVisit() && !cts.IsCancellationRequested
                 && !GamingManager.Current.IsActive;
+            void RequireRetainedRetry()
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (!MayAttachScopedResult() || retainedImage is null || retainedPeer is null
+                    || PaRuXServerController.TryReadReviewedCoreIdentity() != retainedPeer
+                    || retainedImage != ChainedVideoImage.Capture(owner, reply, visit)
+                    || (retainedTrackingBegan
+                        ? reply.MediaJobKind != "video" || reply.MediaJobState != ChatMediaJobReconciler.Running
+                            || reply.MediaJobId != retainedAcceptedJobId
+                        : reply.MediaJobState != beforeRetainedState || reply.MediaJobId != beforeRetainedJobId))
+                    throw new LocalAiException(T("The original image or the retry visit changed. No different video source was used.",
+                        "L’immagine originale o la sessione del tentativo è cambiata. Non è stata usata un’altra immagine."));
+            }
+
             void RequireScopedRetry(bool trackingStarted)
             {
                 if (!scopedVideo) return;
@@ -634,7 +782,7 @@ namespace PaRuX.Services
                 {
                     try
                     {
-                        sourceBase64 = await ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, cts.Token).ConfigureAwait(false);
+                        sourceBase64 = await retainedImage!.ReadAsync(RequireRetainedRetry, cts.Token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                     {
@@ -662,7 +810,9 @@ namespace PaRuX.Services
 
                 RequireScopedRetry(trackingStarted: false);
                 AppSettings settings = SettingsStore.Current.Data;
-                await PaRuXServerController.Current.EnsureRunningAsync(new Progress<string?>(s => { Status = s; RaiseState(); }), cts.Token).ConfigureAwait(false);
+                if (retainedPeer is null)
+                    await PaRuXServerController.Current.EnsureRunningAsync(new Progress<string?>(s => { Status = s; RaiseState(); }), cts.Token).ConfigureAwait(false);
+                else RequireRetainedRetry();
                 RequireScopedRetry(trackingStarted: false);
                 Status = null;
 
@@ -674,8 +824,13 @@ namespace PaRuX.Services
                             Type = "image", Prompt = plan.Prompt, Seed = plan.Seed,
                             Width = settings.GeneratedImageWidth, Height = settings.GeneratedImageHeight
                         }, StatusProgress(reply), cts.Token).ConfigureAwait(false);
-                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(image, false),
-                        reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(image, false, false));
+                    string? savedDigest = null;
+                    string imageJobId = reply.MediaJobId ?? Guid.NewGuid().ToString("N");
+                    var savedImage = SaveMediaAsset(image, false, captureOutputDigest: plan.RunVideo
+                        && !string.IsNullOrEmpty(image.Base64Data) ? observedDigest => savedDigest = observedDigest : null);
+                    ChatMediaJobReconciler.ApplyCompleted(reply, savedImage, imageJobId, DescribeAsset(image, false, false));
+                    if (savedDigest is not null)
+                        SaveChainedImageReceipt(owner, visit, reply, savedImage, imageJobId, savedDigest, savedImage.SizeBytes);
                     sourceBase64 = image.Base64Data;
                     Persist();
                 }
@@ -688,7 +843,9 @@ namespace PaRuX.Services
                         if (string.IsNullOrEmpty(sourceBase64))
                             throw new LocalAiException("The original scene image could not be verified.");
                     }
+                    else if (retainedPeer is not null) RequireRetainedRetry();
                     else if (plan.ExplicitVideoRequest is not null) RequireExplicitRetryScope();
+                    Action? initialDelivery = null;
                     MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", plan.RunImage || ChatMediaJobReconciler.HasFinishedImage(reply),
                         new MediaJobRequest
                         {
@@ -701,13 +858,24 @@ namespace PaRuX.Services
                             Steps = reviewedVideo?.Steps ?? settings.GeneratedVideoSteps, Seed = reviewedVideo?.Seed ?? plan.Seed
                         }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope
                             : scopedVideo ? () => RequireScopedRetry(trackingStarted: true)
+                            : retainedPeer is not null ? RequireRetainedRetry
                             : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null,
-                        captureJobId: scopedVideo ? id => scopedAcceptedJob = id : null,
+                        captureJobId: scopedVideo ? id => scopedAcceptedJob = id
+                            : retainedPeer is not null ? id => retainedAcceptedJobId = id : null,
                         verifyBeforeTracking: scopedVideo ? () =>
                         {
                             RequireScopedRetry(trackingStarted: false);
                             scopedTrackingBegan = true;
-                        } : null).ConfigureAwait(false);
+                        } : retainedPeer is not null ? () =>
+                        {
+                            RequireRetainedRetry();
+                            retainedTrackingBegan = true;
+                        } : null,
+                        retainedVideoPeer: retainedPeer, retainedPostAttempted: retainedPeer is not null
+                            ? () => retainedPostAttempted = true : null, retainedKnownNegative: retainedPeer is not null
+                            ? outcome => retainedKnownNegative = outcome : null,
+                        captureInitialDelivery: verify => initialDelivery = verify).ConfigureAwait(false);
+                    if (retainedPeer is not null) RequireRetainedRetry();
                     if (scopedVideo)
                     {
                         scopedResultHandled = true;
@@ -723,9 +891,12 @@ namespace PaRuX.Services
                     string? videoJobId = reply.MediaJobId;
                     if (pinsVideo && !MediaJobReceiptPolicy.IsJobId(videoJobId))
                         throw new LocalAiException(T("The local video receipt could not be verified.", "La ricevuta del video locale non è verificabile."));
-                    ChatMediaJobReconciler.ApplyCompleted(reply,
-                        SaveMediaAsset(video, true, reply, pinsVideo ? RequirePinnedRetryScope : null),
-                        videoJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
+                    if (retainedPeer is not null) AttachReviewedChainedVideo(reply, video, RequireRetainedRetry);
+                    else if (initialDelivery is not null) AttachReviewedChainedVideo(reply, video, initialDelivery);
+                    else
+                        ChatMediaJobReconciler.ApplyCompleted(reply,
+                            SaveMediaAsset(video, true, reply, pinsVideo ? RequirePinnedRetryScope : null),
+                            videoJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
                 }
 
                 if (plan.RunEdit)
@@ -752,6 +923,34 @@ namespace PaRuX.Services
                         reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(edited, false, true));
                 }
             }
+            catch (Exception ex) when (retainedPeer is not null)
+            {
+                bool unconfirmed = retainedPostAttempted && retainedKnownNegative is null;
+                if ((unconfirmed || retainedKnownNegative == "cancelled" || cts.IsCancellationRequested)
+                    && reply.ChainedVideoImage == retainedImage?.Receipt)
+                    reply.ChainedVideoImage = null;
+                if (OwnsScopedOriginalVisit())
+                {
+                    if (unconfirmed)
+                    {
+                        // A failed observation after POST is not proof of no accepted job.
+                        // Retire this receipt and suppress Retry rather than creating a duplicate.
+                        ChatMediaJobReconciler.ApplyFailure(reply, ex is MediaJobClient.ReviewedImageVideoStopUnconfirmedException stop
+                            ? ReviewedStopMessage(stop) : T(
+                                "The video start outcome is unconfirmed. This image retry was retired to prevent a duplicate job.",
+                                "L’esito dell’avvio del video non è confermato. Il tentativo è stato disabilitato per evitare un lavoro duplicato."));
+                        reply.MediaJobState = ChatMediaJobReconciler.RetainedImageVideoUnconfirmed;
+                    }
+                    else if (ex is OperationCanceledException) ChatMediaJobReconciler.ApplyCancelled(reply);
+                    else
+                    {
+                        if (retainedKnownNegative == "failed" && retainedAcceptedJobId is not null)
+                            ChainedVideoImage.RecordInitialNegative(owner, reply, visit, retainedAcceptedJobId, "failed", ChainedPeer(retainedPeer));
+                        ChatMediaJobReconciler.ApplyFailure(reply, ex is LocalAiException
+                            ? ex.Message : T("The exact image video retry failed.", "Il tentativo video con l’immagine esatta non è riuscito."));
+                    }
+                }
+            }
             catch (OperationCanceledException) { ChatMediaJobReconciler.ApplyCancelled(reply); }
             catch (ScopedStoryboardRetryRetiredException ex)
             {
@@ -775,7 +974,7 @@ namespace PaRuX.Services
                 Status = null;
                 _cts = null;
                 try { cts.Dispose(); } catch { }
-                if (!scopedVideo || (ReferenceEquals(owner, Conversation) && ConversationRevision == visit))
+                if ((!scopedVideo && retainedPeer is null) || (ReferenceEquals(owner, Conversation) && ConversationRevision == visit))
                 {
                     NotifyMediaChanged(reply);
                     if (!scopedResultHandled) Persist();

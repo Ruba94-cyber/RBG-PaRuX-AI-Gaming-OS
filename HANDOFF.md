@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the exact current-visit source and prevent duplicate image-video retries
+
+A same-visit transient receipt is issued only after acknowledged durable ordinary image save. The exact existing source, request and one attested running Core remain bound through a bounded canonical create receipt, compact poll and same-job complete inline binary response. Unknown results disable re-launch rather than resending. One exact separate short Stop request may acknowledge receipt, not terminal arrest. Reopened, synced or imported chats have no retry authority, and legacy first behavior does not grant it. Actual extracted tracking, SQLite, strict transport and synthetic cold socket tests passed 80/80, with 22 inherited controls and a legacy negative same-size replacement case. Native Windows, real Core, ComfyUI, codecs, actual GPU media and post-reopen recovery remain NOT RUN.
+
+Integration range base `65f4f86`.
+
 ## 2026-12-20 — Do not recommend exact new architectures from an ambiguous runtime tag
 
 The default Starter, Model Hub and Onboarding exclude unverified exact architectures when installed package evidence is incomplete or ambiguous, instead of borrowing a sibling or asserting an update is needed. The ordinary local canonical core is a package observation only, not a loaded child. The whole Semantic Server compile with unrelated offline JS index signature stub and actual linked Core and App matrix passed: 285 checks, with 275 of 282 comparable checks passing on unchanged production and three new path guard checks. No actual Windows package startup, GPU inference, runtime load or authority change.

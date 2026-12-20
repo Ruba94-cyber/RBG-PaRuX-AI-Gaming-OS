@@ -11,6 +11,13 @@ namespace PaRuX.Models
         string ReplyId, string SourceId, string SourceSha256, string PromptSha256,
         int Width, int Height, double DurationSeconds, int Fps, int Steps, long Seed);
 
+    internal sealed record ChainedVideoPeerEvidence(int ProcessId, long ProcessStartUtcTicks, long BootstrapUtcTicks,
+        string Endpoint, string ImagePath, string BootstrapPath);
+
+    internal sealed record ChainedVideoImageReceipt(long Visit, string ChatId, string RequestId, string ReplyId,
+        string AttachmentId, string ImageJobId, string MediaType, string PathSha256, string ImageSha256, string PromptSha256, long SizeBytes,
+        string? PriorConfirmedFailureJobId = null, ChainedVideoPeerEvidence? PriorFailurePeer = null);
+
     public sealed record PrintableHoleRetryReceipt(string RequestId, string TargetId, string SourceSha256, string InputsSha256);
 
     internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson)
@@ -264,6 +271,9 @@ namespace PaRuX.Models
 
         /// <summary>True while an image-then-video chat request still owes its video step.</summary>
         public bool MediaChainVideoPending { get; set; }
+        // Same-visit Retry admission, never part of history/sync/backup or a branch.
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal ChainedVideoImageReceipt? ChainedVideoImage { get; set; }
     }
 
     /// <summary>Thread-safe text holder: appends go to a StringBuilder, the string is built lazily and cached.</summary>

@@ -232,26 +232,6 @@ public sealed class ChatMediaJobReconcilerTests
     }
 
     [Fact]
-    public async Task Retained_source_uses_exact_bounded_file_and_cancellation()
-    {
-        string path = Path.Combine(Path.GetTempPath(), "parux-retained-" + Guid.NewGuid().ToString("N") + ".png");
-        var plan = new ChatMediaRetryPlan { RunVideo = true, RequiresRetainedVideoSource = true, SourceImagePath = path };
-        try
-        {
-            await Assert.ThrowsAsync<FileNotFoundException>(() => ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
-            var bytes = new byte[] { 11, 22, 33 };
-            await File.WriteAllBytesAsync(path, bytes);
-            Assert.Equal(Convert.ToBase64String(bytes), await ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, new CancellationToken(true)));
-            using (var stream = File.OpenWrite(path))
-                stream.SetLength(ChatMediaRetryPlanner.MaximumRetainedVideoSourceBytes + 1L);
-            await Assert.ThrowsAsync<InvalidDataException>(() => ChatMediaRetryPlanner.ReadRetainedVideoSourceAsync(plan, default));
-        }
-        finally { File.Delete(path); }
-    }
-
-    [Fact]
     public void RetryOfFailedImageReusesPromptAndChainsVideoWhenRequested()
     {
         var user = new ChatMessage { Role = "user", Content = "generate an image of a fox and then animate it" };
@@ -326,7 +306,7 @@ public sealed class ChatMediaJobReconcilerTests
         Assert.Contains("!characterVideo && chainedVideoSourceBase64 is null", live);
         Assert.Contains("videoStartImage != ChatMediaRetryPlanner.SelectExplicitVideoImage(request)", live);
         Assert.Contains("ReadExplicitVideoImageAsync(videoStartImage!", live);
-        Assert.Contains("explicitVideoImage ? RequireExplicitVideoScope : null", live);
+        Assert.Contains("explicitVideoImage ? RequireExplicitVideoScope", live);
         string retry = Read("ChatSession.MediaRecovery.cs");
         Assert.Contains("ChatMediaRetryPlanner.FindOriginalRequest(owner.Messages, reply)", retry);
         Assert.Contains("ReadExplicitVideoImageAsync(plan.ExplicitVideoStartImage!", retry);
