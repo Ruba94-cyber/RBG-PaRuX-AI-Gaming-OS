@@ -1029,14 +1029,14 @@ public sealed class LocalAiProcessManager
     public string GetActiveTextModelPath() => ReadTrimmed(LocalAiPaths.ActiveModelPathFile);
 
     internal bool TryRecordExactTextModelIdentity(TextLaunchBinding expected, string modelPath, string sha256,
-        Action recordActiveRole)
+        Action recordActiveRole, ExactCandidateFileId? heldFile = null)
     {
         if (GamingActive || !ReferenceEquals(expected, GetVerifiedCurrentTextLaunchBinding())) return false;
         lock (TextLaunchProofGate)
         {
             if (GamingActive) return false;
             ExactTextModelProof? proof = ExactTextModelProof.CreateForCurrentLaunch(
-                expected, ReadTextLaunchBinding(), modelPath, GetActiveTextModelPath(), sha256);
+                expected, ReadTextLaunchBinding(), modelPath, GetActiveTextModelPath(), sha256, heldFile);
             if (proof is null) return false;
             recordActiveRole();
             Volatile.Write(ref _verifiedTextModelProof, proof);
@@ -1045,13 +1045,13 @@ public sealed class LocalAiProcessManager
     }
 
     internal bool IsActiveTextModelIdentity(bool runtimeHealthy, string? requestedPath,
-        string? activePath, string? expectedSha256)
+        string? activePath, string? expectedSha256, ExactCandidateFileId? requiredHeldFile = null)
     {
         // The on-disk marker in older Core builds could be populated from
         // filename and size alone. It never authenticates a model launch.
         ExactTextModelProof? proof = Volatile.Read(ref _verifiedTextModelProof);
         return runtimeHealthy && proof is not null
-            && proof.Matches(GetVerifiedTextLaunchBinding(), requestedPath, activePath, expectedSha256)
+            && proof.Matches(GetVerifiedTextLaunchBinding(), requestedPath, activePath, expectedSha256, requiredHeldFile)
             && ReferenceEquals(proof, Volatile.Read(ref _verifiedTextModelProof));
     }
 
@@ -3026,9 +3026,10 @@ public sealed class LocalAiProcessManager
         StartArbitraryTextModelAsync(modelPath, label, profilePrefix, adapterPaths: null, ct);
 
     /// <summary>Explicit user Force only: never reuse a resident path or a hot-pool alias.</summary>
-    internal Task<RuntimeResult> StartFreshExactTextModelAsync(string modelPath, string label, CancellationToken ct) =>
+    internal Task<RuntimeResult> StartFreshExactTextModelAsync(string modelPath, string label, CancellationToken ct,
+        Func<CancellationToken, Task<bool>>? candidateAdmission = null) =>
         ExactTextModelProof.IsEligibleAbsolutePath(modelPath)
-            ? StartArbitraryTextModelCoreAsync(modelPath, label, "Role: ", adapterPaths: null, freshExact: true, ct)
+            ? StartArbitraryTextModelCoreAsync(modelPath, label, "Role: ", adapterPaths: null, freshExact: true, ct, candidateAdmission)
             : Task.FromResult(new RuntimeResult(false,
                 "Exact Candidate routing requires one standalone GGUF, not a split part, projector or auxiliary model."));
 
@@ -3038,11 +3039,13 @@ public sealed class LocalAiProcessManager
 
     private async Task<RuntimeResult> StartArbitraryTextModelCoreAsync(
         string modelPath, string label, string profilePrefix, IReadOnlyList<string>? adapterPaths,
-        bool freshExact, CancellationToken ct)
+        bool freshExact, CancellationToken ct, Func<CancellationToken, Task<bool>>? candidateAdmission = null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (candidateAdmission is not null && !await candidateAdmission(ct).ConfigureAwait(false))
+                return new RuntimeResult(false, ExactCandidateFileCustody.Changed);
             if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
             if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
                 return new RuntimeResult(false, "File not found: " + modelPath);
@@ -3053,6 +3056,8 @@ public sealed class LocalAiProcessManager
             // offline CPU-only package contract even when AUTO picked a fitting GGUF.
             if (CorporateMode.IsActive)
             {
+                if (candidateAdmission is not null)
+                    return new RuntimeResult(false, ExactCandidateFileCustody.Changed);
                 if (adapterPaths?.Any(path => !string.IsNullOrWhiteSpace(path)) == true)
                     return new RuntimeResult(false,
                         "Corporate CPU mode does not support LoRA adapter launches. No model was substituted.");
@@ -3096,6 +3101,8 @@ public sealed class LocalAiProcessManager
 
             if (freshExact)
             {
+                if (candidateAdmission is not null && !await candidateAdmission(ct).ConfigureAwait(false))
+                    return new RuntimeResult(false, ExactCandidateFileCustody.Changed);
                 if (!StopText() || await IsTextHealthyAsync(ct).ConfigureAwait(false))
                     return new RuntimeResult(false, "The resident text runtime could not be stopped for an exact fresh load.");
             }
@@ -3128,7 +3135,8 @@ public sealed class LocalAiProcessManager
             {
                 RuntimeResult launched = await LaunchAndWaitAsync(exe, plan.Arguments, runtime, profile, LocalAiPaths.TextPidFile,
                     plan.Profile, () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(5), ct,
-                    BuildSanityProbe(runtime, modelPath, backgroundOnEnsure: false).Probe).ConfigureAwait(false);
+                    BuildSanityProbe(runtime, modelPath, backgroundOnEnsure: false).Probe,
+                    exactCandidateAdmission: candidateAdmission).ConfigureAwait(false);
                 if (launched.Success)
                 {
                     _lastTextLaunch = new TextLaunchSnapshot(modelPath, exe, runtime, plan.Arguments, profile, plan.Profile);
@@ -3488,13 +3496,15 @@ public sealed class LocalAiProcessManager
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity = null,
         Action<ManagedProcessRecord>? onMediaProcessRecorded = null,
-        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null)
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null,
+        Func<CancellationToken, Task<bool>>? exactCandidateAdmission = null)
     {
         RuntimeResult result = await LaunchAndWaitCoreAsync(exe, args, workingDirectory, profileToRecord, pidFile,
-            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded, launchedPoolEntries).ConfigureAwait(false);
+            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded, launchedPoolEntries, exactCandidateAdmission).ConfigureAwait(false);
         // Tell the managed-runtime updater how a real text launch went (probation of a freshly adopted build).
         // Cancellation and a game start are not build faults.
         if (pidFile == LocalAiPaths.TextPidFile && LaunchInterceptForTests is null && !ct.IsCancellationRequested
+            && result.Message != ExactCandidateFileCustody.Changed
             && (result.Success || !result.Message.Contains("A game", StringComparison.Ordinal)))
             ManagedRuntimeLaunchObserver.Report(workingDirectory, result.Success, result.Success ? null : result.Message);
         return result;
@@ -3506,9 +3516,15 @@ public sealed class LocalAiProcessManager
         Action stopOnFailure, TimeSpan timeout, CancellationToken ct,
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity,
         Action<ManagedProcessRecord>? onMediaProcessRecorded,
-        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries)
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries,
+        Func<CancellationToken, Task<bool>>? exactCandidateAdmission)
     {
-        if (LaunchInterceptForTests is { } intercept) return intercept(exe, args);
+        if (LaunchInterceptForTests is { } intercept)
+        {
+            if (exactCandidateAdmission is not null && !await exactCandidateAdmission(ct).ConfigureAwait(false))
+                return new RuntimeResult(false, ExactCandidateFileCustody.Changed);
+            return intercept(exe, args);
+        }
         Directory.CreateDirectory(LocalAiPaths.LogsPath);
         string baseName = Path.GetFileNameWithoutExtension(exe) == "python" ? "comfyui" : "llama-server";
         string outLog = Path.Combine(LocalAiPaths.LogsPath, baseName + ".stdout.log");
@@ -3543,6 +3559,11 @@ public sealed class LocalAiProcessManager
             if (descriptorRefusal is not null)
                 Trace.TraceWarning("Text launch has no exact launch descriptor: " + descriptorRefusal);
         }
+
+        // Reobserve the exact reviewed file and admission after preparing the real argv,
+        // before any new credential/child is created. This does not inspect the child's handles.
+        if (exactCandidateAdmission is not null && !await exactCandidateAdmission(ct).ConfigureAwait(false))
+            return new RuntimeResult(false, ExactCandidateFileCustody.Changed);
 
         // SEC-F01: a fresh per-launch key, in the child's environment only. Added after the descriptor was derived;
         // the descriptor drops credential variables by design, so identity is the same with any key.

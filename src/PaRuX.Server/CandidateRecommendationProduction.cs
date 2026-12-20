@@ -22,7 +22,14 @@ internal sealed class ManagedRecommendationRuntime(RuntimeManagerService runtime
             .AcquireAsync("text-transition:recommendation", cancellationToken).ConfigureAwait(false));
 
     public Task<RuntimeLoadResult> LoadExactAsync(IAsyncDisposable writer, string role, string candidateKey, string path, string sha256,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => LoadExactCoreAsync(writer, role, candidateKey, path, sha256, null, cancellationToken);
+
+    public Task<RuntimeLoadResult> LoadReviewedExactAsync(IAsyncDisposable writer, string role, string candidateKey, string path,
+        string sha256, Func<CancellationToken, Task<bool>> stillReviewed, CancellationToken cancellationToken) =>
+        LoadExactCoreAsync(writer, role, candidateKey, path, sha256, stillReviewed, cancellationToken);
+
+    private Task<RuntimeLoadResult> LoadExactCoreAsync(IAsyncDisposable writer, string role, string candidateKey, string path, string sha256,
+        Func<CancellationToken, Task<bool>>? stillReviewed, CancellationToken cancellationToken)
     {
         string file = Path.GetFileName(path);
         CandidateEvidenceIdentity? initial = evidence.TryCaptureProvenanceSnapshot(candidateKey, file);
@@ -31,11 +38,12 @@ internal sealed class ManagedRecommendationRuntime(RuntimeManagerService runtime
                 Message = "The exact Candidate identity is no longer current; no model was substituted." });
         return runtime.EnsureFreshExactCandidateLoadedHeldAsync(role, path, sha256,
             () => evidence.TryOpenManagedFileReadLease(file, initial.SizeBytes),
-            token =>
+            async token =>
             {
                 token.ThrowIfCancellationRequested();
-                return Task.FromResult(evidence.IsProvenanceSnapshotCurrent(initial)
-                    && evidence.IsManagedFilePathCurrent(file, initial.SizeBytes));
+                return (stillReviewed is null || await stillReviewed(token).ConfigureAwait(false))
+                    && evidence.IsProvenanceSnapshotCurrent(initial)
+                    && evidence.IsManagedFilePathCurrent(file, initial.SizeBytes);
             }, ((Writer)writer).Lease, cancellationToken);
     }
 

@@ -1,3 +1,9 @@
+## 2026-12-20 — Fence reviewed Standard candidate loading and recovery
+
+Exact file and launch source-linked replays passed 23/23, and the actual linked pending store and transition replay passed 22/22. Windows FILE_ID_INFO compares the complete volume and 128-bit identifier for the retained and newly opened handles, with no legacy fallback. It is not a child-side file receipt. Early refusal, a changed reviewed policy or a late owner replacement no longer authorizes overwriting another runtime; an actual failed owned challenger can still restore the prior one where authorized. No new AUTO grant, download, ordinary or Corporate route behavior. See [Windows file identity semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info). Actual native Win32 locks, PID/child/model identity, real model inference and Windows acceptance remain NOT RUN.
+
+Integration range base `21188cf`.
+
 ## 2026-12-20 — Stream exact completed storyboard clips
 
 Product-linked framing, real file journal and owner endpoint replays passed 30/30, with a second 96/96 SQLite, history and FFmpeg fixture pack. The bounded owner transfer verifies the exact body, refuses a redirect, corrupt or partial result, canceled copy or changed peer, and cannot commit after a competing saved scene change. The normal route no longer buffers an eligible exact MP4 as Base64, while retention is charged as before. Existing legitimate inline results and ordinary, pinned and private routes retain their policy. Native Windows WinUI, sockets, live media rendering, CUDA, and resident Diffusers video remain NOT RUN.

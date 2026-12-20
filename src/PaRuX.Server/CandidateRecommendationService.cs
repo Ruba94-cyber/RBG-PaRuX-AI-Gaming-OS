@@ -14,6 +14,13 @@ internal interface IRecommendationRuntime
     /// <summary>Fresh exact load (leased bytes, hash, health, Gaming admission) under the already held writer.</summary>
     Task<RuntimeLoadResult> LoadExactAsync(IAsyncDisposable writer, string role, string candidateKey, string path, string sha256,
         CancellationToken cancellationToken);
+    async Task<RuntimeLoadResult> LoadReviewedExactAsync(IAsyncDisposable writer, string role, string candidateKey,
+        string path, string sha256, Func<CancellationToken, Task<bool>> stillReviewed, CancellationToken cancellationToken)
+    {
+        if (!await stillReviewed(cancellationToken).ConfigureAwait(false))
+            return new RuntimeLoadResult { Success = false, Role = role, Message = ExactCandidateFileCustody.Changed };
+        return await LoadExactAsync(writer, role, candidateKey, path, sha256, cancellationToken).ConfigureAwait(false);
+    }
     Task<bool> IsHealthyAsync(CancellationToken cancellationToken);
     bool StopText();
 }
@@ -391,31 +398,54 @@ internal sealed class CandidateRecommendationService
         // refuses, no target load was requested: do not stop or restore any runtime.
         string? refusal = CheckBeforeLoad(transaction, pendingGeneration, pendingProof, liveBefore,
             beforeAdmission, checks, cancellationToken);
-        if (refusal is not null) return AbortBeforeLoad(transaction, pendingGeneration, refusal);
+        if (refusal is not null) return RetirePending(transaction, pendingGeneration, refusal);
 
         try
         {
-            RuntimeLoadResult loaded = await _runtime.LoadExactAsync(writer, _role, target.Identity.CandidateKey, targetPath,
-                target.Identity.LocalSha256, cancellationToken).ConfigureAwait(false);
+            string? retired = null;
+            Task<bool> StillReviewed(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                retired = CheckCurrentLoadIntent(transaction, pendingGeneration, pendingProof, checks, token);
+                return Task.FromResult(retired is null);
+            }
+
+            RuntimeLoadResult loaded = await _runtime.LoadReviewedExactAsync(writer, _role, target.Identity.CandidateKey, targetPath,
+                target.Identity.LocalSha256, StillReviewed, cancellationToken).ConfigureAwait(false);
             if (!loaded.Success)
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_load_failed");
+            {
+                // A lower-level file/probe refusal may precede its next authorization read.
+                if (retired is null)
+                {
+                    string? late = CheckCurrentLoadIntent(transaction, pendingGeneration, pendingProof, checks, cancellationToken);
+                    // The established Gaming/STOP cleanup may confirm a stopped slot, but never reloads.
+                    if (late is not ("gaming_active" or "server_stopping")) retired = late;
+                }
+                // A late owner/policy refusal cannot authorize a compensating load that
+                // would override the very intent we just observed. RuntimeManager owns
+                // exact cleanup of any already dispatched child; never stop a new lookup here.
+                if (retired is not null) return RetirePending(transaction, pendingGeneration, retired);
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, "challenger_load_failed");
+            }
             Crash("after_load");
+            if (ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot) is { } takenOver)
+                return RetirePending(transaction, pendingGeneration, takenOver);
             if (!checks.HasCurrentAuthority())
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, AutomaticAuthorityRequired);
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, AutomaticAuthorityRequired);
             if (!await HealthyAsync(cancellationToken, target.Identity.SizeBytes).ConfigureAwait(false))
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_unhealthy");
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, "challenger_unhealthy");
             cancellationToken.ThrowIfCancellationRequested();
             if (_runtime.StopRequested || _runtime.GamingActive)
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath,
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath,
                     _runtime.StopRequested ? "server_stopping" : "gaming_active");
             CandidateLaunchAdmission? admission = await AdmitLiveAsync(pendingProof, targetPath, cancellationToken)
                 .ConfigureAwait(false);
             if (admission is null)
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_not_admissible");
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, "challenger_not_admissible");
             Crash("before_commit");
             cancellationToken.ThrowIfCancellationRequested();
             if (!_store.TryCommitPending(pendingGeneration, transaction, admission, checks))
-                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath,
+                return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath,
                     !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired : "commit_rejected");
             Crash("after_commit");
             // Durable commit done: from here the result is Committed whatever the request token does.
@@ -424,12 +454,12 @@ internal sealed class CandidateRecommendationService
         }
         catch (OperationCanceledException)
         {
-            return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "cancelled");
+            return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, "cancelled");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or InvalidOperationException)
         {
-            return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "transition_error");
+            return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, target, targetPath, "transition_error");
         }
     }
 
@@ -439,14 +469,8 @@ internal sealed class CandidateRecommendationService
     {
         try
         {
-            if (cancellationToken.IsCancellationRequested) return "cancelled_before_load";
-            CandidateRecommendationSnapshot current = _store.Load();
-            if (current.Generation != pendingGeneration || current.Pending is not { } pending
-                || pending.TransactionId != transaction || pending.ExpectedGeneration != pendingGeneration - 1
-                || pending.Proof.ProofSha256 != proof.ProofSha256)
-                return "stale_generation";
-            if (!checks.ProofSnapshotCurrent(proof)) return "intent_rejected";
-            if (ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot) is { } pin) return pin;
+            if (CheckCurrentLoadIntent(transaction, pendingGeneration, proof, checks, cancellationToken) is { } refusal)
+                return refusal;
             TextLaunchDescriptor? now = checks.ReadFence();
             if (now is null || now.Fingerprint != admission.ConfigurationFingerprint || now.Backend != admission.Backend
                 || !CandidateLaunchScope.SamePath(now.ModelPath, admission.ModelPath)
@@ -464,7 +488,32 @@ internal sealed class CandidateRecommendationService
         }
     }
 
-    private RecommendationTransitionResult AbortBeforeLoad(Guid transaction, long pendingGeneration, string reason)
+    // Continue checking the durable transaction after the old incumbent has stopped.
+    // The live-incumbent check belongs only to CheckBeforeLoad, not the native spawn fence.
+    private string? CheckCurrentLoadIntent(Guid transaction, long pendingGeneration, CandidateUtilityComparisonProof proof,
+        RecommendationTransitionChecks checks, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (cancellationToken.IsCancellationRequested) return "cancelled_before_load";
+            CandidateRecommendationSnapshot current = _store.Load();
+            if (current.Generation != pendingGeneration || current.Pending is not { } pending
+                || pending.TransactionId != transaction || pending.ExpectedGeneration != pendingGeneration - 1
+                || pending.Proof.ProofSha256 != proof.ProofSha256)
+                return "stale_generation";
+            if (!checks.ProofSnapshotCurrent(proof)) return "intent_rejected";
+            if (ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot) is { } pin) return pin;
+            if (!checks.HasCurrentAuthority()) return AutomaticAuthorityRequired;
+            if (_runtime.StopRequested) return "server_stopping";
+            if (_runtime.GamingActive) return "gaming_active";
+            return cancellationToken.IsCancellationRequested ? "cancelled_before_load" : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or InvalidOperationException)
+        { return "intent_rejected"; }
+    }
+
+    private RecommendationTransitionResult RetirePending(Guid transaction, long pendingGeneration, string reason)
     {
         // Only this generation/transaction may be cleared. An unrelated transition is never
         // aborted; a failed write leaves its Pending record for the existing reconciler.
@@ -481,45 +530,85 @@ internal sealed class CandidateRecommendationService
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or InvalidOperationException)
         {
-            // No dispatch was made, including when we cannot confirm removal of Pending.
+            // This does not authorize dispatch or recovery, even when removal of Pending cannot be confirmed.
         }
         return Refuse(reason + "_pending_abort_failed", generation);
     }
 
-    /// <summary>Abort Pending by CAS first, then restore the model that must be live, if Gaming/STOP allow.</summary>
+    /// <summary>Restore only after retiring this transition, and only from its own known
+    /// failed runtime (or an empty slot). A competing owner choice is not rollback authority.</summary>
     private async Task<RecommendationTransitionResult> FailAsync(IAsyncDisposable writer, Guid transaction,
-        long pendingGeneration, CandidateProofSide restore, string restorePath, string reason)
+        long pendingGeneration, CandidateProofSide restore, string restorePath, CandidateProofSide attempted,
+        string attemptedPath, string reason)
     {
         using var recovery = new CancellationTokenSource(RecoveryBudgetFor(restore.Identity.SizeBytes));
-        bool aborted = _store.TryAbortPending(pendingGeneration, transaction);
-        long generation = aborted ? pendingGeneration + 1 : _store.Load().Generation;
-        string failure = aborted ? reason : reason + "_pending_abort_failed";
-        bool? restored = null;
+        if (!_store.TryAbortPending(pendingGeneration, transaction))
+            return Refuse(reason + "_pending_abort_failed", _store.Load().Generation);
+        long generation = checked(pendingGeneration + 1);
+
+        string? RecoveryRefusal()
+        {
+            try
+            {
+                CandidateRecommendationSnapshot current = _store.Load();
+                if (current.Generation != generation || current.Pending is not null) return "stale_generation";
+                return ManualSelectionGate.GetUserPinReason(_role, _profile, _pinRoot);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or InvalidOperationException)
+            { return "runtime_recovery_unconfirmed"; }
+        }
+
+        bool OwnsOriginal() => _fence.IsLiveExactModel(restorePath, restore.Identity.LocalSha256);
+        bool OwnsAttempt() => _fence.IsLiveExactModel(attemptedPath, attempted.Identity.LocalSha256);
+        bool restored = false;
         try
         {
-            if (_fence.IsLiveExactModel(restorePath, restore.Identity.LocalSha256)) restored = true; // never swapped away
+            if (RecoveryRefusal() is { } blocked) return Refuse(blocked, generation);
+            if (OwnsOriginal()) restored = true; // never swapped away
             else
             {
-                _runtime.StopText();
-                if (_runtime.StopRequested || _runtime.GamingActive) restored = false;
+                if (_runtime.TextRuntimeRunning && !OwnsAttempt()) return Refuse("runtime_recovery_unconfirmed", generation);
+                if (RecoveryRefusal() is { } changed) return Refuse(changed, generation);
+                if (_runtime.StopRequested || _runtime.GamingActive)
+                {
+                    if (OwnsAttempt()) _runtime.StopText();
+                }
                 else
                 {
-                    RuntimeLoadResult back = await _runtime.LoadExactAsync(writer, _role, restore.Identity.CandidateKey, restorePath,
-                        restore.Identity.LocalSha256, recovery.Token).ConfigureAwait(false);
+                    // The exact loader itself checks again after its process gate and before native start.
+                    // Ordinary AUTO policy revocation may still restore the previously serving incumbent;
+                    // a new manual pin or a replaced recommendation transaction may not.
+                    RuntimeLoadResult back = await _runtime.LoadReviewedExactAsync(writer, _role, restore.Identity.CandidateKey,
+                        restorePath, restore.Identity.LocalSha256, token =>
+                        {
+                            token.ThrowIfCancellationRequested();
+                            return Task.FromResult(RecoveryRefusal() is null && !_runtime.StopRequested && !_runtime.GamingActive);
+                        }, recovery.Token).ConfigureAwait(false);
+                    if (RecoveryRefusal() is { } afterRestore) return Refuse(afterRestore, generation);
                     restored = back.Success && await HealthyAsync(recovery.Token).ConfigureAwait(false);
-                    if (restored != true) _runtime.StopText(); // a stopped runtime is safer than an unverified one
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or InvalidOperationException or OperationCanceledException)
+        { restored = false; }
+
+        if (!restored)
         {
-            _runtime.StopText();
-            restored = false;
+            // Do not clean up a runtime found by name/path alone, even on a failed recovery.
+            if (RecoveryRefusal() is { } late) return Refuse(late, generation);
+            if (_runtime.TextRuntimeRunning)
+            {
+                if (!OwnsOriginal() && !OwnsAttempt()) return Refuse("runtime_recovery_unconfirmed", generation);
+                if (RecoveryRefusal() is { } latest) return Refuse(latest, generation);
+                if (!_runtime.StopText() || _runtime.TextRuntimeRunning)
+                    return Refuse("runtime_recovery_unconfirmed", generation);
+            }
         }
-        return new RecommendationTransitionResult(restored == true
+        return new RecommendationTransitionResult(restored
             ? RecommendationTransitionResult.FailedRestored : RecommendationTransitionResult.FailedRuntimeStopped,
-            failure, generation, restored);
+            reason, generation, restored);
     }
 
     /// <summary>

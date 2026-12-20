@@ -69,6 +69,119 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("review-evidence", "intent_rejected")]
+    [InlineData("manual-choice", "manual_pin_chat_manual")]
+    [InlineData("gaming", "gaming_active")]
+    [InlineData("current", "committed")]
+    public async Task Current_durable_intent_is_required_at_the_inner_dispatch_boundary(string change, string expectedReason)
+    {
+        void WhileAwaitingLaunch()
+        {
+            switch (change)
+            {
+                case "review-evidence": _proofs.SnapshotCurrent = false; break;
+                case "manual-choice":
+                    File.WriteAllText(Path.Combine(_root, "chat-model-routing.json"),
+                        """{"Mode":"manual","AutoProfile":"balanced","ManualModelFileName":"pinned.gguf"}""");
+                    break;
+                case "gaming": _runtime.Gaming = true; break;
+            }
+        }
+
+        var runtime = new RecheckingDispatchRuntime(_runtime, WhileAwaitingLaunch);
+        var result = await Promote(Service(runtime: runtime));
+        Assert.Equal(expectedReason, result.Reason);
+        Assert.Equal(1, runtime.Checks);
+        Assert.Equal(change == "current", result.IsCommitted);
+        Assert.Equal(change == "current" ? 1 : 0, _runtime.Loads.Count);
+        Assert.Equal(0, _runtime.Stops);
+        Assert.Equal(change == "current", _store.Load().Active is not null);
+        Assert.Null(_store.Load().Pending);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_owner_choice_retires_only_the_pending_review_and_does_not_replace_the_live_choice_or_active_record(
+        bool fileRefusedBeforeNextRead)
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        var originalRecommendation = _store.Load().GetActiveRecord();
+        var next = RecFx.Proof("org/new", "new.gguf", 'c', "org/challenger", "challenger.gguf", 'a');
+        _proofs.Proof = next;
+        var owner = RecFx.Proof("org/owner", "owner.gguf", 'd', "org/challenger", "challenger.gguf", 'a').Challenger;
+        var runtime = new RecheckingDispatchRuntime(_runtime, () =>
+        {
+            _runtime.Serve(owner);
+            File.WriteAllText(Path.Combine(_root, "chat-model-routing.json"),
+                """{"Mode":"manual","AutoProfile":"balanced","ManualModelFileName":"owner.gguf"}""");
+        }, fileRefusedBeforeNextRead);
+        var result = await Service(runtime: runtime).PromoteAsync(next.Challenger.Identity.CandidateKey,
+            next.Challenger.Identity.ManagedFileName, 2, true, CancellationToken.None);
+        Assert.Equal("manual_pin_chat_manual", result.Reason);
+        Assert.Equal(fileRefusedBeforeNextRead ? 0 : 1, runtime.Checks);
+        Assert.Single(_runtime.Loads);
+        Assert.Equal(0, _runtime.Stops);
+        Assert.Equal((RecFx.PathOf(owner), owner.Identity.LocalSha256), _runtime.Loaded);
+        Assert.Null(_store.Load().Pending);
+        Assert.Equal(originalRecommendation!.Proof.ProofSha256, _store.Load().GetActiveRecord()?.Proof.ProofSha256);
+    }
+
+    [Theory]
+    [InlineData("after_load", true)]
+    [InlineData("before_commit", true)]
+    [InlineData("after_load", false)]
+    [InlineData("before_commit", false)]
+    public async Task Foreign_runtime_after_a_successful_load_is_never_stopped_or_overwritten_by_failure_recovery(
+        string changeAt, bool ownerPin)
+    {
+        Assert.True((await Promote(Service())).IsCommitted);
+        var originalRecommendation = _store.Load().GetActiveRecord();
+        var next = RecFx.Proof("org/new", "new.gguf", 'c', "org/challenger", "challenger.gguf", 'a');
+        _proofs.Proof = next;
+        var owner = RecFx.Proof("org/owner", "owner.gguf", 'd', "org/challenger", "challenger.gguf", 'a').Challenger;
+        var result = await Service(point =>
+        {
+            if (point != changeAt) return;
+            _runtime.Serve(owner);
+            if (ownerPin)
+                File.WriteAllText(Path.Combine(_root, "chat-model-routing.json"),
+                    """{"Mode":"manual","AutoProfile":"balanced","ManualModelFileName":"owner.gguf"}""");
+        }).PromoteAsync(next.Challenger.Identity.CandidateKey, next.Challenger.Identity.ManagedFileName,
+            2, true, CancellationToken.None);
+        Assert.Equal(ownerPin ? "manual_pin_chat_manual" : "runtime_recovery_unconfirmed", result.Reason);
+        Assert.Equal(2, _runtime.Loads.Count);
+        Assert.Equal(0, _runtime.Stops);
+        Assert.Equal((RecFx.PathOf(owner), owner.Identity.LocalSha256), _runtime.Loaded);
+        Assert.Null(_store.Load().Pending);
+        Assert.Equal(originalRecommendation!.Proof.ProofSha256, _store.Load().GetActiveRecord()?.Proof.ProofSha256);
+    }
+
+    private sealed class RecheckingDispatchRuntime(FakeRecRuntime inner, Action whileWaiting,
+        bool fileRefusedBeforeNextRead = false) : IRecommendationRuntime
+    {
+        public int Checks { get; private set; }
+        public bool GamingActive => inner.GamingActive;
+        public bool StopRequested => inner.StopRequested;
+        public bool TextRuntimeRunning => inner.TextRuntimeRunning;
+        public Task<IAsyncDisposable> AcquireWriterAsync(CancellationToken ct) => inner.AcquireWriterAsync(ct);
+        public Task<bool> IsHealthyAsync(CancellationToken ct) => inner.IsHealthyAsync(ct);
+        public bool StopText() => inner.StopText();
+        public Task<RuntimeLoadResult> LoadExactAsync(IAsyncDisposable writer, string role, string key, string path,
+            string sha256, CancellationToken ct) => inner.LoadExactAsync(writer, role, key, path, sha256, ct);
+
+        public async Task<RuntimeLoadResult> LoadReviewedExactAsync(IAsyncDisposable writer, string role, string key, string path,
+            string sha256, Func<CancellationToken, Task<bool>> stillReviewed, CancellationToken ct)
+        {
+            whileWaiting();
+            if (fileRefusedBeforeNextRead) return new RuntimeLoadResult { Success = false, Role = role };
+            Checks++;
+            if (!await stillReviewed(ct)) return new RuntimeLoadResult { Success = false, Role = role };
+            return await inner.LoadExactAsync(writer, role, key, path, sha256, ct);
+        }
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -450,11 +563,12 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
             return true;
         };
         RecommendationTransitionResult result = await Promote(Service());
-        Assert.Equal("commit_rejected", result.Reason);
+        Assert.Equal("manual_pin_scoped", result.Reason);
         Assert.Null(_store.Load().Active);
         Assert.Null(_store.Load().Pending);
         Assert.NotNull(CapabilityRoutingPreferenceStore.Get("standard", "balanced", _root)); // the user's pin survives
-        Assert.True(_fence.IsLiveExactModel(RecFx.PathOf(_proof.Incumbent), _proof.Incumbent.Identity.LocalSha256));
+        Assert.Equal(0, _runtime.Stops);
+        Assert.Single(_runtime.Loads);
     }
 
     [Fact]

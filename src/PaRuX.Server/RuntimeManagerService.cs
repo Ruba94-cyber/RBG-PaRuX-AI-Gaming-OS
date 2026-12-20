@@ -669,8 +669,17 @@ public sealed class RuntimeManagerService
             return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                 Message = "Exact Candidate routing requires one standalone GGUF, not a split part, projector or auxiliary model." };
         expectedSha256 = normalizedHash;
+        bool needHeldIdentity = normalizedRole == "standard" && !CorporateMode.IsActive;
         if (_process.GamingActive)
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Gaming hard-off is active; exact Candidate routing is blocked." };
+        if (needHeldIdentity && !ExactCandidateFileCustody.IsEligibleLocalPath(filePath))
+            return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = ExactCandidateFileCustody.Changed };
+        await using FileStream? nativeHeld = needHeldIdentity ? acquireManagedFileReadLease() : null;
+        ExactCandidateFileId? heldId = nativeHeld is null ? null : ExactCandidateFileCustody.Read(nativeHeld, filePath);
+        if (needHeldIdentity && (heldId is null || !await stillCurrent(ct).ConfigureAwait(false)
+            || !MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-")))
+            return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = ExactCandidateFileCustody.Changed };
+
         await PrepareExclusiveTextTransitionAsync(ct).ConfigureAwait(false);
         if (_process.GamingActive)
             return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Gaming hard-off is active; exact Candidate routing is blocked." };
@@ -681,16 +690,22 @@ public sealed class RuntimeManagerService
             if (residentAtExactPath && _process.IsActiveTextModelIdentity(
                     runtimeHealthy: true, filePath, _process.GetActiveTextModelPath(), expectedSha256))
             {
-                using FileStream? residentFileLease = acquireManagedFileReadLease();
+                using FileStream? conventionalResidentLease = needHeldIdentity ? null : acquireManagedFileReadLease();
+                FileStream? residentFileLease = nativeHeld ?? conventionalResidentLease;
                 if (residentFileLease is null)
                     return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                         Message = "The managed Candidate file is missing or unsafe; no model was substituted." };
                 // This is the explicitly scoped exact-model path, not ordinary
                 // heuristic routing. Reuse must not bless a replaced on-disk file.
-                bool residentCandidateCurrent = await MatchesExpectedHashAsync(residentFileLease, expectedSha256, ct).ConfigureAwait(false)
+                ExactCandidateFileId? residentId = heldId;
+                bool residentCandidateCurrent = (!needHeldIdentity || residentId is not null)
+                    && await MatchesExpectedHashAsync(residentFileLease, expectedSha256, ct).ConfigureAwait(false)
                     && await stillCurrent(ct).ConfigureAwait(false)
                     && await IsExactCandidateActiveAsync(normalizedRole, filePath, ct).ConfigureAwait(false)
-                    && _process.IsActiveTextModelIdentity(runtimeHealthy: true, filePath, _process.GetActiveTextModelPath(), expectedSha256);
+                    && (!needHeldIdentity || (residentId is { } known && ExactCandidateFileCustody.MatchesCurrentFile(
+                        residentFileLease, filePath, known, acquireManagedFileReadLease)))
+                    && _process.IsActiveTextModelIdentity(runtimeHealthy: true, filePath, _process.GetActiveTextModelPath(),
+                        expectedSha256, residentId);
                 return residentCandidateCurrent
                     ? new RuntimeLoadResult { Success = true, Role = normalizedRole, ModelPath = filePath,
                         Message = "Exact Candidate reused, no swap, from a resident runtime with matching verified bytes." }
@@ -698,10 +713,21 @@ public sealed class RuntimeManagerService
                         Message = "Exact Candidate identity changed before reuse; no model was substituted." };
             }
 
-            await using FileStream? lease = acquireManagedFileReadLease();
+            await using FileStream? conventionalLease = needHeldIdentity ? null : acquireManagedFileReadLease();
+            FileStream? lease = nativeHeld ?? conventionalLease;
             if (lease is null)
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole,
                     Message = "The managed Candidate file is missing or unsafe; no model was substituted." };
+            async Task<bool> CurrentExactAdmission(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                return !_process.GamingActive && !CorporateMode.IsActive && await stillCurrent(token).ConfigureAwait(false)
+                    && !token.IsCancellationRequested && !_process.GamingActive
+                    && MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-")
+                    && (!needHeldIdentity || (heldId is { } known && ExactCandidateFileCustody.MatchesCurrentFile(
+                        lease, filePath, known, acquireManagedFileReadLease)));
+            }
+
             if (!await MatchesExpectedHashAsync(lease, expectedSha256, ct).ConfigureAwait(false)
                 || !await stillCurrent(ct).ConfigureAwait(false))
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "Candidate bytes changed before exact load." };
@@ -714,8 +740,10 @@ public sealed class RuntimeManagerService
             if (!MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-"))
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = "The exclusive text-runtime lease was lost before exact Candidate launch." };
 
+            if (needHeldIdentity && !await CurrentExactAdmission(ct).ConfigureAwait(false))
+                return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = ExactCandidateFileCustody.Changed };
             LocalAiProcessManager.RuntimeResult launched = await _process.StartFreshExactTextModelAsync(
-                filePath, RoleDisplayLabel(normalizedRole), ct).ConfigureAwait(false);
+                filePath, RoleDisplayLabel(normalizedRole), ct, needHeldIdentity ? CurrentExactAdmission : null).ConfigureAwait(false);
             if (!launched.Success)
                 return new RuntimeLoadResult { Success = false, Role = normalizedRole, Message = launched.Message };
             ownedLaunch = launched.OwnedTextLaunch;
@@ -730,12 +758,16 @@ public sealed class RuntimeManagerService
             bool sameCandidate = residency is { Healthy: true, ActiveModelPath: { } path }
                 && PathsEqualLocal(path, filePath)
                 && await stillCurrent(ct).ConfigureAwait(false);
-            using FileStream? currentManagedPath = sameCandidate ? acquireManagedFileReadLease() : null;
+            using FileStream? currentManagedPath = sameCandidate
+                && (!needHeldIdentity || ExactCandidateFileCustody.IsEligibleLocalPath(filePath)) ? acquireManagedFileReadLease() : null;
             ct.ThrowIfCancellationRequested();
             if (currentManagedPath is null
+                || (needHeldIdentity && (heldId is not { } exactId || !ExactCandidateFileCustody.MatchesPair(
+                    lease, currentManagedPath, filePath, exactId)
+                    || !await stillCurrent(ct).ConfigureAwait(false)))
                 || !MediaExecutionCoordinator.Current.IsCurrentMediaWriter(transition, "text-")
                 || !_process.TryRecordExactTextModelIdentity(ownedLaunch, filePath, expectedSha256,
-                    () => WriteActiveRole(normalizedRole)))
+                    () => WriteActiveRole(normalizedRole), heldId))
             {
                 if (!await _process.TryStopFailedScopedTextLaunchAsync(ownedLaunch).ConfigureAwait(false))
                     return new RuntimeLoadResult { Success = false, Role = normalizedRole,

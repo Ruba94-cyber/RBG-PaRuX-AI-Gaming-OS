@@ -10,23 +10,25 @@ internal sealed class ExactTextModelProof
     private readonly TextLaunchBinding _launch;
     private readonly string _fullPath;
     private readonly string _sha256;
+    private readonly ExactCandidateFileId? _heldFile;
 
-    private ExactTextModelProof(TextLaunchBinding launch, string fullPath, string sha256)
+    private ExactTextModelProof(TextLaunchBinding launch, string fullPath, string sha256, ExactCandidateFileId? heldFile)
     {
         _launch = launch;
         _fullPath = fullPath;
         _sha256 = sha256;
+        _heldFile = heldFile;
     }
 
     internal static ExactTextModelProof? Create(TextLaunchBinding? launch, string modelPath, string activePath,
-        string sha256)
+        string sha256, ExactCandidateFileId? heldFile = null)
     {
         string? normalized = ModelDiscoveryIdentity.NormalizeSha256(sha256);
         if (normalized is null || launch?.Descriptor is not { } descriptor
             || !IsEligibleAbsolutePath(modelPath) || !IsEligibleAbsolutePath(descriptor.ModelPath)
             || !SameAbsolutePath(modelPath, activePath) || !SameAbsolutePath(modelPath, descriptor.ModelPath))
             return null;
-        return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized);
+        return new ExactTextModelProof(launch, Path.GetFullPath(modelPath), normalized, heldFile);
     }
 
     // A name can disprove a one-file identity, not establish byte layout.
@@ -54,13 +56,15 @@ internal sealed class ExactTextModelProof
     // Compare the captured launch object inside the caller's publication gate.
     // Equal argv, PID or model paths cannot transfer the earlier read to a new launch.
     internal static ExactTextModelProof? CreateForCurrentLaunch(TextLaunchBinding expected, TextLaunchBinding? current,
-        string modelPath, string activePath, string sha256) =>
-        ReferenceEquals(expected, current) ? Create(expected, modelPath, activePath, sha256) : null;
+        string modelPath, string activePath, string sha256, ExactCandidateFileId? heldFile = null) =>
+        ReferenceEquals(expected, current) ? Create(expected, modelPath, activePath, sha256, heldFile) : null;
 
     internal string? DigestFor(TextLaunchBinding current) => ReferenceEquals(_launch, current) ? _sha256 : null;
 
-    internal bool Matches(TextLaunchBinding? current, string? requestedPath, string? activePath, string? expectedSha256) =>
+    internal bool Matches(TextLaunchBinding? current, string? requestedPath, string? activePath, string? expectedSha256,
+        ExactCandidateFileId? requiredHeldFile = null) =>
         ReferenceEquals(_launch, current)
+        && (requiredHeldFile is null || ExactCandidateFileId.Same(_heldFile, requiredHeldFile))
         && _sha256 == ModelDiscoveryIdentity.NormalizeSha256(expectedSha256)
         && SameAbsolutePath(_fullPath, requestedPath) && SameAbsolutePath(_fullPath, activePath);
 

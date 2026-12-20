@@ -113,6 +113,88 @@ public sealed class ExactTextModelProofTests
             ReadServerSource("CandidateEvidenceService.cs"));
     }
 
+    [Theory]
+    [InlineData(0, 7, 9, false)]
+    [InlineData(1, 0, 0, false)]
+    [InlineData(1, 7, 9, true)]
+    [InlineData(2, 7, 9, false)]
+    [InlineData(1, 8, 9, false)]
+    [InlineData(1, 7, 8, false)]
+    public void Volume_and_all_128_file_id_bits_must_match_independently_of_the_byte_pin(
+        int volume, int low, int high, bool expected)
+    {
+        var original = new ExactCandidateFileId(1, 7, 9);
+        var observed = new ExactCandidateFileId((ulong)volume, (ulong)low, (ulong)high);
+        Assert.Equal(expected, ExactCandidateFileId.Same(original, observed));
+        Assert.False(ExactCandidateFileId.Same(null, null));
+        TextLaunchBinding launch = Launch(Model);
+        var proof = Assert.IsType<ExactTextModelProof>(ExactTextModelProof.Create(launch, Model, Model, Sha, original));
+        Assert.Equal(expected, proof.Matches(launch, Model, Model, Sha, observed));
+        var old = Assert.IsType<ExactTextModelProof>(ExactTextModelProof.Create(launch, Model, Model, Sha));
+        Assert.False(old.Matches(launch, Model, Model, Sha, original));
+        Assert.True(old.Matches(launch, Model, Model, Sha));
+    }
+
+    [Fact]
+    public void Windows_file_handles_distinguish_same_size_same_time_files_or_report_unsupported()
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-held-test-").FullName;
+        try
+        {
+            string path = Path.Combine(directory, "fixture.gguf");
+            string other = Path.Combine(directory, "other.gguf");
+            File.WriteAllText(path, "same bytes");
+            File.WriteAllText(other, "same bytes");
+            File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(path));
+            string hardlink = Path.Combine(directory, "hardlink.gguf");
+            if (OperatingSystem.IsWindows()) Assert.True(CreateHardLink(hardlink, path, IntPtr.Zero));
+            using FileStream held = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using FileStream reopened = new(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using FileStream equalBytes = new(other, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var expected = ExactCandidateFileCustody.Read(held, path);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Null(expected);
+                return;
+            }
+            Assert.NotNull(expected);
+            Assert.True(ExactCandidateFileId.Same(expected, ExactCandidateFileCustody.Read(reopened, path)));
+            Assert.False(ExactCandidateFileId.Same(expected, ExactCandidateFileCustody.Read(equalBytes, other)));
+            Assert.Null(ExactCandidateFileCustody.Read(equalBytes, path));
+            Assert.True(ExactCandidateFileCustody.MatchesPair(held, reopened, path, expected.Value));
+            Assert.False(ExactCandidateFileCustody.MatchesPair(held, equalBytes, path, expected.Value));
+            using FileStream sameObject = new(hardlink, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Assert.True(ExactCandidateFileId.Same(expected, ExactCandidateFileCustody.Read(sameObject, hardlink)));
+            Assert.False(ExactCandidateFileCustody.MatchesPair(held, sameObject, path, expected.Value));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string newName, string existingName, IntPtr security);
+
+    [Fact]
+    public void Standard_spawn_and_proof_use_the_held_file_guard_without_changing_other_loaders()
+    {
+        string runtime = ReadServerSource("RuntimeManagerService.cs");
+        string manager = ReadServerSource("LocalAiProcessManager.cs");
+        int held = runtime.IndexOf("EnsureFreshExactCandidateLoadedHeldAsync(", runtime.IndexOf("The same fresh exact load", StringComparison.Ordinal), StringComparison.Ordinal);
+        int acquire = runtime.IndexOf("await using FileStream? nativeHeld", held, StringComparison.Ordinal);
+        int drain = runtime.IndexOf("await PrepareExclusiveTextTransitionAsync", held, StringComparison.Ordinal);
+        int start = runtime.IndexOf("StartFreshExactTextModelAsync(", held, StringComparison.Ordinal);
+        int final = runtime.IndexOf("ExactCandidateFileCustody.MatchesPair(", start, StringComparison.Ordinal);
+        int publish = runtime.IndexOf("TryRecordExactTextModelIdentity(", start, StringComparison.Ordinal);
+        Assert.True(held >= 0 && acquire > held && drain > acquire && start > drain && final > start && publish > final);
+        Assert.Contains("""normalizedRole == "standard" && !CorporateMode.IsActive""", runtime[held..acquire]);
+        int launchCore = manager.IndexOf("private async Task<RuntimeResult> LaunchAndWaitCoreAsync(", StringComparison.Ordinal);
+        int credentials = manager.IndexOf("ManagedRuntimeCredentials.BeginTextLaunch(", launchCore, StringComparison.Ordinal);
+        int launch = manager.IndexOf("process.Start();", launchCore, StringComparison.Ordinal);
+        int guard = manager[launchCore..credentials].LastIndexOf("await exactCandidateAdmission(ct)", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && credentials > launchCore + guard && launch > credentials);
+    }
+
     private static string ReadServerSource(string name)
     {
         for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
