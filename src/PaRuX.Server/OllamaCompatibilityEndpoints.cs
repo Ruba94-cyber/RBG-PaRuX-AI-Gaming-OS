@@ -96,10 +96,10 @@ public static class OllamaCompatibilityEndpoints
     internal static IResult BuildShowResult(string body,
         Func<IReadOnlyList<LocalApiServerService.LocalApiModel>> listCatalog)
     {
-        if (!TryReadShowModel(body, out string name))
+        if (!TryReadShowModel(body, out string name, out string? optionError))
             return Results.BadRequest(new
             {
-                error = "a single non-empty model selector is required",
+                error = optionError ?? "a single non-empty model selector is required",
                 parux_ollama_compatibility = CompatibilitySchemaVersion
             });
         // Reuse only the advertised catalogue, and require a unique match
@@ -1643,17 +1643,36 @@ public static class OllamaCompatibilityEndpoints
     private static string OllamaErrorJson(string upstreamBody) =>
         new JsonObject { ["error"] = ExtractErrorMessage(upstreamBody) }.ToJsonString();
 
-    private static bool TryReadShowModel(string body, out string model)
+    private static bool TryReadShowModel(string body, out string model, out string? optionError)
     {
         model = string.Empty;
+        optionError = null;
         try
         {
             using JsonDocument document = JsonDocument.Parse(body);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
             string? current = null, legacy = null;
+            HashSet<string>? seenOptions = null;
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
-                if (property.Name is not ("model" or "name")) continue;
+                if (property.Name is not ("model" or "name"))
+                {
+                    if (CanonicalShowOption(property.Name) is { } optionName)
+                    {
+                        if (!(seenOptions ??= new(StringComparer.Ordinal)).Add(optionName))
+                        {
+                            optionError = "duplicate Ollama show option";
+                            return false;
+                        }
+                        if (!IsDefaultShowOption(optionName, property.Value))
+                        {
+                            // Field names are known constants here. Never echo the option value.
+                            optionError = "unsupported Ollama show option: " + optionName;
+                            return false;
+                        }
+                    }
+                    continue;
+                }
                 if (property.Value.ValueKind != JsonValueKind.String
                     || property.Value.GetString() is not { Length: <= 256 } value
                     || (value.Length > 0 && string.IsNullOrWhiteSpace(value))
@@ -1683,6 +1702,31 @@ public static class OllamaCompatibilityEndpoints
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException) { return false; }
     }
+
+    private static string? CanonicalShowOption(string name) => name.ToLowerInvariant() switch
+    {
+        "system" => "system",
+        "template" => "template",
+        "verbose" => "verbose",
+        "options" => "options",
+        "runner" => "runner",
+        "all_manifests" => "all_manifests",
+        _ => null
+    };
+
+    // Go SDK emits empty strings, false and null for a plain ShowRequest. An
+    // empty options object likewise changes nothing. Non-default fields would
+    // imply metadata (or a manifest) we cannot prove for a configured alias.
+    private static bool IsDefaultShowOption(string name, JsonElement value) =>
+        value.ValueKind == JsonValueKind.Null || name switch
+        {
+            "system" or "template" or "runner" => value.ValueKind == JsonValueKind.String
+                && value.GetString() == string.Empty,
+            "verbose" or "all_manifests" => value.ValueKind == JsonValueKind.False,
+            "options" => value.ValueKind == JsonValueKind.Object
+                && !value.EnumerateObject().MoveNext(),
+            _ => false
+        };
 
     private static bool IsJsonObject(string body)
     {

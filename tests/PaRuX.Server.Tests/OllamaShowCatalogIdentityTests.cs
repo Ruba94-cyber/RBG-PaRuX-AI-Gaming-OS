@@ -113,6 +113,51 @@ public sealed class OllamaShowCatalogIdentityTests
         Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
     }
 
+    [Theory]
+    [InlineData("""{"model":"parux-main","system":"","template":"","verbose":false,"options":{},"all_manifests":false,"runner":""}""")]
+    [InlineData("""{"model":"parux-main","system":null,"template":null,"verbose":null,"options":null,"all_manifests":null,"runner":null}""")]
+    public void Default_optional_show_fields_preserve_sparse_catalog_metadata(string body)
+    {
+        IResult result = OllamaCompatibilityEndpoints.BuildShowResult(body, () => [Model("parux-main")]);
+
+        Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Empty(Payload(result).GetProperty("model_info").EnumerateObject());
+    }
+
+    [Theory]
+    [InlineData("""{"model":"parux-main","verbose":true}""", "verbose")]
+    [InlineData("""{"model":"parux-main","verbose":"false"}""", "verbose")]
+    [InlineData("""{"model":"parux-main","Verbose":true}""", "verbose")]
+    [InlineData("""{"model":"parux-main","runner":"fixture-value"}""", "runner")]
+    [InlineData("""{"model":"parux-main","all_manifests":true}""", "all_manifests")]
+    [InlineData("""{"model":"parux-main","options":{"seed":7}}""", "options")]
+    [InlineData("""{"model":"parux-main","options":[]}""", "options")]
+    [InlineData("""{"model":"parux-main","system":"fixture-value"}""", "system")]
+    [InlineData("""{"model":"parux-main","template":"fixture-value"}""", "template")]
+    public void An_unavailable_show_mode_never_claims_catalog_or_runtime_success(string body, string field)
+    {
+        IResult result = OllamaCompatibilityEndpoints.BuildShowResult(body,
+            () => throw new InvalidOperationException("The catalogue is outside unsupported show option handling."));
+
+        Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        JsonElement payload = Payload(result);
+        Assert.Equal("unsupported Ollama show option: " + field, payload.GetProperty("error").GetString());
+        Assert.False(payload.TryGetProperty("model_info", out _));
+    }
+
+    [Theory]
+    [InlineData("""{"model":"parux-main","verbose":false,"verbo\u0073e":false}""")]
+    [InlineData("""{"model":"parux-main","options":null,"options":{}}""")]
+    [InlineData("""{"model":"parux-main","options":null,"Options":{}}""")]
+    public void Duplicated_show_policy_fields_refuse_the_whole_request(string body)
+    {
+        IResult result = OllamaCompatibilityEndpoints.BuildShowResult(body,
+            () => throw new InvalidOperationException("The catalogue is outside ambiguous show option handling."));
+
+        Assert.Equal(400, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal("duplicate Ollama show option", Payload(result).GetProperty("error").GetString());
+    }
+
     private static JsonElement Payload(IResult result) =>
         JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
 

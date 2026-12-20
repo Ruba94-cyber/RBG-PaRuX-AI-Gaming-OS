@@ -1,3 +1,9 @@
+## 2026-12-20 — Report unsupported Ollama model-details modes explicitly
+
+The compatibility endpoint handles default optional Show fields without changing the existing catalog projection. Explicit unavailable verbose, manifest, runner and override modes fail before model catalog access; fixed errors include only recognized option names. Verified 70 exact managed handler, bounded request body and TestServer cases versus 55 on the exact baseline. Reviewed the upstream Show description (https://docs.ollama.com/api-reference/show-model-details) and Go ShowRequest (https://github.com/ollama/ollama/blob/main/api/types.go). Native SDK, complete host, Windows and actual runtime remain NOT RUN.
+
+Integration range base `19d9cd5`.
+
 ## 2026-12-20 — Bound Word extraction without publishing incomplete rows or misleading citations
 
 The managed OpenXML extractor now counts exact LF-based logical text and retains only complete paragraphs and rows within the configured maximum. Table segments can flush at row boundaries while preserving headings and citation offsets. Cold and warm SQLite/FTS replay passed 16 checks versus 8 on the same fixtures with baseline production, which could persist and find a refused row. No general cache invalidation; a fresh index or explicit rescan is needed for existing projections. Office, Windows UI and the archive worker remain NOT RUN.

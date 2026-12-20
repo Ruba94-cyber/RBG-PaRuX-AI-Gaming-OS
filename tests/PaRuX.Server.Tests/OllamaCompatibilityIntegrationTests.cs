@@ -66,6 +66,30 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("""{"model":"parux-main","name":"","system":"","template":"","verbose":false,"options":null}""", null)]
+    [InlineData("""{"model":"parux-main","verbose":true}""", "verbose")]
+    [InlineData("""{"model":"parux-main","runner":"fixture-value"}""", "runner")]
+    [InlineData("""{"model":"parux-main","all_manifests":true}""", "all_manifests")]
+    public async Task Show_http_preserves_normal_Go_metadata_and_refuses_unavailable_modes(string body, string? field)
+    {
+        using HttpClient client = CreateAuthenticatedClient(_factory);
+        using HttpResponseMessage response = await client.PostAsync("/api/show", JsonBody(body));
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        if (field is null)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Empty(payload.RootElement.GetProperty("model_info").EnumerateObject());
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("unsupported Ollama show option: " + field, payload.RootElement.GetProperty("error").GetString());
+            Assert.False(payload.RootElement.TryGetProperty("model_info", out _));
+        }
+    }
+
+    [Theory]
     [InlineData("/api/generate", """{"prompt":"test","stream":false,"stream":true}""")]
     [InlineData("/api/chat", """{"messages":[{"role":"user","content":"first","content":"second"}]}""")]
     [InlineData("/api/generate", """{"prompt":"test","options":{"seed":8,"see\u0064":9}}""")]
