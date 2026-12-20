@@ -1,3 +1,9 @@
+## 2026-12-20 — Save the exact completed video after an interrupted Create wait
+
+Exact reviewed read, receipt, strict MP4 body and Windows-stage stand-ins: 61 passed; 33 inherited passed on the base. The exact saver also compiled against the real peer-attestation source. The current visit may retrieve one existing inline video and never regenerate or retry after an uncertain local save. Actual Windows peer, NTFS rename, WinUI and rendering: NOT RUN.
+
+Integration range base `e798290`.
+
 ## 2026-12-20 — Bind approved Playnite startup to the exact observed TV
 
 Production-linked Playnite launcher, inert actual endpoint, topology and prior hot-plug regressions: 139 passed versus 130 inherited. Exact transport stand-ins: 11 passed. Existing explicit and independent starts are unchanged; no generic fallback for a claimed selected-TV startup. Actual Windows sign-in, hot-plug, Playnite process and Fullscreen placement: NOT RUN.

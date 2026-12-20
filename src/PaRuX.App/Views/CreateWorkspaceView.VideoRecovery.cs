@@ -16,6 +16,7 @@ public sealed partial class CreateWorkspaceView
     private readonly StackPanel _videoJobReviewPanel = new() { Visibility = Visibility.Collapsed, Spacing = 4 };
     private readonly Button _videoJobReviewButton = new();
     private readonly Button _videoJobStopButton = new() { Visibility = Visibility.Collapsed };
+    private readonly Button _videoJobSaveButton = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _videoJobReviewText = new() { TextWrapping = TextWrapping.Wrap };
     private CreateVideoJobReview? _interruptedVideoJob;
     private CancellationTokenSource? _videoJobReviewRead;
@@ -36,6 +37,12 @@ public sealed partial class CreateWorkspaceView
         _videoJobStopButton.Click += async (_, _) => await StopInterruptedVideoAsync();
         _videoJobReviewPanel.Children.Add(_videoJobReviewButton);
         _videoJobReviewPanel.Children.Add(_videoJobStopButton);
+        _videoJobSaveButton.Content = new TextBlock { Text = T("Save completed video", "Salva il video completato"), TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(_videoJobSaveButton, "Create_Video_SaveInterruptedResult");
+        AutomationProperties.SetHelpText(_videoJobSaveButton, T("Save only the exact existing finished video to your local PaRuX videos folder.",
+            "Salva solo il video completato originale nella cartella locale dei video PaRuX."));
+        _videoJobSaveButton.Click += async (_, _) => await SaveInterruptedVideoAsync();
+        _videoJobReviewPanel.Children.Add(_videoJobSaveButton);
         _videoJobReviewPanel.Children.Add(_videoJobReviewText);
         return _videoJobReviewPanel;
     }
@@ -52,6 +59,7 @@ public sealed partial class CreateWorkspaceView
         catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
         _videoJobReviewText.Text = string.Empty;
         _videoJobStopButton.Visibility = Visibility.Collapsed;
+        _videoJobSaveButton.Visibility = Visibility.Collapsed;
         _videoJobReviewPanel.Visibility = Visibility.Collapsed;
     }
 
@@ -60,6 +68,7 @@ public sealed partial class CreateWorkspaceView
         if (!OwnsInterruptedVideoVisit(visit)) return;
         _interruptedVideoJob = review;
         _videoJobStopButton.Visibility = Visibility.Collapsed;
+        _videoJobSaveButton.Visibility = Visibility.Collapsed;
         _videoJobReviewText.Text = T("This job was accepted. Check its state before starting another video.",
             "Il job è stato accettato. Controlla il suo stato prima di avviare un altro video.");
         _videoJobReviewButton.IsEnabled = true;
@@ -75,13 +84,14 @@ public sealed partial class CreateWorkspaceView
         _videoJobReviewRead = lifetime;
         _videoJobReviewButton.IsEnabled = false;
         _videoJobStopButton.Visibility = Visibility.Collapsed;
+        _videoJobSaveButton.Visibility = Visibility.Collapsed;
         bool OwnsReview() => OwnsInterruptedVideoVisit(visit) && !_operations.IsBusy
             && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
         _videoJobReviewText.Text = T("Checking the original local job…", "Controllo del job locale originale…");
-        string? status = null;
+        CreateVideoJobReview.StatusResponse? observed = null;
         try
         {
-            status = await review.ReadAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity,
+            observed = await review.ReadStatusAsync(OwnsReview, PaRuXServerController.TryReadReviewedCoreIdentity,
                 MediaJobClient.ReadReviewedVideoJobAsync, lifetime.Token);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException
@@ -90,6 +100,7 @@ public sealed partial class CreateWorkspaceView
         {
             if (OwnsReview())
             {
+                string? status = observed?.Status;
                 _videoJobReviewText.Text = status switch
                 {
                     "queued" => T("Original video job: queued.", "Job video originale: in coda."),
@@ -103,8 +114,56 @@ public sealed partial class CreateWorkspaceView
                 _videoJobReviewButton.IsEnabled = true;
                 _videoJobStopButton.Visibility = !review.StopAttempted && CreateVideoJobReview.IsStoppable(status)
                     ? Visibility.Visible : Visibility.Collapsed;
+                _videoJobSaveButton.Visibility = !review.ResultSaveUnavailable
+                    && observed is { Status: "completed", MobileContentAvailability: "inline" }
+                    ? Visibility.Visible : Visibility.Collapsed;
             }
             if (ReferenceEquals(_videoJobReviewRead, lifetime)) _videoJobReviewRead = null;
+        }
+    }
+
+    private async Task SaveInterruptedVideoAsync()
+    {
+        if (_videoJobSaveButton.Visibility != Visibility.Visible || _interruptedVideoJob is not { } review
+            || review.ResultSaveUnavailable || _videoJobReviewRead is not null || _operations.IsBusy) return;
+        long visit = _videoInputVisit;
+        long resultVersion = _resultVersion;
+        if (!OwnsInterruptedVideoVisit(visit)) return;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        _videoJobReviewRead = lifetime;
+        _videoJobReviewButton.IsEnabled = false;
+        _videoJobSaveButton.Visibility = Visibility.Collapsed;
+        bool OwnsSave() => OwnsInterruptedVideoVisit(visit) && !LocalAiController.Current.IsGameActive() && !_operations.IsBusy
+            && _resultVersion == resultVersion && ReferenceEquals(_interruptedVideoJob, review)
+            && ReferenceEquals(_videoJobReviewRead, lifetime);
+        _videoJobReviewText.Text = T("Saving the original completed video locally…", "Salvataggio locale del video originale completato…");
+        string? path = null;
+        try { path = await CreateVideoResultSaver.SaveAsync(review, OwnsSave, lifetime.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException
+            or IOException or InvalidOperationException or LocalAiException or UnauthorizedAccessException or NotSupportedException) { }
+        finally
+        {
+            if (ReferenceEquals(_videoJobReviewRead, lifetime))
+            {
+                bool repaint = OwnsSave();
+                _videoJobReviewRead = null;
+                if (OwnsInterruptedVideoVisit(visit) && ReferenceEquals(_interruptedVideoJob, review))
+                    _videoJobReviewButton.IsEnabled = true;
+                if (repaint && path is not null)
+                {
+                    _lastOutput.Text = T("Output: ", "Output: ") + path;
+                    ShowResult(path);
+                    SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Media Engine",
+                        Model = T("Not recorded", "Non registrato"), IsLocal = true });
+                    _videoJobReviewText.Text = T("Saved the original video locally. No new job was started.",
+                        "Video originale salvato in locale. Non è stato avviato un altro job.");
+                }
+                else if (repaint)
+                {
+                    _videoJobReviewText.Text = T("Saving the original video was not confirmed. No new job was started.",
+                        "Il salvataggio del video originale non è stato confermato. Nessun nuovo job è stato avviato.");
+                }
+            }
         }
     }
 
@@ -118,6 +177,7 @@ public sealed partial class CreateWorkspaceView
         _videoJobReviewRead = lifetime;
         _videoJobReviewButton.IsEnabled = false;
         _videoJobStopButton.Visibility = Visibility.Collapsed;
+        _videoJobSaveButton.Visibility = Visibility.Collapsed;
         bool OwnsReview() => OwnsInterruptedVideoVisit(visit) && !_operations.IsBusy
             && ReferenceEquals(_interruptedVideoJob, review) && ReferenceEquals(_videoJobReviewRead, lifetime);
         _videoJobReviewText.Text = T("Rechecking the original video before requesting cancellation…",

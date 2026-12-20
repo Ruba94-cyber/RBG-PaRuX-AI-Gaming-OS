@@ -8,11 +8,15 @@ namespace PaRuX.Services;
 /// <summary>One already accepted video job, held only for the initiating Create visit.</summary>
 internal sealed class CreateVideoJobReview
 {
-    internal sealed record StatusResponse(string? Id, string? Type, string? Status);
+    internal sealed record StatusResponse(string? Id, string? Type, string? Status, string? MobileContentAvailability = null);
     internal enum StopResult { NotSent, Unconfirmed, Requested }
     private const int CheckingStop = 1;
     private const int StopMayHaveDispatched = 2;
     private int _stopState;
+    private int _resultSaveStarted;
+    internal bool ResultSaveUnavailable => Volatile.Read(ref _resultSaveStarted) != 0;
+    internal void RetireResultSave() => Interlocked.Exchange(ref _resultSaveStarted, 1);
+    internal bool TryClaimResultSave() => Interlocked.CompareExchange(ref _resultSaveStarted, 1, 0) == 0;
     internal bool StopAttempted => Volatile.Read(ref _stopState) == StopMayHaveDispatched;
 
     internal static bool IsStoppable(string? status) => status is "queued" or "running";
@@ -30,6 +34,10 @@ internal sealed class CreateVideoJobReview
 
     internal async Task<string?> ReadAsync(Func<bool> ownsVisit, Func<WorkflowQueueIdentity?> readIdentity,
         Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get, CancellationToken ct)
+        => (await ReadStatusAsync(ownsVisit, readIdentity, get, ct))?.Status;
+
+    internal async Task<StatusResponse?> ReadStatusAsync(Func<bool> ownsVisit, Func<WorkflowQueueIdentity?> readIdentity,
+        Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get, CancellationToken ct)
     {
         if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core) return null;
         // The ownership callback may read the initiating UI visit.
@@ -37,7 +45,7 @@ internal sealed class CreateVideoJobReview
         if (ct.IsCancellationRequested || !ownsVisit() || readIdentity() != Core
             || receipt is not { Type: "video" } || receipt.Id != Id) return null;
         return receipt.Status is "queued" or "running" or "cancelling" or "completed" or "failed" or "cancelled"
-            ? receipt.Status : null;
+            ? receipt : null;
     }
     internal async Task<StopResult> StopAsync(Func<bool> ownsVisit, Func<WorkflowQueueIdentity?> readIdentity,
         Func<WorkflowQueueIdentity, string, CancellationToken, Task<StatusResponse?>> get,

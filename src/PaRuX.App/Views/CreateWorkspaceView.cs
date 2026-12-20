@@ -1036,6 +1036,9 @@ namespace PaRuX.Views
                 });
                 var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,
                     continueInpaint ?? continueVideo, type == "video" ? review => acceptedVideo = review : null);
+                // Once the original save starts its local outcome may be ambiguous.
+                // Keep status review, but do not offer a second save for this same accepted job.
+                acceptedVideo?.RetireResultSave();
                 // Keep the existing collection of finished local jobs, even if the canvas retired.
                 string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
                 storedResult = true;
