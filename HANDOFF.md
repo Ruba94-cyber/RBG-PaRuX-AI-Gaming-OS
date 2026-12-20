@@ -1,3 +1,9 @@
+## 2026-12-20 — Add an opt-in exact saved model-pair check
+
+The owner-only pilot reads the existing compare receipt without running a benchmark, starting Core, or downloading anything. The exact candidate and incumbent pins, whole proof, and recent saved timings are required. The PowerShell artifact passed 275 focused checks (241 existing checks on the baseline). Actual Core, Windows and GPU measurements remain NOT RUN.
+
+Integration range base `c7f5028`.
+
 ## 2026-12-20 — Require actual client-visible overlap to rank concurrent benchmark batches
 
 Actual transport compiled and exercised with inert handlers: 49 passed versus 46 on v16. The exact PowerShell scorer and report: 310 passed versus 286, with false nominal overlap reproduced on the unchanged base and intentional v17 contract changes. Independent client offsets do not observe server scheduling. No socket, provider, native device or benchmark competition: NOT RUN.

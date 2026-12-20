@@ -271,5 +271,120 @@ Check ($wrapper.Contains('allowUnattestedWhenPlatformUnsupported: false')) 'Neve
 $command = [IO.File]::ReadAllText($source)
 Check ($command.Contains("'/api/v1/models/candidate-utility/measured-shortlist'") -and
     $command.Contains("'/api/v1/models/candidate-utility/check-local-file'") -and
-    ($command -split '/api/v1/').Count -eq 3) 'Only two fixed read-only local routes may be called.'
+    $command.Contains("'/api/v1/models/candidate-utility/compare'") -and
+    ($command -split '/api/v1/').Count -eq 4) 'Only three fixed read-only local routes may be called.'
+$candidateRepository = 'Fixture/Model'
+$candidateRevision = 'e' * 40
+$candidatePublisherFile = 'subdir/source fixture.gguf'
+# Independently frozen Core discovery key for this synthetic publisher tuple.
+$candidateKey = '9693adb7be2c76fa6195440220b87f2c5c5a69b2e73799ed0ec523053eb244b6'
+$exactRequest = @{
+    candidateKey = $candidateKey; managedFileName = 'local fixture.gguf'
+    reviewedPublisherSha256 = 'c' * 64; reviewedPublisherSizeBytes = 999L; includeRecommendationProofWitness = $true
+}
+$exactIncumbent = @{ key = 'b' * 64; file = 'incumbent fixture.gguf'; revision = 'f' * 40; sha256 = 'd' * 64; sizeBytes = 1001L }
+Check (Test-ExactPublisherCandidateKey $candidateKey $candidateRepository $candidateRevision $candidatePublisherFile) 'Exact identity must match canonical Core key.'
+foreach ($facet in @('repo', 'revision', 'path')) {
+    $fixtureRepo = if ($facet -ceq 'repo') { 'Fixture/model' } else { $candidateRepository }
+    $fixtureRevision = if ($facet -ceq 'revision') { 'a' * 40 } else { $candidateRevision }
+    $fixturePath = if ($facet -ceq 'path') { 'SUBDIR/source fixture.gguf' } else { $candidatePublisherFile }
+    Check (-not (Test-ExactPublisherCandidateKey $candidateKey $fixtureRepo $fixtureRevision $fixturePath)) 'Wrong candidate publisher identity.'
+}
+Check (-not (Test-ExactPublisherCandidateKey $candidateKey $candidateRepository $candidateRevision '../source fixture.gguf')) 'Unsafe publisher path.'
+function New-WholePairReply {
+    @{
+        disposition = 'CandidateMeetsReferenceMargin'; reasonCode = 'candidate_meets_reference_margin'
+        capability = 'chat.general.v1'; interpretation = 'configured_policy_margin_met_requires_human_review'
+        requiresHumanReview = $true; isRecommendation = $false; promotionPerformed = $false; routingChanged = $false
+        reviewedPublisherPin = @{ sha256 = $exactRequest.reviewedPublisherSha256; sizeBytes = $exactRequest.reviewedPublisherSizeBytes }
+        recommendationProofStatus = 'available'
+        recommendationProofWitness = @{
+            proofSha256 = 'a' * 64; referenceCandidateKey = $exactIncumbent.key
+            referenceManagedFileName = $exactIncumbent.file; referenceRevision = $exactIncumbent.revision
+            referencePublisherPin = @{ sha256 = $exactIncumbent.sha256; sizeBytes = $exactIncumbent.sizeBytes }
+        }
+        decodeSpeed = @{
+            order = 'HigherCandidateMeasuredThroughput'; candidateTokensPerSecond = 35; referenceTokensPerSecond = 20
+            candidateRecordedUtc = '2026-12-19T13:59:55+00:00'; referenceRecordedUtc = '2026-12-19T13:59:58Z'
+            verifiedUtc = '2026-12-19T14:00:01.1234567+00:00'
+        }
+    }
+}
+
+foreach ($case in @('matched','incumbent-key','incumbent-file','incumbent-revision','incumbent-digest','incumbent-size',
+    'candidate-digest','candidate-size','missing','legacy','busy','negative','negative-with-witness','elevated',
+    'wrong-scope','wrong-order','expiry','late','future-measurement','no-speed','bad-measurement','slower-but-policy-met')) {
+    $fixture = New-WholePairReply
+    switch ($case) {
+        'incumbent-key' { $fixture.recommendationProofWitness.referenceCandidateKey = '7' * 64 }
+        'incumbent-file' { $fixture.recommendationProofWitness.referenceManagedFileName = 'other fixture.gguf' }
+        'incumbent-revision' { $fixture.recommendationProofWitness.referenceRevision = '7' * 40 }
+        'incumbent-digest' { $fixture.recommendationProofWitness.referencePublisherPin.sha256 = '7' * 64 }
+        'incumbent-size' { $fixture.recommendationProofWitness.referencePublisherPin.sizeBytes = 1002L }
+        'candidate-digest' { $fixture.reviewedPublisherPin.sha256 = '7' * 64 }
+        'candidate-size' { $fixture.reviewedPublisherPin.sizeBytes = 1002L }
+        'missing' { $fixture.recommendationProofWitness = $null }
+        'legacy' { $fixture.Remove('recommendationProofWitness'); $fixture.Remove('recommendationProofStatus') }
+        'busy' { $fixture.recommendationProofWitness = $null; $fixture.recommendationProofStatus = 'busy' }
+        { $_ -in @('negative','negative-with-witness') } {
+            $fixture.disposition = 'NoWinner'; $fixture.reasonCode = 'quality_insufficient_runs'
+            $fixture.interpretation = 'no_candidate_recommendation'; $fixture.recommendationProofStatus = 'not_applicable'
+            if ($_ -ceq 'negative') { $fixture.recommendationProofWitness = $null }
+        }
+        'elevated' { $fixture.promotionPerformed = $true }
+        'wrong-scope' { $fixture.capability = 'chat.coding.v1' }
+        'wrong-order' { $fixture.decodeSpeed.order = 'HigherReferenceMeasuredThroughput' }
+        'expiry' { $fixture.decodeSpeed.referenceRecordedUtc = '2026-12-18T13:59:55Z' }
+        'late' { $fixture.decodeSpeed.verifiedUtc = '2026-12-19T14:00:03.001Z' }
+        'future-measurement' { $fixture.decodeSpeed.candidateRecordedUtc = '2026-12-19T14:00:02Z' }
+        'no-speed' { $fixture.decodeSpeed = $null }
+        'bad-measurement' { $fixture.decodeSpeed.candidateTokensPerSecond = '35' }
+        'slower-but-policy-met' {
+            $fixture.decodeSpeed.candidateTokensPerSecond = 15
+            $fixture.decodeSpeed.order = 'HigherReferenceMeasuredThroughput'
+        }
+    }
+    $expected = if ($case -cin @('matched','slower-but-policy-met')) { 'PASS' }
+        elseif ($case -cin @('missing','negative-with-witness','elevated','wrong-scope','wrong-order','future-measurement','bad-measurement')) { 'FAIL' }
+        else { 'NOT RUN' }
+    $observed = Test-ExactReviewedPair (To-Wire $fixture) $exactRequest $exactIncumbent 24 $start $end
+    Check ($observed.status -ceq $expected) "Whole pair case ${case}: expected $expected, got $($observed.status)."
+}
+foreach ($mode in @('shortlist','trending','exact')) {
+    $body = if ($mode -ceq 'exact') { $exactRequest } else { $request }
+    $post = New-ReviewedShortlistRequest $testPeer $body ($mode -ceq 'trending') ($mode -ceq 'exact')
+    try {
+        $route = if ($mode -ceq 'exact') { '/compare' } elseif ($mode -ceq 'trending') { '/measured-shortlist?cohort=trending' } else { '/measured-shortlist' }
+        $json = $post.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        Check ($post.Method -eq [Net.Http.HttpMethod]::Post -and
+            $post.RequestUri.AbsoluteUri -ceq ($testPeer.uri.GetLeftPart([UriPartial]::Authority) + '/api/v1/models/candidate-utility' + $route) -and
+            $post.Headers.GetValues('X-PaRuX-Token')[0] -ceq $testPeer.token -and
+            $(if ($mode -ceq 'exact') { $json.StartsWith('{') -and (Convert-ShortlistJson ([Text.Encoding]::UTF8.GetBytes($json)))['includeRecommendationProofWitness'] -eq $true }
+                else { $json.StartsWith('[') -and $json -notmatch 'includeRecommendationProofWitness' })) "Unexpected $mode wire request."
+    } finally { $post.Dispose() }
+}
+
+foreach ($mode in @('good','switched-before','switched-after', 'invalid-envelope')) {
+    $state = @{ peerReads = 0; receiptReads = 0 }
+    $report = Invoke-ExactPairObservation (New-ExactPairReport) $exactRequest $exactIncumbent 24 {
+        $state.peerReads++
+        if (($mode -ceq 'switched-before' -and $state.peerReads -eq 2) -or
+            ($mode -ceq 'switched-after' -and $state.peerReads -eq 3)) {
+            return @{ uri = $testPeer.uri; token = $testPeer.token; pid = 777; start = 10; published = 2; image = $testPeer.image }
+        }
+        return $testPeer
+    } {
+        param($peer, $inputSelection)
+        $state.receiptReads++
+        if ($peer.pid -ne $testPeer.pid -or -not $inputSelection.includeRecommendationProofWitness) { throw 'Unexpected peer or request.' }
+        if ($mode -ceq 'invalid-envelope') { return @{ invalidEnvelope = $true } }
+        return @{ reply = To-Wire (New-WholePairReply); start = $start; finish = $end }
+    }
+    $expected = switch ($mode) { 'good' { 'PASS' } 'invalid-envelope' { 'FAIL' } default { 'NOT RUN' } }
+    $reportJson = $report | ConvertTo-Json -Depth 7
+    Check ($report.status -ceq $expected -and $state.receiptReads -eq $(if ($mode -ceq 'switched-before') { 0 } else { 1 }) -and
+        $report.gates.nativeUi.status -ceq 'NOT RUN' -and $report.gates.physicalBenchmark.status -ceq 'NOT RUN' -and
+        $report.gates.candidateUseCustody.status -ceq 'NOT RUN' -and $reportJson -notmatch '[a-f0-9]{64}|fixture[.]gguf') "Exact pair outcome/scope failed: $mode."
+}
+
 Write-Output "$count checks PASS. Windows, Core attachment, providers, GPU and native UI NOT RUN."

@@ -1,4 +1,7 @@
 #requires -Version 7.4
+# -ReviewExactExistingPair checks a saved Standard Chat comparison on a running
+# Core only. The optional age limit (default 24 hours) is an operator pilot
+# gate, not a change to Core policy. NoWinner without a whole witness is NOT RUN.
 [CmdletBinding()]
 param(
     [switch]$ReviewExistingEvidence,
@@ -13,7 +16,16 @@ param(
     [string]$ExpectedNoWinnerReason,
     [switch]$Trending,
     [switch]$CheckExistingCandidateFile,
-    [ValidateSet('Matched','Mismatch','Unavailable')][string]$ExpectFile
+    [ValidateSet('Matched','Mismatch','Unavailable')][string]$ExpectFile,
+    [switch]$ReviewExactExistingPair,
+    [string]$CandidatePublisherRepository,
+    [string]$CandidatePublisherRevision,
+    [string]$CandidatePublisherFile,
+    [string]$ExpectedReferenceManagedFileName,
+    [string]$ExpectedReferenceRevision,
+    [string]$ExpectedReferenceSha256,
+    [long]$ExpectedReferenceSizeBytes,
+    [ValidateRange(1,168)][int]$MaximumMeasurementAgeHours = 24
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -39,6 +51,140 @@ function New-ShortlistReport {
             candidateUseCustody = New-ShortlistGate 'NOT RUN' 'does-not-activate-or-load'
         }
     }
+}
+
+function New-ExactPairReport {
+    $report = New-ShortlistReport
+    $report.scenario = 'existing-exact-standard-chat-pair'
+    $report.gates.Remove('shortlistReceipt')
+    $report.gates.exactPairReceipt = New-ShortlistGate 'NOT RUN' 'no-exact-whole-proof-receipt'
+    return $report
+}
+
+function Test-ExactPairRevision($value) {
+    $value -is [string] -and $value -cmatch '\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z'
+}
+
+function Test-ExactPairDigest($value) { $value -is [string] -and $value -cmatch '\A[0-9a-f]{64}\z' }
+
+function Test-ExactPublisherCandidateKey($key, $repo, $revision, $path) {
+    if (-not (Test-ExactPairDigest $key) -or -not (Test-ExactPairRevision $revision) -or
+        $repo -isnot [string] -or $repo.Length -gt 193 -or $repo.Contains('..') -or
+        $repo -cnotmatch '\A[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9])?\z' -or
+        $path -isnot [string] -or $path.Length -gt 512 -or $path -notmatch '[.]gguf$') { return $false }
+    $parts = $path.Split('/')
+    if ($parts.Length -gt 16) { return $false }
+    foreach ($part in $parts) {
+        if ($part.Length -lt 1 -or $part.Length -gt 240 -or $part -cne $part.Trim() -or
+            $part.EndsWith('.') -or $part -match '[\\"<>:|?*#%\p{Cc}]') { return $false }
+    }
+    # Match the Core discovery identity (provider, exact repo, pinned revision,
+    # exact publisher file), not the local file name or any current branch.
+    try { $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes("huggingface`n$repo`n$revision`n$path") }
+    catch [Text.EncoderFallbackException] { return $false }
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -ceq $key
+}
+
+function Test-ExactPairPin($pin, [string]$digest, [long]$bytes) {
+    $pin -is [Collections.IDictionary] -and $pin.Count -eq 2 -and
+        (Test-ExactPairDigest $pin['sha256']) -and $pin['sha256'] -ceq $digest -and
+        (Test-ShortlistInt $pin['sizeBytes']) -and $pin['sizeBytes'] -eq $bytes
+}
+
+function Test-ExactReviewedPair($reply, $request, $reference, [int]$maximumAgeHours,
+    [DateTimeOffset]$start, [DateTimeOffset]$finish) {
+    $notRun = { param($reason) @{ status = 'NOT RUN'; reason = $reason } }
+    $fail = @{ status = 'FAIL'; reason = 'invalid-exact-pair-receipt' }
+    if ($reply -isnot [Collections.IDictionary] -or
+        $reply['requiresHumanReview'] -isnot [bool] -or -not $reply['requiresHumanReview']) { return $fail }
+    foreach ($guard in @('isRecommendation', 'promotionPerformed', 'routingChanged')) {
+        if ($reply[$guard] -isnot [bool] -or $reply[$guard]) { return $fail }
+    }
+    foreach ($field in @('disposition','reasonCode','interpretation')) { if ($reply[$field] -isnot [string]) { return $fail } }
+    $witness = $reply['recommendationProofWitness']
+    $proofState = $reply['recommendationProofStatus']
+    if ($null -ne $proofState -and $proofState -isnot [string]) { return $fail }
+    if ($reply['disposition'] -ceq 'NoWinner') {
+        if ($null -ne $witness -or $reply['interpretation'] -cne 'no_candidate_recommendation' -or
+            ($null -ne $proofState -and $proofState -cne 'not_applicable')) { return $fail }
+        return (& $notRun 'no-winner-without-exact-pair-witness')
+    }
+    if ($reply['disposition'] -cne 'CandidateMeetsReferenceMargin' -or
+        $reply['reasonCode'] -cne 'candidate_meets_reference_margin' -or $reply['capability'] -isnot [string] -or
+        $reply['capability'] -cne 'chat.general.v1' -or
+        $reply['interpretation'] -cne 'configured_policy_margin_met_requires_human_review' -or
+        $null -ne $reply['evidenceRecovery']) { return $fail }
+    if (-not (Test-ExactPairPin $reply['reviewedPublisherPin'] $request.reviewedPublisherSha256 $request.reviewedPublisherSizeBytes)) {
+        return (& $notRun 'reviewed-challenger-pin-unconfirmed')
+    }
+    if ($null -ne $reply['manualPinReason']) { return (& $notRun 'unexpected-manual-selection-scope') }
+    if ($proofState -cne 'available') {
+        if ($null -ne $witness -or ($null -ne $proofState -and $proofState -cnotin @('busy','unavailable'))) { return $fail }
+        return (& $notRun 'whole-proof-witness-unavailable')
+    }
+    if ($witness -isnot [Collections.IDictionary] -or $witness.Count -ne 5 -or
+        -not (Test-ExactPairDigest $witness['proofSha256']) -or
+        -not (Test-ExactPairDigest $witness['referenceCandidateKey']) -or
+        -not (Test-ShortlistFileName $witness['referenceManagedFileName']) -or
+        -not (Test-ExactPairRevision $witness['referenceRevision'])) { return $fail }
+    if ($witness['referenceCandidateKey'] -cne $reference.key -or
+        $witness['referenceManagedFileName'] -cne $reference.file -or
+        $witness['referenceRevision'] -cne $reference.revision -or
+        -not (Test-ExactPairPin $witness['referencePublisherPin'] $reference.sha256 $reference.sizeBytes)) {
+        return (& $notRun 'reviewed-incumbent-pin-unconfirmed')
+    }
+    $speed = $reply['decodeSpeed']
+    if ($null -eq $speed) { return (& $notRun 'comparable-saved-speed-unavailable') }
+    if ($speed -isnot [Collections.IDictionary] -or $null -ne $speed['unmetLatencyMargin']) { return $fail }
+    $candidateAt = Get-ShortlistUtc $speed['candidateRecordedUtc']
+    $referenceAt = Get-ShortlistUtc $speed['referenceRecordedUtc']
+    $verified = Get-ShortlistUtc $speed['verifiedUtc']
+    if ($null -eq $candidateAt -or $null -eq $referenceAt -or $null -eq $verified -or
+        $candidateAt -gt $verified -or $referenceAt -gt $verified) { return $fail }
+    if ($start.Offset -ne [TimeSpan]::Zero -or $finish.Offset -ne [TimeSpan]::Zero -or
+        $verified -lt $start -or $verified -gt $finish) { return (& $notRun 'timing-not-bound-to-this-read') }
+    if ($verified - $candidateAt -gt [TimeSpan]::FromHours($maximumAgeHours) -or
+        $verified - $referenceAt -gt [TimeSpan]::FromHours($maximumAgeHours)) {
+        return (& $notRun 'saved-speed-outside-requested-pilot-age')
+    }
+    $challenger = $speed['candidateTokensPerSecond']; $incumbent = $speed['referenceTokensPerSecond']
+    foreach ($rate in @($challenger, $incumbent)) {
+        if ((-not (Test-ShortlistInt $rate) -and $rate -isnot [double]) -or
+            -not [double]::IsFinite($rate) -or $rate -le 0) { return $fail }
+    }
+    $expectedOrder = if ($challenger -gt $incumbent) { 'HigherCandidateMeasuredThroughput' }
+        elseif ($challenger -lt $incumbent) { 'HigherReferenceMeasuredThroughput' } else { 'EqualMeasuredThroughput' }
+    if ($speed['order'] -isnot [string] -or $speed['order'] -cne $expectedOrder) { return $fail }
+    return @{ status = 'PASS'; reason = 'exact-whole-pair-and-saved-speed'; observation = [ordered]@{
+        candidateTokensPerSecond = $challenger; incumbentTokensPerSecond = $incumbent
+        candidateRecordedUtc = $candidateAt; incumbentRecordedUtc = $referenceAt; verifiedUtc = $verified
+        maximumMeasurementAgeHours = $maximumAgeHours; decodeSpeedOrder = $expectedOrder
+    } }
+}
+
+function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximumAgeHours,
+    [scriptblock]$readPeer, [scriptblock]$readReceipt) {
+    try {
+        $peer = & $readPeer
+        if (-not (Test-SameShortlistPeer $peer (& $readPeer))) { return $report }
+        $receipt = & $readReceipt $peer $request
+        if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
+            $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'reviewed-core-changed'
+            return $report
+        }
+        $report.gates.coreRead = New-ShortlistGate 'PASS' 'same-local-core-before-and-after-read'
+        $checked = if ($receipt.ContainsKey('invalidEnvelope')) {
+            @{ status = 'FAIL'; reason = 'invalid-local-response-envelope' }
+        } else { Test-ExactReviewedPair $receipt.reply $request $reference $maximumAgeHours $receipt.start $receipt.finish }
+        $report.status = $checked.status
+        $report.gates.exactPairReceipt = New-ShortlistGate $checked.status $checked.reason
+        if ($report.status -ceq 'PASS') {
+            $report.gates.incumbentComparison = New-ShortlistGate 'PASS' 'comparable-saved-exact-pair'
+            $report.gates.expectedOutcome = New-ShortlistGate 'PASS' 'exact-saved-pair-observed'
+            $report.observation = $checked.observation
+        }
+    } catch { $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'local-core-read-could-not-be-confirmed' }
+    return $report
 }
 
 function New-CandidateFileReport {
@@ -151,29 +297,40 @@ function Test-FinalShortlistReply($reply, $request, [string]$reference,
     return @{ valid = $true; measured = $true; status = 'PASS'; reason = $reason; disposition = $disposition }
 }
 
-function Read-ReviewedShortlistReply($peer, $request, [bool]$trending) {
+function New-ReviewedShortlistRequest($peer, $request, [bool]$trending, [bool]$exactPair = $false) {
     $route = '/api/v1/models/candidate-utility/measured-shortlist'
-    if ($trending) { $route += '?cohort=trending' }
+    if ($exactPair) { $route = '/api/v1/models/candidate-utility/compare' }
+    elseif ($trending) { $route += '?cohort=trending' }
+    $message = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, [uri]::new($peer.uri, $route))
+    try {
+        $message.Headers.Add('X-PaRuX-Token', $peer.token)
+        $json = if ($exactPair) { ConvertTo-Json -InputObject $request -Depth 3 -Compress }
+            else { ConvertTo-Json -InputObject @($request) -Depth 3 -Compress }
+        $message.Content = [Net.Http.StringContent]::new($json, [Text.Encoding]::UTF8, 'application/json')
+        return $message
+    } catch { $message.Dispose(); throw }
+}
+
+function Read-ReviewedShortlistReply($peer, $request, [bool]$trending, [bool]$exactPair = $false) {
     # The existing attestation checks the established socket before HTTP
     # bytes (including the credential) can be sent. A port check is not enough.
     $handler = [PaRuX.LocalValidation.ReviewedShortlistAttestedPeer]::CreateHandler(
         $peer.uri.Port, $peer.pid, $peer.start, $peer.image)
     $client = [Net.Http.HttpClient]::new($handler)
     $budget = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(35))
-    $message = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, [uri]::new($peer.uri, $route))
     try {
-        $message.Headers.Add('X-PaRuX-Token', $peer.token)
-        $json = ConvertTo-Json -InputObject @($request) -Depth 3 -Compress
-        $message.Content = [Net.Http.StringContent]::new($json, [Text.Encoding]::UTF8, 'application/json')
-        $start = [DateTimeOffset]::UtcNow
-        $response = $client.SendAsync($message, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $budget.Token).GetAwaiter().GetResult()
+        $message = New-ReviewedShortlistRequest $peer $request $trending $exactPair
         try {
-            $parsed = Read-ShortlistResponseEnvelope $response $budget.Token
-            return @{ reply = $parsed; start = $start; finish = [DateTimeOffset]::UtcNow }
-        } finally { $response.Dispose() }
+            $start = [DateTimeOffset]::UtcNow
+            $response = $client.SendAsync($message, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $budget.Token).GetAwaiter().GetResult()
+            try {
+                $parsed = Read-ShortlistResponseEnvelope $response $budget.Token
+                return @{ reply = $parsed; start = $start; finish = [DateTimeOffset]::UtcNow }
+            } finally { $response.Dispose() }
+        } finally { $message.Dispose() }
     } catch [IO.InvalidDataException] {
         return @{ invalidEnvelope = $true }
-    } finally { $message.Dispose(); $budget.Dispose(); $client.Dispose() }
+    } finally { $budget.Dispose(); $client.Dispose() }
 }
 
 function Invoke-ShortlistObservation($report, $request, [string]$reference, [string]$expect, [string]$expectedReason,
@@ -298,7 +455,7 @@ function Invoke-CandidateFileObservation($report, $request, [string]$expectFile,
     return $report
 }
 
-$report = if ($CheckExistingCandidateFile) { New-CandidateFileReport } else { New-ShortlistReport }
+$report = if ($ReviewExactExistingPair) { New-ExactPairReport } elseif ($CheckExistingCandidateFile) { New-CandidateFileReport } else { New-ShortlistReport }
 try {
     . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
     Assert-PaRuXNativeWindowsAmd64
@@ -309,7 +466,22 @@ if (-not $BootstrapPath -or -not $CoreExecutable -or
     -not (Test-ShortlistFileName $ManagedFileName) -or $PublisherSizeBytes -le 0 -or $PublisherSizeBytes -gt 16GB) {
     $report | ConvertTo-Json -Depth 5; exit 2
 }
-if ($CheckExistingCandidateFile) {
+$exactInputs = $CandidatePublisherRepository -or $CandidatePublisherRevision -or $CandidatePublisherFile -or
+    $ExpectedReferenceManagedFileName -or $ExpectedReferenceRevision -or $ExpectedReferenceSha256 -or $ExpectedReferenceSizeBytes -or
+    $PSBoundParameters.ContainsKey('MaximumMeasurementAgeHours')
+if ($ReviewExactExistingPair) {
+    if ($ReviewExistingEvidence -or $CheckExistingCandidateFile -or $Trending -or $Expect -or $ExpectedNoWinnerReason -or $ExpectFile -or
+        -not (Test-ExactPublisherCandidateKey $CandidateKey $CandidatePublisherRepository $CandidatePublisherRevision $CandidatePublisherFile) -or
+        -not (Test-ExactPairDigest $PublisherSha256) -or -not (Test-ExactPairDigest $ExpectedReferenceKey) -or
+        -not (Test-ExactPairDigest $ExpectedReferenceSha256) -or
+        -not (Test-ShortlistFileName $ExpectedReferenceManagedFileName) -or -not (Test-ExactPairRevision $ExpectedReferenceRevision) -or
+        $ExpectedReferenceSizeBytes -le 0 -or $ExpectedReferenceSizeBytes -gt 16GB -or
+        $CandidateKey -ceq $ExpectedReferenceKey -or $PublisherSha256 -ceq $ExpectedReferenceSha256 -or
+        $ManagedFileName -ieq $ExpectedReferenceManagedFileName) { $report | ConvertTo-Json -Depth 5; exit 2 }
+    $report.gates.reviewedInput = New-ShortlistGate 'PASS' 'explicit-distinct-pinned-model-files'
+} elseif ($exactInputs) {
+    $report | ConvertTo-Json -Depth 5; exit 2
+} elseif ($CheckExistingCandidateFile) {
     if ($ReviewExistingEvidence -or $Trending -or $ExpectedReferenceKey -or $Expect -or $ExpectedNoWinnerReason -or
         $ExpectFile -cnotin @('Matched','Mismatch','Unavailable')) { $report | ConvertTo-Json -Depth 5; exit 2 }
     $report.gates.reviewedInput = New-ShortlistGate 'PASS' 'one-explicit-pinned-candidate'
@@ -330,7 +502,17 @@ try {
 }
 $request = [ordered]@{ candidateKey = $CandidateKey; managedFileName = $ManagedFileName
     reviewedPublisherSha256 = $PublisherSha256; reviewedPublisherSizeBytes = $PublisherSizeBytes }
-if ($CheckExistingCandidateFile) {
+if ($ReviewExactExistingPair) {
+    $request.includeRecommendationProofWitness = $true
+    $reference = @{ key = $ExpectedReferenceKey; file = $ExpectedReferenceManagedFileName; revision = $ExpectedReferenceRevision
+        sha256 = $ExpectedReferenceSha256; sizeBytes = $ExpectedReferenceSizeBytes }
+    $report = Invoke-ExactPairObservation $report $request $reference $MaximumMeasurementAgeHours {
+        Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
+    } {
+        param($peer, $selection)
+        Read-ReviewedShortlistReply $peer $selection $false $true
+    }
+} elseif ($CheckExistingCandidateFile) {
     $report = Invoke-CandidateFileObservation $report $request $ExpectFile {
         Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
     } {
