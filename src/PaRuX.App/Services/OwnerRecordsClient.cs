@@ -126,6 +126,20 @@ namespace PaRuX.Services
             return valid ? reply : throw new LocalAiException("Invalid local account access response.");
         }
 
+        internal async Task<CorporateNamedAccountAccess> ConfirmNamedCorporateRecoveryAtPeerAsync(
+            WorkflowQueueIdentity peer, string review, string replacement, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedAccountSetup.IsReview(review) || replacement is not { Length: >= 15 and <= 128 })
+                throw new LocalAiException("Invalid local credential recovery request.");
+            var reply = await ReadAuditAsync<CorporateNamedAccountAccess>(HttpMethod.Post, CorporateNamedAccountAccess.Route,
+                new CorporateNamedCredentialConfirmation(review, replacement), ct,
+                CorporateNamedAccountAccess.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+            return reply.Review is null && reply.State is CorporateNamedAccountAccess.Applied or CorporateNamedAccountAccess.Busy
+                or CorporateNamedAccountSetup.Changed or CorporateNamedAccountSetup.Unavailable or CorporateNamedAccountEnrollment.InvalidPassword
+                ? reply : throw new LocalAiException("Invalid local credential recovery response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.

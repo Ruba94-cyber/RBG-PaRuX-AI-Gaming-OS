@@ -8,11 +8,12 @@ public sealed record CorporateNamedAccountAccess(string State, string? Review)
     internal const string Route = "/api/v2/corporate/named-accounts/reviewed-access";
     internal const string Change = "change-saved-access";
     internal const string Revoke = "revoke-prior-sessions";
+    internal const string Recover = "reset-credential";
     internal const string Ready = "ready";
     internal const string Applied = "applied";
     internal const string Busy = "busy";
     internal const int MaximumResponseBytes = 256;
-    internal const int MaximumRequestBytes = 768;
+    internal const int MaximumRequestBytes = 1024;
 
     public override string ToString() => nameof(CorporateNamedAccountAccess);
 }
@@ -33,7 +34,7 @@ internal sealed record CorporateNamedAccessProposal(string Selection, string Nam
 {
     internal bool IsValid() => CorporateNamedAccountSetup.IsReview(Selection) && CorporateNamedAccountReview.IsDisplayNameSafe(Name)
         && CorporateNamedAccountEnrollment.IsRole(CurrentRole)
-        && (Action == CorporateNamedAccountAccess.Revoke && NewRole is null && NewEnabled is null
+        && (Action is (CorporateNamedAccountAccess.Revoke or CorporateNamedAccountAccess.Recover) && NewRole is null && NewEnabled is null
             || Action == CorporateNamedAccountAccess.Change && CorporateNamedAccountEnrollment.IsRole(NewRole)
             && NewEnabled is not null && (CurrentRole != NewRole || CurrentEnabled != NewEnabled));
     public override string ToString() => nameof(CorporateNamedAccessProposal);
@@ -43,4 +44,11 @@ internal sealed record CorporateNamedAccessProposal(string Selection, string Nam
 internal sealed record CorporateNamedAccessConfirmation(string Review)
 {
     public override string ToString() => nameof(CorporateNamedAccessConfirmation);
+}
+
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record CorporateNamedCredentialConfirmation(string Review, string Password)
+{
+    public override string ToString() => nameof(CorporateNamedCredentialConfirmation);
 }

@@ -1,3 +1,9 @@
+## 2026-12-20 — Recover reviewed Corporate local account credentials
+
+Actual linked ASP.NET owner routes, existing private SQLite vault and exact Settings callback replay passed 190/190. Synthetic verification confirmed the prior credential no longer matches and the replacement uses the existing Identity verifier. The existing enabled/disabled state and role are preserved; the account generation and one sealed owner audit event update together. Denied, stale, replayed and retired requests leave the vault unchanged. Masked confirmation fields are cleared before send and private secret/verifier material does not appear in the tested proposal, response, ordinary settings, account projection, route audit or framework logs. No login, session activation or paired role change. Real Windows WinUI, attested socket, DPAPI/ACL, access enforcement, full backup/restore and real account sessions remain NOT RUN.
+
+Integration range base `0eb2c5f`.
+
 ## 2026-12-20 — Prove final cold and incremental semantic index parity
 
 Actual linked six-language index, official Acornima and Roslyn, SQLite manifest and natural graph parity passed 29/29 versus 23/23 previously existing cases. The small fixture verifies byte-length-preserving edits, file addition and deletion, new declaration and retired absence, and detects same-count dependency or line drift. PowerShell exact-run proof passed 88/88 versus 82/82 original. Current v4 produces a separate sequential fresh index after increment and no-op on identical final input, compares all manifest and graph/topology rows and 25 complete ordered query/line results, and refuses earlier or incomplete receipts. Keep the existing throttled command; no two heavy suites together. The local fixture did not use pinned external TypeScript/Python workers. Actual 50,000-file run, native Windows, external workers, native LSP and competitor benchmark remain NOT RUN. No performance gain is asserted.

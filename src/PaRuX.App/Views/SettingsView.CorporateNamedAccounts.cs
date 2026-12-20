@@ -181,16 +181,17 @@ public sealed partial class SettingsView
                 list.Children.Add(Line($"{name} · {role} · {saved}"));
                 if (account.DisplayName is not null && snapshot.Selection is { } selection)
                 {
-                    var access = new Button { Content = T("Review saved access", "Verifica accesso salvato") };
-                    var revoke = new Button { Content = T("Review session revocation", "Verifica revoca sessioni") };
-                    AutomationProperties.SetName(access, $"{access.Content}: {name}");
-                    AutomationProperties.SetName(revoke, $"{revoke.Content}: {name}");
-                    access.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, access, list, status,
-                        VisibleRoot, Owns, peer, visit, account, selection, revokeOnly: false);
-                    revoke.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, revoke, list, status,
-                        VisibleRoot, Owns, peer, visit, account, selection, revokeOnly: true);
-                    list.Children.Add(access);
-                    list.Children.Add(revoke);
+                    void AddAction(string caption, string action)
+                    {
+                        var buttonForRow = new Button { Content = caption };
+                        AutomationProperties.SetName(buttonForRow, $"{caption}: {name}");
+                        buttonForRow.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, buttonForRow, list, status,
+                            VisibleRoot, Owns, peer, visit, account, selection, action);
+                        list.Children.Add(buttonForRow);
+                    }
+                    AddAction(T("Review saved access", "Verifica accesso salvato"), CorporateNamedAccountAccess.Change);
+                    AddAction(T("Review session revocation", "Verifica revoca sessioni"), CorporateNamedAccountAccess.Revoke);
+                    AddAction(T("Review password recovery", "Verifica recupero password"), CorporateNamedAccountAccess.Recover);
                 }
             }
         }
@@ -205,7 +206,7 @@ public sealed partial class SettingsView
     }
     private async Task ChangeNamedAccountAccessAsync(Button refresh, Button button, StackPanel list, TextBlock status,
         Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit,
-        CorporateNamedAccountRow account, string selection, bool revokeOnly)
+        CorporateNamedAccountRow account, string selection, string action)
     {
         bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
         if (!refresh.IsEnabled || !button.IsEnabled || account.DisplayName is not { } name
@@ -214,11 +215,13 @@ public sealed partial class SettingsView
         string Role(string selected) => selected == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
         string Saved(bool value) => value ? T("Enabled in the store", "Abilitato nell’archivio")
             : T("Disabled in the store", "Disabilitato nell’archivio");
+        bool revokeOnly = action == CorporateNamedAccountAccess.Revoke;
+        bool recovering = action == CorporateNamedAccountAccess.Recover;
         string? role = null;
         bool? enabled = null;
         try
         {
-            if (!revokeOnly)
+            if (action == CorporateNamedAccountAccess.Change)
             {
                 var roles = new ComboBox { Header = T("Saved role", "Ruolo salvato") };
                 roles.Items.Add(Role(CorporateNamedAccountReview.Viewer));
@@ -250,7 +253,7 @@ public sealed partial class SettingsView
             }
 
             var request = new CorporateNamedAccessProposal(selection, name, account.Role, account.Enabled,
-                revokeOnly ? CorporateNamedAccountAccess.Revoke : CorporateNamedAccountAccess.Change, role, enabled);
+                action, role, enabled);
             if (!Current()) return;
             var reviewed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
                 peer, request, null, visit.Token);
@@ -266,33 +269,51 @@ public sealed partial class SettingsView
                 return;
             }
 
-            string detail = revokeOnly
-                ? T("This invalidates prior session authorization. Saved role and status will not change. Sign-in remains unavailable.",
-                    "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’accesso resta indisponibile.")
-                : T("This saves the role and status and invalidates prior session authorization. It does not enable sign-in.",
-                    "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’accesso non verrà abilitato.");
-            string current = $"{Role(account.Role)} · {Saved(account.Enabled)}";
-            string changes = revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
-            var confirmation = new ContentDialog
+            CorporateNamedAccountAccess? confirmed;
+            if (recovering)
             {
-                XamlRoot = root,
-                Title = revokeOnly ? T("Revoke authorization for prior sessions?", "Revocare l’autorizzazione delle sessioni precedenti?")
-                    : T("Save this account access change?", "Salvare questa modifica di accesso?"),
-                Content = new TextBlock { Text = string.Join(Environment.NewLine, name, changes, string.Empty, detail), TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = revokeOnly ? T("Confirm revocation", "Conferma revoca") : T("Confirm change", "Conferma modifica"),
-                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
-            };
-            if (!Current() || await confirmation.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
-            var confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
-                peer, null, nonce, visit.Token);
+                confirmed = await ConfirmCorporatePasswordRecoveryAsync(root, name,
+                    $"{Role(account.Role)} · {Saved(account.Enabled)}", status, peer, nonce, Current, visit);
+                if (confirmed is null) return;
+            }
+            else
+            {
+                string detail = revokeOnly
+                    ? T("This invalidates prior session authorization. Saved role and status will not change. Sign-in remains unavailable.",
+                        "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’accesso resta indisponibile.")
+                    : T("This saves the role and status and invalidates prior session authorization. It does not enable sign-in.",
+                        "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’accesso non verrà abilitato.");
+                string current = $"{Role(account.Role)} · {Saved(account.Enabled)}";
+                string changes = revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
+                var confirmation = new ContentDialog
+                {
+                    XamlRoot = root,
+                    Title = revokeOnly ? T("Revoke authorization for prior sessions?", "Revocare l’autorizzazione delle sessioni precedenti?")
+                        : T("Save this account access change?", "Salvare questa modifica di accesso?"),
+                    Content = new TextBlock { Text = string.Join(Environment.NewLine, name, changes, string.Empty, detail), TextWrapping = TextWrapping.Wrap },
+                    PrimaryButtonText = revokeOnly ? T("Confirm revocation", "Conferma revoca") : T("Confirm change", "Conferma modifica"),
+                    CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+                };
+                if (!Current() || await confirmation.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
+                    peer, null, nonce, visit.Token);
+            }
             if (!Current()) return;
             list.Children.Clear();
-            status.Text = confirmed.State == CorporateNamedAccountAccess.Applied
-                ? (revokeOnly
-                    ? T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali.")
-                    : T("Account access saved. Sign-in was not enabled. Review local accounts again.", "Accesso dell’account salvato. L’accesso non è stato abilitato. Verifica di nuovo gli account locali."))
-                : T("The action was not confirmed. Review local accounts again before another action.",
-                    "Azione non confermata. Verifica di nuovo gli account locali prima di procedere.");
+            status.Text = confirmed.State switch
+            {
+                CorporateNamedAccountAccess.Applied when recovering
+                    => T("Password replaced and prior session authorization revoked. Saved status did not change; sign-in remains unavailable.",
+                        "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; il login resta indisponibile."),
+                CorporateNamedAccountAccess.Applied when revokeOnly
+                    => T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali."),
+                CorporateNamedAccountAccess.Applied
+                    => T("Account access saved. Sign-in was not enabled. Review local accounts again.", "Ruolo e stato salvati. Il login non è stato abilitato. Verifica di nuovo gli account locali."),
+                CorporateNamedAccountEnrollment.InvalidPassword
+                    => T("The replacement password was not accepted. Review local accounts again.", "La nuova password non è stata accettata. Verifica di nuovo gli account locali."),
+                _ => T("The action was not confirmed. Review local accounts again before another action.",
+                    "Azione non confermata. Verifica di nuovo gli account locali prima di procedere.")
+            };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -306,6 +327,56 @@ public sealed partial class SettingsView
         finally
         {
             if (owns()) refresh.IsEnabled = button.IsEnabled = true;
+        }
+    }
+
+    private PasswordBox PrivateCorporatePasswordField(string label) => new()
+    {
+        Header = label, MaxLength = 128, PasswordRevealMode = PasswordRevealMode.Hidden
+    };
+
+    private async Task<CorporateNamedAccountAccess?> ConfirmCorporatePasswordRecoveryAsync(XamlRoot root,
+        string name, string saved, TextBlock status, WorkflowQueueIdentity peer, string nonce,
+        Func<bool> current, AuditReviewVisit.Read visit)
+    {
+        var password = PrivateCorporatePasswordField(T("Replacement password (15–128 characters)", "Nuova password (15–128 caratteri)"));
+        var repeat = PrivateCorporatePasswordField(T("Repeat replacement password", "Ripeti la nuova password"));
+        var fields = new StackPanel();
+        fields.Children.Add(new TextBlock { Text = $"{name} · {saved}", TextWrapping = TextWrapping.Wrap });
+        fields.Children.Add(new TextBlock
+        {
+            Text = T("Choose a new password for this account, not your own. This invalidates prior session authorization. Saved role and status do not change; sign-in remains unavailable.",
+                "Scegli una nuova password per questo account, non la tua. Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambiano; il login resta indisponibile."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        fields.Children.Add(password);
+        fields.Children.Add(repeat);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root, Title = T("Replace this account’s password?", "Sostituire la password di questo account?"),
+            Content = fields, PrimaryButtonText = T("Replace password", "Sostituisci password"),
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+        };
+        try
+        {
+            if (!current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !current()) return null;
+            string secret = password.Password;
+            bool matches = string.Equals(secret, repeat.Password, StringComparison.Ordinal);
+            password.Password = repeat.Password = string.Empty;
+            if (!matches || secret.Length is < 15 or > 128)
+            {
+                status.Text = T("Passwords must match and be 15–128 characters. Nothing was sent.",
+                    "Le password devono corrispondere e avere 15–128 caratteri. Non è stato inviato nulla.");
+                return null;
+            }
+            if (!current()) return null;
+            var confirmation = OwnerRecordsClient.Current.ConfirmNamedCorporateRecoveryAtPeerAsync(peer, nonce, secret, visit.Token);
+            secret = string.Empty;
+            return await confirmation;
+        }
+        finally
+        {
+            password.Password = repeat.Password = string.Empty;
         }
     }
 
@@ -355,16 +426,8 @@ public sealed partial class SettingsView
                 return;
             }
 
-            var password = new PasswordBox
-            {
-                Header = T("Initial password (15–128 characters)", "Password iniziale (15–128 caratteri)"),
-                MaxLength = 128, PasswordRevealMode = PasswordRevealMode.Hidden
-            };
-            var repeat = new PasswordBox
-            {
-                Header = T("Repeat initial password", "Ripeti la password iniziale"),
-                MaxLength = 128, PasswordRevealMode = PasswordRevealMode.Hidden
-            };
+            var password = PrivateCorporatePasswordField(T("Initial password (15–128 characters)", "Password iniziale (15–128 caratteri)"));
+            var repeat = PrivateCorporatePasswordField(T("Repeat initial password", "Ripeti la password iniziale"));
             var credentials = new StackPanel();
             credentials.Children.Add(new TextBlock
             {

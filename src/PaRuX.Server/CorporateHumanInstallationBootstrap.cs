@@ -296,12 +296,13 @@ internal sealed class CorporateHumanInstallationBootstrap
     }
 
     internal sealed class AccessReview(CorporateHumanInstallationBootstrap issuer, CorporateHumanReviewStamp stamp,
-        CorporateHumanAccount account, CorporateHumanRole? newRole, bool? newEnabled, Func<HttpContext, bool> matches)
+        CorporateHumanAccount account, string action, CorporateHumanRole? newRole, bool? newEnabled, Func<HttpContext, bool> matches)
     {
         private int _consumed;
         internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
         internal CorporateHumanReviewStamp Stamp { get; } = stamp;
         internal CorporateHumanAccount Account { get; } = account;
+        internal string Action { get; } = action;
         internal CorporateHumanRole? NewRole { get; } = newRole;
         internal bool? NewEnabled { get; } = newEnabled;
         internal bool Matches(HttpContext owner) => matches(owner);
@@ -319,13 +320,13 @@ internal sealed class CorporateHumanInstallationBootstrap
             static CorporateHumanRole Role(string value) =>
                 value == CorporateNamedAccountReview.Viewer ? CorporateHumanRole.Viewer : CorporateHumanRole.Operator;
             if (account is null || account.Role != Role(proposal.CurrentRole) || account.Enabled != proposal.CurrentEnabled) return null;
-            return new(this, new(registry.InstallationId, registry.Revision), account,
+            return new(this, new(registry.InstallationId, registry.Revision), account, proposal.Action,
                 proposal.NewRole is { } role ? Role(role) : null, proposal.NewEnabled, matches);
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
-    internal CorporateHumanVaultOutcome ConfirmNamedAccess(HttpContext owner, AccessReview review, Func<bool> stillConfigured)
+    internal CorporateHumanVaultOutcome ConfirmNamedAccess(HttpContext owner, AccessReview review, Func<bool> stillConfigured, string? replacement = null)
     {
         try
         {
@@ -335,9 +336,16 @@ internal sealed class CorporateHumanInstallationBootstrap
             if (!Matches()) return CorporateHumanVaultOutcome.ReviewChanged;
             var scoped = new CorporateHumanAccountVault(Path.Combine(_root, VaultFolder), review.Stamp.InstallationId,
                 _protector, Matches, _clock);
-            return review.NewRole is { } role && review.NewEnabled is { } enabled
-                ? scoped.ChangeAccess(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, role, enabled).Outcome
-                : scoped.Revoke(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration).Outcome;
+            return review.Action switch
+            {
+                CorporateNamedAccountAccess.Change when replacement is null && review.NewRole is { } role && review.NewEnabled is { } enabled
+                    => scoped.ChangeAccess(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, role, enabled).Outcome,
+                CorporateNamedAccountAccess.Revoke when replacement is null
+                    => scoped.Revoke(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration).Outcome,
+                CorporateNamedAccountAccess.Recover when replacement is not null
+                    => scoped.ResetCredential(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, replacement).Outcome,
+                _ => CorporateHumanVaultOutcome.ReviewChanged
+            };
         }
         catch (Exception ex) when (Unavailable(ex)) { return CorporateHumanVaultOutcome.Unavailable; }
     }

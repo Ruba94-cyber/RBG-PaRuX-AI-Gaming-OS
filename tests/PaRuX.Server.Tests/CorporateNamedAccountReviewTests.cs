@@ -669,6 +669,8 @@ public sealed class CorporateNamedAccountReviewTests
             AccessProposal(new string('F', 32)), Principal(actor, remote))).Status);
         Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route,
             AccessConfirm(new string('F', 32)), Principal(actor, remote))).Status);
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route,
+            RecoveryConfirm(new string('F', 32)), Principal(actor, remote))).Status);
     }
 
     [Fact]
@@ -883,6 +885,148 @@ public sealed class CorporateNamedAccountReviewTests
     private static string AccessConfirm(string review) => JsonSerializer.Serialize(new { review });
     private static async Task<CorporateNamedAccountSetup> Act(WebApplication app, string payload) =>
         Parse(await Post(app, CorporateNamedAccountAccess.Route, payload, null));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Owner_recovery_alone_replaces_the_verifier_and_revokes_prior_generation_without_changing_access(bool enabled)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        const string previous = "synthetic initial fixture password";
+        const string replacement = "synthetic replacement fixture password";
+        var first = vault.Enroll(owner, new(installation, 0), "Exact Fixture", CorporateHumanRole.Viewer, previous).Account!;
+        if (enabled)
+            Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ChangeAccess(owner, new(installation, 1),
+                first.Id, first.SessionGeneration, CorporateHumanRole.Operator, true).Outcome);
+        var before = vault.ReadReviewedAccounts(owner)!;
+        var target = before.Accounts[first.Id];
+        string oldVerifier = ReadSyntheticVerifier(sandbox, first.Id);
+        var builder = WebApplication.CreateBuilder();
+        using var logs = new EnrollmentLogCapture();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(logs);
+        builder.Logging.SetMinimumLevel(LogLevel.Trace);
+        await using var app = builder.Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var routeAudit = new List<string>();
+        void Record(string action, string subject, string detail) => routeAudit.Add($"{action} {subject} {detail}");
+        string selection = await AccessSelection(app);
+        string command = RecoveryProposal(selection, enabled ? "operator" : "viewer", enabled);
+        var proposal = await Post(app, CorporateNamedAccountAccess.Route, command, null, Record);
+        Assert.Equal("ready", Parse(proposal).State);
+        string? nonce = Parse(proposal).Review;
+        Assert.True(CorporateNamedAccountSetup.IsReview(nonce));
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(nonce!))).State);
+        Assert.Equal(oldVerifier, ReadSyntheticVerifier(sandbox, first.Id));
+        var confirmation = await Post(app, CorporateNamedAccountAccess.Route, RecoveryConfirm(nonce!, replacement), null, Record);
+        Assert.Equal("applied", Parse(confirmation).State);
+        Assert.Equal("review-changed", (await Act(app, RecoveryConfirm(nonce!, replacement))).State);
+        var snapshot = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(before.Revision + 1, snapshot.Revision);
+        var after = snapshot.Accounts[first.Id];
+        Assert.Equal(target with { SessionGeneration = target.SessionGeneration + 1 }, after);
+        string newVerifier = ReadSyntheticVerifier(sandbox, first.Id);
+        Assert.NotEqual(oldVerifier, newVerifier);
+        var hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<CorporateHumanAccount>();
+        Assert.Equal(Microsoft.AspNetCore.Identity.PasswordVerificationResult.Success,
+            hasher.VerifyHashedPassword(after, newVerifier, replacement));
+        Assert.Equal(Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed,
+            hasher.VerifyHashedPassword(after, newVerifier, previous));
+        var audit = vault.ReadOwnerAudit(owner, 10)!.Entries[0];
+        Assert.Equal(CorporateHumanAuditAction.ResetCredential, audit.Action);
+        Assert.Equal(after.SessionGeneration, audit.SessionGeneration);
+        Assert.Equal(enabled, audit.Enabled);
+        string projected = (await AccessSnapshot(app)).Body;
+        string privateAudit = JsonSerializer.Serialize(audit);
+        Assert.NotEmpty(logs.Messages);
+        Assert.Empty(routeAudit);
+        foreach (string secret in new[] { previous, replacement, oldVerifier, newVerifier })
+        {
+            Assert.DoesNotContain(secret, proposal.Body);
+            Assert.DoesNotContain(secret, confirmation.Body);
+            Assert.DoesNotContain(secret, projected);
+            Assert.DoesNotContain(secret, privateAudit);
+            Assert.DoesNotContain(logs.Messages, message => message.Contains(secret, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_recovery_password_cannot_authorize_change_or_revoke_and_no_invalid_password_is_replayed()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var first = vault.Enroll(owner, new(sandbox.InstallationId(), 0), "Exact Fixture",
+            CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        string before = ReadSyntheticVerifier(sandbox, first.Id);
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        foreach (bool revoke in new[] { false, true })
+        {
+            var unrelated = await Act(app, AccessProposal(await AccessSelection(app), revoke: revoke));
+            Assert.Equal("ready", unrelated.State);
+            Assert.Equal("review-changed", (await Act(app, RecoveryConfirm(unrelated.Review!))).State);
+        }
+        var recovery = await Act(app, RecoveryProposal(await AccessSelection(app)));
+        Assert.Equal("ready", recovery.State);
+        Assert.Equal("invalid-password", (await Act(app, RecoveryConfirm(recovery.Review!, "short"))).State);
+        Assert.Equal("review-changed", (await Act(app, RecoveryConfirm(recovery.Review!))).State);
+        Assert.Equal(before, ReadSyntheticVerifier(sandbox, first.Id));
+        Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+    }
+
+    [Fact]
+    public async Task Retired_recovery_and_intervening_role_change_leave_the_verifier_and_prior_audit_intact()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string install = sandbox.InstallationId();
+        var account = vault.Enroll(owner, new(install, 0), "Exact Fixture",
+            CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        string before = ReadSyntheticVerifier(sandbox, account.Id);
+        using var aborted = new CancellationTokenSource();
+        var protector = new PausedProtection(sandbox.Protector, aborted.Cancel);
+        var retired = Principal("desktop");
+        retired.RequestAborted = aborted.Token;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, protector, () => true, () => "fixture-owner"));
+        var stale = await Act(app, RecoveryProposal(await AccessSelection(app)));
+        Assert.Equal(CorporateHumanVaultOutcome.Applied,
+            vault.ChangeAccess(owner, new(install, 1), account.Id, account.SessionGeneration, CorporateHumanRole.Operator, true).Outcome);
+        Assert.Equal("review-changed", (await Act(app, RecoveryConfirm(stale.Review!))).State);
+        var reviewed = await Act(app, RecoveryProposal(await AccessSelection(app), "operator", true));
+        Assert.Equal("ready", reviewed.State);
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route, RecoveryConfirm(reviewed.Review!), retired)).Status);
+        Assert.Equal("review-changed", (await Act(app, RecoveryConfirm(reviewed.Review!))).State);
+        Assert.Equal(before, ReadSyntheticVerifier(sandbox, account.Id));
+        Assert.Equal(2, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+        Assert.True(vault.ReadReviewedAccounts(owner)!.Accounts[account.Id].Enabled);
+    }
+
+    [Theory]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":null}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"fixture","password":"other"}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"fixture","id":"fixture"}""")]
+    [InlineData("""{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","password":"fixture","enabled":true}""")]
+    public async Task Recovery_confirmation_parser_never_accepts_extra_credential_fields(string payload)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException());
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route, payload, null)).Status);
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route,
+            RecoveryConfirm(new string('A', 32), new string('B', 1024)), null)).Status);
+    }
+
+    private static string RecoveryProposal(string selection, string currentRole = "viewer", bool currentEnabled = false) =>
+        JsonSerializer.Serialize(new { selection, name = "Exact Fixture", currentRole, currentEnabled,
+            action = CorporateNamedAccountAccess.Recover, newRole = (string?)null, newEnabled = (bool?)null });
+    private static string RecoveryConfirm(string review, string password = "synthetic fixture replacement") =>
+        JsonSerializer.Serialize(new { review, password });
 
     private static void AssertReview(string body, string expectedState)
     {

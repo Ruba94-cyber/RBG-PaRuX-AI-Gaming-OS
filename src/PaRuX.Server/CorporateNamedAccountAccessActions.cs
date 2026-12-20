@@ -4,7 +4,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>One desktop-owner-reviewed access change or generation invalidation. No sign-in.</summary>
+/// <summary>One desktop-owner-reviewed access change, generation invalidation or credential recovery. No sign-in.</summary>
 internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
     Func<CorporateHumanInstallationBootstrap?> bootstrap, TimeProvider clock)
 {
@@ -89,14 +89,27 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
                 return Reply(CorporateNamedAccountAccess.Ready, nonce);
             }
         }
-        if (request is not CorporateNamedAccessConfirmation confirmation) return Results.BadRequest();
+        string nonceToConfirm;
+        string? replacement;
+        switch (request)
+        {
+            case CorporateNamedAccessConfirmation plain:
+                (nonceToConfirm, replacement) = (plain.Review, null);
+                break;
+            case CorporateNamedCredentialConfirmation recovery:
+                (nonceToConfirm, replacement) = (recovery.Review, recovery.Password);
+                break;
+            default:
+                return Results.BadRequest();
+        }
 
         Pending pending;
         lock (_gate)
         {
             if (!Allowed(context)) return Denied();
             if (_committing) return Reply(CorporateNamedAccountAccess.Busy);
-            if (_pending is not { } latest || latest.Nonce != confirmation.Review || !Fresh(latest.ReviewedAt))
+            if (_pending is not { } latest || latest.Nonce != nonceToConfirm || !Fresh(latest.ReviewedAt)
+                || (latest.Access.Action == CorporateNamedAccountAccess.Recover) != (replacement is not null))
                 return Reply(CorporateNamedAccountSetup.Changed);
             pending = latest;
             _pending = null;
@@ -114,11 +127,12 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         }
         try
         {
-            var outcome = pending.Access.Issuer.ConfirmNamedAccess(context, pending.Access, Current);
+            var outcome = pending.Access.Issuer.ConfirmNamedAccess(context, pending.Access, Current, replacement);
             if (!Allowed(context)) return Denied();
             return Reply(outcome switch
             {
                 CorporateHumanVaultOutcome.Applied => CorporateNamedAccountAccess.Applied,
+                CorporateHumanVaultOutcome.InvalidCredential => CorporateNamedAccountEnrollment.InvalidPassword,
                 CorporateHumanVaultOutcome.ReviewChanged or CorporateHumanVaultOutcome.Denied => CorporateNamedAccountSetup.Changed,
                 _ => CorporateNamedAccountSetup.Unavailable
             });
@@ -167,6 +181,11 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
             if (document.RootElement.TryGetProperty("review", out _))
             {
+                if (document.RootElement.TryGetProperty("password", out _))
+                {
+                    var recovery = document.RootElement.Deserialize<CorporateNamedCredentialConfirmation>(Wire);
+                    return recovery?.Password is not null && CorporateNamedAccountSetup.IsReview(recovery.Review) ? recovery : null;
+                }
                 var confirm = document.RootElement.Deserialize<CorporateNamedAccessConfirmation>(Wire);
                 return CorporateNamedAccountSetup.IsReview(confirm?.Review) ? confirm : null;
             }
