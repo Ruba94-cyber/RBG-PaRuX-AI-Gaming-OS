@@ -233,7 +233,7 @@ public sealed class CodingWorkspaceVerificationFingerprintTests : IDisposable
         int start = view.IndexOf("private async Task ViewSavedCodingDiffAsync", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string action = view[start..view.IndexOf("private sealed class CodingPublishedReviewRegion", start, StringComparison.Ordinal)];
-        Assert.Contains("ReadReviewedDispatchTaskAsync(peer, taskId, lifetime.Token)", action);
+        Assert.Contains("ReadReviewedDispatchTaskAsync(peer, taskId, admission.Token)", action);
         Assert.Contains("string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)", action);
         Assert.Contains("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", action);
         Assert.Contains("Text = exact, IsReadOnly = true", action);

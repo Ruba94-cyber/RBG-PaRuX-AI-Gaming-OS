@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep an admitted saved diff navigable for its exact review visit
+
+Production-linked diff projection and wiring: 145 passed versus 144 inherited. Exact outer callback and hunk tests exercised the actual five-second read deadline with inert controls: 17 passed versus 13, including expired admission and later valid review navigation. No Git, live editor or Apply. Native WinUI/keyboard and full suite: NOT RUN.
+
+Integration range base `8b1ba85`.
+
 ## 2026-12-20 — Defer automatic AI return when the owned Playnite exit is no longer clear
 
 Production-linked watcher and detached process classifier: 135 passed versus 132 inherited; exact extracted orchestrator/provider/first-GameStop boundary: 7 passed versus 2. A late observation cannot authorize a restore; this is not atomic Windows process proof. Manual return authority remains unchanged. Actual Windows, Playnite, GameStop, GPU reload and FPS: NOT RUN.

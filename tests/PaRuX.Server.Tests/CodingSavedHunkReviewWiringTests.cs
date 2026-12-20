@@ -37,9 +37,34 @@ public sealed class CodingSavedHunkReviewWiringTests
         int check = dialog.IndexOf("!string.Equals(expectedDiff, exact, StringComparison.Ordinal)", StringComparison.Ordinal);
         int create = dialog.IndexOf("BuildSavedDiffHunkReview(snapshot, fileScope,", StringComparison.Ordinal);
         Assert.True(check >= 0 && create > check);
-        Assert.Contains("dialog.Closed += (_, _) => hunkReviewClosed = true;", dialog[..create]);
-        Assert.Contains("() => !hunkReviewClosed && Current() && !lifetime.IsCancellationRequested", dialog[create..]);
-        Assert.Contains("&& PaRuXServerController.TryReadReviewedCoreIdentity() == peer", dialog[create..]);
-        Assert.Contains("() => { if (!hunkReviewClosed) Retire(); }", dialog[create..]);
+        Assert.Contains("dialog.Closed += (_, _) => reviewClosed = true;", dialog[..create]);
+        Assert.Contains("BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview)", dialog[create..]);
+    }
+
+    [Fact]
+    public void Receipt_deadline_does_not_expire_an_admitted_dialog_but_all_previews_require_the_same_owner()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        var start = view.IndexOf("private async Task ViewSavedCodingDiffAsync(", StringComparison.Ordinal);
+        var end = view.IndexOf("private bool IsVisibleSavedFindingOwner(", start, StringComparison.Ordinal);
+        string dialog = view[start..end];
+        Assert.Contains("using var lifetime = new CancellationTokenSource();", dialog);
+        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)", dialog);
+        Assert.Contains("admission.CancelAfter(TimeSpan.FromSeconds(5));", dialog);
+        Assert.Contains("ReadReviewedDispatchTaskAsync(peer, taskId, admission.Token)", dialog);
+        Assert.Contains("ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsAdmission,", dialog);
+        Assert.Contains("bool OwnsReview() => !reviewClosed && !lifetime.IsCancellationRequested && Current()", dialog);
+        Assert.Contains("&& PaRuXServerController.TryReadReviewedCoreIdentity() == peer;", dialog);
+        Assert.Contains("bool OwnsAdmission() => !admission.IsCancellationRequested && OwnsReview();", dialog);
+        Assert.Contains("if (OwnsReview()) await dialog.ShowAsync();", dialog);
+        Assert.Contains("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview)", dialog);
+        Assert.Contains("BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview)", dialog);
+        Assert.Contains("if (!OwnsReview()) { RetireReview(); return; }", dialog);
+        Assert.Contains("IsVisibleSavedDiffTrigger(trigger) ? trigger.XamlRoot : null", dialog);
+        Assert.Contains("node is UIElement { Visibility: not Visibility.Visible }", dialog);
     }
 }

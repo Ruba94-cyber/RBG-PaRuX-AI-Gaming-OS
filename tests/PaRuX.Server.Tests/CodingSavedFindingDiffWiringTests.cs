@@ -17,7 +17,7 @@ public sealed class CodingSavedFindingDiffWiringTests
         string owned = source[begin..end];
         Assert.Contains("ownsFindingOffer?.Invoke() == true", owned);
         Assert.Contains("trigger.Unloaded += Unload;", owned);
-        Assert.Contains("finding.ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsExactReview", owned);
+        Assert.Contains("finding.ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsAdmission", owned);
         Assert.Contains("token => AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, token)", owned);
         Assert.Contains("BuildSavedFindingDiffDialog(anchor, exactFinding, finding.Target)", owned);
         Assert.Contains("return; // A saved finding never opens the all-file browser or the live worktree.", owned);

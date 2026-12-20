@@ -1452,12 +1452,16 @@ namespace PaRuX.Views
                 || CurrentAnchor() is not XamlRoot anchor) return;
             var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
             XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded && ReferenceEquals(XamlRoot, trigger.XamlRoot)
-                ? trigger.XamlRoot : null;
+                && IsVisibleSavedDiffTrigger(trigger) ? trigger.XamlRoot : null;
             bool Current() => ownership.Matches(session.Conversation, CurrentAnchor()) && !session.Conversation.IsIncognito
                 && (finding is null || ownsFindingOffer?.Invoke() == true);
-            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            // Receipt acquisition has a deadline; an admitted immutable review
+            // lasts as long as its exact dialog and owner do.
+            using var lifetime = new CancellationTokenSource();
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            admission.CancelAfter(TimeSpan.FromSeconds(5));
             ContentDialog? dialog = null;
-            bool hunkReviewClosed = false;
+            bool reviewClosed = false;
             void Retire()
             {
                 ownership.Invalidate();
@@ -1482,12 +1486,18 @@ namespace PaRuX.Views
                 if ((finding is null ? PaRuXServerController.TryReadReviewedCoreIdentity() : renderedFindingPeer) is not { } peer
                     || (finding is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != peer))
                     throw new LocalAiException("The saved diff's local Core is not available.");
+                bool OwnsReview() => !reviewClosed && !lifetime.IsCancellationRequested && Current()
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+                bool OwnsAdmission() => !admission.IsCancellationRequested && OwnsReview();
+                // Once the receipt passes admission below, parsing and opening
+                // its immutable contents observe only the active review owner.
+                void RetireReview() { if (!reviewClosed) Retire(); }
+
                 if (finding is not null)
                 {
-                    bool OwnsExactReview() => Current() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
-                    var exactFinding = await finding.ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsExactReview,
-                        token => AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, token), lifetime.Token);
-                    if (!OwnsExactReview() || lifetime.IsCancellationRequested) return;
+                    var exactFinding = await finding.ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsAdmission,
+                        token => AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, token), admission.Token);
+                    if (!OwnsAdmission()) return;
                     if (exactFinding is null)
                     {
                         ShowTransientStatus(T("The exact finding or its file is unavailable in this saved diff. No other file was opened.",
@@ -1495,20 +1505,13 @@ namespace PaRuX.Views
                         return;
                     }
                     dialog = BuildSavedFindingDiffDialog(anchor, exactFinding, finding.Target);
-                    if (Current() && !lifetime.IsCancellationRequested
-                        && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
+                    if (OwnsReview()) await dialog.ShowAsync();
                     return; // A saved finding never opens the all-file browser or the live worktree.
                 }
 
-                AgentTaskDto fresh = await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, lifetime.Token);
+                AgentTaskDto fresh = await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, admission.Token);
                 if (!Current()) return;
-                if (lifetime.IsCancellationRequested || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
-                {
-                    ShowTransientStatus(T("The saved diff is no longer confirmed for this task.",
-                        "Il diff salvato non è più confermato per questo task."));
-                    return;
-                }
-                if (!string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)
+                if (!OwnsAdmission() || !string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)
                     || CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(fresh, taskId) is not { } exact
                     || !string.Equals(expectedDiff, exact, StringComparison.Ordinal))
                 {
@@ -1563,12 +1566,12 @@ namespace PaRuX.Views
                 }
                 showWhitespace.Toggled += (_, _) =>
                 {
-                    if (!Current()) { Retire(); return; }
+                    if (!OwnsReview()) { RetireReview(); return; }
                     RenderSavedSnapshotView();
                 };
                 fileScope.SelectionChanged += (_, _) =>
                 {
-                    if (!Current()) { Retire(); return; }
+                    if (!OwnsReview()) { RetireReview(); return; }
                     string selected;
                     if (fileScope.SelectedIndex == 0) selected = exact;
                     else if (files is not null && fileScope.SelectedIndex > 0 && fileScope.SelectedIndex <= files.Count)
@@ -1584,7 +1587,7 @@ namespace PaRuX.Views
                     RenderSavedSnapshotView();
                 };
                 RenderSavedSnapshotView();
-                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, fileScope, Current, Retire);
+                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview);
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
@@ -1608,18 +1611,14 @@ namespace PaRuX.Views
                         }
                     }
                 };
-                dialog.Closed += (_, _) => hunkReviewClosed = true;
+                dialog.Closed += (_, _) => reviewClosed = true;
                 if (snapshot is not null && searchPanel is not null && dialog.Content is StackPanel snapshotContent)
                 {
                     snapshotContent.Children.Insert(1, searchPanel);
-                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, Current, Retire));
-                    snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope,
-                        () => !hunkReviewClosed && Current() && !lifetime.IsCancellationRequested
-                            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer,
-                        () => { if (!hunkReviewClosed) Retire(); }));
+                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview));
+                    snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview));
                 }
-                if (Current() && !lifetime.IsCancellationRequested
-                    && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
+                if (OwnsReview()) await dialog.ShowAsync();
             }
             catch (Exception error) when (error is OperationCanceledException or System.Net.Http.HttpRequestException
                 or LocalAiException or InvalidOperationException or System.Text.Json.JsonException)
@@ -1629,12 +1628,22 @@ namespace PaRuX.Views
             }
             finally
             {
-                hunkReviewClosed = true;
+                reviewClosed = true;
                 session.ConversationChanged -= Retire;
                 trigger.Unloaded -= Unload;
                 Unloaded -= Unload;
                 if (Current()) trigger.IsEnabled = true;
             }
+        }
+
+        private bool IsVisibleSavedDiffTrigger(DependencyObject trigger)
+        {
+            for (DependencyObject? node = trigger; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is UIElement { Visibility: not Visibility.Visible }) return false;
+                if (ReferenceEquals(node, this)) return true;
+            }
+            return false;
         }
 
         private bool IsVisibleSavedFindingOwner(DependencyObject origin, StackPanel panel, Border card)

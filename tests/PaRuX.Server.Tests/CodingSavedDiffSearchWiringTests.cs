@@ -162,7 +162,7 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.DoesNotContain("await ", search);
         int accepted = view.IndexOf("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", saved, StringComparison.Ordinal);
         int capture = view.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)", saved, StringComparison.Ordinal);
-        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, fileScope, Current, Retire)", saved, StringComparison.Ordinal);
+        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview)", saved, StringComparison.Ordinal);
         Assert.True(accepted >= 0 && capture > accepted && use > capture);
     }
 }

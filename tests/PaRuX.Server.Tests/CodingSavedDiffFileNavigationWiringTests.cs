@@ -21,7 +21,7 @@ public sealed class CodingSavedDiffFileNavigationWiringTests
         int content = source.IndexOf("dialog = new ContentDialog", changed, StringComparison.Ordinal);
         Assert.True(content > changed);
         string selection = source[changed..content];
-        Assert.Contains("if (!Current()) { Retire(); return; }", selection);
+        Assert.Contains("if (!OwnsReview()) { RetireReview(); return; }", selection);
         Assert.Contains("if (fileScope.SelectedIndex == 0) selected = exact;", selection);
         Assert.Contains("selected = exact.Substring(file.Offset, file.Length);", selection);
         Assert.Contains("FormatSavedDiffWhitespace(selected)", selection);

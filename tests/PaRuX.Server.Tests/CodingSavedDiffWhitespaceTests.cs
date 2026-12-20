@@ -52,7 +52,7 @@ public sealed class CodingSavedDiffWhitespaceTests
         Assert.Contains("readOnly.Visibility = show ? Visibility.Collapsed : Visibility.Visible", renderer);
         Assert.DoesNotContain("readOnly.Text =", renderer);
         string handler = modal[toggle..fileSelection];
-        int guard = handler.IndexOf("if (!Current()) { Retire(); return; }", StringComparison.Ordinal);
+        int guard = handler.IndexOf("if (!OwnsReview()) { RetireReview(); return; }", StringComparison.Ordinal);
         Assert.True(guard >= 0 && handler.IndexOf("RenderSavedSnapshotView();", StringComparison.Ordinal) > guard);
         Assert.DoesNotContain("await", handler);
         Assert.DoesNotContain("ReadReviewed", handler);
