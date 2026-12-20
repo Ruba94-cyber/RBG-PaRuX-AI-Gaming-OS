@@ -807,17 +807,21 @@ internal sealed partial class CandidateEvidenceService
         => IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
             && IsProvenanceSnapshotCurrent(identity) && HasVerifiedPublisherPin(identity);
 
-    private static string? CaptureComparisonLedgerDigest(CandidateComparisonLedgerWitness witness, CandidateEvidenceLedger ledger)
+    private static string? CaptureComparisonLedgerDigest(CandidateComparisonLedgerWitness witness, CandidateEvidenceLedger ledger) =>
+        CaptureComparisonLedgerDigest(ledger, witness.Quality, witness.Performance,
+            identity => SameIdentity(identity, witness.Challenger) || SameIdentity(identity, witness.Incumbent));
+
+    private static string? CaptureComparisonLedgerDigest(CandidateEvidenceLedger ledger,
+        CandidateProofEnvironment quality, CandidateProofEnvironment performance,
+        Func<CandidateEvidenceIdentity, bool> isSubject)
     {
         if (CandidateEvidenceStore.QualityAccountingWasBounded(ledger)
             || CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger)
-            || !CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(witness.Quality.WorkloadFingerprint,
+            || !CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(quality.WorkloadFingerprint,
                 out CandidateEvaluationProfileDefinition profile)
-            || profile.PerformanceWorkloadFingerprint != witness.Performance.WorkloadFingerprint)
+            || profile.PerformanceWorkloadFingerprint != performance.WorkloadFingerprint)
             return null;
 
-        bool IsSubject(CandidateEvidenceIdentity identity) =>
-            SameIdentity(identity, witness.Challenger) || SameIdentity(identity, witness.Incumbent);
         static bool Matches(CandidateEvaluationEnvironment environment, CandidateProofEnvironment scope) =>
             environment.HardwareFingerprint == scope.HardwareFingerprint
             && environment.RuntimeFingerprint == scope.RuntimeFingerprint
@@ -830,13 +834,13 @@ internal sealed partial class CandidateEvidenceService
         var scoped = new CandidateEvidenceLedger
         {
             SchemaVersion = ledger.SchemaVersion,
-            Quality = ledger.Quality.Where(item => IsSubject(item.Identity) && profile.MatchesQualitySuiteIdentity(item)
+            Quality = ledger.Quality.Where(item => isSubject(item.Identity) && profile.MatchesQualitySuiteIdentity(item)
                 && ((item.RecordVersion is 1 or 2) || item.RecordVersion == 3 && profile.MatchesQuality(item)
-                    && (item.Environment is null || Matches(item.Environment, witness.Quality)))).ToList(),
-            Performance = ledger.Performance.Where(item => IsSubject(item.Identity)
+                    && (item.Environment is null || Matches(item.Environment, quality)))).ToList(),
+            Performance = ledger.Performance.Where(item => isSubject(item.Identity)
                 && (item.RecordVersion == 1 && item.Capability == (profile.PerformanceCapability ?? profile.Capability)
                     || item.RecordVersion == 3 && profile.MatchesPerformance(item)
-                        && Matches(item.Environment, witness.Performance))).ToList()
+                        && Matches(item.Environment, performance))).ToList()
         };
         return CandidateUtilityProofDigest.Ledger(scoped);
     }

@@ -1148,6 +1148,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("planning-profile-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-profile-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("ledger-await-other-candidate", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("ledger-await-other-device", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("ledger-await-selected-attempt", "NoWinner", "comparison_scope_changed")]
+    [InlineData("ledger-await-incumbent-quality", "NoWinner", "comparison_scope_changed")]
+    [InlineData("ledger-await-legacy-incumbent", "NoWinner", "comparison_scope_changed")]
+    [InlineData("ledger-await-global-retention", "NoWinner", "comparison_scope_changed")]
+    [InlineData("ledger-await-invalid-document", "NoWinner", "shortlist_evidence_unavailable")]
     [InlineData("final-scope-new-attempt", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-clock-new-attempt", "NoWinner", "comparison_scope_changed")]
     [InlineData("first-host-launch-replaced", "NoWinner", "comparison_scope_changed")]
@@ -1187,7 +1194,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         bool singleGap = scenario.StartsWith("single-gap-", StringComparison.Ordinal);
         bool repairCohort = scenario is "quality-and-performance-gaps" or "gap-before-censored"
             or "censored-before-gap" or "gaps-scope-changed" or "gaps-ledger-changed";
-        if (repairCohort || scenario is "complete-cohort" or "missing-row" or "shared-incumbent-gap" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
+        if (repairCohort || scenario == "ledger-await-other-candidate" || scenario is "complete-cohort" or "missing-row" or "shared-incumbent-gap" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
         {
             ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
             second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
@@ -1351,6 +1358,57 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 if (read == (scenario == "first-host-launch-replaced" ? 1 : 2)) fence.ReplaceLaunch();
             };
 
+        if (scenario.StartsWith("ledger-await-", StringComparison.Ordinal))
+        {
+            CandidateEvidenceIdentity? outside = null;
+            if (scenario == "ledger-await-other-candidate")
+            {
+                ModelDiscoveryCandidate other = AddComparisonCandidate("org/outside", "outside.gguf");
+                outside = await _service.TryCaptureSnapshotAsync(other.Key, "outside.gguf", CancellationToken.None);
+                Assert.NotNull(outside);
+            }
+
+            fence.OnHostAsync = async read =>
+            {
+                if (read != 2) return;
+                await Task.Yield(); // Persist the update after initial analysis and before the final observation.
+                switch (scenario)
+                {
+                    case "ledger-await-other-candidate":
+                    case "ledger-await-other-device":
+                    case "ledger-await-selected-attempt":
+                        var added = PerformanceWithDecode(outside ?? challenger, 105);
+                        added.Environment = scenario == "ledger-await-other-device"
+                            ? PerformanceEnvironment("other-gpu") : performance;
+                        added.RecordedUtc = Now;
+                        _store.AddPerformance(added);
+                        break;
+                    case "ledger-await-incumbent-quality":
+                        var changed = GeneralChatQuality(incumbent);
+                        changed.Environment = quality;
+                        changed.RecordedUtc = Now;
+                        _store.AddQuality(changed);
+                        break;
+                    case "ledger-await-legacy-incumbent":
+                        var legacy = Performance(incumbent);
+                        legacy.RecordVersion = 1;
+                        legacy.RecordedUtc = Now;
+                        _store.AddPerformance(legacy);
+                        break;
+                    case "ledger-await-global-retention":
+                        CandidateEvidenceLedger ledger = _store.Load();
+                        ledger.SchemaVersion = 2;
+                        ledger.RetentionLossMask = 1;
+                        File.WriteAllText(Path.Combine(_state, CandidateEvidenceStore.FileName),
+                            JsonSerializer.Serialize(ledger, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                        break;
+                    case "ledger-await-invalid-document":
+                        File.WriteAllText(Path.Combine(_state, CandidateEvidenceStore.FileName), "{ truncated fixture");
+                        break;
+                }
+            };
+        }
+
         void ChangeChallengerAdmission(string change)
         {
             ModelDiscoveryCatalog catalog = _catalog.Load();
@@ -1465,7 +1523,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             return;
         }
         Assert.Null(result.EvidenceRecoveryItems);
-        if (scenario is "winner" or "noncanonical-runtime-tag" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter")
+        if (scenario is "winner" or "noncanonical-runtime-tag" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter"
+            or "ledger-await-other-candidate" or "ledger-await-other-device")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
@@ -2681,6 +2740,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         internal Action<int>? OnRead;
         internal Action? OnPlan;
         internal Action<int>? OnHost;
+        internal Func<int, Task>? OnHostAsync;
         private int _hostReads;
         private TextLaunchBinding? _binding;
 
@@ -2706,10 +2766,12 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         internal void ReplaceLaunch() => _binding = _binding is { } previous
             ? new(previous.Identity, previous.Descriptor) : null;
 
-        public Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken)
+        public async Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken)
         {
-            OnHost?.Invoke(++_hostReads);
-            return Task.FromResult(Host);
+            int read = ++_hostReads;
+            OnHost?.Invoke(read);
+            if (OnHostAsync is { } callback) await callback(read);
+            return Host;
         }
 
         public async Task<CandidateLaunchHost?> CaptureHostForLaunchAsync(TextLaunchBinding expected,

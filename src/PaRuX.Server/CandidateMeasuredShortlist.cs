@@ -175,7 +175,6 @@ internal sealed partial class CandidateEvidenceService
 
             // Evaluate one immutable ledger snapshot before hashing any of the selected model files.
             CandidateEvidenceLedger ledger = _ledger.Load();
-            string ledgerDigest = CandidateUtilityProofDigest.Ledger(ledger);
             DateTime observed = _utcNow();
             if (observed.Kind != DateTimeKind.Utc)
                 return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
@@ -183,8 +182,10 @@ internal sealed partial class CandidateEvidenceService
                 return CandidateMeasuredShortlistResult.Refuse("not_current_trending_cohort");
             // At the cap the bounded ledger cannot attest that all relevant earlier attempts
             // are still present. More measurement runs cannot restore that accounting.
-            if (CandidateEvidenceStore.QualityAccountingWasBounded(ledger)
-                || CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger))
+            bool IsReviewedSubject(CandidateEvidenceIdentity identity) =>
+                identities.Any(reviewed => SameIdentity(identity, reviewed));
+            string? ledgerDigest = CaptureComparisonLedgerDigest(ledger, qualityScope, performanceScope, IsReviewedSubject);
+            if (ledgerDigest is null)
                 return CandidateMeasuredShortlistResult.Refuse("comparison_ledger_retention_limit");
             var subjects = new List<CandidateUtilityComparisonSubject>(identities.Count);
             foreach (CandidateEvidenceIdentity identity in identities)
@@ -282,12 +283,13 @@ internal sealed partial class CandidateEvidenceService
                 if (trending is not null && !trending.IsCurrent(verifiedUtc))
                     return CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
                 // Evidence writers do not take the metadata gate. Recheck the
-                // ledger after the scope and clock reads, while excluding a writer
-                // from the final point-in-time comparison result.
+                // reviewed comparison inputs after scope and clock reads, while excluding a
+                // writer from the final point-in-time result. Unrelated attempts do not
+                // retire this cohort unless global retention is now incomplete.
                 return CandidateEvidenceStore.TryWithGate<CandidateMeasuredShortlistResult>(() =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
+                    if (CaptureComparisonLedgerDigest(_ledger.Load(), qualityScope, performanceScope, IsReviewedSubject) != ledgerDigest
                         || routingRevision != _readRoutingRevision()
                         || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
                         || !IsExactActiveReferenceMapping(incumbent))

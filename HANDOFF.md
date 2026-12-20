@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep shortlist evidence scoped to its exact reviewed comparison
+
+The shortlist now rechecks only the exact challengers, incumbent, pinned workloads and environments that affected the result under the existing final ledger gate. The ledger still must be globally valid and within retention bounds. The measured result and its recovery hints remain review-only. Production-linked candidate/store/App checks: 226 passed, including real disposable ledger updates across an awaited observation. Two previously blocked unrelated-attempt paths changed; prior pair outcomes and relevant/legacy/overflow/corruption refusals remain covered. Measured reference-host routing, local model execution, native WinUI and Windows acceptance: NOT RUN. No AUTO authority or actual model-use admission was added.
+
+Integration range base `cbf964a`.
+
 ## 2026-12-20 — Save numbered Storyboard motion edits before showing them
 
 An ordinary numbered edit now uses the existing checked Storyboard motion transaction; the same still is retained, and the previous render and narration remain available as history rather than becoming the new scene's output. A refused edit is visible only as a transient notice in the exact current visit. Source-linked recovery and real temporary SQLite probes: 55 passed; 50 inherited checks passed, and all four new behavior profiles failed against the original code (50/54). The exact callback checks observe the durable state when the success notifications arrive and an unrelated save after a refused transaction. Native WinUI, retained-history sync, media preview, rendering and Windows acceptance: NOT RUN.
