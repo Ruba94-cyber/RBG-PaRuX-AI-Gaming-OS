@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep STL keyboard controls in the active exact preview
+
+Production-linked viewport keyboard and pointer callbacks with inert controls: 84 passed versus 65 of 84 on the exact base. Plain arrows, intentional repeat and active focus behavior remain; no geometry changed or saved. Real Windows keyboard, Narrator and DPI: NOT RUN.
+
+Integration range base `8b1ba85`.
+
 ## 2026-12-20 — Select a duplicate-named indexed document by exact relative path
 
 Source-linked actual temporary SQLite index, planner and registry fences: 29 passed versus 14 inherited. Conflicting same-name files, duplicate and deselected sources, unsafe selectors, database/registry changes, cancellation and foreign citations cannot broaden evidence. An opt-in trace check on disposable data preserves the existing ordinary trace and excludes qualified or refused explicit requests; removing only the guard reproduces the unwanted write. No live file open or new route. Native Windows/Office/ONNX and actual model: NOT RUN. Example: In the file "team-a/report.txt", find ECU-1234.

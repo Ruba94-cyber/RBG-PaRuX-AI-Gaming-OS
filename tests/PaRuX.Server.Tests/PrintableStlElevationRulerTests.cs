@@ -202,7 +202,7 @@ public sealed class PrintableStlElevationRulerTests
         int start = source.IndexOf("rulerCursorButton.PreviewKeyDown +=", StringComparison.Ordinal);
         int end = source.IndexOf("rulerCursorButton.Click +=", start, StringComparison.Ordinal);
         string keyboard = source[start..end];
-        Assert.Contains("if (!CanSelectRulerPoint()) return;", keyboard);
+        Assert.Contains("if (!OwnsPlainViewportKey(rulerCursorButton, e) || !CanSelectRulerPoint()) return;", keyboard);
         Assert.Contains("if (e.Key == Windows.System.VirtualKey.Home)\n            {\n                CenterRulerCursor();", keyboard);
         Assert.Contains("scene.ProjectOrthographic(width, height, (float)zoom.Value, default, pan), default);", source);
         Assert.Contains("rulerPlane = axisView;\n            CenterRulerCursor();", source);
@@ -414,7 +414,17 @@ public sealed class PrintableStlElevationRulerTests
         Assert.NotNull(directory);
         string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
         Assert.Contains("rulerCursorButton.PreviewKeyDown", view);
-        Assert.Contains("if (!CanSelectRulerPoint()) return;", view);
+        Assert.Contains("if (!OwnsPlainViewportKey(rulerCursorButton, e) || !CanSelectRulerPoint()) return;", view);
+        Assert.Contains("if (!OwnsPlainViewportKey(holeCursorButton, e) || !CanPickHoleCenter()) return;", view);
+        Assert.Contains("OwnsPlainViewportKey(move, e)", view);
+        Assert.Contains("!scope.OwnsDialog(dialog)", view);
+        Assert.Contains("ReferenceEquals(FocusManager.GetFocusedElement(scope.Root), control)", view);
+        Assert.Contains("ReferenceEquals(_showing, dialog) && IsCurrent()", view);
+        Assert.Contains("VirtualKey.Control", view);
+        Assert.Contains("VirtualKey.Shift", view);
+        Assert.Contains("VirtualKey.Menu", view);
+        Assert.Contains("VirtualKey.LeftWindows", view);
+        Assert.Contains("VirtualKey.RightWindows", view);
         Assert.Contains("if (!LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;", view);
         Assert.Contains("if (!e.KeyStatus.WasKeyDown) PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);", view);
         Assert.Contains("rulerCursorButton.Click += (_, _) => PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);", view);

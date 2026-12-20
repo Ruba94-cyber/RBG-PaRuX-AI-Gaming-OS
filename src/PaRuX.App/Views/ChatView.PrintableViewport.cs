@@ -302,9 +302,33 @@ public sealed partial class ChatView
             showHoleCursor = false;
             Invalidate();
         };
+        bool OwnsPlainViewportKey(Control control, KeyRoutedEventArgs e)
+        {
+            if (e.Handled || closed || pointerId.HasValue || !scope.OwnsDialog(dialog) || !image.IsLoaded
+                || image.Visibility != Visibility.Visible || !ReferenceEquals(image.XamlRoot, scope.Root)
+                || !control.IsLoaded || !control.IsEnabled || control.Visibility != Visibility.Visible
+                || !ReferenceEquals(control.XamlRoot, scope.Root)
+                || !ReferenceEquals(FocusManager.GetFocusedElement(scope.Root), control)) return false;
+
+            bool attached = false;
+            for (DependencyObject? node = control; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is UIElement { Visibility: not Visibility.Visible }) return false;
+                if (ReferenceEquals(node, dialog.Content)) { attached = true; break; }
+            }
+            if (!attached) return false;
+
+            static bool Down(Windows.System.VirtualKey key) =>
+                (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+                    & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+            return !Down(Windows.System.VirtualKey.Control) && !Down(Windows.System.VirtualKey.Shift)
+                && !Down(Windows.System.VirtualKey.Menu) && !Down(Windows.System.VirtualKey.LeftWindows)
+                && !Down(Windows.System.VirtualKey.RightWindows);
+        }
+
         holeCursorButton.PreviewKeyDown += (_, e) =>
         {
-            if (!CanPickHoleCenter()) return;
+            if (!OwnsPlainViewportKey(holeCursorButton, e) || !CanPickHoleCenter()) return;
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 if (!e.KeyStatus.WasKeyDown) PlaceHoleCenter(holeCursor.X, holeCursor.Y);
@@ -361,7 +385,7 @@ public sealed partial class ChatView
         };
         rulerCursorButton.PreviewKeyDown += (_, e) =>
         {
-            if (!CanSelectRulerPoint()) return;
+            if (!OwnsPlainViewportKey(rulerCursorButton, e) || !CanSelectRulerPoint()) return;
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 // Do not invoke the dialog's default Close action or add repeat points.
@@ -425,7 +449,8 @@ public sealed partial class ChatView
         };
         move.PreviewKeyDown += (_, e) =>
         {
-            if (move.IsChecked != true || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
+            if (!OwnsPlainViewportKey(move, e) || move.IsChecked != true
+                || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
             MoveView(delta);
             e.Handled = true;
         };
@@ -814,6 +839,8 @@ public sealed partial class ChatView
             && string.Equals(SourcePath, _source.LocalPath, StringComparison.Ordinal)
             && string.Equals(SourceReceipt, Message.PrintableStlSha256, StringComparison.Ordinal)
             && string.Equals(_recipe, Message.PrintableRecipeJson, StringComparison.Ordinal);
+
+        internal bool OwnsDialog(ContentDialog dialog) => ReferenceEquals(_showing, dialog) && IsCurrent();
 
         internal async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
         {
