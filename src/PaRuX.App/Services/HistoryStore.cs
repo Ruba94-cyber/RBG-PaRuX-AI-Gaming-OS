@@ -565,6 +565,27 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 ? candidate.UpdatedUtc : null;
         }
 
+        internal static DateTime? SaveStoryboardStillCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            StoryboardStillComparison.Selection selection, StoryboardStillComparison.Pair reviewed, long limit,
+            ChatMessage copy, Func<bool> ownsReview)
+        {
+            bool Matches(Conversation history) =>
+                StoryboardStillComparison.MatchEditableStill(history, selection, limit, reviewed) is not null;
+            bool Owns() => ownsReview() && MatchesNamedStoryboardEditableHistory(owner, checkpoint) && Matches(owner);
+            if (!Owns() || !Matches(checkpoint.Conversation)
+                || copy is not { Role: "assistant", IsStreaming: false, IsError: false, CharacterReferenceAction: null,
+                    CharacterStoryScopeId: null, MediaJobId: null, Attachments: [{ MediaType: "image/png", SizeBytes: > 0, MediaJobId: null }] }
+                || !LocalStoryboardRenderArchive.IsCanonicalId(copy.MessageId)
+                || copy.Attachments[0].Id == reviewed.First.Id || copy.Attachments[0].LocalPath == reviewed.First.Path
+                || CloneConversation(owner) is not { } staged) return null;
+            staged.Messages.Add(copy);
+            return SaveCore(staged, localCheckpoint: true, checkpoint,
+                (candidate, durable) => Owns() && Matches(durable)
+                    && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)
+                    && candidate.Messages[^1].MessageId == copy.MessageId && Matches(candidate),
+                retainSupersededPath: false, confirmExactWrite: Owns) ? staged.UpdatedUtc : null;
+        }
+
         internal sealed record TrackedStoryboardClipCommit(ChatMessage Reply, DateTime UpdatedUtc);
 
         // Completion is staged on a copy. The guarded writer compares the exact

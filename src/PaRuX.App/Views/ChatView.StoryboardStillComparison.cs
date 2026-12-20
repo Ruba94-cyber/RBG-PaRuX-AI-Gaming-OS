@@ -58,6 +58,18 @@ public sealed partial class ChatView
             return true;
         }
 
+        async Task<HistoryStore.NamedStoryboardCheckpoint?> ReadEditCheckpointAsync(
+            HistoryStore.NamedStoryboardRowIdentity? expectedIdentity = null)
+        {
+            if (!Current() || StoryboardStillComparison.MatchEditableStill(owner, selection, limit, accepted) is null)
+                return null;
+            var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true));
+            return Current() && checkpoint is not null && (expectedIdentity is null || expectedIdentity == checkpoint.Identity)
+                && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                && StoryboardStillComparison.MatchEditableStill(checkpoint.Conversation, selection, limit, accepted) is not null
+                ? checkpoint : null;
+        }
+
         bool Current()
         {
             try
@@ -163,6 +175,9 @@ public sealed partial class ChatView
                 TextWrapping = TextWrapping.Wrap
             });
             body.Children.Add(images);
+            HistoryStore.NamedStoryboardCheckpoint? editCheckpoint = selection.PreviewOnly && !selection.PreviewReference
+                ? await ReadEditCheckpointAsync() : null;
+            if (!Current()) return;
             dialog = new ContentDialog
             {
                 XamlRoot = root, Title = selection.PreviewReference
@@ -173,12 +188,27 @@ public sealed partial class ChatView
                     ? T("Compare reference and storyboard scene", "Confronta riferimento e scena dello storyboard")
                     : T("Compare storyboard stills", "Confronta immagini dello storyboard"),
                 Content = new ScrollViewer { Content = body, MaxHeight = 480 },
-                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                PrimaryButtonText = editCheckpoint is not null ? T("Edit image copy…", "Modifica copia dell’immagine…") : string.Empty
             };
             AutomationProperties.SetAutomationId(dialog, selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviewOnly
                 ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
             if (!Current() || !await MatchesSavedReferenceAsync() || !Current()) return;
-            await dialog.ShowAsync();
+            var action = await dialog.ShowAsync();
+            // The read-only dialog is closed before opening the existing
+            // transform. Neither the old dialog nor stale receipts are reused.
+            dialog = null;
+            if (action == ContentDialogResult.Primary)
+            {
+                if (editCheckpoint is null || !OwnsUnchangedDraft()
+                    || await ReadEditCheckpointAsync(editCheckpoint.Identity) is not { } exact || !OwnsUnchangedDraft()
+                    || StoryboardStillComparison.MatchEditableStill(owner, selection, limit, accepted) is not { } source)
+                    return;
+                await ShowChatImageRotationAsync(owner, source, new ExactStoryboardTransform(first, OwnsUnchangedDraft, token,
+                    async () => await ReadEditCheckpointAsync(exact.Identity) is not null,
+                    (png, width, height, ct) => session.SaveReviewedStoryboardStillCopyAsync(owner, source, exact,
+                        selection, accepted, limit, png, width, height, OwnsUnchangedDraft, ct)));
+            }
             if (selection.PreviewReference && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
             if (OwnsUnchangedDraft())
             {

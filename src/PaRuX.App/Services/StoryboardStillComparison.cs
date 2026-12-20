@@ -153,6 +153,32 @@ internal static class StoryboardStillComparison
         selection.PreviewReference && saved is not null && saved.Id == owner.Id
         && expected == Capture(owner, selection, limit) && expected == Capture(saved, selection, limit);
 
+    // A copy must select a current scene, not either half of a comparison or
+    // a pinned reference. The exact scoped still remains the official input.
+    internal static ChatAttachment? MatchEditableStill(Conversation owner, Selection selection, long limit, Pair expected)
+    {
+        if (owner.IsIncognito || !selection.PreviewOnly || selection.PreviewReference || selection.WithPinnedReference
+            || expected.Second is not null || expected.First.IsReference || expected != Capture(owner, selection, limit)
+            || owner.Messages.Count(message => string.Equals(message.MessageId, expected.PinId, StringComparison.OrdinalIgnoreCase)) != 1
+            || !ReferenceEquals(CurrentComicPin(owner), owner.Messages.LastOrDefault(message => message.CharacterReferenceAction is Pin or Clear))
+            || ReadStoryboard(owner) is not { } board || NumberedScene(board, selection.Second) is not { } scene)
+            return null;
+        var (declared, _) = ReadScopedStoryboardStillForPreview(owner, board, scene, limit);
+        if (declared is null) return null;
+        // The resolver supplies an immutable metadata copy, not the owning
+        // attachment object. Bind back to its one exact recorded render row.
+        ChatMessage[] records = owner.Messages.Where(message => message.Role == "assistant"
+            && message.MediaJobId == expected.First.JobId).Take(2).ToArray();
+        if (records is not [var record] || record.CharacterReferenceAction != Render
+            || !IsOwnedBy(owner, record) || record.CharacterStoryScopeId != expected.Scope
+            || !string.Equals(record.CharacterReferenceDigest, expected.First.Sha256, StringComparison.OrdinalIgnoreCase)
+            || record.Attachments is not [var attachment]) return null;
+        return attachment.Id == declared.Id && attachment.LocalPath == declared.LocalPath
+            && attachment.FileName == declared.FileName && attachment.MediaType == declared.MediaType
+            && attachment.SizeBytes == declared.SizeBytes && attachment.MediaJobId == declared.MediaJobId
+            ? attachment : null;
+    }
+
     internal static async Task<byte[]?> ReadVerifiedAsync(Source selected, string attachmentsRoot, string generatedImagesRoot,
         CancellationToken ct)
     {

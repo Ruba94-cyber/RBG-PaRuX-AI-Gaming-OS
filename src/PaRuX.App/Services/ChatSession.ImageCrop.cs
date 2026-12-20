@@ -107,6 +107,74 @@ public sealed partial class ChatSession
             requireGamingIdle: true, ct: ct);
     }
 
+    internal async Task<bool> SaveReviewedStoryboardStillCopyAsync(Conversation owner, ChatAttachment source,
+        HistoryStore.NamedStoryboardCheckpoint checkpoint, StoryboardStillComparison.Selection selection,
+        StoryboardStillComparison.Pair reviewed, long limit, byte[] png, int width, int height,
+        Func<bool> ownsReview, CancellationToken ct)
+    {
+        bool Current() => !ct.IsCancellationRequested && ownsReview() && !GamingManager.Current.IsActive
+            && CharacterImageLimit == limit && CanEditChatMedia(owner, source, reviewed.First.Path)
+            && ReferenceEquals(source, StoryboardStillComparison.MatchEditableStill(owner, selection, limit, reviewed));
+
+        if (!Current() || png.Length > 60L * 1024 * 1024
+            || !ChatCharacterReferencePolicy.IsPinnedImageEditOutput(png, "image/png")
+            || PaRuX.Contracts.VideoStartImageHeader.TryReadInfo(png) is not { } dimensions
+            || dimensions.Width != width || dimensions.Height != height) return false;
+
+        // After the owner confirmed the rendered copy, recheck the same local
+        // source receipt. There is no decoder fallback to current path bytes.
+        if (await StoryboardStillComparison.ReadVerifiedAsync(reviewed.First,
+            AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir, ct) is null || !Current()) return false;
+        AppPaths.EnsureCreated();
+        StorageQuotaService.EnsureCapacity(png.LongLength);
+        if (!Current()) return false;
+        string path = Path.Combine(AppPaths.GeneratedImagesDir, "scene-copy-" + Guid.NewGuid().ToString("N") + ".png");
+        bool owned = false, committed = false;
+        try
+        {
+            ChatMessage copy;
+            // Keep the new output's own handle through admission. The Windows
+            // sharing mode permits viewing after save, not replacement/editing.
+            await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024, true))
+            {
+                owned = true;
+                await stream.WriteAsync(png.AsMemory(), ct);
+                await stream.FlushAsync(ct);
+                if (stream.Length != png.LongLength || !Current() || await StoryboardStillComparison.ReadVerifiedAsync(reviewed.First,
+                    AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir, ct) is null || !Current()) return false;
+                copy = new ChatMessage
+                {
+                    MessageId = Guid.NewGuid().ToString("N"), Role = "assistant",
+                    Content = T($"Edited copy of storyboard scene {reviewed.First.Number}: {width} × {height} px. The scene and its original image are unchanged.",
+                        $"Copia modificata della scena {reviewed.First.Number} dello storyboard: {width} × {height} px. La scena e l’immagine originale sono invariate."),
+                    Attachments = [new ChatAttachment { FileName = Path.GetFileName(path), LocalPath = path,
+                        MediaType = "image/png", SizeBytes = png.LongLength }]
+                };
+                lock (_persistGate)
+                {
+                    if (!Current() || HistoryStore.SaveStoryboardStillCopy(owner, checkpoint, selection, reviewed, limit,
+                        copy, Current) is not { } updated) return false;
+                    owner.Messages.Add(copy);
+                    owner.UpdatedUtc = updated;
+                    committed = true;
+                }
+            }
+            try
+            {
+                MessageAdded?.Invoke(copy);
+                if (ownsReview()) ConversationPersisted?.Invoke();
+            }
+            catch (Exception) { }
+            return true;
+        }
+        finally
+        {
+            if (owned && !committed)
+                try { File.Delete(path); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private async Task<bool> SaveChatImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, string prefix, string notice, bool requireGamingIdle, CancellationToken ct)
     {

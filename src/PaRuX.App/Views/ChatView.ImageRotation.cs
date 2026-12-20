@@ -16,7 +16,11 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async Task ShowChatImageRotationAsync(Conversation owner, ChatAttachment source)
+    private sealed record ExactStoryboardTransform(byte[] Png, Func<bool> OwnsReview, CancellationToken Token,
+        Func<Task<bool>> CheckpointIsCurrent, Func<byte[], int, int, CancellationToken, Task<bool>> Save);
+
+    private async Task ShowChatImageRotationAsync(Conversation owner, ChatAttachment source,
+        ExactStoryboardTransform? storyboard = null)
     {
         ChatSession session = ChatSession.Current;
         string selectedPath = source.LocalPath;
@@ -24,28 +28,21 @@ public sealed partial class ChatView
             || !session.CanEditChatMedia(owner, source, selectedPath)) return;
 
         using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
-        using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+        using var storyboardRetirement = storyboard?.Token.Register(scope.Cancel);
+        using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, storyboard?.Token ?? default);
         CancellationToken ct = editLifetime.Token;
-        bool StillAllowed() => !ct.IsCancellationRequested && scope.IsCurrent();
+        bool StillAllowed() => !ct.IsCancellationRequested && scope.IsCurrent()
+            && (storyboard?.OwnsReview() ?? true);
         try
         {
             if (!StillAllowed()) return;
-            if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
-            string path = Path.GetFullPath(selectedPath);
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)
-                || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
-                || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("Redirected or network images cannot be edited here.");
-            for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
-                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    throw new InvalidDataException("The selected image directory is redirected.");
-
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (file.Length is <= 0 or > 32L * 1024 * 1024) throw new InvalidDataException("Image exceeds the transform limit.");
+            // The storyboard path consumes only the frozen, receipt-verified
+            // PNG. The ordinary attachment editor keeps its existing open path.
+            using Stream file = storyboard is null ? OpenOrdinaryImage() : new MemoryStream(storyboard.Png, writable: false);
             using var stream = file.AsRandomAccessStream();
             BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream);
             if (decoder.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
-                && decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId)
+                && (storyboard is not null || decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId))
                 throw new InvalidDataException("Image transforms support PNG and JPEG files.");
             if (decoder.OrientedPixelWidth > int.MaxValue || decoder.OrientedPixelHeight > int.MaxValue
                 || !ChatImageCropGeometry.IsSupportedSize((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight))
@@ -189,6 +186,7 @@ public sealed partial class ChatView
             };
             Refresh();
             if (!StillAllowed()) return;
+            if (storyboard is not null && (!StillAllowed() || !await storyboard.CheckpointIsCurrent() || !StillAllowed())) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
             if (choice != ContentDialogResult.Primary || review.Accepted is not { } accepted || !StillReviewed()) return;
 
@@ -222,11 +220,35 @@ public sealed partial class ChatView
             }
             if (!StillReviewed()) return;
             bool geometryChanged = !accepted.HasIdenticalGeometry;
-            if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
-                result.Width, result.Height, geometryChanged && accepted.Turns != 0,
-                geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,
-                accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed())
+            bool saved = storyboard is not null
+                ? await storyboard.Save(output.ToArray(), result.Width, result.Height, ct)
+                : await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
+                    result.Width, result.Height, geometryChanged && accepted.Turns != 0,
+                    geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,
+                    accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct);
+            if (!saved && StillReviewed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
+
+            FileStream OpenOrdinaryImage()
+            {
+                if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local image path is required.");
+                string path = Path.GetFullPath(selectedPath);
+                if (path.StartsWith(@"\\", StringComparison.Ordinal)
+                    || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
+                    || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("Redirected or network images cannot be edited here.");
+                for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        throw new InvalidDataException("The selected image directory is redirected.");
+
+                var local = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                try
+                {
+                    if (local.Length is > 0 and <= 32L * 1024 * 1024) return local;
+                    throw new InvalidDataException("Image exceeds the transform limit.");
+                }
+                catch { local.Dispose(); throw; }
+            }
 
             void Step(int delta)
             {
@@ -410,6 +432,8 @@ public sealed partial class ChatView
             try { return await dialog.ShowAsync(); }
             finally { _showing = null; }
         }
+
+        internal void Cancel() => Revoke();
 
         private void Revoke()
         {

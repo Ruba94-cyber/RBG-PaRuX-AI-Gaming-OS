@@ -1,3 +1,9 @@
+## 2026-12-20 — Edit a separate copy of the exact storyboard scene image
+
+The saved single-scene preview hands the verified frozen PNG to the existing transform after closing the preview. An explicit Save performs a local-only named SQLite checkpoint comparison and appends one neutral attachment without mutating official scene media or enqueueing a sync. Focused replay passed 74 checks (65 inherited on exact baseline), including actual disposable SQLite and filesystem checks for refusal and rollback. Windows UI, decoder and real visual continuity remain NOT RUN.
+
+Integration range base `c7d934d`.
+
 ## 2026-12-20 — Check a missing first TV monitoring observation without opening Playnite
 
 The existing Console Displays control obtains only one bounded same-peer complete topology after the watcher has started but no baseline exists. It installs no baseline when the owner, watcher, configuration, or real event changes. It never dispatches, restarts or changes settings. Focused source-linked checks passed 96 versus 89 inherited on the exact baseline, including a separate root replay of 90 gate and 16 inert MainWindow callback cases. Native Windows, Core socket, TV hot-plug and Playnite remain NOT RUN.

@@ -364,6 +364,49 @@ public sealed class StoryboardStillComparisonTests
         Assert.DoesNotContain("SaveAsync", view);
     }
 
+    [Fact]
+    public void Edit_copy_selects_only_the_exact_current_preview_and_preserves_official_scene_receipts()
+    {
+        var (chat, a, b) = RecordPair();
+        var preview = new StoryboardStillComparison.Selection(0, 1, PreviewOnly: true);
+        var accepted = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, preview, Limit));
+        Assert.Same(a, StoryboardStillComparison.MatchEditableStill(chat, preview, Limit, accepted));
+        Assert.NotSame(b, StoryboardStillComparison.MatchEditableStill(chat, preview, Limit, accepted));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(chat, Both, Limit, accepted));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(chat, preview with { Second = 2 }, Limit, accepted));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(chat, preview with { PreviewReference = true }, Limit, accepted));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(ConversationBranching.Duplicate(chat), preview, Limit, accepted));
+        chat.Messages.Add(new ChatMessage { Role = "assistant", Content = "Separate image copy",
+            Attachments = [new ChatAttachment { LocalPath = "copy.png", MediaType = "image/png", SizeBytes = 1 }] });
+        Assert.Same(a, StoryboardStillComparison.MatchEditableStill(chat, preview, Limit, accepted));
+        string? scope = ReadStoryboard(chat)?.ScopeId;
+        chat.Messages.Add(Row(chat, Edit, "New attempt", scope, accepted.First.Revision));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(chat, preview, Limit, accepted));
+    }
+
+    [Fact]
+    public void Scene_copy_transfers_the_frozen_bytes_only_after_closing_the_saved_preview()
+    {
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        int show = view.IndexOf("var action = await dialog.ShowAsync();", StringComparison.Ordinal);
+        int close = view.IndexOf("dialog = null;", show, StringComparison.Ordinal);
+        int recheck = view.IndexOf("await ReadEditCheckpointAsync(editCheckpoint.Identity)", close, StringComparison.Ordinal);
+        int edit = view.IndexOf("new ExactStoryboardTransform(first, OwnsUnchangedDraft, token", recheck, StringComparison.Ordinal);
+        Assert.True(show >= 0 && show < close && close < recheck && recheck < edit);
+        Assert.Contains("selection.PreviewOnly && !selection.PreviewReference", view);
+        string editor = ReadFile("Views", "ChatView.ImageRotation.cs");
+        Assert.Contains("new MemoryStream(storyboard.Png, writable: false)", editor);
+        Assert.Contains("await storyboard.Save(output.ToArray(), result.Width, result.Height, ct)", editor);
+        string history = ReadFile("Services", "HistoryStore.cs");
+        int start = history.IndexOf("internal static DateTime? SaveStoryboardStillCopy(", StringComparison.Ordinal);
+        int end = history.IndexOf("internal sealed record TrackedStoryboardClipCommit", start, StringComparison.Ordinal);
+        string commit = history[start..end];
+        Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)", commit);
+        Assert.Contains("localCheckpoint: true", commit);
+        Assert.Contains("confirmExactWrite: Owns", commit);
+        Assert.DoesNotContain("PushAsync", commit);
+    }
+
     private static (Conversation, ChatAttachment A, ChatAttachment B) RecordPair()
     {
         var chat = new Conversation();
