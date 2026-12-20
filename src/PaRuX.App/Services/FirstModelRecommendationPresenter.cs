@@ -258,7 +258,9 @@ namespace PaRuX.Services
                 return italian
                     ? "PaRuX è offline e non ha un modello di partenza da suggerire. Nel Model Hub puoi controllare i modelli già presenti sul PC."
                     : "PaRuX is offline and has no starter to suggest. Check the models already on this PC in Model Hub.";
-            if (advice.CatalogFreshness != "live" || !advice.DiscoveryLastSuccessUtc.HasValue)
+            if (advice.CatalogFreshness != "live" || nowUtc.Kind != DateTimeKind.Utc
+                || advice.DiscoveryLastSuccessUtc is not { } observed
+                || !AutoSetupModelPicker.IsFreshUtc(observed, new DateTimeOffset(nowUtc)))
                 return italian
                     ? "Non c'è una ricerca recente da usare per il consiglio. Puoi aggiornare i metadati pubblici senza scaricare i modelli."
                     : "There is no recent discovery to use for a recommendation. You can refresh public metadata without downloading models.";

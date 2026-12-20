@@ -1,3 +1,9 @@
+## 2026-12-20 — Recheck discovery age before explaining starter refusal
+
+Actual linked recommendation presenter and source contracts passed 92/92 versus 87/92 on the exact original production baseline. Empty Chat and Onboarding reuse the inclusive 24-hour UTC discovery predicate before telling the user which constraint ruled out the cohort. Stale or invalid observations instead offer the existing metadata refresh guidance; installed advice, admissions, consent, downloads and AUTO are unchanged. Native WinUI, Hugging Face calls and hardware inference remain NOT RUN.
+
+Base `ee90f75`.
+
 ## 2026-12-20 — Withhold legacy TV status on unbound active endpoints
 
 Actual linked Launcher TV observations passed 34/34 versus 32/34 on the exact original implementation. The prior Launcher reported connected or absent despite an unbound active endpoint. The revised path withholds the status and mode detail on that topology, while identifiable companions and inactive rows retain normal results. No native Windows, physical display, Playnite or automatic launch was exercised.

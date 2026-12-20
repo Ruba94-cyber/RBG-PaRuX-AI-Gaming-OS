@@ -362,7 +362,7 @@ namespace PaRuX.Services
             && observed <= published
             && CompletePublisherInventory(model);
 
-        private static bool IsFreshUtc(DateTime timestamp, DateTimeOffset now) =>
+        internal static bool IsFreshUtc(DateTime timestamp, DateTimeOffset now) =>
             timestamp.Kind == DateTimeKind.Utc && timestamp != default
             && now.UtcDateTime - timestamp >= TimeSpan.Zero
             && now.UtcDateTime - timestamp <= TimeSpan.FromHours(24);

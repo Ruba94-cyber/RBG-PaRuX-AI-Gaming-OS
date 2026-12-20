@@ -120,11 +120,10 @@ public sealed class FirstModelRecommendationPresenterTests
         var advice = new FirstModelAdvice
         {
             DiscoveryFirst = true, OfflineMode = offline, CatalogFreshness = freshness,
-            DiscoveryLastSuccessUtc = DateTime.UnixEpoch
+            DiscoveryLastSuccessUtc = DiscoveryClock
         };
-        Assert.Contains(english, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: false));
-        Assert.Contains(italian, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: true));
-        Assert.Contains(english, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false));
+        Assert.Contains(english, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock));
+        Assert.Contains(italian, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: true, DiscoveryClock));
     }
 
     [Theory]
@@ -147,13 +146,56 @@ public sealed class FirstModelRecommendationPresenterTests
         if (blocker == "mixed") { first.Suitability = "TooLarge"; second.DiskStatus = "not_enough_space"; }
         var advice = new FirstModelAdvice
         {
-            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = DateTime.UnixEpoch,
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = DiscoveryClock,
             Candidates = [first, second, unrelated]
         };
-        Assert.Contains(english, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: false));
-        Assert.Contains(italian, FirstModelRecommendationPresenter.NoRecommendationReason(advice, italian: true));
+        Assert.Contains(english, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock));
+        Assert.Contains(italian, FirstModelRecommendationPresenter.NoModelDescription(advice, italian: true, DiscoveryClock));
         Assert.Null(FirstModelRecommendationPresenter.PickRecommended(advice));
         Assert.Equal("Get a model", FirstModelRecommendationPresenter.GetModelButtonText(advice, italian: false));
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("future")]
+    [InlineData("unspecified")]
+    [InlineData("default")]
+    [InlineData("invalid-now")]
+    [InlineData("exact-budget")]
+    public void Starter_blocker_explanation_rechecks_the_live_catalogue_clock(string scenario)
+    {
+        FirstModelCandidate candidate = Hint("fixture/standard", "discovered");
+        candidate.Suitability = "TooLarge";
+        DateTime observed = scenario switch
+        {
+            "expired" => DiscoveryClock.AddHours(-24).AddTicks(-1),
+            "future" => DiscoveryClock.AddTicks(1),
+            "unspecified" => DateTime.SpecifyKind(DiscoveryClock, DateTimeKind.Unspecified),
+            "default" => default,
+            "exact-budget" => DiscoveryClock.AddHours(-24),
+            _ => DiscoveryClock
+        };
+        DateTime now = scenario == "invalid-now"
+            ? DateTime.SpecifyKind(DiscoveryClock, DateTimeKind.Unspecified) : DiscoveryClock;
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = observed,
+            Candidates = [candidate]
+        };
+        string english = FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, now);
+        string italian = FirstModelRecommendationPresenter.NoModelDescription(advice, italian: true, now);
+        if (scenario == "exact-budget")
+        {
+            Assert.Contains("estimated memory", english);
+            Assert.Contains("memoria stimata", italian);
+        }
+        else
+        {
+            Assert.Contains("no recent discovery", english);
+            Assert.Contains("ricerca recente", italian);
+            Assert.DoesNotContain("estimated memory", english);
+            Assert.DoesNotContain("memoria stimata", italian);
+        }
     }
 
     [Fact]
