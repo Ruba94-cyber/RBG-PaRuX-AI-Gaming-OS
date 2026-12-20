@@ -5,6 +5,8 @@
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 [-Cores 4] [-Threads 2] [-PauseSeconds 20]
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -SemanticIndex50k JavaScript
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -CorporateNamedSynthetic
+#   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -DedicatedGpuMemory AMD
+# The dedicated GPU lane uses existing restored dependencies; choose AMD or Intel based on your installed discrete hardware.
 # A 50k run is opt-in, measures synthetic indexing only, and runs one cohort on the shared throttled slot.
 # TypeScript and MixedAst use the existing pinned local parser prerequisites; nothing is downloaded by the benchmark.
 # Every fresh receipt stays under .ai/artifacts/semantic-index-50k and is not a release gate.
@@ -18,6 +20,7 @@ param(
     [switch]$Restart,
     [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k,
     [switch]$CorporateNamedSynthetic,
+    [ValidateSet('AMD', 'Intel')][string]$DedicatedGpuMemory,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$InvocationId
 )
 $ErrorActionPreference = 'Stop'
@@ -27,13 +30,19 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 . (Join-Path $PSScriptRoot 'semantic-index-benchmark-proof.ps1')
 . (Join-Path $PSScriptRoot 'corporate-named-synthetic-proof.ps1')
+. (Join-Path $PSScriptRoot 'dedicated-gpu-memory-proof.ps1')
 Assert-PaRuXNativeWindowsAmd64
-if ($CorporateNamedSynthetic -and $SemanticIndex50k) { throw 'Select only one opt-in throttled lane.' }
+if (@($CorporateNamedSynthetic, $SemanticIndex50k, $DedicatedGpuMemory | Where-Object { $_ }).Count -gt 1) {
+    throw 'Select only one opt-in throttled lane.'
+}
 # All configurations and checkouts in this Windows instance share one slot.
 $runGate = Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'
 $previousBenchmarkEnvironment = @{}
 $previousCorporateEnvironment = @{}
+$previousDedicatedGpuEnvironment = [Environment]::GetEnvironmentVariable($script:PaRuXDedicatedGpuVariable)
 try {
+# Inherited opt-in is never authority for a native run through this runner.
+[Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $null)
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $source = Get-PaRuXThrottledSource -Repo $repo
@@ -55,6 +64,13 @@ if ($null -ne $benchmark) {
     $Cores = [Math]::Min(2, $Cores)
     $Threads = 1
     $out = Join-Path $repo (".ai/artifacts/corporate-named-synthetic/" + [Guid]::NewGuid().ToString('N'))
+} elseif ($DedicatedGpuMemory) {
+    if (-not $source.Clean) { throw 'Dedicated GPU memory acceptance requires a clean checkout.' }
+    if ($Configuration -cne 'Release') { throw 'Dedicated GPU memory acceptance requires Release configuration.' }
+    $Cores = [Math]::Min(2, $Cores)
+    $Threads = 1
+    $gpuSpec = Get-PaRuXDedicatedGpuSpec -Vendor $DedicatedGpuMemory
+    $out = Join-Path $repo (".ai/artifacts/dedicated-gpu-memory/$($gpuSpec.Vendor)-" + [Guid]::NewGuid().ToString('N'))
 } else {
     $out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source -Configuration $Configuration)
 }
@@ -64,8 +80,8 @@ foreach ($variable in $corporateVariables) {
     [Environment]::SetEnvironmentVariable($variable, $null)
 }
 $platformProperties = if ($Configuration -eq 'Release') { @('-p:Platform=x64') } else { @() }
-$restoreArgs = if ($CorporateNamedSynthetic) { @('--no-restore') } else { @() }
-if ($CorporateNamedSynthetic) {
+$restoreArgs = if ($CorporateNamedSynthetic -or $DedicatedGpuMemory) { @('--no-restore') } else { @() }
+if ($CorporateNamedSynthetic -or $DedicatedGpuMemory) {
     foreach ($variable in @('DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE')) {
         $previousCorporateEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
     }
@@ -92,10 +108,18 @@ if ($CorporateNamedSynthetic) {
     $runSummary.kind = 'corporate-named-synthetic-acceptance'
     $runSummary.corporateNamedSynthetic = [ordered]@{ status = 'NOT RUN'; offlineFixture = $null; reparseFixture = $null }
 }
+if ($DedicatedGpuMemory) {
+    $runSummary.kind = 'dedicated-gpu-memory-acceptance'
+    $runSummary.dedicatedGpuMemory = [ordered]@{ vendor = $gpuSpec.Vendor; status = 'NOT RUN'; trxSha256 = $null }
+}
 function Save-RunSummary([string]$Status, [string]$Stage) {
     $now = [DateTime]::UtcNow.ToString('o')
     $runSummary.status = $Status
     if ($CorporateNamedSynthetic) { $runSummary.corporateNamedSynthetic.status = $Status }
+    if ($DedicatedGpuMemory) {
+        $runSummary.dedicatedGpuMemory.status = $Status
+        if ($Status -ceq 'PASS') { $runSummary.nativeHardwareAcceptance = 'SCOPED DEDICATED GPU MEMORY PASS' }
+    }
     $runSummary.stage = $Stage
     $runSummary.updatedUtc = $now
     $runSummary.completedUtc = if ($Status -ne 'IN_PROGRESS') { $now } else { $null }
@@ -188,8 +212,11 @@ if ($LASTEXITCODE -ne 0 -or $target.Count -ne 1 -or -not [IO.Path]::IsPathFullyQ
     -not (Test-Path -LiteralPath $target[0] -PathType Leaf)) { Save-RunSummary 'FAIL' 'discovery'; throw 'Could not identify the built test assembly.' }
 $inventory = Join-Path $out ("discovery-" + [Guid]::NewGuid().ToString('N') + '.txt')
 try {
+    if ($DedicatedGpuMemory) { [Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $gpuSpec.Vendor) }
     dotnet vstest $target[0] /ListFullyQualifiedTests "/ListTestsTargetPath:$inventory" *> (Join-Path $out 'discovery.log')
-    if ($LASTEXITCODE -ne 0) { throw 'Fully qualified test discovery failed.' }
+    $discoveryCode = $LASTEXITCODE
+    if ($DedicatedGpuMemory) { [Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $null) }
+    if ($discoveryCode -ne 0) { throw 'Fully qualified test discovery failed.' }
     $info = Get-Item -LiteralPath $inventory -ErrorAction Stop
     if ($info.Length -lt 1 -or $info.Length -gt 16MB) { throw 'Invalid test discovery inventory size.' }
     $names = [IO.File]::ReadAllLines($inventory)
@@ -197,6 +224,8 @@ try {
         Get-PaRuXSemanticBenchmarkBatch -Spec $benchmark -Discovered $names
     } elseif ($CorporateNamedSynthetic) {
         Get-PaRuXCorporateNamedSyntheticBatches -Names $names -Features $corporateFeatures
+    } elseif ($DedicatedGpuMemory) {
+        Get-PaRuXDedicatedGpuBatch -Spec $gpuSpec -Names $names
     } else { Get-PaRuXThrottledBatches -Names $names })
     $distinct = ($batches | Measure-Object Expected -Sum).Sum
     Write-Progressline "DISCOVERED distinctMethods=$distinct nonEmptyBatches=$($batches.Count)"
@@ -242,7 +271,8 @@ try {
             Save-RunSummary 'IN_PROGRESS' 'results'
             continue
         }
-        if ($null -eq $benchmark -and -not $CorporateNamedSynthetic -and $source.Clean -and -not $Restart -and
+        if ($null -eq $benchmark -and $source.Clean -and -not $Restart -and
+            -not $CorporateNamedSynthetic -and -not $DedicatedGpuMemory -and
             (Test-PaRuXThrottledCheckpoint -Marker $done -Report $report -Commit $source.Commit -Batch $batch -Proof ([ref]$reusedProof))) {
             Write-Progressline "BATCH $($batch.Name) reuse verified TRX"
             Set-BatchResult $row $reusedProof $true
@@ -260,9 +290,11 @@ try {
         $result = Join-Path $out "$($batch.Name).log"
         $hangTimeout = if ($null -ne $benchmark) { '45m' } else { '8m' }
         $invocationStart = [DateTimeOffset]::UtcNow
+        if ($DedicatedGpuMemory) { [Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $gpuSpec.Vendor) }
         dotnet test $project -c $Configuration @platformProperties @restoreArgs --no-build --nologo --filter $batch.Filter --blame-hang-timeout $hangTimeout --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
+        if ($DedicatedGpuMemory) { [Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $null) }
         $invocationFinish = [DateTimeOffset]::UtcNow
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
@@ -274,6 +306,7 @@ try {
                     -InvocationFinish $invocationFinish -Diagnostic ([ref]$benchmarkDiagnostic)
             }
             elseif ($CorporateNamedSynthetic) { Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $batch }
+            elseif ($DedicatedGpuMemory) { Read-PaRuXDedicatedGpuProof -Path $report -Spec $gpuSpec -InvocationStart $invocationStart -InvocationFinish $invocationFinish }
             else { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
         }
         if ($null -ne $benchmark) {
@@ -291,6 +324,8 @@ try {
             if ($null -ne $benchmark) {
                 $runSummary.benchmark.reportSha256 = $proof.Digest
                 $runSummary.benchmark.metrics = $proof.Metrics
+            } elseif ($DedicatedGpuMemory) {
+                $runSummary.dedicatedGpuMemory.trxSha256 = $proof.Digest
             } elseif ($source.Clean -and -not $CorporateNamedSynthetic) {
                 Write-PaRuXThrottledCheckpoint -Marker $done -Commit $source.Commit -Batch $batch -Proof $proof
             }
@@ -318,6 +353,7 @@ $finalStatus = if (@($runSummary.batches | Where-Object { $_.status -eq 'PASS_WI
 Save-RunSummary $finalStatus 'results'
 } finally {
     try {
+        [Environment]::SetEnvironmentVariable($script:PaRuXDedicatedGpuVariable, $previousDedicatedGpuEnvironment)
         foreach ($variable in $previousCorporateEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($variable, $previousCorporateEnvironment[$variable])
         }

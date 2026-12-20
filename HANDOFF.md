@@ -1,3 +1,9 @@
+## 2026-12-20 — Add the explicit native AMD or Intel dedicated-memory test lane
+
+Portable PowerShell exact-case, fresh no-skip report and existing-lane isolation fixtures: 24 passed. Existing semantic proof (88) and Corporate proof (10) passed. The added runner lane uses the existing unchanged physical test, Release x64, at most two CPUs and one xUnit thread; no dependency restore. Actual native Windows DXGI/PDH, AMD, Intel, eGPU and inference: NOT RUN.
+
+Integration range base `972ab71`.
+
 ## 2026-12-20 — Keep Unicode fallback out of newly indexed RTF evidence
 
 Production-linked structured extractor and actual SQLite index: 81 passed versus 69 of 81 on exact base. The synthetic citation contains real visible Unicode and cannot cite discarded ANSI fallback; separate neighboring TXT remains searchable. Existing older rows are not changed by this patch. Native Windows and real office data: NOT RUN.
