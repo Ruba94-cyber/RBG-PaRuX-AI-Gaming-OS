@@ -2687,6 +2687,9 @@ namespace PaRuX.Views
                         };
                         card.Children.Add(adopt);
                     }
+                    if (TryGetShortlistInventoryPeer() is { } checkPeer
+                        && GetCandidateManualChatReview(candidate.Key) is { } fileReview)
+                        AddReviewedCandidateFileCheck(card, fileReview, checkPeer);
                     AddPreparedEvidenceReview(card, candidate.Key);
                     AddColdCandidateDiagnostic(card, candidate.Key, managedMatch.FileName);
                 }

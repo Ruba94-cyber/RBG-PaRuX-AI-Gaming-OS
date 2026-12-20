@@ -1,3 +1,9 @@
+## 2026-12-20 — Add read-only Standard candidate file integrity check
+
+Actual linked persisted catalogue, publisher provenance, held local-file read, desktop-only route and strict response parser passed 39/39. Offline fixtures cover match, same-size modification, scope, managed path and lane, exact successful JSON HTTP 200 framing and wrong lengths/ranges, no inference or sockets. Gaming, busy and timeout do not certify evidence; the read is explicitly scoped to one current card and the same attested Core. It creates no download, selection, runtime receipt or AUTO authority and is not accepted as proof of which file a runtime opens. The control and route were absent on the exact original path. Native WinUI, Windows attestation and loader/file custody, explicit same-value intent supersession, live publisher and GPU remain NOT RUN.
+
+Integration range base `a32a087`.
+
 ## 2026-12-20 — Show reviewed named local accounts in Corporate Settings
 
 Actual linked Corporate registry/vault, in-process ASP.NET owner route, strict display-only projection and exact Settings handler replay passed 87/87 (62 existing cases plus the new route, wire and visit cases). An explicit owner-only read checks the running attested Core, local Corporate state and current Settings visit before display; browser, paired, API key, remote and non-Corporate sessions do not read account storage. The UI shows only permitted names, saved roles/status and setup state. No IDs, enrollment, credentials, login, account writes, Core startup or fallback. The route was absent on the original production path. Native peer attestation, WinUI readability, Windows DPAPI/ACL and human sessions remain NOT RUN.

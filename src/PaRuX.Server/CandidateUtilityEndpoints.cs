@@ -12,6 +12,11 @@ internal static class CandidateUtilityEndpoints
     {
         // Explicit owner action only. A single managed file can be several GB; this lane does not queue scans.
         var speedReadGate = new SemaphoreSlim(1, 1);
+        app.MapPost("/api/v1/models/candidate-utility/check-local-file",
+            (CandidateEvidenceService evidence, LocalAiProcessManager process,
+                HttpContext context, CancellationToken cancellationToken) => ReadLocalFileCheckAsync(
+                    context, speedReadGate, evidence, () => process.GamingActive, cancellationToken));
+
         app.MapPost("/api/v1/models/candidate-utility/verified-speed",
             (CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, LocalAiProcessManager process,
                 HttpContext context, CancellationToken cancellationToken) => ReadVerifiedSpeedAsync(
@@ -393,6 +398,13 @@ internal static class CandidateUtilityEndpoints
         ct.ThrowIfCancellationRequested();
         return Results.Ok(new { status = "unavailable" });
     }
+
+    internal static Task<IResult> ReadLocalFileCheckAsync(HttpContext context, SemaphoreSlim gate,
+        CandidateEvidenceService evidence, Func<bool> isGamingActive, CancellationToken cancellationToken) =>
+        ReadSingleCandidateEvidenceAsync(context, gate, isGamingActive, cancellationToken,
+            "invalid_candidate_file_check_request", async (selection, ct) =>
+                Results.Ok(new { status = await evidence.CheckReviewedStandardFileAsync(selection, ct)
+                    .ConfigureAwait(false) }));
 
     private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,
         CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, Func<bool> isGamingActive,

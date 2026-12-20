@@ -1,4 +1,11 @@
 using System;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 using PaRuX.Server;
@@ -42,4 +49,57 @@ internal static class CandidateManualChatReview
         result is { Mode: RouteMode.Manual, Unreadable: false }
         && result.ManualModelFileName == review.File.LocalFile.FileName
         && result.Selector == "parux-manual:" + review.File.LocalFile.FileName;
+
+    internal const int MaximumFileCheckResponseBytes = 128;
+
+    internal static async Task<string> ReadFileCheckReplyAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        // These are fixed refusals, not file evidence, and require no body.
+        if (response.StatusCode == HttpStatusCode.Conflict) return "gaming";
+        if (response.StatusCode == HttpStatusCode.TooManyRequests) return "busy";
+        HttpContent content = response.Content;
+        if (response.StatusCode != HttpStatusCode.OK
+            || response.Headers.NonValidated.Contains("Content-Range")
+            || response.Headers.NonValidated.Contains("Content-Length")
+            || content.Headers.NonValidated.Contains("Content-Range")
+            || content.Headers.NonValidated.Contains("Content-Encoding")
+            || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            return "unavailable";
+
+        long? expectedBytes = null;
+        if (content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths))
+        {
+            if (lengths.Count != 1
+                || !long.TryParse(lengths.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long declared)
+                || declared is <= 0 or > MaximumFileCheckResponseBytes) return "unavailable";
+            expectedBytes = declared;
+        }
+        try
+        {
+            using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            byte[] bytes = new byte[MaximumFileCheckResponseBytes + 1];
+            int actual = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (actual is 0 or > MaximumFileCheckResponseBytes || (expectedBytes is long length && actual != length))
+                return "unavailable";
+            using var document = JsonDocument.Parse(bytes.AsMemory(0, actual), new JsonDocumentOptions { MaxDepth = 2 });
+            return ReadFileCheckStatus(document.RootElement);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException)
+        {
+            return "unavailable";
+        }
+    }
+
+    internal static string ReadFileCheckStatus(JsonElement response)
+    {
+        if (response.ValueKind != JsonValueKind.Object) return "unavailable";
+        var fields = response.EnumerateObject();
+        if (!fields.MoveNext() || fields.Current.Name != "status" || fields.Current.Value.ValueKind != JsonValueKind.String)
+            return "unavailable";
+        string? status = fields.Current.Value.GetString();
+        return !fields.MoveNext() && status is "matched" or "mismatch" or "timed_out"
+            ? status : "unavailable";
+    }
 }
