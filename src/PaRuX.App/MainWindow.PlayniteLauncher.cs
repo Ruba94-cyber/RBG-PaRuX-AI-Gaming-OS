@@ -149,10 +149,27 @@ public sealed partial class MainWindow
                 }
             }
 
+            bool MayRestorePreferenceFocus()
+            {
+                if (surface is null || !ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)
+                    || App.IsShuttingDown || !IsConsoleLauncherForeground()) return false;
+                var (scope, _) = ConsoleFocusScope();
+                // The in-app keyboard and any nested interactive popup belong to
+                // their own input visit, not to the underlying preference.
+                if (scope is null) return false;
+                DependencyObject? element = surface.Root;
+                for (int depth = 0; depth < 256 && element is not null; depth++)
+                {
+                    if (ReferenceEquals(element, scope)) return true;
+                    element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+                }
+                return false;
+            }
+
             surface = new PlayniteLauncherSurface(DispatcherQueue, large, settingsOnly,
                 () => { try { dialog.Hide(); } catch (Exception ex) { Log.Write("Playnite launcher close failed: " + ex.GetType().Name); } },
                 onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"),
-                RequestControllerSettings);
+                RequestControllerSettings, MayRestorePreferenceFocus);
             ownsSurface = true;
             dialog.Resources["ContentDialogMaxWidth"] = large ? 740d : 620d;
             dialog.Content = new ScrollViewer

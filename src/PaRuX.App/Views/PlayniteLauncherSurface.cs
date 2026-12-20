@@ -35,6 +35,7 @@ namespace PaRuX.Views
         private readonly Action _closeDialog;
         private readonly Action _openControllerSettings;
         private readonly Action<bool> _titleBack;
+        private readonly Func<bool> _mayRestorePreferenceFocus;
 
         private readonly StackPanel _root = new() { Spacing = 12 };
         private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 24 };
@@ -65,6 +66,7 @@ namespace PaRuX.Views
         private int _tick;
         private int _focusEpoch;
         private bool _savingPreferences;
+        private long _preferenceSaveFocusEpoch;
         private long _refreshRevision;
         private int _refreshesInFlight;
         private PlayniteReviewedPreferences? _reviewedPreferences;
@@ -75,7 +77,8 @@ namespace PaRuX.Views
         public FrameworkElement Root => _root;
         public bool IsOnSubPage => _page == Page.Shortcuts || (_page == Page.Settings && !_settingsOnly);
 
-        public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack, Action openControllerSettings)
+        public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack, Action openControllerSettings,
+            Func<bool> mayRestorePreferenceFocus)
         {
             _settingsOnly = settingsOnly;
             _queue = queue;
@@ -83,6 +86,7 @@ namespace PaRuX.Views
             _closeDialog = closeDialog;
             _openControllerSettings = openControllerSettings;
             _titleBack = titleBack;
+            _mayRestorePreferenceFocus = mayRestorePreferenceFocus;
             _timer = queue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(2500);
             _timer.Tick += (_, _) => PollStatus();
@@ -267,14 +271,14 @@ namespace PaRuX.Views
             _startMode.Items.Add(new ComboBoxItem { Content = T("Desktop", "Desktop"), Tag = PlayniteModes.Desktop });
             _startMode.Items.Add(new ComboBoxItem { Content = T("Console (Fullscreen)", "Console (Fullscreen)"), Tag = PlayniteModes.Console });
             AutomationProperties.SetAutomationId(_startMode, Id + "_StartMode_ComboBox");
-            _startMode.SelectionChanged += async (_, _) => await SaveAsync();
+            _startMode.SelectionChanged += async (_, _) => await SaveAsync(_startMode);
             _settingsPage.Children.Add(_startMode);
             _onlyTv = Toggle("OnlyWhenTv", T("Open Console only when my TV is connected", "Apri Console solo quando la mia TV è collegata"));
             _fallback = new ComboBox { Header = T("If my TV is not connected", "Se la mia TV non è collegata"), MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 40 };
             _fallback.Items.Add(new ComboBoxItem { Content = T("Open Desktop normally", "Apri Desktop normalmente"), Tag = ConsoleStartupPolicy.FallbackNormal });
             _fallback.Items.Add(new ComboBoxItem { Content = T("Open Desktop minimized", "Apri Desktop ridotto a icona"), Tag = ConsoleStartupPolicy.FallbackMinimized });
             AutomationProperties.SetAutomationId(_fallback, Id + "_Fallback_ComboBox");
-            _fallback.SelectionChanged += async (_, _) => await SaveAsync();
+            _fallback.SelectionChanged += async (_, _) => await SaveAsync(_fallback);
             _settingsPage.Children.Add(_fallback);
             _startup = Toggle("StartWithPaRuX", T("Start Playnite when PaRuX starts", "Avvia Playnite quando si avvia PaRuX"));
             _return = Toggle("ReturnToPaRuX", T("Come back to PaRuX when Playnite (started by PaRuX) closes", "Torna a PaRuX quando Playnite (avviato da PaRuX) si chiude"));
@@ -324,7 +328,7 @@ namespace PaRuX.Views
         {
             var t = new ToggleSwitch { Header = header, OnContent = T("On", "Acceso"), OffContent = T("Off", "Spento"), MinHeight = 48 };
             AutomationProperties.SetAutomationId(t, Id + "_" + id + "_Toggle");
-            t.Toggled += async (_, _) => await SaveAsync();
+            t.Toggled += async (_, _) => await SaveAsync(t);
             _settingsPage.Children.Add(t);
             return t;
         }
@@ -384,24 +388,30 @@ namespace PaRuX.Views
             if (page == Page.Home) _ = RefreshAsync();
         }
 
-        private void QueueFocus(PlayniteLauncherFocusAnchor anchor, bool rescueOnly = false)
+        private void QueueFocus(PlayniteLauncherFocusAnchor anchor, bool rescueOnly = false,
+            Func<bool>? stillOwnsFocus = null, Control? exactPreferred = null)
         {
             int epoch = _focusEpoch;
             _queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
                 bool hasValidFocus = rescueOnly && !_disposed && epoch == _focusEpoch && IsUsableFocus(CurrentFocus());
-                if (!PlayniteLauncherFocusPolicy.ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)) return;
+                if (!PlayniteLauncherFocusPolicy.ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)
+                    || (stillOwnsFocus is not null && !stillOwnsFocus())) return;
 
-                Control? preferred = anchor switch
+                StackPanel target = _page == Page.Home ? _home : _page == Page.Settings ? _settingsPage : _shortcutsPage;
+                Control? preferred = exactPreferred ?? (anchor switch
                 {
                     PlayniteLauncherFocusAnchor.SettingsTile => _settingsButton,
                     PlayniteLauncherFocusAnchor.ShortcutsEntry => _shortcutsEntry,
                     _ => null
-                };
-                if (preferred is not null && IsUsableFocus(preferred) && preferred.Focus(FocusState.Programmatic)) return;
+                });
+                if (preferred is not null && IsUsableFocus(preferred)
+                    && (exactPreferred is null || (ReferenceEquals(preferred.XamlRoot, target.XamlRoot) && IsInside(preferred, target)))
+                    && preferred.Focus(FocusState.Programmatic)) return;
 
-                StackPanel target = _page == Page.Home ? _home : _page == Page.Settings ? _settingsPage : _shortcutsPage;
-                (FocusManager.FindFirstFocusableElement(target) as Control)?.Focus(FocusState.Programmatic);
+                if (FocusManager.FindFirstFocusableElement(target) is Control first
+                    && (stillOwnsFocus is null || (IsUsableFocus(first) && IsInside(first, target))))
+                    first.Focus(FocusState.Programmatic);
             });
         }
 
@@ -953,7 +963,20 @@ namespace PaRuX.Views
         private static string SavingPreferenceMessage() =>
             T("Saving Playnite preferences…", "Salvataggio delle preferenze Playnite…");
 
-        private async Task SaveAsync()
+        private bool WasFocusedPreference(Control origin, XamlRoot root)
+        {
+            if (!ReferenceEquals(origin.XamlRoot, root) || !IsInside(origin, _settingsPage)
+                || CurrentFocus() is not UIElement focused || !ReferenceEquals(focused.XamlRoot, root)
+                || !IsUsableFocus(focused)) return false;
+            if (IsInside(focused, origin)) return true;
+
+            // When raw-pad Accept sets SelectedIndex inside an open ComboBox,
+            // SelectionChanged can run before the actual dropdown closes.
+            return origin is ComboBox { IsDropDownOpen: true } combo && focused is ComboBoxItem item
+                && ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(item), combo);
+        }
+
+        private async Task SaveAsync(Control origin)
         {
             if (_applying || _disposed || _savingPreferences || _reviewedPreferences is not { } expected
                 || _startMode is null || _page != Page.Settings) return;
@@ -969,7 +992,13 @@ namespace PaRuX.Views
             };
             if (desired == expected) return;
             int pageEpoch = _focusEpoch;
+            long saveFocusEpoch = ++_preferenceSaveFocusEpoch;
+            var focusRoot = _root.XamlRoot;
+            Control? restoreFocus = focusRoot is not null && WasFocusedPreference(origin, focusRoot) ? origin : null;
             bool IsCurrent() => pageEpoch == _focusEpoch && !_disposed && _page == Page.Settings;
+            bool StillOwnsFocus() => IsCurrent() && saveFocusEpoch == _preferenceSaveFocusEpoch
+                && !_savingPreferences && focusRoot is not null
+                && ReferenceEquals(_root.XamlRoot, focusRoot) && _mayRestorePreferenceFocus();
 
             // Reserve the entire set of controls: two whole-snapshot saves from the
             // same baseline cannot both succeed, even when they edit different fields.
@@ -1012,7 +1041,11 @@ namespace PaRuX.Views
                     if (!_disposed)
                     {
                         UpdatePreferenceControlAvailability();
-                        if (IsCurrent()) QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);
+                        if (IsCurrent())
+                        {
+                            QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true,
+                                stillOwnsFocus: StillOwnsFocus, exactPreferred: restoreFocus);
+                        }
                         else if (_message.Text == SavingPreferenceMessage()) SetMessage(string.Empty);
                     }
                 }

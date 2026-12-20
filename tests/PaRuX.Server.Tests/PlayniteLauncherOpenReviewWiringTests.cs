@@ -133,8 +133,8 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        string method = view[view.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal)
-            ..view.IndexOf("// ---- shortcuts", view.IndexOf("private async Task SaveAsync()", StringComparison.Ordinal), StringComparison.Ordinal)];
+        string method = view[view.IndexOf("private async Task SaveAsync(Control origin)", StringComparison.Ordinal)
+            ..view.IndexOf("// ---- shortcuts", view.IndexOf("private async Task SaveAsync(Control origin)", StringComparison.Ordinal), StringComparison.Ordinal)];
         Assert.Contains("_disposed || _savingPreferences", method);
         Assert.Contains("if (!_busy && !_savingPreferences && _refreshesInFlight == 0) _ = RefreshAsync();", view);
         Assert.Contains("if (_disposed || (_savingPreferences && !preferenceReadback)) return;", view);
@@ -151,6 +151,35 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         int release = method.IndexOf("_savingPreferences = false;", StringComparison.Ordinal);
         Assert.True(acquire >= 0 && acquire < retirePoll && retirePoll < disable && disable < send
             && send < clear && clear < readback && readback < verify && verify < release);
+    }
+
+    [Fact]
+    public void Preference_focus_rescue_binds_the_input_origin_and_the_foremost_live_launcher()
+    {
+        const string viewPath = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        Assert.Contains("_startMode.SelectionChanged += async (_, _) => await SaveAsync(_startMode);", view);
+        Assert.Contains("_fallback.SelectionChanged += async (_, _) => await SaveAsync(_fallback);", view);
+        Assert.Contains("t.Toggled += async (_, _) => await SaveAsync(t);", view);
+        Assert.Contains("ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(item), combo)", view);
+        Assert.Contains("saveFocusEpoch == _preferenceSaveFocusEpoch", view);
+        Assert.Contains("stillOwnsFocus: StillOwnsFocus, exactPreferred: restoreFocus", view);
+        Assert.Contains("ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)", view);
+        Assert.Contains("ReferenceEquals(preferred.XamlRoot, target.XamlRoot) && IsInside(preferred, target)", view);
+
+        string host = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/MainWindow.PlayniteLauncher.cs"));
+        int ownership = host.IndexOf("bool MayRestorePreferenceFocus()", StringComparison.Ordinal);
+        int callback = host.IndexOf("RequestControllerSettings, MayRestorePreferenceFocus);", StringComparison.Ordinal);
+        Assert.True(ownership >= 0 && callback > ownership);
+        string path = host[ownership..callback];
+        Assert.Contains("ReferenceEquals(_plSurface, surface)", path);
+        Assert.Contains("ReferenceEquals(_plDialog, dialog)", path);
+        Assert.Contains("!IsConsoleLauncherForeground()", path);
+        Assert.Contains("var (scope, _) = ConsoleFocusScope();", path);
+        Assert.Contains("ReferenceEquals(element, scope)", path);
     }
 
     [Fact]

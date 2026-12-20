@@ -1,3 +1,9 @@
+## 2026-12-20 — Return lost Playnite settings focus to the edited preference
+
+A save captures the exact focused control or its currently active ComboBox item before disabling preferences. After actual current readback the original focus is rescued only when focus is lost on the same foreground dialog; never selecting or invoking. Independently verified 22/22 managed callbacks versus 13/22 on exact before, and corrected combined scope suite 24/24. Tested the existing stop-streaming effective availability controls without altering production Stop behavior. Microsoft documents ItemsControlFromItemContainer at https://learn.microsoft.com/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.itemscontrol.itemscontrolfromitemcontainer. Native WinUI/FlaUI, controller, TV and DPI remain NOT RUN.
+
+Integration range base `493e543`.
+
 ## 2026-12-20 — Cover effective streaming Stop availability in the focus regression
 
 The previous source-only regression expected stream activity to stand in for effective Stop availability, which was already wrong on the untouched base. The updated assertion keeps focus-before-hide and lost-only rescue with no Invoke or Click, and adds eight typed truth-table tests. Exact baseline had one stale assertion; corrected baseline passed 23/23, and the same suite with the independently reviewed preference change passed 24/24. Six managed Render controls passed before and after the product change. No Windows, stop action or hardware exercised.
