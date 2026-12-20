@@ -323,7 +323,10 @@ try {
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
     $stderr = New-Fixture 'stderr-diagnostic.trx' 120 'stderr-diagnostic'
-    foreach ($compatible in @($parameterized, $sharedMethod, $unrelatedOutput, $stderr)) {
+    $cdata = New-Fixture 'stdout-cdata.trx' 120
+    $cdataText = [IO.File]::ReadAllText($cdata).Replace('<StdOut>', '<StdOut><![CDATA[').Replace('</StdOut>', ']]></StdOut>')
+    [IO.File]::WriteAllText($cdata, $cdataText)
+    foreach ($compatible in @($parameterized, $sharedMethod, $unrelatedOutput, $stderr, $cdata)) {
         $otherProof = (& $checker $a $compatible $c) | ConvertFrom-Json
         if ($otherProof.status -cne 'EVIDENCE_COMPLETE') { throw 'A compatible VSTest method binding was refused.' }
         $checked++
@@ -379,7 +382,10 @@ try {
         @{ Name = 'foreign-output'; Anchor = '<Output>'; Replace = '<Output xmlns="urn:synthetic"/><Output>' },
         @{ Name = 'aliased-nested-result'; Anchor = '<Output>'; Replace = '<innerresults/><Output>' },
         @{ Name = 'foreign-stdout'; Anchor = '<StdOut>'; Replace = '<StdOut xmlns="urn:synthetic">Different observation</StdOut><StdOut>' },
-        @{ Name = 'aliased-error-info'; Anchor = '<StdOut>'; Replace = '<errorinfo/><StdOut>' }
+        @{ Name = 'aliased-error-info'; Anchor = '<StdOut>'; Replace = '<errorinfo/><StdOut>' },
+        @{ Name = 'nested-failed-result-in-stdout'; Anchor = '<StdOut>'; Replace = '<StdOut><UnitTestResult outcome="Failed"/>' },
+        @{ Name = 'phase-wrapped-in-stdout'; Anchor = 'after initial resize:'; Replace = '<Observation xmlns="urn:synthetic">after</Observation> initial resize:' },
+        @{ Name = 'phase-split-by-stdout-comment'; Anchor = 'after initial resize:'; Replace = 'af<!-- comment split -->ter initial resize:' }
     )) {
         if (!$identitySource.Contains($fault.Anchor)) { throw "Missing TRX identity fixture anchor: $($fault.Anchor)" }
         $identityPath = Join-Path $temp ($fault.Name + '.trx')

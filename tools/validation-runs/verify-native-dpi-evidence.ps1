@@ -307,6 +307,14 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         Assert-PaRuXTrxCanonicalChildren $output[0] @('StdOut', 'ErrorInfo') $trxNamespace
         $outputs = $output[0].SelectNodes('trx:StdOut', $ns)
         if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
+        # VSTest supplies character data. InnerText would otherwise flatten
+        # element contents and hide nested diagnostics or join split evidence.
+        foreach ($node in $outputs[0].ChildNodes) {
+            if ($node.NodeType -notin @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA,
+                [Xml.XmlNodeType]::Whitespace, [Xml.XmlNodeType]::SignificantWhitespace)) {
+                throw 'Native DPI stdout must contain only character data.'
+            }
+        }
         # Classify phase-like lines before validating their payload. Matching
         # only well-formed lines would hide a contradictory malformed duplicate.
         $phaseRecords = [Collections.Generic.List[Text.RegularExpressions.Match]]::new()

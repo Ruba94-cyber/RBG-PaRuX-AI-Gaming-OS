@@ -1,3 +1,9 @@
+## 2026-12-20 — Require character data in native DPI evidence stdout
+
+Actual PowerShell verifier passed 115/115 synthetic DPI matrix cases. The original verified reader admitted three new false-positive variants (nested failure, wrapped phase text and comment-split phase identity). Ordinary text and CDATA still count as text. No Windows, native DPI, FlaUI or device acceptance was run.
+
+Base `2f05243`.
+
 ## 2026-12-20 — Accept empty native Ollama embedding option maps
 
 Actual linked native embedding route handlers, embedding service and xUnit with a controlled engine passed 66/66 versus 62/66 on the exact original baseline. The official Go request structs cover both native forms. The accepted empty map does not enable any model settings; populated or malformed input is refused. No live server, external client or native ONNX was run.
