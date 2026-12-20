@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the 4B idle release on the exact assistant from the completed media job
+
+Linked coordinator, passive-release and status regressions: 170 passed versus 158 inherited. The dedicated role is in-memory and false by default; no new model/process start or authority. Real Windows/GPU/RTX memory return, native process exit and full build: NOT RUN.
+
+Integration range base `a9d3474`.
+
 ## 2026-12-20 — Keep the fixed MiniLM check on its exact named Operator session
 
 Exact Desktop callback stand-ins: 12 passed versus 3 on the unchanged base; actual linked in-process ASP.NET routes and protected temporary SQLite with a synthetic file observer: 17 passed. Sign-out remains available during the check. Native Windows, real accounts, actual fixed asset and Corporate readiness: NOT RUN.

@@ -215,11 +215,12 @@ public sealed class LocalAiProcessManager
     /// </summary>
     internal static TextLaunchBinding? RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
         IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null,
-        int contextProbePort = 0, object? contextProbeWitness = null, VisionTextLaunchProof? vision = null)
+        int contextProbePort = 0, object? contextProbeWitness = null, VisionTextLaunchProof? vision = null,
+        bool mediaAssistantLaunch = false)
     {
         TextLaunchBinding? started = ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
             ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal,
-                contextProbePort, contextProbeWitness, vision) : null;
+                contextProbePort, contextProbeWitness, vision, mediaAssistantLaunch) : null;
         lock (TextLaunchProofGate)
         {
             Volatile.Write(ref _verifiedTextModelProof, null);
@@ -2504,7 +2505,7 @@ public sealed class LocalAiProcessManager
         var assistantWatch = Stopwatch.StartNew();
         RuntimeResult assistantResult = await LaunchAndWaitAsync(exe, args, assistantRuntime, wanted, LocalAiPaths.TextPidFile,
             null, () => IsTextHealthyAsync(ct), () => StopText(), TimeSpan.FromMinutes(3), ct,
-            BuildSanityProbe(assistantRuntime, model, backgroundOnEnsure: false).Probe).ConfigureAwait(false);
+            BuildSanityProbe(assistantRuntime, model, backgroundOnEnsure: false).Probe, mediaAssistantLaunch: true).ConfigureAwait(false);
         MediaSwapTimings.Record("media-assistant-launch", assistantWatch.Elapsed, assistantResult.Success ? "ready" : "failed");
         return assistantResult;
     }
@@ -2770,13 +2771,21 @@ public sealed class LocalAiProcessManager
     internal bool HasMediaAssistantProfile =>
         IsMediaAssistantProfile(ReadTrimmed(LocalAiPaths.ActiveProfileFile));
 
+    // Called at the exact media writer drain under GPU admission. This is
+    // a managed observation only; the delayed action still verifies native
+    // ownership and quiescence through its existing scoped probes.
+    internal Func<bool>? CapturePassiveAssistantDrain() =>
+        MediaIdleReleaseService.CaptureManagedAssistantDrain(
+            () => ReadTextLaunchBinding() is { IsOwnedMediaAssistantLaunch: true, Descriptor: not null } launch ? launch : null,
+            () => TextLifecycleVersion, () => TextPort);
+
     internal MediaIdleReleaseService.AssistantRootIdentity? ObserveOwnedMediaAssistantRoot()
     {
         if (!OperatingSystem.IsWindows() || GamingActive || !HasMediaAssistantProfile) return null;
         int port = TextPort;
         long lifecycle = TextLifecycleVersion;
         TextLaunchBinding? launch = GetVerifiedCurrentTextLaunchBinding();
-        return launch is not null && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
+        return launch is { IsOwnedMediaAssistantLaunch: true } && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
             && !GamingActive && HasMediaAssistantProfile && TextPort == port && TextLifecycleVersion == lifecycle
             && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding())
             ? new(launch.Identity.ProcessId, launch.Identity.StartTimeUtcTicks) : null;
@@ -2801,7 +2810,7 @@ public sealed class LocalAiProcessManager
         bool MatchesRecorded() => !GamingActive && HasMediaAssistantProfile && TextPort == port
             && TextLifecycleVersion == lifecycle && ReferenceEquals(expected, ReadTextLaunchBinding())
             && explicitScope?.Invoke() != false;
-        bool pinned = expected is not null && MatchesRecorded();
+        bool pinned = expected is { IsOwnedMediaAssistantLaunch: true } && MatchesRecorded();
         return Attempt(ct, retry: false);
 
         async Task<MediaIdleReleaseService.AssistantReleaseAttempt> Attempt(CancellationToken caller, bool retry)
@@ -3499,10 +3508,10 @@ public sealed class LocalAiProcessManager
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity = null,
         Action<ManagedProcessRecord>? onMediaProcessRecorded = null,
         IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null,
-        Func<CancellationToken, Task<bool>>? exactCandidateAdmission = null)
+        Func<CancellationToken, Task<bool>>? exactCandidateAdmission = null, bool mediaAssistantLaunch = false)
     {
         RuntimeResult result = await LaunchAndWaitCoreAsync(exe, args, workingDirectory, profileToRecord, pidFile,
-            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded, launchedPoolEntries, exactCandidateAdmission).ConfigureAwait(false);
+            launchProfile, isHealthy, stopOnFailure, timeout, ct, outputSanity, onMediaProcessRecorded, launchedPoolEntries, exactCandidateAdmission, mediaAssistantLaunch).ConfigureAwait(false);
         // Tell the managed-runtime updater how a real text launch went (probation of a freshly adopted build).
         // Cancellation and a game start are not build faults.
         if (pidFile == LocalAiPaths.TextPidFile && LaunchInterceptForTests is null && !ct.IsCancellationRequested
@@ -3519,7 +3528,7 @@ public sealed class LocalAiProcessManager
         Func<CancellationToken, Task<RuntimeOutputSanity.Verdict>>? outputSanity,
         Action<ManagedProcessRecord>? onMediaProcessRecorded,
         IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries,
-        Func<CancellationToken, Task<bool>>? exactCandidateAdmission)
+        Func<CancellationToken, Task<bool>>? exactCandidateAdmission, bool mediaAssistantLaunch)
     {
         if (LaunchInterceptForTests is { } intercept)
         {
@@ -3615,7 +3624,8 @@ public sealed class LocalAiProcessManager
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
         TextLaunchBinding? ownedTextLaunch = pidFile == LocalAiPaths.TextPidFile
             ? RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal,
-                contextProbePort, contextProbeWitness, visionLaunch) : null;
+                contextProbePort, contextProbeWitness, visionLaunch,
+                mediaAssistantLaunch && profileToRecord == MediaAssistantProfileLabel) : null;
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }

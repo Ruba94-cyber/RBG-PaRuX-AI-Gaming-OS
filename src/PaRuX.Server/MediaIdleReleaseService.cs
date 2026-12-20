@@ -64,7 +64,8 @@ public sealed class MediaIdleReleaseService
         Func<DateTime> UtcNow,
         TimeSpan IdleExpiry,
         Func<Func<bool>>? CaptureGamingEpochRetirement = null,
-        Func<long, Func<bool>?>? ReadExplicitStartProof = null);
+        Func<long, Func<bool>?>? ReadExplicitStartProof = null,
+        Func<long, Func<bool>?>? ReadAssistantDrainProof = null);
 
     private readonly Hooks _hooks;
     private readonly object _gate = new();
@@ -75,6 +76,7 @@ public sealed class MediaIdleReleaseService
     private long _lastJobTransition;
     private string? _busyOwner;
     private Func<bool>? _gamingEpochRetired;
+    private Func<bool>? _assistantDrainScope;
 
     public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
@@ -86,8 +88,10 @@ public sealed class MediaIdleReleaseService
             () => DateTime.UtcNow,
             IdleExpiry,
             runtime.CaptureGamingEpochRetirement,
-            MediaExecutionCoordinator.Current.ReadExplicitMediaStartProof))
+            MediaExecutionCoordinator.Current.ReadExplicitMediaStartProof,
+            MediaExecutionCoordinator.Current.ReadPassiveAssistantDrainProof))
     {
+        MediaExecutionCoordinator.Current.RegisterPassiveAssistantDrainCapture(process.CapturePassiveAssistantDrain);
         MediaExecutionCoordinator.Current.MediaLeaseChanged += OnLeaseChanged;
     }
 
@@ -117,13 +121,21 @@ public sealed class MediaIdleReleaseService
         IdleReleaseStatus before = Snapshot();
         if (before.ImageCycle != true || before.State is not ("busy" or "armed"))
             return before with { AssistantObservationVersion = 1 };
+        Func<bool>? drain;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(before, _status)) return Snapshot() with { AssistantObservationVersion = 1 };
+            drain = _assistantDrainScope;
+        }
+        if (drain?.Invoke() == false)
+            return before with { AssistantObservationVersion = 1 };
         AssistantRootIdentity? assistant;
         try { assistant = observe(); }
         catch (Exception ex) when (IsObservationFailure(ex)) { assistant = null; }
         IdleReleaseStatus after = Snapshot();
         return after with
         {
-            ObservedAssistant = ReferenceEquals(before, after) ? assistant : null,
+            ObservedAssistant = ReferenceEquals(before, after) && drain?.Invoke() != false ? assistant : null,
             AssistantObservationVersion = 1
         };
     }
@@ -152,6 +164,8 @@ public sealed class MediaIdleReleaseService
             Func<bool>? explicitScope = explicitStart ? _hooks.ReadExplicitStartProof?.Invoke(transition) : null;
             bool explicitStartWithoutPendingJob = explicitStart && (_timer is null || explicitScope is null);
             CancelTimerUnderLock();
+            _assistantDrainScope = acquired || _hooks.ReadAssistantDrainProof is null ? null
+                : _hooks.ReadAssistantDrainProof(transition) ?? (() => false);
             if (owner == OwnedMediaRuntimeReplaced)
             {
                 _status = new IdleReleaseStatus("not-released", "The owned media runtime changed; no release was admitted for the prior media job.",
@@ -175,7 +189,8 @@ public sealed class MediaIdleReleaseService
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Idle release will be checked after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes; no unload or memory recovery has been confirmed.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
             Func<bool>? epochRetired = _gamingEpochRetired;
-            _running = Task.Run(() => RunAsync(timer, transition, epochRetired, explicitScope));
+            Func<bool>? assistantScope = _assistantDrainScope;
+            _running = Task.Run(() => RunAsync(timer, transition, epochRetired, explicitScope, assistantScope));
         }
     }
 
@@ -202,6 +217,18 @@ public sealed class MediaIdleReleaseService
             return Current() ? Current : null;
         }
         catch (Exception ex) when (IsObservationFailure(ex)) { return null; }
+    }
+
+    internal static Func<bool>? CaptureManagedAssistantDrain<T>(Func<T?> readLaunch, Func<long> readLifecycle,
+        Func<int> readPort) where T : class
+    {
+        long lifecycle = readLifecycle();
+        T? launch = readLaunch();
+        int port = readPort();
+        bool Current() => launch is not null && port is > 0 and <= 65535
+            && readLifecycle() == lifecycle && ReferenceEquals(readLaunch(), launch)
+            && readPort() == port && readLifecycle() == lifecycle;
+        return Current() ? Current : null;
     }
 
     internal static bool HasNewOwnedRuntime<T>(T? before, T? after,
@@ -291,7 +318,7 @@ public sealed class MediaIdleReleaseService
         "Gaming Mode interrupted passive-release observation. Any recorded acknowledgements do not establish passive memory recovery.";
 
     private async Task RunAsync(CancellationTokenSource timer, long endedTransition, Func<bool>? epochRetired,
-        Func<bool>? explicitScope)
+        Func<bool>? explicitScope, Func<bool>? assistantDrainScope)
     {
         // Do not admit a new cleanup phase from a pre-Gaming cycle even if the
         // desktop has already reopened. A started callback keeps its own fences.
@@ -302,6 +329,8 @@ public sealed class MediaIdleReleaseService
         // A transient Gaming interval can end while either observation waits.
         Func<bool>? actionScope = epochRetired is null ? explicitScope : () =>
             !epochRetired() && !ExplicitScopeRetired() && !epochRetired();
+        Func<bool>? assistantScope = assistantDrainScope is null ? actionScope
+            : () => assistantDrainScope() && actionScope?.Invoke() != false && assistantDrainScope();
         const string explicitRetired = "The explicitly started media runtime changed; its idle timer did not admit further release.";
 
         try
@@ -355,6 +384,7 @@ public sealed class MediaIdleReleaseService
             string? freeError = null;
             string? assistantError = null;
             AssistantReleaseAttempt assistant = new(null);
+            bool assistantScopeUnavailable = false;
             await using (acquired)
             {
                 if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
@@ -367,9 +397,11 @@ public sealed class MediaIdleReleaseService
                 if (!CanContinue("Gaming Mode interrupted the idle cycle during cache release; the timer did not touch the media assistant.", freed))
                     return;
 
-                // The first callback captures the exact launch. Deferral is
-                // allowed only before attempting its stop.
-                assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, actionScope)).ConfigureAwait(false);
+                // Comfy cache release is independent. A missing or retired
+                // drain witness cannot hand the assistant lane to a new launch.
+                assistantScopeUnavailable = assistantDrainScope?.Invoke() == false;
+                if (!assistantScopeUnavailable)
+                    assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, assistantScope)).ConfigureAwait(false);
             }
 
             for (int attempt = 0; (assistant.ProcessGateBusy || assistant.SlotsBusy) && assistant.RetryBeforeStop is { } retry
@@ -388,6 +420,11 @@ public sealed class MediaIdleReleaseService
                 await using (admission.Lease)
                 {
                     if (!CanContinue(GamingInterruptedObservation, freed)) return;
+                    if (assistantDrainScope?.Invoke() == false)
+                    {
+                        assistantScopeUnavailable = true;
+                        break;
+                    }
                     assistant = await AttemptAssistant(retry).ConfigureAwait(false);
                 }
             }
@@ -428,7 +465,9 @@ public sealed class MediaIdleReleaseService
             string media = freed ? "ComfyUI acknowledged the cache unload request; memory recovery is not measured."
                 : freeError is not null ? "ComfyUI cache release failed: " + freeError + "."
                 : "The current ComfyUI listener did not confirm the cache unload request.";
-            string assistantMessage = assistantReleased switch
+            string assistantMessage = assistantScopeUnavailable
+                ? " No assistant from the exact completed media job remained eligible; no assistant stop was attempted."
+                : assistantReleased switch
             {
                 true => " The verified media assistant process exited; memory recovery is not measured.",
                 false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",

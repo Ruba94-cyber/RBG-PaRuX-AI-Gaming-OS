@@ -23,7 +23,8 @@ public sealed class MediaIdleReleaseServiceTests
         public Action? OnAcquiredMaintenance;
         public readonly MediaIdleReleaseService Service;
 
-        public Rig(Func<DateTime>? utcNow = null, Func<Func<bool>>? captureEpoch = null)
+        public Rig(Func<DateTime>? utcNow = null, Func<Func<bool>>? captureEpoch = null,
+            Func<Func<bool>?>? captureDrain = null)
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
@@ -53,7 +54,9 @@ public sealed class MediaIdleReleaseServiceTests
                     return tcs.Task.WaitAsync(ct);
                 },
                 utcNow ?? (() => DateTime.UtcNow),
-                MediaIdleReleaseService.IdleExpiry, captureEpoch, Coordinator.ReadExplicitMediaStartProof));
+                MediaIdleReleaseService.IdleExpiry, captureEpoch, Coordinator.ReadExplicitMediaStartProof,
+                captureDrain is null ? null : Coordinator.ReadPassiveAssistantDrainProof));
+            if (captureDrain is not null) Coordinator.RegisterPassiveAssistantDrainCapture(captureDrain);
             Coordinator.MediaLeaseChanged += Service.OnLeaseChanged;
         }
 
@@ -374,6 +377,186 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Null(rig.Service.Snapshot().Cycle);
         rig.Service.CancelPending();
         await rig.Service.WhenIdleForTests();
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("missing-at-drain", false)]
+    [InlineData("same-process-fields-replaced-reference", false)]
+    [InlineData("replacement-before-release-observer", false)]
+    [InlineData("lifecycle-changed-with-same-reference", false)]
+    [InlineData("port-changed-with-same-reference", false)]
+    [InlineData("changed-during-comfy-release", false)]
+    public async Task The_ten_minute_cooldown_can_retire_only_the_helper_captured_for_the_exact_writer_drain(
+        string scenario, bool eligible)
+    {
+        ProcessObservation? launch = scenario == "missing-at-drain" ? null : new(42, 17);
+        long lifecycle = 10;
+        int port = 1234;
+        var rig = new Rig(captureDrain: () => MediaIdleReleaseService.CaptureManagedAssistantDrain(
+            () => launch, () => lifecycle, () => port));
+        rig.ReleaseAssistantAsync = (_, scope) => Task.FromResult<bool?>(scope?.Invoke() == true);
+        if (scenario == "replacement-before-release-observer")
+        {
+            rig.Coordinator.MediaLeaseChanged -= rig.Service.OnLeaseChanged;
+            rig.Coordinator.MediaLeaseChanged += (owner, acquired, _) =>
+            {
+                if (owner == "media:image" && !acquired) launch = new(42, 17);
+            };
+            rig.Coordinator.MediaLeaseChanged += rig.Service.OnLeaseChanged;
+        }
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        var cooldown = await rig.WaitForDelayAsync(0);
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, Assert.Single(rig.Durations));
+        switch (scenario)
+        {
+            case "missing-at-drain":
+            case "same-process-fields-replaced-reference": launch = new(42, 17); break;
+            case "lifecycle-changed-with-same-reference": lifecycle += 2; break;
+            case "port-changed-with-same-reference": port++; break;
+            case "changed-during-comfy-release": rig.FreeResult = () => { launch = new(42, 17); return true; }; break;
+        }
+        if (scenario != "changed-during-comfy-release")
+        {
+            var observation = rig.Service.ObserveAssistant(() => new(42, 17));
+            Assert.Equal(eligible, observation.ObservedAssistant is not null);
+        }
+        Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        cooldown.SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(eligible ? 1 : 0, rig.AssistantCalls);
+        var terminal = rig.Service.Snapshot();
+        Assert.True(terminal.CachedModelsReleased);
+        if (eligible) Assert.True(terminal.AssistantUnloaded);
+        else
+        {
+            Assert.Null(terminal.AssistantUnloaded);
+            Assert.Contains("No assistant from the exact completed media job", terminal.Message);
+            Assert.Null(terminal.ExitedAssistant);
+        }
+    }
+
+    [Fact]
+    public async Task A_new_helper_during_slot_deferral_never_inherits_a_retry_or_repeats_comfy_cleanup()
+    {
+        var launch = new ProcessObservation(42, 17);
+        var rig = new Rig(captureDrain: () => MediaIdleReleaseService.CaptureManagedAssistantDrain(
+            () => launch, () => 1L, () => 1234));
+        int retries = 0;
+        rig.AssistantAttempt = () => MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(_ =>
+        {
+            retries++;
+            return Task.FromResult(new MediaIdleReleaseService.AssistantReleaseAttempt(true));
+        });
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        var retry = await rig.WaitForDelayAsync(1);
+        launch = new(42, 17);
+        retry.SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Equal(0, retries);
+        Assert.Null(rig.Service.Snapshot().ExitedAssistant);
+    }
+
+    [Fact]
+    public async Task The_drained_scope_is_rechecked_after_the_assistant_probe_waits_before_committing()
+    {
+        var launch = new ProcessObservation(42, 17);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int commits = 0;
+        var rig = new Rig(captureDrain: () => MediaIdleReleaseService.CaptureManagedAssistantDrain(
+            () => launch, () => 1L, () => 1234));
+        rig.ReleaseAssistantAsync = async (ct, scope) =>
+        {
+            var outcome = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(
+                () => scope?.Invoke() == true,
+                async probeToken =>
+                {
+                    entered.TrySetResult();
+                    await finishProbe.Task.WaitAsync(probeToken);
+                    return PassiveMediaAssistantRelease.Observation.Idle;
+                },
+                canCommit =>
+                {
+                    if (!canCommit()) return false;
+                    commits++;
+                    return true;
+                }, ct, ct);
+            return outcome == PassiveMediaAssistantRelease.StopOutcome.Exited;
+        };
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        launch = new(42, 17);
+        finishProbe.SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Equal(0, commits);
+        Assert.False(rig.Service.Snapshot().AssistantUnloaded);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Verified_explicit_renewal_uses_only_the_new_dedicated_helper_not_a_generic_matching_alias(bool dedicated)
+    {
+        var launch = new ProcessObservation(42, 17);
+        long lifecycle = 10;
+        bool provenance = true;
+        var rig = new Rig(captureDrain: () => MediaIdleReleaseService.CaptureManagedAssistantDrain(
+            () => provenance ? launch : null, () => lifecycle, () => 1234));
+        rig.ReleaseAssistantAsync = (_, scope) => Task.FromResult<bool?>(scope?.Invoke() == true);
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        var previousTimer = await rig.WaitForDelayAsync(0);
+        using (var owner = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+        {
+            launch = new(42, 17);
+            lifecycle++;
+            provenance = dedicated;
+            var exact = launch;
+            rig.Coordinator.MarkExplicitMediaStartCompleted(owner, () => ReferenceEquals(launch, exact), default);
+        }
+        var renewedTimer = await rig.WaitForDelayAsync(1);
+        previousTimer.TrySetResult();
+        Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        renewedTimer.SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(dedicated ? 1 : 0, rig.AssistantCalls);
+        Assert.Equal(dedicated ? true : (bool?)null, rig.Service.Snapshot().AssistantUnloaded);
+    }
+
+    [Fact]
+    public void The_production_manager_samples_only_managed_launch_state_and_rechecks_at_native_admission()
+    {
+        const string relative = "src/PaRuX.Server/LocalAiProcessManager.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int capture = source.IndexOf("internal Func<bool>? CapturePassiveAssistantDrain()", StringComparison.Ordinal);
+        int observe = source.IndexOf("internal MediaIdleReleaseService.AssistantRootIdentity? ObserveOwnedMediaAssistantRoot()", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && observe > capture);
+        Assert.Contains("CaptureManagedAssistantDrain(", source[capture..observe]);
+        Assert.Contains("ReadTextLaunchBinding() is { IsOwnedMediaAssistantLaunch: true, Descriptor: not null }", source[capture..observe]);
+        Assert.Contains("() => TextLifecycleVersion, () => TextPort);", source[capture..observe]);
+        Assert.Equal(1, source.Split("mediaAssistantLaunch: true", StringSplitOptions.None).Length - 1);
+        Assert.Contains("mediaAssistantLaunch && profileToRecord == MediaAssistantProfileLabel", source);
+        Assert.DoesNotContain("GetVerifiedCurrent", source[capture..observe]);
+        int attempt = source.IndexOf("internal Task<MediaIdleReleaseService.AssistantReleaseAttempt> AttemptIdleMediaAssistantReleaseAsync(", observe, StringComparison.Ordinal);
+        int stop = source.IndexOf("private bool TryStopObservedAssistant", attempt, StringComparison.Ordinal);
+        Assert.Contains("&& explicitScope?.Invoke() != false;", source[attempt..stop]);
+        Assert.Contains("expected is { IsOwnedMediaAssistantLaunch: true }", source[attempt..stop]);
+        Assert.Contains("canCommit => TryStopObservedAssistant(launch, canCommit)", source[attempt..stop]);
     }
 
     [Fact]

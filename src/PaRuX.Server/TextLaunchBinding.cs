@@ -3,11 +3,15 @@ namespace PaRuX.Server;
 /// <summary>One publication of a managed text process and its exact launch descriptor outcome.</summary>
 internal sealed class TextLaunchBinding(ExpectedPeerIdentity identity, TextLaunchDescriptor? descriptor,
     IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null,
-    int contextProbePort = 0, object? contextProbeWitness = null, VisionTextLaunchProof? vision = null)
+    int contextProbePort = 0, object? contextProbeWitness = null, VisionTextLaunchProof? vision = null,
+    bool mediaAssistantLaunch = false)
 {
     internal ExpectedPeerIdentity Identity { get; } = identity;
     internal TextLaunchDescriptor? Descriptor { get; } = descriptor;
     internal VisionTextLaunchProof? Vision { get; } = vision;
+    // The dedicated launch path supplies this immutable role; a local profile
+    // label read later cannot make another PaRuX text launch a media helper.
+    internal bool IsOwnedMediaAssistantLaunch { get; } = mediaAssistantLaunch;
     // A diagnostic is not evidence that the unsupported configuration (e.g. a projector)
     // is eligible for any route. It only explains why this owned launch could not be described.
     private string? DescriptorRefusal { get; } = descriptor is null ? descriptorRefusal : null;

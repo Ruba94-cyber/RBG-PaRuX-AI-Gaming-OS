@@ -90,6 +90,25 @@ public sealed class MediaExecutionCoordinator
     private long _mediaTransition;
     private long _lastTrackedMediaTransition;
     private Func<bool>? _completedExplicitStartProof;
+    private Func<Func<bool>?>? _capturePassiveAssistantDrain;
+    private Func<bool>? _completedAssistantDrainProof;
+
+    // The production capture is a managed-reference/version read only. It
+    // must not take process gates, read files, or probe a native listener here.
+    internal void RegisterPassiveAssistantDrainCapture(Func<Func<bool>?> capture)
+    {
+        lock (_gate)
+        {
+            _capturePassiveAssistantDrain = capture;
+            _completedAssistantDrainProof = null;
+        }
+    }
+
+    internal Func<bool>? ReadPassiveAssistantDrainProof(long transition)
+    {
+        lock (_gate) return transition == _lastTrackedMediaTransition ? _completedAssistantDrainProof : null;
+    }
+
 
     private long NextMediaTransition(string owner)
     {
@@ -98,6 +117,7 @@ public sealed class MediaExecutionCoordinator
         {
             _lastTrackedMediaTransition = transition;
             _completedExplicitStartProof = null;
+            _completedAssistantDrainProof = null;
         }
         return transition;
     }
@@ -417,16 +437,29 @@ public sealed class MediaExecutionCoordinator
                     _quarantinedOwnerReleased = true;
                     return;
                 }
-                _activeMediaLease = null;
-                _activeMediaSinceUtc = null;
-                RestoreReader(scope, parked);
                 Func<bool>? explicitProof = lease.ExplicitMediaIdleProof;
                 if (explicitProof is not null)
                     observationOwner = MediaIdleReleaseService.ExplicitMediaStartCompleted;
                 else if (lease.ReplacedMediaPredecessor is > 0 &&
                     lease.ReplacedMediaPredecessor == _lastTrackedMediaTransition)
                     observationOwner = MediaIdleReleaseService.OwnedMediaRuntimeReplaced;
+
+                Func<bool>? drainedAssistant = null;
+                bool observeAssistant = MediaIdleReleaseService.TracksJob(observationOwner)
+                    && observationOwner != MediaIdleReleaseService.OwnedMediaRuntimeReplaced;
+                if (observeAssistant)
+                {
+                    // Capture while this exact writer still owns admission. Its
+                    // later observer may run after a new foreground launch.
+                    try { drainedAssistant = _capturePassiveAssistantDrain?.Invoke(); }
+                    catch (Exception ex) when (MediaIdleReleaseService.IsObservationFailure(ex)) { }
+                }
+                _activeMediaLease = null;
+                _activeMediaSinceUtc = null;
+                RestoreReader(scope, parked);
                 mediaReleased = NextMediaTransition(observationOwner);
+                if (observeAssistant)
+                    _completedAssistantDrainProof = drainedAssistant;
                 if (explicitProof is not null)
                     _completedExplicitStartProof = explicitProof;
             }
