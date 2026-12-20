@@ -1,3 +1,9 @@
+## 2026-12-20 — Resume interrupted coding index updates with the current file content
+
+The ordinary semantic index retry hashes an already pending live path despite unchanged apparent metadata. The replay verifies exact changed declaration, cancellation, unchanged neighbor and saved IDs, a later zero-hash no-op, independently fresh graph parity, and existing interrupted-removal cases. Actual SQLite and Roslyn-linked checks passed 94/94 versus 92/94 on the exact baseline; native worker, UI and 50,000-file workload remain NOT RUN.
+
+Integration range base `b277edf`.
+
 ## 2026-12-20 — Check the saved clip plan when recovering an assembled video
 
 An ordinary already-final receipt now requires its exact recorded clip plan. A held large artifact or the same inline snapshot must declare the planned joined or trimmed sample count before completion; a missing final does not reopen submission. Direct known legacy single-clip and Story paths stay separate. Source-linked recovery replay passed 70/70 versus 58/70 on the exact baseline with real JSON storage and MP4 checks. Full hosted project, FFmpeg, decoded frames, Windows and native rendering remain NOT RUN.

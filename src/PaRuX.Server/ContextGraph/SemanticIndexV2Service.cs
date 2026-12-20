@@ -577,7 +577,11 @@ ON CONFLICT(alias) DO UPDATE SET
             }
 
             bool metadataSame = old.LengthBytes == info.Length && old.LastWriteTicks == info.LastWriteTimeUtc.Ticks;
-            if (metadataSame && hasCompletedSync && !forceFull && !verifyAllHashes && !NeedsProjectionRefresh(relative)
+            // The interrupted projection and its manifest no longer describe
+            // one snapshot. A pending path can have changed again with its old
+            // size and timestamp restored; do not make that old SHA the retry.
+            if (metadataSame && !pending.Contains(relative)
+                && hasCompletedSync && !forceFull && !verifyAllHashes && !NeedsProjectionRefresh(relative)
                 && !NeedsPythonTopologyRefresh(relative) && !NeedsJavaScriptTopologyRefresh(relative)
                 && !NeedsTypeScriptTopologyRefresh(relative) && !NeedsJvmImportTopologyRefresh(relative)
                 && !NeedsRustModuleTopologyRefresh(relative) && !NeedsCppIncludeTopologyRefresh(relative)

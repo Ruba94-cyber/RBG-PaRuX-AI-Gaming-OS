@@ -243,6 +243,100 @@ public sealed class SemanticIndexV2IncrementalParityTests : IDisposable
         AssertIncrementalEqualsFull();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Normal_retry_rehashes_only_the_live_pending_path_when_manifest_metadata_matches(bool cancelFirstRetry)
+    {
+        const string pending = "src/Flip.cs";
+        const string neighbor = "src/Stay.cs";
+        const string manifestText = "public sealed class Alpha {}";
+        const string interruptedText = "public sealed class Bravo {}";
+        const string latestText = "public sealed class Delta {}";
+        const string cleanNeighbor = "public sealed class Kappa {}";
+        Assert.Equal(manifestText.Length, latestText.Length);
+        Write(pending, manifestText);
+        Write(neighbor, cleanNeighbor);
+        string pendingPath = Path.Combine(_repo, pending);
+        string neighborPath = Path.Combine(_repo, neighbor);
+        DateTime manifestTime = new(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(pendingPath, manifestTime);
+        File.SetLastWriteTimeUtc(neighborPath, manifestTime);
+        var request = new SemanticIndexSyncRequest { Aliases = ["r"] };
+        _index.GitHistoryEvidenceProviderForTest = _ => new Dictionary<string, (int CommitCount, long LastCommitUnix)>();
+        Assert.True(Assert.Single(_service.Sync(request).Repositories).FullRebuild);
+        // Certify declaration epochs before measuring the metadata shortcut.
+        Assert.False(Assert.Single(_service.Sync(request).Repositories).FullRebuild);
+        string neighborId = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "Kappa").Id;
+
+        Write(pending, interruptedText);
+        File.SetLastWriteTimeUtc(pendingPath, manifestTime.AddMinutes(1));
+        _index.AfterFileProjectedForTest = _ => throw new IOException("Synthetic interruption after projection.");
+        Assert.Throws<IOException>(() => _service.Sync(request));
+        _index.AfterFileProjectedForTest = null;
+        Assert.Contains(_graph.ListEntities("symbol"), item => item.Name == "Bravo");
+
+        Write(pending, latestText);
+        File.SetLastWriteTimeUtc(pendingPath, manifestTime);
+        Assert.Equal(manifestTime, File.GetLastWriteTimeUtc(pendingPath));
+        // A non-journaled file retaining the same metadata must stay on the
+        // ordinary fast path; this retry is not a silent full verification.
+        Write(neighbor, "public sealed class Sigma {}");
+        File.SetLastWriteTimeUtc(neighborPath, manifestTime);
+        int hashes = 0;
+        var reopened = new SemanticIndexV2Service(_state, _index)
+        {
+            BeforeFingerprintOpenForTests = () => hashes++
+        };
+        if (cancelFirstRetry)
+        {
+            using var cancel = new CancellationTokenSource();
+            reopened.AfterFingerprintChunkForTests = () => cancel.Cancel();
+            Assert.ThrowsAny<OperationCanceledException>(() => reopened.Sync(request, cancel.Token));
+            Assert.Equal(1, hashes);
+            Assert.Contains(_graph.ListEntities("symbol"), item => item.Name == "Bravo");
+            reopened.AfterFingerprintChunkForTests = null;
+            hashes = 0;
+        }
+        var result = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(result.FullRebuild);
+        Assert.Equal(1, result.ChangedFiles);
+        Assert.Equal(1, result.UnchangedFiles);
+        Assert.Equal(1, hashes);
+        var symbols = _graph.ListEntities("symbol");
+        Assert.Contains(symbols, item => item.Name == "Delta");
+        Assert.Contains(symbols, item => item.Name == "Kappa" && item.Id == neighborId);
+        Assert.DoesNotContain(symbols, item => item.Name is "Alpha" or "Bravo" or "Sigma");
+
+        // A completed replay has cleared the pending receipt; a routine
+        // second pass takes the unchanged fast path for both files.
+        hashes = 0;
+        Assert.Equal(2, Assert.Single(reopened.Sync(request).Repositories).UnchangedFiles);
+        Assert.Equal(0, hashes);
+        string[] incremental = SemanticGraphFingerprint.Capture(_graph);
+        Write(neighbor, cleanNeighbor);
+        File.SetLastWriteTimeUtc(neighborPath, manifestTime);
+        DirectoryInfo independentState = Directory.CreateTempSubdirectory("parux-pending-hash-cold-");
+        try
+        {
+            var independentlyBuilt = new ContextGraphStore(independentState.FullName);
+            var freshIndex = new RepoIndexService(independentlyBuilt)
+            {
+                GitHistoryEvidenceProviderForTest = _ => new Dictionary<string, (int CommitCount, long LastCommitUnix)>()
+            };
+            var fresh = new SemanticIndexV2Service(independentState.FullName, freshIndex);
+            fresh.Register(new RegisterSemanticRepositoryRequest { Alias = "r", RepositoryRoot = _repo });
+            Assert.True(Assert.Single(fresh.Sync(request).Repositories).FullRebuild);
+            Assert.Equal(incremental, SemanticGraphFingerprint.Capture(independentlyBuilt));
+        }
+        finally
+        {
+            foreach (string db in new[] { "context-graph.db", "semantic-index-v2.db" })
+                SqlitePoolIsolation.ClearDatabasePools(Path.Combine(independentState.FullName, db));
+            independentState.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Interrupted_removal_does_not_resurrect_after_the_file_is_recreated_identically()
     {
