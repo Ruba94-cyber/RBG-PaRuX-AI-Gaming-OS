@@ -190,6 +190,17 @@ namespace PaRuX.Services
             return result.IsDisplayable() ? result : throw new LocalAiException("Invalid own-account access response.");
         }
 
+        internal async Task<CorporateNamedOwnerHistory> ReadNamedOwnerHistoryAtPeerAsync(WorkflowQueueIdentity peer,
+            string selection, CorporateNamedAccountRow account, CancellationToken ct)
+        {
+            var request = new CorporateNamedOwnerHistoryRequest(Guid.NewGuid(), selection, account.DisplayName ?? string.Empty,
+                account.Role, account.Enabled);
+            if (!request.IsValid()) throw new LocalAiException("Invalid named account history review.");
+            var result = await ReadAuditAsync<CorporateNamedOwnerHistory>(HttpMethod.Post, CorporateNamedOwnerHistory.Route,
+                request, ct, CorporateNamedOwnerHistory.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            return result.IsDisplayable(request.RequestId) ? result : throw new LocalAiException("Invalid named account history response.");
+        }
+
         internal async Task<CorporateNamedHumanSecurityHistory> ReadNamedHumanOwnSecurityHistoryAtPeerAsync(
             WorkflowQueueIdentity peer, string capability, CancellationToken ct)
         {

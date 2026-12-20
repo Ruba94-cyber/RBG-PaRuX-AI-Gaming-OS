@@ -238,6 +238,11 @@ public sealed partial class SettingsView
                     AddAction(T("Review saved access", "Verifica accesso salvato"), CorporateNamedAccountAccess.Change);
                     AddAction(T("Review session revocation", "Verifica revoca sessioni"), CorporateNamedAccountAccess.Revoke);
                     AddAction(T("Review password recovery", "Verifica recupero password"), CorporateNamedAccountAccess.Recover);
+                    var history = new Button { Content = T("Review recorded owner changes", "Verifica le modifiche registrate del proprietario") };
+                    AutomationProperties.SetName(history, $"{history.Content}: {name}");
+                    history.Click += async (_, _) => await ShowNamedOwnerHistoryAsync(button, status, VisibleRoot, Owns,
+                        peer, visit, selection, account);
+                    list.Children.Add(history);
                     if (account.Enabled)
                     {
                         var signIn = new Button { Content = T("Sign in to this named account", "Accedi con questo account nominativo") };
@@ -367,6 +372,74 @@ public sealed partial class SettingsView
         finally
         {
             if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowNamedOwnerHistoryAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
+        Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, string selection, CorporateNamedAccountRow account)
+    {
+        if (!refresh.IsEnabled || visibleRoot() is not { } root
+            || account.DisplayName is not string safeName || !CorporateNamedAccountReview.IsDisplayNameSafe(safeName)) return;
+        bool OwnsView() => owns() && ReferenceEquals(visibleRoot(), root) && !visit.Token.IsCancellationRequested;
+        bool Current() => OwnsView() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && OwnsView();
+        if (!Current()) return;
+        refresh.IsEnabled = false;
+        string unavailable = T("Could not verify the selected account's recorded owner changes. Review the current account list again.",
+            "Impossibile verificare le modifiche registrate per l’account selezionato. Riapri l’elenco corrente degli account.");
+        try
+        {
+            var reviewed = await OwnerRecordsClient.Current.ReadNamedOwnerHistoryAtPeerAsync(peer, selection, account, visit.Token);
+            if (!Current()) return;
+            if (reviewed.State != CorporateNamedOwnerHistory.Reviewed)
+            {
+                status.Text = unavailable;
+                return;
+            }
+            var entries = new StackPanel();
+            entries.Children.Add(new TextBlock
+            {
+                Text = reviewed.Events.Count == 0
+                    ? T("No owner changes for this account in the reviewed window.", "Nessuna modifica del proprietario per questo account nella finestra verificata.")
+                    : T("Recent owner changes for this account only. The reviewed window is limited; this does not list sign-ins or ordinary activity.",
+                        "Modifiche recenti del proprietario solo per questo account. La finestra è limitata e non include accessi o attività ordinarie."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            foreach (var row in reviewed.Events)
+            {
+                string label = row.Event.Action switch
+                {
+                    CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
+                    CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
+                    CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                    _ => T("Credential replaced", "Credenziale sostituita")
+                };
+                string role = row.SavedRole == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
+                string saved = row.SavedEnabled ? T("Enabled in the store", "Abilitato nell’archivio")
+                    : T("Disabled in the store", "Disabilitato nell’archivio");
+                entries.Children.Add(Line($"{row.Event.EventUtc:u} · {label} · {role} · {saved}"));
+            }
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Recorded owner changes: ", "Modifiche registrate del proprietario: ") + safeName,
+                Content = new ScrollViewer { Content = entries, MaxHeight = 325 },
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
+            };
+            if (!Current()) return;
+            using var retirement = visit.Token.Register(() =>
+            {
+                entries.Children.Clear();
+                dialog.Title = string.Empty;
+                dialog.Hide();
+            });
+            if (Current()) await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (OwnsView()) status.Text = unavailable;
+        }
+        finally
+        {
+            if (OwnsView()) refresh.IsEnabled = true;
         }
     }
 

@@ -1827,6 +1827,152 @@ public sealed partial class CorporateNamedAccountReviewTests
         return context;
     }
 
+    [Theory]
+    [InlineData("browser", "127.0.0.1", true)]
+    [InlineData("paired", "127.0.0.1", true)]
+    [InlineData("api-key", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Named_owner_history_denial_does_not_consult_the_local_store(string? principal, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate,
+            () => throw new InvalidOperationException("The private vault was consulted without owner authority."));
+        var response = await Post(app, CorporateNamedOwnerHistory.Route, "{}", Principal(principal, remote));
+        Assert.Equal(403, response.Status);
+        Assert.Empty(response.Body);
+    }
+
+    [Fact]
+    public async Task Exact_row_owner_history_observes_only_verified_durable_changes_in_its_window()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        var alpha = Assert.IsType<CorporateHumanAccount>(vault.Enroll(owner, new(installation, 0), "Alpha Fixture",
+            CorporateHumanRole.Viewer, "inert alpha passphrase").Account);
+        var beta = Assert.IsType<CorporateHumanAccount>(vault.Enroll(owner, new(installation, 1), "Beta Fixture",
+            CorporateHumanRole.Operator, "inert beta passphrase").Account);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ChangeAccess(owner, new(installation, 2), alpha.Id,
+            alpha.SessionGeneration, CorporateHumanRole.Operator, true).Outcome);
+
+        await using var app = WebApplication.CreateBuilder().Build();
+        var clock = new SetupClock();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        var request = new CorporateNamedOwnerHistoryRequest(Guid.NewGuid(), await AccessSelection(app),
+            "Alpha Fixture", "operator", true);
+        var revisionsBefore = vault.ReadOwnerAudit(owner, 25)!.ThroughRevision;
+        var (reply, wire) = await Call(request);
+        Assert.True(reply.IsDisplayable(request.RequestId));
+        Assert.Equal("reviewed", reply.State);
+        Assert.Collection(reply.Events,
+            row => { Assert.Equal("access-changed", row.Event.Action); Assert.Equal("operator", row.SavedRole); Assert.True(row.SavedEnabled); },
+            row => { Assert.Equal("enrolled", row.Event.Action); Assert.Equal("viewer", row.SavedRole); Assert.False(row.SavedEnabled); });
+        Assert.Equal(revisionsBefore, vault.ReadOwnerAudit(owner, 25)!.ThroughRevision);
+        foreach (var privateValue in new[] { alpha.Id, beta.Id, installation, request.Selection, sandbox.Server,
+            "Alpha Fixture", "Beta Fixture", "sessionGeneration", "revision", "verifier", "inert alpha passphrase" })
+            Assert.DoesNotContain(privateValue, wire, StringComparison.OrdinalIgnoreCase);
+        var wrong = await Call(request with { DisplayName = "alpha fixture" });
+        Assert.Equal("unavailable", wrong.Result.State);
+        Assert.Empty(wrong.Result.Events);
+        Assert.Equal("unavailable", (await Call(request with { SavedRole = "viewer" })).Result.State);
+        Assert.Equal("unavailable", (await Call(request with { SavedEnabled = false })).Result.State);
+
+        var routeAudit = new List<string>();
+        var context = Principal("desktop");
+        var malformed = await Post(app, CorporateNamedOwnerHistory.Route, "{\"selection\":\"alias\"}".PadRight(CorporateNamedOwnerHistory.MaximumRequestBytes + 1), context,
+            (action, subject, detail) => routeAudit.Add($"{action} {subject} {detail}"));
+        Assert.Equal(400, malformed.Status);
+        Assert.Empty(routeAudit);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(installation, 3), alpha.Id,
+            alpha.SessionGeneration + 1).Outcome);
+        Assert.Equal("unavailable", (await Call(request)).Result.State);
+        var refreshed = request with { Selection = await AccessSelection(app), RequestId = Guid.NewGuid() };
+        Assert.Equal("sessions-revoked", (await Call(refreshed)).Result.Events[0].Event.Action);
+        Assert.Equal("unavailable", (await Call(request)).Result.State);
+        clock.Advance();
+        Assert.Equal("unavailable", (await Call(refreshed)).Result.State);
+
+        async Task<(CorporateNamedOwnerHistory Result, string Wire)> Call(CorporateNamedOwnerHistoryRequest command)
+        {
+            var ownerContext = Principal("desktop");
+            var payload = JsonSerializer.Serialize(command, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var response = await Post(app, CorporateNamedOwnerHistory.Route, payload, ownerContext);
+            Assert.Equal(200, response.Status);
+            Assert.Equal("no-store", ownerContext.Response.Headers.CacheControl.ToString());
+            return (JsonSerializer.Deserialize<CorporateNamedOwnerHistory>(response.Body,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!, response.Body);
+        }
+    }
+
+    [Fact]
+    public async Task Maximum_safe_escaped_display_name_fits_bounded_owner_history_request()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string name = new('字', 80);
+        Assert.True(CorporateNamedAccountReview.IsDisplayNameSafe(name));
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Enroll(owner, new(sandbox.InstallationId(), 0),
+            name, CorporateHumanRole.Viewer, "inert synthetic passphrase").Outcome);
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var request = new CorporateNamedOwnerHistoryRequest(Guid.NewGuid(), await AccessSelection(app), name, "viewer", false);
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        string payload = JsonSerializer.Serialize(request, wire);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(payload), 513, CorporateNamedOwnerHistory.MaximumRequestBytes);
+        var reply = await Post(app, CorporateNamedOwnerHistory.Route, payload, owner);
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("reviewed", JsonSerializer.Deserialize<CorporateNamedOwnerHistory>(reply.Body, wire)!.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Named_owner_history_never_returns_a_receipt_after_expiry_or_owner_retirement_mid_read(bool expire)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Enroll(owner, new(sandbox.InstallationId(), 0),
+            "Audit Fixture", CorporateHumanRole.Viewer, "inert synthetic passphrase").Outcome);
+        await using var app = WebApplication.CreateBuilder().Build();
+        bool corporate = true;
+        var clock = new SetupClock();
+        int opened = 0;
+        var protection = new ObserveNamedAuditRead(sandbox.Protector, () =>
+        {
+            opened++;
+            if (expire) clock.Advance();
+            else corporate = false;
+        });
+        app.MapCorporateNamedAccountReview(() => corporate, () =>
+            new(sandbox.Package, sandbox.Server, protection, () => corporate, () => "fixture-owner"), clock);
+        var request = new CorporateNamedOwnerHistoryRequest(Guid.NewGuid(), await AccessSelection(app),
+            "Audit Fixture", "viewer", false);
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var reply = await Post(app, CorporateNamedOwnerHistory.Route, JsonSerializer.Serialize(request, wire), owner);
+        Assert.Equal(1, opened);
+        if (!expire)
+        {
+            Assert.Equal(403, reply.Status);
+            Assert.Empty(reply.Body);
+        }
+        else
+        {
+            Assert.Equal(200, reply.Status);
+            var outcome = JsonSerializer.Deserialize<CorporateNamedOwnerHistory>(reply.Body, wire)!;
+            Assert.True(outcome.IsDisplayable(request.RequestId));
+            Assert.Equal("unavailable", outcome.State);
+            Assert.Empty(outcome.Events);
+        }
+        Assert.Equal(1, vault.ReadOwnerAudit(Principal("desktop"), 1)!.ThroughRevision);
+    }
+
     private sealed class Sandbox : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-named-account-read-");

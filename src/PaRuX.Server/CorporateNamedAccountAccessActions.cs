@@ -77,6 +77,69 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         }
     }
 
+    internal async Task<IResult> ReadOwnerHistoryAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Allowed(context)) return Denied();
+        var request = await ReadOwnerHistoryRequestAsync(context.Request, context.RequestAborted);
+        if (!Allowed(context)) return Denied();
+        if (request is null) return Results.BadRequest();
+
+        Snapshot? shown;
+        lock (_gate)
+        {
+            shown = _snapshot;
+            if (shown?.Nonce != request.Selection || !OwnsReview())
+                return Allowed(context) ? Unconfirmed() : Denied();
+        }
+
+        var history = shown!.Issuer.ReadNamedOwnerHistory(context, shown.Stamp, request, OwnsReview);
+        bool available = history?.IsDisplayable(request.RequestId) == true && OwnsReview();
+        return !Allowed(context) ? Denied() : available ? Results.Ok(history) : Unconfirmed();
+
+        bool OwnsReview()
+        {
+            lock (_gate)
+                return !_committing && shown is not null && ReferenceEquals(shown, _snapshot) && Fresh(shown.ReviewedAt)
+                    && Allowed(context) && shown.Issuer.SameConfiguredRoots(bootstrap()) && Allowed(context);
+        }
+
+        IResult Unconfirmed() => Results.Ok(new CorporateNamedOwnerHistory(
+            CorporateNamedOwnerHistory.Unavailable, request.RequestId, []));
+    }
+
+    private static async Task<CorporateNamedOwnerHistoryRequest?> ReadOwnerHistoryRequestAsync(HttpRequest request, CancellationToken ct)
+    {
+        const int cap = CorporateNamedOwnerHistory.MaximumRequestBytes;
+        if (!request.HasJsonContentType() || request.ContentLength is > cap) return null;
+        var buffer = new byte[cap + 1];
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            int read = 0;
+            while (read < buffer.Length)
+            {
+                int next = await request.Body.ReadAsync(buffer.AsMemory(read), budget.Token);
+                if (next == 0) break;
+                read += next;
+            }
+            if (read > cap) return null;
+            var parsed = JsonSerializer.Deserialize<CorporateNamedOwnerHistoryRequest>(buffer.AsSpan(0, read), HistoryWire);
+            return parsed?.IsValid() == true ? parsed : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or OperationCanceledException or InvalidOperationException)
+        { return null; }
+    }
+
+    private static readonly JsonSerializerOptions HistoryWire = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 2
+    };
+
     internal async Task<IResult> RunAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";

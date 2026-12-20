@@ -1,3 +1,9 @@
+## 2026-12-20 — Review retained owner changes for one named Corporate account
+
+Final targeted ASP.NET/SQLite: 10 passed; Desktop callback/client: 13 passed; actual browser policy decisions: 12 passed. Linked regression preceding the final display-name and cancellation polish: 229 passed. No credential, account identifier or cross-account total is returned. Native Windows storage and real account use: NOT RUN.
+
+Integration range base `9b82dcc`.
+
 ## 2026-12-20 — Open an exact finding in its saved diff
 
 Exact source-linked callbacks, review and diff checks: 216 passed (181 inherited baseline cases). A stale pane, changed receipt and byte-identical result from a replacement Core cannot open the saved finding. Native WinUI, live Core sockets and actual editor or Git operations: NOT RUN.

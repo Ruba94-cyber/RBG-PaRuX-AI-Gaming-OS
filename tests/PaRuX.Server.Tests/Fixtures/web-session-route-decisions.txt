@@ -960,3 +960,14 @@ DENY POST /api/v2/mobile/research-schedules/{revision}/stop
 DENY PUT /api/v1/workflows/goal-research/schedules/{revision}
 DENY PUT /api/v1/workflows/goal-research/schedules/{revision}/phone
 DENY PUT /api/v2/mobile/research-schedules/{revision}
+DENY GET /api/v2/corporate/named-accounts/review
+DENY GET /api/v2/corporate/named-accounts/reviewed-access
+DENY GET /api/v2/corporate/named-human/sign-in
+DENY POST /api/v2/corporate/named-accounts/enroll-disabled
+DENY POST /api/v2/corporate/named-accounts/owner-history
+DENY POST /api/v2/corporate/named-accounts/reviewed-access
+DENY POST /api/v2/corporate/named-accounts/setup
+DENY POST /api/v2/corporate/named-human/check-offline-embedding-asset
+DENY POST /api/v2/corporate/named-human/own-access
+DENY POST /api/v2/corporate/named-human/own-security-history
+DENY POST /api/v2/corporate/named-human/sign-in

@@ -23,6 +23,9 @@ internal static class CorporateNamedAccountReviewEndpoints
         var access = new CorporateNamedAccountAccessActions(corporate, bootstrap, clock ?? TimeProvider.System);
         app.MapGet(CorporateNamedAccountAccess.Route, (Func<HttpContext, IResult>)access.Read).RequireDesktopOwner();
         app.MapPost(CorporateNamedAccountAccess.Route, (Func<HttpContext, Task<IResult>>)access.RunAsync).RequireDesktopOwner();
+        app.MapPost(CorporateNamedOwnerHistory.Route, (Func<HttpContext, Task<IResult>>)access.ReadOwnerHistoryAsync)
+            .RequireDesktopOwner()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CorporateNamedOwnerHistory.MaximumRequestBytes));
         if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock, observeEmbedding);
     }
 

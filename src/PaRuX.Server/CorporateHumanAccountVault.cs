@@ -248,6 +248,46 @@ internal sealed class CorporateHumanAccountVault
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
+    internal CorporateNamedOwnerHistory? ReadNamedOwnerHistory(HttpContext owner, CorporateHumanReviewStamp shown,
+        CorporateNamedOwnerHistoryRequest request)
+    {
+        if (!Authorized(owner) || shown.InstallationId != _installationId || !request.IsValid()) return null;
+        try
+        {
+            using var db = OpenExisting();
+            using var read = db.BeginTransaction(deferred: true);
+            State state = ReadState(db, read);
+            if (!MatchesNamedHistoryRow(state.Registry, shown, request) || !Authorized(owner)) return null;
+            var account = state.Registry.Accounts.Values.Single(row =>
+                string.Equals(row.DisplayName, request.DisplayName, StringComparison.Ordinal));
+            var recent = ReadVerifiedAuditWindow(db, read, state, limit: 100);
+            if (recent is null || !Authorized(owner)) return null;
+            var selected = recent.Where(entry => entry.AccountId == account.Id)
+                .Take(CorporateNamedOwnerHistory.MaximumEvents)
+                .Select(entry => new CorporateNamedOwnerEvent(new(HumanAuditLabel(entry.Action), entry.EventUtc),
+                    entry.Role == CorporateHumanRole.Viewer ? CorporateNamedAccountReview.Viewer : CorporateNamedAccountReview.Operator,
+                    entry.Enabled)).ToArray();
+            return Authorized(owner) ? new(CorporateNamedOwnerHistory.Reviewed, request.RequestId, selected) : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal static bool MatchesNamedHistoryRow(CorporateHumanAccountRegistry? registry, CorporateHumanReviewStamp shown,
+        CorporateNamedOwnerHistoryRequest request) =>
+        registry is not null && registry.InstallationId == shown.InstallationId && registry.Revision == shown.RegistryRevision
+        && registry.Accounts.Values.Any(row => string.Equals(row.DisplayName, request.DisplayName, StringComparison.Ordinal)
+            && row.Role == (request.SavedRole == CorporateNamedAccountReview.Viewer ? CorporateHumanRole.Viewer : CorporateHumanRole.Operator)
+            && row.Enabled == request.SavedEnabled);
+
+    private static string HumanAuditLabel(CorporateHumanAuditAction action) => action switch
+    {
+        CorporateHumanAuditAction.EnrollDisabled => CorporateNamedHumanSecurityEvent.Enrolled,
+        CorporateHumanAuditAction.ChangeAccess => CorporateNamedHumanSecurityEvent.AccessChanged,
+        CorporateHumanAuditAction.RevokeSessions => CorporateNamedHumanSecurityEvent.SessionsRevoked,
+        CorporateHumanAuditAction.ResetCredential => CorporateNamedHumanSecurityEvent.CredentialReset,
+        _ => throw NewUnavailable()
+    };
+
     internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner, CorporateHumanCredentialWitness identity)
     {
         if (!Authorized(owner) || identity.Installation != _installationId || identity.Role != CorporateHumanRole.Operator)
@@ -270,14 +310,7 @@ internal sealed class CorporateHumanAccountVault
             if (window is null || !Authorized(owner)) return null;
             var own = window.Where(entry => entry.AccountId == identity.AccountId)
                 .Take(CorporateNamedHumanSecurityHistory.MaximumEvents)
-                .Select(entry => new CorporateNamedHumanSecurityEvent(entry.Action switch
-                {
-                    CorporateHumanAuditAction.EnrollDisabled => CorporateNamedHumanSecurityEvent.Enrolled,
-                    CorporateHumanAuditAction.ChangeAccess => CorporateNamedHumanSecurityEvent.AccessChanged,
-                    CorporateHumanAuditAction.RevokeSessions => CorporateNamedHumanSecurityEvent.SessionsRevoked,
-                    CorporateHumanAuditAction.ResetCredential => CorporateNamedHumanSecurityEvent.CredentialReset,
-                    _ => throw NewUnavailable()
-                }, entry.EventUtc)).ToArray();
+                .Select(entry => new CorporateNamedHumanSecurityEvent(HumanAuditLabel(entry.Action), entry.EventUtc)).ToArray();
             return Authorized(owner) ? new(CorporateNamedHumanSecurityHistory.Reviewed, own) : null;
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
