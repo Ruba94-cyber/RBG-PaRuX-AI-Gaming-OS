@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind single-scene animation to the tracked storyboard clip
+
+Actual linked same-chat scene projection, exact dispatch source checks, staged file and SQLite repository compare-and-save passed 55/55; the exact original production path passed 37/39 comparable cases with two targeted routing failures (16 additional cases depend on the new proof contract). The explicit single-scene command now uses the saved still and motion and the same managed clip receipt and publication gate as the batch route. A competing retained revision refuses publication and removes only the owned staged test file. Ordinary video and standalone pinned-image routing are preserved. Live Core, WinUI, GPU, actual media jobs, visual continuity and resident Diffusers video remain NOT RUN.
+
+Integration range base `60df6cd`.
+
 ## 2026-12-20 — Report evidence gaps for both reviewed shortlist challengers
 
 Actual Core shortlist and extracted evidence service methods with persisted ledger, catalogue and provenance plus managed-file reads passed 49/49 versus 45/49 on the exact original path and inert launch fixture. The linked Simple Trending cohort and report passed 432/432. Both exact reviewed pairs must support recovery before showing combined guidance; a fixed refusal wins over missing evidence. Results bind the exact current workload, pins, scope and receipt age. One explicit reread cannot start an evaluation or adopt a model, and legacy single-pair guidance remains supported. Native Windows, live publishers, model startup and inference remain NOT RUN.

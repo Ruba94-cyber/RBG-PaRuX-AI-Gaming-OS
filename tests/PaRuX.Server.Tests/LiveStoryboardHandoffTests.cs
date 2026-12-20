@@ -176,25 +176,100 @@ public sealed class LiveStoryboardHandoffTests
         Assert.Contains("TryMarkUnconfirmedStoryboardVideo(turnConversation, reply", session[commit..visible]);
     }
 
+    [Theory]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, true, false, true, true)]
+    [InlineData(true, false, false, false, true)]
+    [InlineData(false, true, false, false, true)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(false, false, false, false, false)]
+    public void Exact_scene_tracking_is_required_regardless_of_batch_or_manual_admission(
+        bool scope, bool revision, bool pinned, bool batch, bool expected)
+    {
+        var request = new ChatMessage { CharacterReferenceAction = Video,
+            CharacterStoryScopeId = scope ? Id() : null, CharacterStorySceneId = revision ? Id() : null,
+            CharacterStoryLifecycleParentId = pinned ? Id() : null };
+        Assert.Equal(expected, RequiresTrackedStoryboardClipTail(request, batch));
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("other board scope", false)]
+    [InlineData("other revision", false)]
+    [InlineData("new trailing row", false)]
+    [InlineData("wrong motion", false)]
+    [InlineData("duplicate identity", false)]
+    [InlineData("pinned-only video", false)]
+    [InlineData("wrong source", false)]
+    [InlineData("private", false)]
+    public void First_scene_dispatch_compares_the_exact_board_motion_and_input_tail(string scenario, bool allowed)
+    {
+        var (chat, _, board, scene, still) = Fixture();
+        var (request, reply) = AddClip(chat, board, scene, still);
+        reply.Attachments.Clear();
+        reply.CharacterReferenceDigest = null;
+        switch (scenario)
+        {
+            case "other board scope": request.CharacterStoryScopeId = Id(); break;
+            case "other revision": reply.CharacterStorySceneId = Id(); break;
+            case "new trailing row": chat.Messages.Add(new() { Role = "user" }); break;
+            case "wrong motion": request.Content = "Do something else"; break;
+            case "duplicate identity": chat.Messages[0].MessageId = reply.MessageId; break;
+            case "pinned-only video": request.CharacterStoryLifecycleParentId = chat.Messages[0].MessageId; break;
+            case "wrong source": request.Attachments[0] = Image("other.png"); break;
+            case "private": chat.IsIncognito = true; break;
+        }
+        var result = CaptureStoryboardVideoDispatch(chat, board, request, reply, Limit);
+        Assert.Equal(allowed, result is not null);
+        if (!allowed) return;
+        Assert.Equal(scene.Motion, result!.Motion);
+        Assert.Equal(new PaRuX.Contracts.StoryClipBinding(board.ScopeId!, scene.RevisionId), result.Binding);
+        Assert.Equal(StillDigest, result.Source.Digest);
+        Assert.Equal(still.MediaJobId, result.Source.CopyStill().MediaJobId);
+        Assert.Same(request, result.Request);
+        Assert.Same(reply, result.Reply);
+    }
+
     [Fact]
-    public void Opted_in_batch_refuses_missing_board_before_dispatch_or_legacy_save()
+    public void Coordinated_in_memory_changes_cannot_renew_the_original_source_receipt()
+    {
+        var (chat, _, board, scene, still) = Fixture();
+        var (request, reply) = AddClip(chat, board, scene, still);
+        var original = Assert.IsType<StoryboardVideoDispatch>(CaptureStoryboardVideoDispatch(chat, board, request, reply, Limit));
+        still.LocalPath = "different-still.png"; // This same object is also the request attachment.
+        var changed = Assert.IsType<StoryboardVideoDispatch>(CaptureStoryboardVideoDispatch(chat, board, request, reply, Limit));
+        Assert.NotEqual(original, changed);
+        Assert.Equal("still.png", original.Source.CopyStill().LocalPath);
+    }
+
+    [Fact]
+    public void Scoped_single_or_batch_video_is_bound_before_create_and_uses_the_guarded_save()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
         Assert.NotNull(root);
         string services = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
         string session = File.ReadAllText(Path.Combine(services, "ChatSession.cs"));
-        const string choice = "bool requiresStoryboardTail = storyCancellation.CanBeCanceled";
+        const string choice = "bool requiresStoryboardTail = route == RouteKind.Video && (storyboardVideoOrigin is not null";
         int opt = session.IndexOf(choice, StringComparison.Ordinal);
         Assert.True(opt >= 0);
         string tail = session[opt..];
-        int guard = tail.IndexOf("if (trackedStoryboard is null || storyboardBinding is null", StringComparison.Ordinal);
+        Assert.Contains("RequiresTrackedStoryboardClipTail(turnUser, storyCancellation.CanBeCanceled)", tail);
+        int guard = tail.IndexOf("if (storyboardVideoDispatch is null || storyboardVideoOrigin is null", StringComparison.Ordinal);
+        int checkInitial = tail.IndexOf("RequireTrackedStoryboardDispatch();", tail.IndexOf("RequireCurrentPinnedVideo();", StringComparison.Ordinal), StringComparison.Ordinal);
+        int coreStart = tail.IndexOf("requireSavedStoryDispatch?.Invoke();\n                await PaRuXServerController.Current.EnsureRunningAsync(progress, cts.Token)", StringComparison.Ordinal);
         int call = tail.IndexOf("if (requiresStoryboardTail) RequireTrackedStoryboardDispatch();", StringComparison.Ordinal);
-        int start = tail.IndexOf("await RunTrackedMediaJobAsync", StringComparison.Ordinal);
-        int effectCheck = tail.IndexOf("requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null", StringComparison.Ordinal);
+        int start = tail.IndexOf("await RunTrackedMediaJobAsync", call, StringComparison.Ordinal);
+        int effectCheck = tail.IndexOf("requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null", start, StringComparison.Ordinal);
         int finish = tail.IndexOf("else if (requiresStoryboardTail)", StringComparison.Ordinal);
-        int ordinary = tail.IndexOf("byte[] bytes = Convert.FromBase64String(video.Base64Data);", StringComparison.Ordinal);
-        Assert.True(guard >= 0 && guard < call && call < start && start < effectCheck && effectCheck < finish && finish < ordinary);
+        int ordinary = tail.IndexOf("byte[] bytes = Convert.FromBase64String(video.Base64Data);", finish, StringComparison.Ordinal);
+        Assert.True(guard >= 0 && guard < checkInitial && checkInitial < coreStart && coreStart < call
+            && call < start && start < effectCheck && effectCheck < finish && finish < ordinary);
+        Assert.Contains("verifyBeforeTracking: requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null", tail[start..finish]);
+        Assert.Contains("storyboardVideoDispatch?.Motion ?? request.Content", tail[start..finish]);
+        Assert.Contains("RequireTrackedStoryboardDispatch();", tail[finish..ordinary]);
+        Assert.Contains("storyboardVideoDispatch.Source != storyboardVideoOrigin.Source", tail[guard..checkInitial]);
+        Assert.Contains("storyboardVideoOrigin: storyboardVideoOrigin", session);
         string jobClient = File.ReadAllText(Path.Combine(services, "MediaJobClient.cs"));
         Assert.True(jobClient.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal)
             < jobClient.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal));

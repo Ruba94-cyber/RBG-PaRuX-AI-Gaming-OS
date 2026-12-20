@@ -1566,6 +1566,52 @@ internal static class ChatCharacterReferencePolicy
     internal static string RenderPrompt(string prompt) =>
         "Keep the same character's identity and distinctive visual features from the reference. " + prompt;
 
+    internal static bool RequiresTrackedStoryboardClipTail(ChatMessage? request, bool isBatchVideo) =>
+        request?.CharacterReferenceAction == Video
+        && (isBatchVideo || request.CharacterStoryScopeId is not null || request.CharacterStorySceneId is not null);
+
+    internal sealed record StoryboardVideoSource(string Id, string Name, string Path, string MediaType,
+        long Bytes, string JobId, string Digest)
+    {
+        internal static StoryboardVideoSource? Capture(ChatAttachment still, string? digest) =>
+            still.MediaJobId is { } imageJob && LocalStoryboardRenderArchive.IsCanonicalId(still.Id)
+                && LocalStoryboardRenderArchive.IsCanonicalId(imageJob) && IsDigest(digest)
+                ? new(still.Id, still.FileName, still.LocalPath, still.MediaType, still.SizeBytes, imageJob, digest!) : null;
+
+        internal ChatAttachment CopyStill() => new()
+        {
+            Id = Id, FileName = Name, LocalPath = Path, MediaType = MediaType,
+            SizeBytes = Bytes, MediaJobId = JobId
+        };
+    }
+
+    internal sealed record StoryboardVideoDispatch(Storyboard Board, ChatMessage Request, ChatMessage Reply,
+        string RequestId, string ReplyId, PaRuX.Contracts.StoryClipBinding Binding, string Motion, StoryboardVideoSource Source);
+
+    internal static StoryboardVideoDispatch? CaptureStoryboardVideoDispatch(Conversation chat,
+        Storyboard? board, ChatMessage request, ChatMessage reply, long limit)
+    {
+        if (chat.IsIncognito || board is null || chat.Messages.Count < 2
+            || !ReferenceEquals(chat.Messages[^2], request) || !ReferenceEquals(chat.Messages[^1], reply)
+            || request.Role != "user" || reply.Role != "assistant"
+            || request.CharacterReferenceAction != Video || reply.CharacterReferenceAction != VideoRender
+            || !IsOwnedBy(chat, request) || !IsOwnedBy(chat, reply)
+            || request.CharacterStoryLifecycleParentId is not null || reply.CharacterStoryLifecycleParentId is not null
+            || request.MessageId is not { } requestId || reply.MessageId is not { } replyId || requestId == replyId
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(replyId)
+            || chat.Messages.Count(message => message.MessageId == requestId || message.MessageId == replyId) != 2
+            || CoreBinding(request) is not { } binding || board.ScopeId != binding.ScopeId
+            || reply.CharacterStoryScopeId != binding.ScopeId || reply.CharacterStorySceneId != binding.RevisionId
+            || !MatchesRenderStoryboard(chat, board)
+            || board.Scenes.Where(scene => scene.RevisionId == binding.RevisionId).Take(2).ToArray() is not [var scene]
+            || !string.Equals(request.Content, scene.Motion, StringComparison.Ordinal)
+            || SingleVideoStill(request.Attachments, limit) is not { } still
+            || StoryboardVideoSource.Capture(still, request.CharacterReferenceDigest) is not { } source
+            || !MatchesCurrentStoryboardStill(chat, limit, binding.RevisionId, binding.ScopeId, still, source.Digest))
+            return null;
+        return new(board, request, reply, requestId, replyId, binding, scene.Motion, source);
+    }
+
     internal static PaRuX.Contracts.StoryClipBinding? CoreBinding(ChatMessage message) =>
         Guid.TryParseExact(message.CharacterStoryScopeId, "N", out Guid scope) && scope != Guid.Empty
         && Guid.TryParseExact(message.CharacterStorySceneId, "N", out Guid scene) && scene != Guid.Empty

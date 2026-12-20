@@ -107,6 +107,9 @@ public sealed class StoryboardDurableStageDispatchTests
         Assert.Contains("() => HistoryStore.ReadStoryRenderResume(owner, readOnly: true)", source[at..], StringComparison.Ordinal);
         Assert.Equal(2, source[at..].Split("requireSavedStoryDispatch: RequireSavedStoryDispatch", StringSplitOptions.None).Length - 1);
         int video = source.IndexOf("void RequireTrackedStoryboardDispatch()", at, StringComparison.Ordinal);
+        Assert.True(video >= 0);
+        // Manual and batch animation call this same guard before Core startup and Create.
+        Assert.Contains("if (!requiresStoryboardTail) return;", source[video..]);
         int videoDispatch = source.IndexOf("PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync", video, StringComparison.Ordinal);
         Assert.Contains("requireSavedStoryDispatch?.Invoke();", source[video..videoDispatch], StringComparison.Ordinal);
         Assert.Contains(": requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null", source[videoDispatch..], StringComparison.Ordinal);
