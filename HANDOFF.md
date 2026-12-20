@@ -1,3 +1,9 @@
+## 2026-12-20 — Withhold Simple discovery highlight under observed memory pressure
+
+Actual linked ModelDiscoverPolicy, hardware fit and scoped xUnit passed 322/322 versus 318/322 on the exact original production baseline. A current known shortfall prevents the prominent download review from contradicting the same card's observed GPU/RAM fit warning. The replay covers exact freshness boundaries and synthetic adapter-bound AMD and Intel profiles through the actual estimator, while preserving manual review, installed advice and authorization. Native WinUI, actual GPU telemetry, downloads and model loading remain NOT RUN.
+
+Base `426e29a`.
+
 ## 2026-12-20 — Reuse SQLite statements for ranked document hydration
 
 Actual linked SQLite/FTS, retrieval and cancellation replay passed 24/24 on both variants; the separate opt-in replay passed 6/6 on each and produced five identical full-record digests. Cancellation during the second hydration left no partial result or WAL-blocking reader. Eight alternating process pairs on one Debian x86-64 host with .NET 10.0.302 and the same store (3,000 synthetic files, 30,000 chunks) gave 64 warm samples per variant/workload. Scoped exact search at 50 hits improved p50/p95 from 60.005/87.323 ms to 24.032/31.770 ms and managed allocations from 935,896 to 546,192 bytes per query. All five workloads had identical serialized hits, including citations, scores and order; allocation savings ranged from 33–44%. Run the opt-in KnowledgeFtsHydrationTests with PARUX_BENCH_RAG_FTS=1 and DOTNET_TieredCompilation=0 on both revisions and compare the emitted proof and sample lines. This is a PaRuX-before/after synthetic result, not a competitor or Windows claim. Native Windows/WinUI, ONNX and matched competitor performance remain NOT RUN.

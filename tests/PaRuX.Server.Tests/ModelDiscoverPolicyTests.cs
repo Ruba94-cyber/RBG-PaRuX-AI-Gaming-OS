@@ -1721,7 +1721,13 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,", view);
         Assert.Contains("DateTime.UtcNow, _storageBudget);", view);
         Assert.Contains("DiscoverEntry? pick = DiscoverHeroPick();", view);
-        Assert.Contains("if (!confirmedOn || !ReferenceEquals(pick, DiscoverHeroPick()))", view);
+        int scope = view.IndexOf("private void RenderDiscoverHero()", StringComparison.Ordinal);
+        int confirmed = view.IndexOf("SetDiscoverInternetObservation(confirmedOn);", scope, StringComparison.Ordinal);
+        int guard = view.IndexOf("if (confirmedOn != true || !ReferenceEquals(pick, DiscoverHeroPick()))",
+            confirmed, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("await DiscoverDownloadAsync(pick, go);", guard, StringComparison.Ordinal);
+        Assert.True(scope >= 0 && confirmed > scope && guard > confirmed && dispatch > guard);
+        Assert.Contains("return;", view[guard..dispatch]);
     }
 
     [Theory]
@@ -1752,6 +1758,59 @@ public sealed class ModelDiscoverPolicyTests
         var (advice, listed) = HeroFixture();
         listed = listed with { Fit = fit, BackendStatus = backend };
         Assert.Same(listed, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { listed }, true, HeroNow));
+    }
+
+    [Theory]
+    [InlineData(0, DiscoverFit.TooBig, false)]
+    [InlineData(-30, DiscoverFit.TooBig, false)]
+    [InlineData(-31, DiscoverFit.TooBig, true)]
+    [InlineData(1, DiscoverFit.TooBig, true)]
+    [InlineData(0, DiscoverFit.Unknown, true)]
+    [InlineData(0, DiscoverFit.CpuOnly, true)]
+    [InlineData(0, DiscoverFit.FitsGpu, true)]
+    public void Hero_withholds_the_highlight_only_for_a_current_known_dedicated_budget_shortfall(
+        int observationOffsetSeconds, DiscoverFit checkedFit, bool visible)
+    {
+        var (advice, listed) = HeroFixture();
+        listed = listed with
+        {
+            ObservedDedicatedFit = new DiscoverObservedDedicatedFit(
+                checkedFit, checkedFit == DiscoverFit.FitsGpu ? 8 * GiB : 0,
+                HeroNow.AddSeconds(observationOffsetSeconds))
+        };
+
+        DiscoverEntry? recommendation = ModelDiscoverPolicy.RecommendForThisPc(advice, [listed], true, HeroNow);
+        if (visible) Assert.Same(listed, recommendation);
+        else Assert.Null(recommendation);
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(listed, null, true, null, false).Primary);
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Hero_respects_the_real_estimator_for_a_bound_discrete_card_under_pressure(string vendor, uint vendorId)
+    {
+        var (advice, listed) = HeroFixture();
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
+            RamTotalBytes = 32 * GiB, RamAvailableBytes = GiB,
+            GpuAdapters = [new() { Index = 0, Name = "Discrete GPU", VendorId = vendorId, DedicatedVideoMemoryBytes = 16 * GiB }],
+            AcceleratorProfile = new()
+            {
+                GpuPresent = true, AcceleratorEligible = true, AdapterName = "Discrete GPU",
+                InventorySource = "dxgi", Backend = "text-vulkan", Vendor = vendor,
+                DedicatedVideoMemoryBytes = 16 * GiB, DedicatedHeadroom = new(0, HeroNow)
+            }
+        };
+        Assert.Equal(DiscoverFit.RunsFast, ModelDiscoverPolicy.FitFromEstimate(
+            ModelHardwareFitEstimator.Estimate(listed.SizeBytes, hardware)));
+        var observed = ModelDiscoverPolicy.ObserveDedicatedTextFit(listed.SizeBytes, hardware, HeroNow);
+        Assert.NotNull(observed);
+        Assert.Equal(DiscoverFit.TooBig, observed.Fit);
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(
+            advice, [listed with { ObservedDedicatedFit = observed }], true, HeroNow));
     }
 
     [Theory]

@@ -1059,10 +1059,14 @@ public static class ModelDiscoverPolicy
             .Take(2).ToArray();
         if (matches.Length != 1) return null;
         DiscoverEntry match = matches[0];
-        // Core advice is one observation. The current visible card can have a
-        // different fit observation; never highlight a remote review it no longer
-        // supports. The installed branch only identifies an existing local file.
-        if (!installed && (!IsRunnable(match.Fit) || match.LicenseStatus != "permissive"
+        // A current, adapter-bound shortfall may rule out the highlighted
+        // review even when the installed-capacity estimate is positive. Like
+        // the disk gate, this is guidance only; the manual card is unchanged.
+        // Expired/missing observations and installed inventory retain their
+        // existing paths. A live fit cannot rescue an invalid capacity estimate.
+        if (!installed && (!IsRunnable(match.Fit)
+            || CurrentObservedDedicatedFit(match, utcNow) is { Fit: DiscoverFit.TooBig }
+            || match.LicenseStatus != "permissive"
             || match.BackendStatus is not ("ready" or "installable")
             || !CheckDisk(match.SizeBytes, 0, storage?.DestinationFreeBytes, storage?.QuotaHeadroomBytes).CanStart))
             return null;
