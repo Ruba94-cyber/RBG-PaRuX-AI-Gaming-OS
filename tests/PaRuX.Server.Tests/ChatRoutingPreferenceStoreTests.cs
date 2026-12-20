@@ -352,19 +352,19 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
     }
 
     [Fact]
-    public void Discover_uses_only_the_new_desktop_owner_action()
+    public void Discover_uses_only_the_intent_bound_desktop_owner_action()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
         Assert.NotNull(root);
         string server = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "MobileControlEndpoints.cs"));
-        int reviewed = server.IndexOf("app.MapPost(\"/api/v1/chat/model-routing/reviewed-local\"", StringComparison.Ordinal);
+        const string endpoint = "/api/v1/chat/model-routing/reviewed-intent";
+        int reviewed = server.IndexOf("app.MapPost(\"" + endpoint + "\"", StringComparison.Ordinal);
         Assert.True(reviewed >= 0);
         string route = server[reviewed..server.IndexOf("app.MapGet(\"/api/v1/chat/model-routing/tuning\"", reviewed, StringComparison.Ordinal)];
         Assert.Contains("}).RequireDesktopOwner();", route, StringComparison.Ordinal);
-        Assert.Contains("SetReviewedLocalModel(review, ct: ct)", route, StringComparison.Ordinal);
+        Assert.Contains("ApplyReviewedSelectionIntent(request, ct: ct)", route, StringComparison.Ordinal);
 
-        const string endpoint = "/api/v1/chat/model-routing/reviewed-local";
         Assert.False(WebSessionEndpointPolicy.IsAllowed("POST", new Microsoft.AspNetCore.Http.PathString(endpoint)));
         Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", endpoint));
         string fixture = File.ReadAllText(Path.Combine(root.FullName, "tests", "PaRuX.Server.Tests", "Fixtures",
@@ -373,13 +373,17 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
 
         string appRoot = Path.Combine(root.FullName, "src", "PaRuX.App");
         string client = File.ReadAllText(Path.Combine(appRoot, "Services", "ModelRoutingClient.cs"));
-        Assert.Contains("new { reviewed.FileName, reviewed.SizeBytes, LastWriteUtc = reviewed.LastWriteTimeUtc }", client, StringComparison.Ordinal);
+        Assert.Contains("new ReviewedChatSelectionRequest(reviewed.FileName, reviewed.SizeBytes, reviewed.LastWriteTimeUtc, intent)", client, StringComparison.Ordinal);
         string discover = File.ReadAllText(Path.Combine(appRoot, "Views", "ModelHubView.Discover.cs"));
         string use = discover[discover.IndexOf("private async Task DiscoverUseAsync", StringComparison.Ordinal)
             ..discover.IndexOf("private static string AudioCapabilityOf", StringComparison.Ordinal)];
-        Assert.Contains("UseReviewedLocalModelAsync(reviewed", use, StringComparison.Ordinal);
+        int read = use.IndexOf("ReadReviewedSelectionIntentAsync(reviewedPeer, lifetime.Token)", StringComparison.Ordinal);
+        int consent = use.IndexOf("await confirm.ShowAsync()", StringComparison.Ordinal);
+        int commit = use.IndexOf("UseReviewedLocalModelWithIntentAsync(", StringComparison.Ordinal);
+        Assert.True(read >= 0 && read < consent && consent < commit);
+        Assert.DoesNotContain("UseReviewedLocalModelAsync", use, StringComparison.Ordinal);
         Assert.DoesNotContain("SetChatPreferenceAsync", use, StringComparison.Ordinal);
-        Assert.Contains("if (!IsCurrent()) return;", use, StringComparison.Ordinal);
+        Assert.Contains("if (!OwnsReview() || lifetime.IsCancellationRequested)", use, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -391,15 +395,17 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
         string app = Path.Combine(root.FullName, "src", "PaRuX.App");
         string routing = File.ReadAllText(Path.Combine(app, "Services", "ModelRoutingClient.cs"));
         int readStart = routing.IndexOf("ReadManagedInventoryForReviewAsync(", StringComparison.Ordinal);
-        int useStart = routing.IndexOf("UseReviewedLocalModelAsync(", StringComparison.Ordinal);
+        int useStart = routing.IndexOf("private const string ReviewedSelectionIntentRoute", StringComparison.Ordinal);
         Assert.True(readStart >= 0 && useStart > readStart);
         string reader = routing[readStart..useStart];
         Assert.Contains("SendReviewedAsync<List<ManagedModelInfo>>", reader, StringComparison.Ordinal);
         Assert.Contains("TryReadReviewedCoreIdentity() == peer ? peer : null", reader, StringComparison.Ordinal);
         Assert.Contains("ListManagedModelsAsync(ct).ConfigureAwait(false), null", reader, StringComparison.Ordinal);
         string action = routing[useStart..routing.IndexOf("public Task<AutoRoutingTuningDto>", useStart, StringComparison.Ordinal)];
-        Assert.Contains("TryReadReviewedCoreIdentity() != originalPeer", action, StringComparison.Ordinal);
-        Assert.Contains("SendReviewedAsync<ChatRoutingPreferenceDto>(originalPeer", action, StringComparison.Ordinal);
+        Assert.Contains("TryReadReviewedCoreIdentity() != peer", action, StringComparison.Ordinal);
+        Assert.Contains("SendReviewedAsync<ReviewedChatSelectionReceipt>", action, StringComparison.Ordinal);
+        Assert.Contains("return current == receipt.Intent ? receipt.Preference", action, StringComparison.Ordinal);
+        Assert.DoesNotContain("reviewed-local", action, StringComparison.Ordinal);
         Assert.DoesNotContain("EnsureRunningAsync", action, StringComparison.Ordinal);
         Assert.DoesNotContain("RestartAsync", action, StringComparison.Ordinal);
         Assert.DoesNotContain("SetChatPreferenceAsync", action, StringComparison.Ordinal);
@@ -416,7 +422,9 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
         Assert.Contains("ReferenceEquals(reviewed.Models, _managedModels)", discover, StringComparison.Ordinal);
         Assert.Contains("_discoverReviewedPeers.Add(discoverEntry, reviewed.Peer)", discover, StringComparison.Ordinal);
         Assert.Contains("_discoverEntries.Any(visible => ReferenceEquals(visible, entry))", discover, StringComparison.Ordinal);
-        Assert.Contains("UseReviewedLocalModelAsync(reviewed, reviewedPeer, CancellationToken.None)", discover, StringComparison.Ordinal);
+        Assert.Contains("reviewed, reviewedPeer, intent, lifetime.Token", discover, StringComparison.Ordinal);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedPeer", discover, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(currentFile, file)", discover, StringComparison.Ordinal);
     }
 
     private FileInfo WriteFixture(string name)

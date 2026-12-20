@@ -48,17 +48,6 @@ namespace PaRuX.Services
             return (await ModelDownloadClient.Current.ListManagedModelsAsync(ct).ConfigureAwait(false), null);
         }
 
-        internal Task<ChatRoutingPreferenceDto> UseReviewedLocalModelAsync(
-            DiscoverLocalFile reviewed, WorkflowQueueIdentity originalPeer, CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (PaRuXServerController.TryReadReviewedCoreIdentity() != originalPeer)
-                throw new LocalAiException("The Core that supplied this model inventory has changed.");
-            return MediaCheckpointsClient.SendReviewedAsync<ChatRoutingPreferenceDto>(originalPeer,
-                "/api/v1/chat/model-routing/reviewed-local",
-                new { reviewed.FileName, reviewed.SizeBytes, LastWriteUtc = reviewed.LastWriteTimeUtc }, ct);
-        }
-
         private const string ReviewedSelectionIntentRoute = "/api/v1/chat/model-routing/reviewed-intent";
 
         // No network discovery, server startup, or unguarded old-Core fallback for this confirmation.

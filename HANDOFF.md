@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind the Discover Chat choice to exact owner intent
+
+Exact linked Discover callback: 16 passed; durable owner-selection store: 43 passed. Existing non-text/split handoffs, AUTO authority and transfer settlement are unchanged. WinUI, sockets, child-held GGUF SHA-at-use and runtime on the reference PC: NOT RUN.
+
+Integration range base `34a7747`.
+
 ## 2026-12-20 — Separate worker CUDA allocation from host VRAM
 
 Linked C# production loss-pump, history, parser and chart checks: 32 passed; embedded Python worker checks: 6 passed. Actual PyTorch/CUDA/Unsloth/DDP execution, native WinUI and Windows performance: NOT RUN. The series is current tensor allocation in the worker, not device-wide, reserved or peak memory.

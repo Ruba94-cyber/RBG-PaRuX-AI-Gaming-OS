@@ -1279,17 +1279,75 @@ namespace PaRuX.Views
                 return;
             }
 
+            XamlRoot? dialogRoot = XamlRoot;
+            string? capturedSelection = SettingsStore.Current.Data.ChatModelSelection;
+            bool OwnsDialog() => dialogRoot is not null && IsCurrent() && trigger.IsLoaded
+                && ReferenceEquals(XamlRoot, dialogRoot) && ReferenceEquals(trigger.XamlRoot, dialogRoot);
+            bool OwnsReview() => OwnsDialog()
+                && capturedSelection == SettingsStore.Current.Data.ChatModelSelection
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedPeer
+                && _discoverReviewedPeers.TryGetValue(entry, out var currentPeer) && currentPeer == reviewedPeer
+                && _discoverReviewedInventory is { } inventory && inventory == currentInventory
+                && ReferenceEquals(inventory.Models, _managedModels)
+                && ModelDiscoverPolicy.ResolveBoundInstalledFile(reviewed, _managedModels) is { } currentFile
+                && ReferenceEquals(currentFile, file);
+
+            void ReportRetired()
+            {
+                if (OwnsDialog())
+                    _discoverStatus.Text = T("The file or Chat selection changed. Review it again before using it.",
+                        "Il file o la selezione della Chat è cambiato. Controllalo di nuovo prima di usarlo.");
+            }
+
+            void ReportUnconfirmed()
+            {
+                if (OwnsDialog())
+                    _discoverStatus.Text = T("The selection was not confirmed. Check the current model in Chat before trying again.",
+                        "La selezione non è stata confermata. Controlla il modello attuale in Chat prima di riprovare.");
+            }
+
+            if (!OwnsReview()) { ReportRetired(); return; }
             _discoverUseInFlight = true;
             trigger.IsEnabled = false;
+            using var lifetime = new CancellationTokenSource();
+            RoutedEventHandler cancel = (_, _) => lifetime.Cancel();
+            trigger.Unloaded += cancel;
+            bool intentCaptured = false;
+            bool dispatched = false;
             try
             {
-                ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelAsync(reviewed, reviewedPeer, CancellationToken.None);
-                if (!IsCurrent()) return;
-                if (result.Mode != RouteMode.Manual || result.ManualModelFileName != file.FileName
+                var client = ModelRoutingClient.Current;
+                string intent = await client.ReadReviewedSelectionIntentAsync(reviewedPeer, lifetime.Token);
+                intentCaptured = true;
+                if (!OwnsReview() || lifetime.IsCancellationRequested) { ReportRetired(); return; }
+
+                var confirm = new ContentDialog
+                {
+                    Title = T("Use this installed model manually in Chat?", "Usare questo modello installato manualmente in Chat?"),
+                    XamlRoot = dialogRoot,
+                    PrimaryButtonText = T("Use in Chat", "Usa in Chat"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close,
+                    Content = new TextBlock
+                    {
+                        Text = file.FileName + "\n\n" + T(
+                            "This saves a manual Chat choice. It does not start the model, verify its bytes, or change Auto recommendations.",
+                            "Salva una scelta manuale per la Chat. Non avvia il modello, non ne verifica i byte e non cambia i consigli automatici."),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                };
+                AutomationProperties.SetAutomationId(confirm, "ModelHub_DiscoverReviewedUseDialog");
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                if (!OwnsReview() || lifetime.IsCancellationRequested) { ReportRetired(); return; }
+
+                dispatched = true;
+                ChatRoutingPreferenceDto result = await client.UseReviewedLocalModelWithIntentAsync(
+                    reviewed, reviewedPeer, intent, lifetime.Token);
+                if (!OwnsReview() || lifetime.IsCancellationRequested
+                    || result.Mode != RouteMode.Manual || result.ManualModelFileName != file.FileName
                     || result.Selector != "parux-manual:" + file.FileName)
                 {
-                    _discoverStatus.Text = T("The selection was not confirmed. Check the current model in Chat.",
-                        "La selezione non è stata confermata. Controlla il modello attuale in Chat.");
+                    ReportUnconfirmed();
                     return;
                 }
                 SettingsStore.Current.Data.ChatModelSelection = result.Selector;
@@ -1300,14 +1358,18 @@ namespace PaRuX.Views
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (IsCurrent())
-                    _discoverStatus.Text = T("Could not confirm the reviewed file. Refresh Model Hub and check the current Chat selection.",
-                        "Impossibile confermare il file selezionato. Aggiorna Model Hub e controlla la selezione attuale in Chat.");
+                if (dispatched) ReportUnconfirmed();
+                else if (OwnsReview() && !intentCaptured && !lifetime.IsCancellationRequested)
+                    _discoverStatus.Text = T(
+                        "Could not verify the current Chat selection. Update Core if needed, or re-save the current choice in Chat and review again.",
+                        "Impossibile verificare la selezione della Chat. Aggiorna Core se necessario, oppure salva di nuovo la scelta attuale nella Chat e ripeti la verifica.");
+                else ReportRetired();
             }
             finally
             {
+                trigger.Unloaded -= cancel;
                 _discoverUseInFlight = false;
-                if (IsCurrent()) trigger.IsEnabled = true;
+                if (OwnsDialog()) trigger.IsEnabled = true;
             }
         }
 
