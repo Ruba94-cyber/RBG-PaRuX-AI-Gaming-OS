@@ -8,7 +8,8 @@ internal static class CorporateNamedAccountReviewEndpoints
 {
     internal static void MapCorporateNamedAccountReview(this WebApplication app, Func<bool>? corporate = null,
         Func<CorporateHumanInstallationBootstrap?>? bootstrap = null, TimeProvider? clock = null, bool mapHumanSignIn = false,
-        Func<string, CancellationToken, string>? observeEmbedding = null)
+        Func<string, CancellationToken, string>? observeEmbedding = null,
+        Func<string, CancellationToken, string>? observeChatStarter = null)
     {
         corporate ??= () => CorporateMode.IsActive;
         bootstrap ??= CorporateHumanInstallationBootstrap.ForCurrentWindowsInstallation;
@@ -26,7 +27,7 @@ internal static class CorporateNamedAccountReviewEndpoints
         app.MapPost(CorporateNamedOwnerHistory.Route, (Func<HttpContext, Task<IResult>>)access.ReadOwnerHistoryAsync)
             .RequireDesktopOwner()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CorporateNamedOwnerHistory.MaximumRequestBytes));
-        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock, observeEmbedding);
+        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock, observeEmbedding, observeChatStarter);
     }
 
     private static IResult Read(HttpContext context, Func<bool> corporate,

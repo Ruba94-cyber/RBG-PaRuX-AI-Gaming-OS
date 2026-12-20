@@ -8,7 +8,8 @@ internal static class CorporateNamedHumanSignInEndpoints
 {
     internal static void MapCorporateNamedHumanSignIn(this WebApplication app, Func<bool> corporate,
         Func<CorporateHumanInstallationBootstrap?> bootstrap, Func<HttpContext, string, CorporateHumanReviewStamp?> selection,
-        TimeProvider? clock = null, Func<string, CancellationToken, string>? observeEmbedding = null)
+        TimeProvider? clock = null, Func<string, CancellationToken, string>? observeEmbedding = null,
+        Func<string, CancellationToken, string>? observeChatStarter = null)
     {
         // Instantiate inert memory only; no storage observation starts until explicit review and sign-in.
         var authority = new CorporateHumanSessionAuthority(corporate, bootstrap, clock);
@@ -27,6 +28,12 @@ internal static class CorporateNamedHumanSignInEndpoints
             observeEmbedding ?? LocalDepthPackStorage.ObserveCorporateMiniLmFile);
         MarkPrivate(app.MapPost(CorporateNamedEmbeddingAssetCheck.Route,
             (Func<HttpContext, Task<IResult>>)(context => CheckEmbeddingAssetAsync(context, authority, embedding))));
+        // The separate fixed operation gets a separate one-use review slot.
+        var starter = new CorporateNamedOperatorEmbeddingActions(authority, clock ?? TimeProvider.System,
+            observeChatStarter ?? LocalDepthPackStorage.ObserveCorporateOfflineChatStarter);
+        MarkPrivate(app.MapPost(CorporateNamedEmbeddingAssetCheck.ChatStarterRoute,
+            (Func<HttpContext, Task<IResult>>)(context => CheckEmbeddingAssetAsync(context, authority, starter)))
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CorporateNamedEmbeddingAssetCheck.MaximumBytes)));
 
         static void MarkPrivate(RouteHandlerBuilder route) => route.AddEndpointFilter((invocation, next) =>
         {

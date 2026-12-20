@@ -259,13 +259,14 @@ namespace PaRuX.Services
         }
 
         internal async Task<CorporateNamedEmbeddingAssetCheck> ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
-            WorkflowQueueIdentity peer, string capability, string? review, CancellationToken ct)
+            WorkflowQueueIdentity peer, string capability, string? review, CancellationToken ct, bool chatStarter = false)
         {
             ArgumentNullException.ThrowIfNull(peer);
             if (!CorporateNamedHumanSignIn.IsCapability(capability)
                 || (review is not null && !CorporateNamedAccountSetup.IsReview(review)))
-                throw new LocalAiException("Invalid named embedding asset check request.");
-            var reply = await ReadAuditAsync<CorporateNamedEmbeddingAssetCheck>(HttpMethod.Post, CorporateNamedEmbeddingAssetCheck.Route,
+                throw new LocalAiException("Invalid named offline asset check request.");
+            var reply = await ReadAuditAsync<CorporateNamedEmbeddingAssetCheck>(HttpMethod.Post,
+                chatStarter ? CorporateNamedEmbeddingAssetCheck.ChatStarterRoute : CorporateNamedEmbeddingAssetCheck.Route,
                 new CorporateNamedEmbeddingAssetRequest(capability, review), ct,
                 CorporateNamedEmbeddingAssetCheck.MaximumBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
             bool valid = reply.State switch
@@ -275,7 +276,7 @@ namespace PaRuX.Services
                     => reply.Review is null,
                 _ => review is not null && reply.Review is null && CorporateNamedEmbeddingAssetCheck.IsObservation(reply.State)
             };
-            return valid ? reply : throw new LocalAiException("Invalid named embedding asset check response.");
+            return valid ? reply : throw new LocalAiException("Invalid named offline asset check response.");
         }
 
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)

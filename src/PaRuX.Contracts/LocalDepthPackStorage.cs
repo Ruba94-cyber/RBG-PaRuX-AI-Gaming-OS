@@ -119,6 +119,99 @@ public static class LocalDepthPackStorage
         }
     }
 
+    /// <summary>Checks only the configured fallback marker and the one local model leaf it names.
+    /// No role pins, legacy discovery, download, runtime load or package provenance assertion.</summary>
+    internal static string ObserveCorporateOfflineChatStarter(string approvedDataRoot, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        ct.ThrowIfCancellationRequested();
+        var heldFiles = new List<FileStream>(2);
+        try
+        {
+            using var directory = FolderLease.Open(Path.Combine(approvedDataRoot, "models"),
+                createMissing: false, ct, corporateReadOnlyVolume: true);
+            return ObserveHeldCorporateOfflineChatStarter(OpenLeaf, ct);
+
+            HeldCorporateStarterLeaf? OpenLeaf(string leaf)
+            {
+                ct.ThrowIfCancellationRequested();
+                string path = Path.Combine(directory.Path, leaf);
+                if (!IsOrdinaryDosPath(path)) throw InvalidLocation();
+                SafeFileHandle? handle = null;
+                try
+                {
+                    handle = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
+                    ct.ThrowIfCancellationRequested();
+                    var stream = new FileStream(handle, FileAccess.Read, bufferSize: 1, isAsync: false);
+                    heldFiles.Add(stream);
+                    handle = null;
+                    return new(stream, () => HasExactlyOneOrdinaryLink(stream.SafeFileHandle));
+                }
+                catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return null;
+                }
+                finally { handle?.Dispose(); }
+            }
+        }
+        catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+        {
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.Missing;
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        }
+        finally { foreach (var file in heldFiles) file.Dispose(); }
+    }
+
+    private static bool HasExactlyOneOrdinaryLink(SafeFileHandle file) =>
+        GetFileStandardInfo(file, 1 /* FileStandardInfo */, out var info, (uint)Marshal.SizeOf<FileStandardInfoData>())
+        && info.NumberOfLinks == 1 && info.DeletePending == 0 && info.Directory == 0;
+
+    // The marker remains held read-only (no shared write/delete) while the model
+    // length and magic are checked through one separately held model handle.
+    internal sealed record HeldCorporateStarterLeaf(Stream Stream, Func<bool> OrdinaryLink);
+
+    internal static string ObserveHeldCorporateOfflineChatStarter(
+        Func<string, HeldCorporateStarterLeaf?> open, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var marker = open(".corporate-default-model");
+        if (marker is null) return CorporateNamedEmbeddingAssetCheck.Missing;
+        if (!marker.OrdinaryLink()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        try
+        {
+            Span<byte> bytes = stackalloc byte[CorporateOfflineReadiness.MaximumStarterMarkerBytes + 1];
+            int length = marker.Stream.ReadAtLeast(bytes, bytes.Length, false);
+            ct.ThrowIfCancellationRequested();
+            string? leaf = CorporateOfflineReadiness.DecodeStarterMarker(bytes[..length]);
+            if (!CorporateOfflineReadiness.SafeGgufName(leaf) || leaf is null)
+                return CorporateNamedEmbeddingAssetCheck.Incomplete;
+            if (!marker.OrdinaryLink()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+            var model = open(leaf);
+            if (model is null) return marker.OrdinaryLink()
+                ? CorporateNamedEmbeddingAssetCheck.Missing : CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+            ct.ThrowIfCancellationRequested();
+            if (!model.OrdinaryLink()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+            if (model.Stream.Length < 65536) return CorporateNamedEmbeddingAssetCheck.Incomplete;
+            Span<byte> magic = stackalloc byte[4];
+            int read = model.Stream.ReadAtLeast(magic, magic.Length, false);
+            ct.ThrowIfCancellationRequested();
+            if (read != magic.Length || !marker.OrdinaryLink() || !model.OrdinaryLink())
+                return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+            return magic.SequenceEqual("GGUF"u8) ? CorporateNamedEmbeddingAssetCheck.Present : CorporateNamedEmbeddingAssetCheck.Incomplete;
+        }
+        catch (DecoderFallbackException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return CorporateNamedEmbeddingAssetCheck.Incomplete;
+        }
+    }
+
     /// <summary>Read only the existing fixed Corporate CPU members from held local handles.</summary>
     internal static CorporateCpuBundleObservation ObserveCorporateCpuFiles(string candidate)
     {
@@ -774,6 +867,21 @@ public static class LocalDepthPackStorage
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path,
         uint capacity, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileStandardInfoData
+    {
+        public long AllocationSize;
+        public long EndOfFile;
+        public uint NumberOfLinks;
+        public byte DeletePending;
+        public byte Directory;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileStandardInfo(SafeFileHandle file, int informationClass,
+        out FileStandardInfoData info, uint size);
 
     [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

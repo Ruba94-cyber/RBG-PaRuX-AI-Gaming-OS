@@ -970,6 +970,7 @@ DENY POST /api/v2/corporate/named-accounts/enroll-disabled
 DENY POST /api/v2/corporate/named-accounts/owner-history
 DENY POST /api/v2/corporate/named-accounts/reviewed-access
 DENY POST /api/v2/corporate/named-accounts/setup
+DENY POST /api/v2/corporate/named-human/check-offline-chat-starter
 DENY POST /api/v2/corporate/named-human/check-offline-embedding-asset
 DENY POST /api/v2/corporate/named-human/own-access
 DENY POST /api/v2/corporate/named-human/own-security-history

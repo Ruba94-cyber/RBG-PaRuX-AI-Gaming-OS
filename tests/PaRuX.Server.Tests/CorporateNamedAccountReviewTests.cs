@@ -2081,6 +2081,119 @@ public sealed partial class CorporateNamedAccountReviewTests
     }
 
     [Theory]
+    [InlineData("ordinary", "present", 2)]
+    [InlineData("no-marker", "missing", 1)]
+    [InlineData("no-model", "missing", 2)]
+    [InlineData("empty-marker", "incomplete", 1)]
+    [InlineData("long-marker", "incomplete", 1)]
+    [InlineData("invalid-encoding", "incomplete", 1)]
+    [InlineData("marker-name", "incomplete", 1)]
+    [InlineData("too-small", "incomplete", 2)]
+    [InlineData("other-magic", "incomplete", 2)]
+    [InlineData("marker-links", "unconfirmed", 1)]
+    [InlineData("model-links", "unconfirmed", 2)]
+    [InlineData("marker-changed", "unconfirmed", 2)]
+    [InlineData("model-changed", "unconfirmed", 2)]
+    public void Offline_chat_observation_uses_only_the_held_marker_and_one_bounded_exact_leaf(
+        string variant, string expected, int expectedOpens)
+    {
+        const string leaf = "fixture-starter_Q4.gguf";
+        byte[] markerBytes = variant switch
+        {
+            "empty-marker" => [],
+            "long-marker" => new byte[4097],
+            "invalid-encoding" => [0xC0, 0x80],
+            "marker-name" => System.Text.Encoding.UTF8.GetBytes("folder/fixture-starter.gguf"),
+            _ => [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes(leaf + "\r\n")]
+        };
+        byte[] modelBytes = new byte[variant == "too-small" ? 16 : 65536];
+        (variant == "other-magic" ? "NONE"u8 : "GGUF"u8).CopyTo(modelBytes);
+        using var marker = new MemoryStream(markerBytes);
+        using var model = new MemoryStream(modelBytes);
+        int markerChecks = 0, modelChecks = 0, opens = 0;
+        var result = LocalDepthPackStorage.ObserveHeldCorporateOfflineChatStarter(path =>
+        {
+            ++opens;
+            if (opens == 1)
+            {
+                Assert.Equal(".corporate-default-model", path);
+                return variant == "no-marker" ? null : new(marker,
+                    () => ++markerChecks > 0 && variant != "marker-links"
+                        && (variant != "marker-changed" || markerChecks < 3));
+            }
+            Assert.Equal(leaf, path);
+            return variant == "no-model" ? null : new(model,
+                () => ++modelChecks > 0 && variant != "model-links"
+                    && (variant != "model-changed" || modelChecks < 2));
+        }, default);
+        Assert.Equal(expected, result);
+        Assert.Equal(expectedOpens, opens);
+        Assert.InRange(model.Position, 0, 4);
+        if (variant is "marker-links" or "model-links")
+            Assert.Equal(0, model.Position);
+    }
+
+    [Fact]
+    public async Task Offline_chat_check_is_separate_from_MiniLM_and_exact_only_after_named_confirmation()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        _ = EnableNamed(vault, sandbox, "Viewer Fixture");
+        int observed = 0;
+        bool revoke = false;
+        string root = Path.GetDirectoryName(sandbox.Server)!;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true,
+            observeEmbedding: (_, _) => throw new InvalidOperationException("The legacy operation was not reviewed."),
+            observeChatStarter: (approvedRoot, token) =>
+            {
+                Assert.Equal(root, approvedRoot);
+                Assert.False(token.IsCancellationRequested);
+                observed++;
+                if (revoke)
+                    Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner,
+                        new(sandbox.InstallationId(), vault.ReadReviewedAccounts(owner)!.Revision),
+                        named.Id, named.SessionGeneration).Outcome);
+                return CorporateNamedEmbeddingAssetCheck.Present;
+            });
+        string viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+        string operatorGrant = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        Assert.Equal(403, (await Starter(EmbeddingRequest(operatorGrant), Principal("device:test"))).Status);
+        Assert.Equal(403, (await Starter(EmbeddingRequest(operatorGrant), Principal("web:test"))).Status);
+        Assert.Equal("unavailable", EmbeddingReply(await Starter(EmbeddingRequest(viewerGrant))).State);
+        Assert.Equal("unavailable", EmbeddingReply(await Starter(EmbeddingRequest(new string('F', 64)))).State);
+        Assert.Equal(400, (await Starter(EmbeddingRequest(operatorGrant).Insert(1, "\"file\":\"ignored\","))).Status);
+        Assert.True(CorporateNamedHumanSignIn.IsPrivateRoute(CorporateNamedEmbeddingAssetCheck.ChatStarterRoute));
+        var mini = EmbeddingReply(await Embedding(app, EmbeddingRequest(operatorGrant)));
+        var reviewed = EmbeddingReply(await Starter(EmbeddingRequest(operatorGrant)));
+        Assert.Equal("ready", reviewed.State);
+        Assert.Equal("review-changed", EmbeddingReply(await Starter(EmbeddingRequest(operatorGrant, mini.Review))).State);
+        Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(operatorGrant, reviewed.Review))).State);
+        Assert.Equal(0, observed);
+        var receipt = await Starter(EmbeddingRequest(operatorGrant, reviewed.Review));
+        Assert.Equal("present", EmbeddingReply(receipt).State);
+        Assert.DoesNotContain("Fixture", receipt.Body);
+        Assert.DoesNotContain(operatorGrant, receipt.Body);
+        Assert.DoesNotContain(root, receipt.Body);
+        Assert.Equal("review-changed", EmbeddingReply(await Starter(EmbeddingRequest(operatorGrant, reviewed.Review))).State);
+        Assert.Equal(1, observed);
+        var again = EmbeddingReply(await Starter(EmbeddingRequest(operatorGrant)));
+        revoke = true;
+        Assert.Equal("unavailable", EmbeddingReply(await Starter(EmbeddingRequest(operatorGrant, again.Review))).State);
+        Assert.Equal(2, observed);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", operatorGrant))).State);
+
+        async Task<(int Status, string Body, string Cache)> Starter(string payload, HttpContext? ctx = null)
+        {
+            ctx ??= Principal("desktop");
+            var result = await Post(app, CorporateNamedEmbeddingAssetCheck.ChatStarterRoute, payload, ctx);
+            return (result.Status, result.Body, ctx.Response.Headers.CacheControl.ToString());
+        }
+    }
+
+    [Theory]
     [InlineData(-1, "missing")]
     [InlineData(12, "incomplete")]
     [InlineData(100000, "present")]

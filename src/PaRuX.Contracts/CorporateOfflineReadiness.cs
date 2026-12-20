@@ -333,7 +333,7 @@ public sealed record CorporateOfflineReadiness(
     {
         try
         {
-            const int MaxMarkerBytes = 4096;
+
             // Only a missing marker permits discovery. A bad marker cannot turn an
             // explicitly pinned package into an unpinned legacy installation.
             FileAttributes attributes;
@@ -343,23 +343,26 @@ public sealed record CorporateOfflineReadiness(
                 return (true, null);
 
             using var stream = File.OpenRead(marker);
-            byte[] buffer = new byte[MaxMarkerBytes + 1];
+            byte[] buffer = new byte[MaximumStarterMarkerBytes + 1];
             int length = stream.ReadAtLeast(buffer, buffer.Length, false);
-            if (length > MaxMarkerBytes) return (true, null);
-            ReadOnlySpan<byte> bytes = buffer.AsSpan(0, length);
-            // Do not decode corrupted bytes into a different filename. Keep the
-            // established BOM formats; UTF-32 must win over the UTF-16 prefix.
-            foreach (Encoding encoding in StarterMarkerBomEncodings)
-            {
-                if (bytes.StartsWith(encoding.Preamble))
-                    return (true, NormalizeStarterMarker(encoding.GetString(bytes[encoding.Preamble.Length..])));
-            }
-            return (true, NormalizeStarterMarker(StarterMarkerUtf8.GetString(bytes)));
+            return (true, DecodeStarterMarker(buffer.AsSpan(0, length)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
             return (true, null);
         }
+    }
+
+    internal const int MaximumStarterMarkerBytes = 4096;
+
+    internal static string? DecodeStarterMarker(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length > MaximumStarterMarkerBytes) return null;
+        // UTF-32 must win over its overlapping UTF-16 BOM.
+        foreach (Encoding encoding in StarterMarkerBomEncodings)
+            if (bytes.StartsWith(encoding.Preamble))
+                return NormalizeStarterMarker(encoding.GetString(bytes[encoding.Preamble.Length..]));
+        return NormalizeStarterMarker(StarterMarkerUtf8.GetString(bytes));
     }
 
     private static readonly Encoding StarterMarkerUtf8 = new UTF8Encoding(false, true);
@@ -374,7 +377,7 @@ public sealed record CorporateOfflineReadiness(
 
     private static string NormalizeStarterMarker(string name) => name.Trim().Trim('\uFEFF');
 
-    private static bool SafeGgufName(string? name) =>
+    internal static bool SafeGgufName(string? name) =>
         CorporateModelImportPolicy.IsAcceptableModel(name, 65536)
         && name != null
         && name.Equals(name.Trim(), StringComparison.Ordinal)

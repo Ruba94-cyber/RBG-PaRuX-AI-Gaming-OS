@@ -268,6 +268,10 @@ public sealed partial class SettingsView
                     var asset = new Button { Content = T("Check offline MiniLM model file", "Controlla il file offline del modello MiniLM") };
                     asset.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot, Owns, session);
                     sessionControls.Children.Add(asset);
+                    var starter = new Button { Content = T("Check offline Chat fallback", "Controlla il modello di riserva offline per la chat") };
+                    starter.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot,
+                        Owns, session, chatStarter: true);
+                    sessionControls.Children.Add(starter);
                 }
                 sessionControls.Children.Add(check);
                 sessionControls.Children.Add(end);
@@ -619,7 +623,7 @@ public sealed partial class SettingsView
     }
 
     private async Task CheckNamedEmbeddingAssetAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
-        Func<bool> owns, NamedDesktopSession session)
+        Func<bool> owns, NamedDesktopSession session, bool chatStarter = false)
     {
         if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root
             || !owns() || !ReferenceEquals(_namedDesktopSession, session) || session.Visit.Token.IsCancellationRequested)
@@ -635,7 +639,7 @@ public sealed partial class SettingsView
         try
         {
             var reviewed = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
-                session.Peer, session.Capability, null, operation.Token);
+                session.Peer, session.Capability, null, operation.Token, chatStarter);
             if (!Current()) return;
             if (reviewed.State != CorporateNamedEmbeddingAssetCheck.Ready || reviewed.Review is not string nonce)
             {
@@ -648,8 +652,13 @@ public sealed partial class SettingsView
 
             var dialog = new ContentDialog
             {
-                XamlRoot = root, Title = T("Check the packaged MiniLM model file?", "Controllare il file del modello MiniLM del pacchetto?"),
-                Content = T("Checks only the size of the fixed local MiniLM file in this Corporate installation. Does not read file contents, start a model, download files or check the whole package.",
+                XamlRoot = root,
+                Title = chatStarter ? T("Check the configured offline Chat fallback?", "Controllare il modello di riserva offline configurato?")
+                    : T("Check the packaged MiniLM model file?", "Controllare il file del modello MiniLM del pacchetto?"),
+                Content = chatStarter
+                    ? T("Checks the configured fallback marker and the referenced local file’s minimum size and GGUF header. It does not check your Chat selection, start a model, download files or verify package authenticity.",
+                        "Controlla l’indicatore del modello di riserva configurato, la dimensione minima e l’intestazione GGUF del file locale indicato. Non controlla la selezione della chat, non avvia modelli, non scarica file e non verifica l’autenticità del pacchetto.")
+                    : T("Checks only the size of the fixed local MiniLM file in this Corporate installation. Does not read file contents, start a model, download files or check the whole package.",
                     "Controlla solo le dimensioni del file MiniLM previsto da questa installazione Corporate. Non legge il contenuto, non avvia modelli, non scarica file e non verifica l’intero pacchetto."),
                 PrimaryButtonText = T("Run local check", "Esegui controllo locale"),
                 CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
@@ -677,7 +686,7 @@ public sealed partial class SettingsView
             }
 
             var result = await OwnerRecordsClient.Current.ReviewOrRunNamedEmbeddingAssetAtPeerAsync(
-                session.Peer, session.Capability, nonce, operation.Token);
+                session.Peer, session.Capability, nonce, operation.Token, chatStarter);
             if (!Current()) return;
             if (result.State is CorporateNamedEmbeddingAssetCheck.Present or CorporateNamedEmbeddingAssetCheck.Missing
                 or CorporateNamedEmbeddingAssetCheck.Incomplete)
@@ -695,7 +704,7 @@ public sealed partial class SettingsView
                 }
             }
 
-            status.Text = result.State switch
+            status.Text = chatStarter ? DescribeNamedOfflineChatStarter(result.State) : result.State switch
             {
                 CorporateNamedEmbeddingAssetCheck.Present
                     => T("Packaged MiniLM file is present and meets the minimum size. The model was not loaded.",
@@ -730,6 +739,23 @@ public sealed partial class SettingsView
             }
         }
     }
+
+    private static string DescribeNamedOfflineChatStarter(string state) => state switch
+    {
+        CorporateNamedEmbeddingAssetCheck.Present
+            => T("The configured fallback and a local file with the expected size and GGUF header were observed. No model was loaded or verified for inference.",
+                "Sono stati osservati il modello di riserva configurato e un file locale con dimensione minima e intestazione GGUF attese. Nessun modello è stato caricato o verificato per l’inferenza."),
+        CorporateNamedEmbeddingAssetCheck.Missing
+            => T("The offline fallback marker or its referenced model was not found. No other files were checked.",
+                "Non è stato trovato l’indicatore del modello di riserva offline o il modello indicato. Non sono stati verificati altri file."),
+        CorporateNamedEmbeddingAssetCheck.Incomplete
+            => T("The fallback marker or the referenced model’s minimum size or GGUF header is invalid.",
+                "L’indicatore del modello di riserva, la dimensione minima o l’intestazione GGUF del modello indicato non è valido."),
+        CorporateNamedEmbeddingAssetCheck.Busy
+            => T("An offline Chat fallback check is already running.", "È già in corso un controllo del modello di riserva offline."),
+        _ => T("The configured offline Chat fallback could not be confirmed. No other locations were checked.",
+            "Impossibile confermare il modello di riserva offline configurato. Non sono state controllate altre posizioni.")
+    };
 
     private async Task CheckOrEndNamedSessionAsync(Button refresh, TextBlock status, Func<bool> owns,
         NamedDesktopSession session, bool end, Action renderSession)

@@ -1,3 +1,9 @@
+## 2026-12-20 — Check the configured offline Chat fallback from the named Operator card
+
+The existing named Operator card offers a separately reviewed same-Core offline check. The Core opens only the protected installation's canonical model directory, fallback marker and the one safe leaf it names, with bounded reads and no-recall/no-reparse, hard-link and delete-pending checks; unreadable or uncertain observations stay unconfirmed. This is not package provenance or inference readiness. The named operation has a distinct one-use review and no path or filename output, general role access, personal selection, legacy discovery, download or loading. 72 mapped ASP.NET/SQLite named-account regressions, 21 focused transport and observation scenarios, and 12 extracted dialog/callback cases passed. Actual Windows handles, native ACL/DPAPI/WinUI and model execution: NOT RUN.
+
+Integration range base `81a0580`.
+
 ## 2026-12-20 — Restore the exact previous text draft without overwriting newer history
 
 The ordinary previous-draft text command and its existing eligible card now compare the exact current and predecessor in the saved Chat checkpoint and append one guarded revision before publishing success. Building the card does not read the store. A refused, replaced or retired review cannot overwrite newer history or leave a refusal in a later save. Existing split handling and the protected panel publication boundary stay separate. Source-linked extraction with real temporary SQLite: 54 passed, zero failed; 50/53 comparable against the original. Includes reopened chat, existing unrelated turns and assets, recreated row, SQL rollback, commit-time card retirement, and current-card offer controls. Native WinUI, protected panel publication, rendering and physical Windows acceptance: NOT RUN.
