@@ -490,9 +490,11 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         // Own the exact staged suffix here instead of allowing the UI to submit
         // arbitrary scene markers. Return it to the still-current caller only after commit.
         internal static TextComicStoryboardBatchCommit? SaveTextComicStoryboardBatchAppend(Conversation owner,
-            NamedStoryboardCheckpoint checkpoint, TextComicBatchSelection selection, IReadOnlyList<string> ids, string noticeText)
+            NamedStoryboardCheckpoint checkpoint, TextComicBatchSelection selection, IReadOnlyList<string> ids, string noticeText,
+            Func<bool> ownsWrite)
         {
-            if (!PaRuX.Contracts.ComicStoryDraft.ValidLine(noticeText, 512) || ids.Count != selection.Review.Entries.Count)
+            if (!ownsWrite() || !PaRuX.Contracts.ComicStoryDraft.ValidLine(noticeText, 512)
+                || ids.Count != selection.Review.Entries.Count)
                 return null;
             string[] sceneIds = ids.ToArray();
             if (selection.ExpectedScenes(sceneIds) is not { } expected || CloneConversation(owner) is not { } staged
@@ -514,7 +516,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             });
             staged.Messages.AddRange(rows);
             bool saved = SaveCore(staged, localCheckpoint: true, checkpoint, (candidate, durable) =>
-                (durable.Branches?.Count ?? 0) <= MaxRetainedBranches
+                ownsWrite() && (durable.Branches?.Count ?? 0) <= MaxRetainedBranches
                 && selection.MatchesPredecessor(durable)
                 && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: rows.Count)
                 && candidate.Messages.Count == durable.Messages.Count + rows.Count
@@ -525,7 +527,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ChatCharacterReferencePolicy.ReadTextStoryboard(candidate).Active is { } board
                 && board.ScopeId == selection.ScopeId && board.ReopenedById == selection.ActivationId
                 && board.UndoRemoval is null && board.UndoMove is null && board.UndoPromptEdit is null
-                && board.Scenes.SequenceEqual(expected));
+                && board.Scenes.SequenceEqual(expected),
+                retainSupersededPath: false, confirmExactWrite: ownsWrite);
             return saved ? new(rows.AsReadOnly(), staged.UpdatedUtc) : null;
         }
 
@@ -833,10 +836,11 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
         internal static bool SaveComicStoryboardBatchAppend(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
-            ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.BatchAppendReview batch, IReadOnlyList<string> ids) =>
-            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
-                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: ids.Count + 1)
-                && ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, reviewed, batch, ids));
+            ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.BatchAppendReview batch, IReadOnlyList<string> ids,
+            Func<bool> ownsWrite) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: ids.Count + 1)
+                && ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, reviewed, batch, ids),
+                retainSupersededPath: false, confirmExactWrite: ownsWrite);
 
         internal static bool SaveComicStoryboardCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.Review review, string editId, string fields) =>

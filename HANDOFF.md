@@ -1,3 +1,9 @@
+## 2026-12-20 — Append an explicitly ordered set of comic panels to the same storyboard
+
+Source-linked preparation, exact callbacks and isolated real SQLite through both ordinary storyboard routes: 96 passed versus 78 inherited. Order survives reopen, prior bytes and scene IDs stay unchanged, and failed or retired writes roll back both variants. No model or render used. Native WinUI, rendered media and GPU: NOT RUN.
+
+Integration range base `1786343`.
+
 ## 2026-12-20 — Keep the exact guided Image files through Verify completion
 
 Source-linked existing worker and evidence/digest: 20 passed versus 11 inherited. The inert file-object fixtures cover same-name, size and timestamp replacement; alternate companions; cancellation; and one digest pass per approved asset. Full hosted entry fixture, real native sharing and any Image generation: NOT RUN.

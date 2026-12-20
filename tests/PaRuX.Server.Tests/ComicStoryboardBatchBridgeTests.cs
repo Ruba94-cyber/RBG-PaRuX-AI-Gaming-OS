@@ -22,11 +22,49 @@ public sealed class ComicStoryboardBatchBridgeTests
         Assert.Equal(last, range.GetType().GetProperty("Last")!.GetValue(range));
     }
 
+    [Theory]
+    [InlineData("Add comic panels 3, 1, 2 as storyboard scenes.")]
+    [InlineData("Aggiungi le vignette 3,1,2 come scene dello storyboard")]
+    public void Authored_panel_order_drives_review_and_exact_scene_suffix(string text)
+    {
+        var (owner, board, draft, _) = Fixture();
+        var range = ComicStoryboardBridge.AppendPanelsFromComposer(text)!.Value;
+        Assert.Equal(new[] { 3, 1, 2 }, range.Ordinals());
+        var reviewed = Assert.IsType<ComicStoryboardBridge.BatchAppendReview>(ComicStoryboardBridge.SelectBatchAppend(
+            draft, board, range, [("From three", "Right"), ("From one", "Left"), ("From two", "Hold")]));
+        Assert.Equal(new[] { 3, 1, 2 }, reviewed.Entries.Select(row => row.Panel.Number));
+        var ids = reviewed.Entries.Select(_ => Id()).ToArray();
+        var expected = ComicStoryboardBridge.ExpectedAfterBatchAppend(board, reviewed, ids);
+        Assert.Same(board.Scenes[0], expected.Scenes[0]);
+        Assert.Equal(new[] { "A bright window", "A silhouetted tree", "A distant hill" },
+            expected.Scenes.Skip(1).Select(scene => scene.Still));
+        Assert.Single(ReadStoryboard(owner)!.Scenes);
+        Assert.False(range.Fits(draft, board with { Scenes = Enumerable.Repeat(board.Scenes[0], MaximumScenes - 2).ToArray() }));
+    }
+
+    [Theory]
+    [InlineData("Add comic panels 2, 2 as storyboard scenes")]
+    [InlineData("Add comic panels 02, 1 as storyboard scenes")]
+    [InlineData("Add comic panels 13, 1 as storyboard scenes")]
+    [InlineData("Add comic panels 3, ,1 as storyboard scenes")]
+    [InlineData("Add comic panels 3; 1; 5 as storyboard scenes")]
+    [InlineData("Add comic panels 3 1 5 as storyboard scenes")]
+    [InlineData("Aggiungi le vignette 3; 1; 5 come scene dello storyboard")]
+    [InlineData("Add comic panels 3, 1 and create an image")]
+    [InlineData("Aggiungi le vignette 3, 1 come scene dello storyboard\n")]
+    public void Malformed_explicit_order_stays_local_with_no_review(string text)
+    {
+        var selection = ComicStoryboardBridge.AppendPanelsFromComposer(text);
+        Assert.NotNull(selection);
+        Assert.Empty(selection.Value.Ordinals());
+    }
+
     [Fact]
     public void A_question_does_not_open_the_local_review()
     {
         Assert.Null(Call("AppendPanelsFromComposer", "Add comic panels 2 to 4 as storyboard scenes?"));
         Assert.Null(Call("AppendPanelsFromComposer", "How do I add comic panels 2 to 4 as storyboard scenes?"));
+        Assert.Null(Call("AppendPanelsFromComposer", "Add comic panels 3, 1, 5 as storyboard scenes?"));
     }
 
     [Fact]
@@ -161,7 +199,7 @@ public sealed class ComicStoryboardBatchBridgeTests
     {
         string session = Source("Services", "ChatSession.ComicStoryboardBridge.cs");
         Assert.Contains("!ReferenceEquals(selection.DraftMessage, LatestComicDraft(owner))", session);
-        Assert.Contains("HistoryStore.SaveComicStoryboardBatchAppend(owner, checkpoint, selection.Board, review, ids)", session);
+        Assert.Contains("HistoryStore.SaveComicStoryboardBatchAppend(owner, checkpoint, selection.Board, review, ids,", session);
         Assert.Contains("foreach (ChatMessage edit in edits) owner.Messages.Remove(edit);", session);
         string store = Source("Services", "HistoryStore.cs");
         Assert.Contains("stagedSuffix: ids.Count + 1", store);

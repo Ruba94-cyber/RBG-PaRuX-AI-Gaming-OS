@@ -37,7 +37,7 @@ internal sealed class TextComicBatchSelection
     {
         if (!TryObserve(owner, out var board, out var lineage) || !range.Fits(lineage[0].Draft, board))
             return null;
-        ComicStoryPanel[] selections = lineage[0].Draft.Panels[(range.First - 1)..range.Last];
+        ComicStoryPanel[] selections = range.Ordinals().Select(number => lineage[0].Draft.Panels[number - 1]).ToArray();
         // Check that the existing image text can be represented verbatim before offering review.
         return selections.All(panel => ExactStoryboardSceneFields("pending", "Title", panel.ImagePrompt, "Motion") is not null)
             ? Array.AsReadOnly(selections) : null;

@@ -19,7 +19,7 @@ public sealed class TextComicStoryboardComposerWiringTests
         string review = Read("Views/ChatView.ComicStoryboardBridge.cs");
         Assert.Contains("session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview)", review);
         Assert.Contains("SaveTextComicStoryboardBatchAppend(context, confirmed, ownsReview)", review);
-        Assert.Contains("range.First, range.Last - range.First + 1", review);
+        Assert.Contains("range.Ordinals().Select(number =>", review);
         Assert.Contains("!ReferenceEquals(confirmed, shown)", review);
         Assert.Contains("save(confirmed, OwnsReview) && OwnsReview()", review);
         string session = Read("Services/ChatSession.TextComicStoryboardBatch.cs");

@@ -54,9 +54,10 @@ public sealed partial class ChatSession
                 return false;
 
             string[] ids = exact.Review.Entries.Select(_ => Guid.NewGuid().ToString("N")).ToArray();
-            string notice = T($"Added panels {exact.Review.Range.First} to {exact.Review.Range.Last} as text-only storyboard scenes. Nothing was rendered.",
-                $"Vignette dalla {exact.Review.Range.First} alla {exact.Review.Range.Last} aggiunte come scene dello storyboard testuale. Non è stato generato nulla.");
-            saved = HistoryStore.SaveTextComicStoryboardBatchAppend(owner, context.Checkpoint, exact, ids, notice);
+            string notice = T($"Added panels {exact.Review.Range.Describe(italian: false)} as text-only storyboard scenes. Nothing was rendered.",
+                $"Vignette {exact.Review.Range.Describe(italian: true)} aggiunte come scene dello storyboard testuale. Non è stato generato nulla.");
+            saved = HistoryStore.SaveTextComicStoryboardBatchAppend(owner, context.Checkpoint, exact, ids, notice,
+                () => Current() && exact.MatchesPredecessor(owner));
             if (saved is null) return false;
             // Apply the storage-owned suffix only after the guarded local commit.
             // An active visit may no longer be on screen when it next needs history.

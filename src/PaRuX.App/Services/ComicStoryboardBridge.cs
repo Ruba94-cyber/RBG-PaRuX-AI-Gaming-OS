@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 using PaRuX.Models;
@@ -41,11 +42,42 @@ internal static class ComicStoryboardBridge
         }
     }
 
+    // Existing interval or distinct ordinals in the explicitly authored order.
     internal readonly record struct PanelRange(int First, int Last)
     {
-        internal bool Fits(ComicStoryDraft draft, Storyboard board) => First >= 1 && Last > First
-            && Last <= ComicStoryDraft.MaximumPanels && draft.Panels is { } panels && Last <= panels.Length
-            && board.Scenes.Count + (Last - First + 1) <= MaximumScenes;
+        private string? Ordered { get; init; }
+
+        internal static PanelRange CaptureOrder(string csv)
+        {
+            string[] parts = csv.Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length is < 2 or > ComicStoryDraft.MaximumPanels) return default;
+            var numbers = new int[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i];
+                if (part.Length is < 1 or > 2 || part[0] == '0' || part.Any(ch => ch is < '0' or > '9')
+                    || !int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])
+                    || numbers[i] > ComicStoryDraft.MaximumPanels) return default;
+            }
+            if (numbers.Distinct().Count() != numbers.Length) return default;
+            return new(numbers[0], numbers[^1]) { Ordered = new(numbers.Select(n => (char)n).ToArray()) };
+        }
+
+        internal int[] Ordinals() => Ordered is { } sequence
+            ? sequence[0] == First && sequence[^1] == Last ? sequence.Select(n => (int)n).ToArray() : []
+            : First >= 1 && Last > First && Last <= ComicStoryDraft.MaximumPanels
+                ? Enumerable.Range(First, Last - First + 1).ToArray() : [];
+
+        internal string Describe(bool italian) => Ordered is not null
+            ? string.Join(", ", Ordinals()) : italian ? $"{First}–{Last}" : $"{First} to {Last}";
+
+        internal bool Fits(ComicStoryDraft draft, Storyboard board)
+        {
+            int[] numbers = Ordinals();
+            return numbers.Length >= 2 && draft.Panels is { } panels
+                && numbers.All(number => number <= panels.Length)
+                && board.Scenes.Count + numbers.Length <= MaximumScenes;
+        }
     }
 
     internal sealed record BatchAppendReview(PanelRange Range, IReadOnlyList<AppendReview> Entries, string? Continuity);
@@ -56,19 +88,35 @@ internal static class ComicStoryboardBridge
 
     internal static PanelRange? AppendPanelsFromComposer(string? text)
     {
-        if (text is null || text.Length > 150 || text.Any(char.IsControl)) return null;
+        if (text is null) return null;
         string request = text.Trim();
-        if (request.EndsWith('?')) return null;
         if (request.EndsWith('.')) request = request[..^1];
-        if ((!request.StartsWith("add comic panels ", StringComparison.OrdinalIgnoreCase)
-            || !request.EndsWith(" as storyboard scenes", StringComparison.OrdinalIgnoreCase))
-            && (!request.StartsWith("aggiungi le vignette dalla ", StringComparison.OrdinalIgnoreCase)
-            || !request.EndsWith(" come scene dello storyboard", StringComparison.OrdinalIgnoreCase)))
-            return null;
-        Match match = BatchAppendCommand.Match(request);
-        return match.Success && int.TryParse(match.Groups["first"].Value, out int first)
-            && int.TryParse(match.Groups["last"].Value, out int last) && first < last && last <= ComicStoryDraft.MaximumPanels
-            ? new PanelRange(first, last) : default(PanelRange);
+        if (request.EndsWith('?')) return null;
+
+        // Explicit composer commands fail locally even when the ordinal list is
+        // malformed. A genuine question stays in ordinary Chat.
+        const string enPrefix = "add comic panels ", enSuffix = " as storyboard scenes";
+        const string itPrefix = "aggiungi le vignette ", itSuffix = " come scene dello storyboard";
+        PanelRange? ListOrRange(string prefix, string suffix)
+        {
+            if (!request.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+            bool hasComma = request.Contains(',');
+            bool complete = request.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+            if (!hasComma && !complete) return null;
+            if (!complete || text.Length > 150 || text.Any(char.IsControl)
+                || request.Length <= prefix.Length + suffix.Length) return default(PanelRange);
+            if (hasComma) return PanelRange.CaptureOrder(request[prefix.Length..^suffix.Length]);
+            return ParseRange();
+        }
+        return ListOrRange(enPrefix, enSuffix) ?? ListOrRange(itPrefix, itSuffix);
+
+        PanelRange ParseRange()
+        {
+            Match match = BatchAppendCommand.Match(request);
+            return match.Success && int.TryParse(match.Groups["first"].Value, out int first)
+                && int.TryParse(match.Groups["last"].Value, out int last) && first < last && last <= ComicStoryDraft.MaximumPanels
+                ? new PanelRange(first, last) : default(PanelRange);
+        }
     }
 
     internal static BatchAppendReview? SelectBatchAppend(ComicStoryDraft draft, Storyboard board, PanelRange range,
@@ -78,11 +126,12 @@ internal static class ComicStoryboardBridge
     internal static BatchAppendReview? SelectBatchAppendWithOptions(ComicStoryDraft draft, Storyboard board, PanelRange range,
         IReadOnlyList<(string Title, string Motion)> inputs, bool includeContinuity)
     {
-        if (!range.Fits(draft, board) || inputs.Count != range.Last - range.First + 1) return null;
+        int[] numbers = range.Ordinals();
+        if (!range.Fits(draft, board) || inputs.Count != numbers.Length) return null;
         var reviewed = new List<AppendReview>(inputs.Count);
         for (int i = 0; i < inputs.Count; i++)
         {
-            int number = range.First + i;
+            int number = numbers[i];
             if (BatchStillText(draft, number, includeContinuity) is not { } still
                 || SelectAppendCore(draft, board, number, inputs[i].Title, still, inputs[i].Motion) is not { } entry)
                 return null;

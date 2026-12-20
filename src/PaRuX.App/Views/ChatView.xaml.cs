@@ -4243,8 +4243,8 @@ namespace PaRuX.Views
                 else if (batch.First != 0 && ChatSession.Current.PrepareTextComicStoryboardBatchAppend(owner, batch) is { } textSelection)
                     _ = ShowTextComicStoryboardBatchAppendAsync(textSelection, text);
                 else
-                    ShowTransientStatus(T("Choose an increasing panel range with room in the active storyboard. The same character reference must match, or both the comic and storyboard must be text-only without a reference.",
-                        "Scegli un intervallo crescente di vignette che entri nello storyboard attivo. Deve coincidere il riferimento del personaggio, oppure fumetto e storyboard devono essere testuali e senza riferimento."));
+                    ShowTransientStatus(T("Choose distinct panel numbers in order, or an increasing range, with room in the active storyboard. The same character reference must match, or both the comic and storyboard must be text-only without a reference.",
+                        "Scegli numeri di vignette distinti nell’ordine desiderato oppure un intervallo crescente che entri nello storyboard attivo. Deve coincidere il riferimento del personaggio, oppure fumetto e storyboard devono essere testuali e senza riferimento."));
                 return;
             }
             if (ComicStoryboardBridge.AppendPanelFromComposer(text) is { } panelNumber)

@@ -44,6 +44,19 @@ public sealed class TextComicBatchSelectionTests
     }
 
     [Fact]
+    public void Unpinned_review_preserves_order_through_independent_reopen()
+    {
+        var (owner, _, _) = Fixture();
+        var selection = ComicStoryboardBridge.AppendPanelsFromComposer("Add comic panels 3, 1 as storyboard scenes")!.Value;
+        Assert.Equal(new[] { 3, 1 }, TextComicBatchSelection.PreviewPanels(owner, selection)!.Select(panel => panel.Number));
+        var proof = Assert.IsType<TextComicBatchSelection>(TextComicBatchSelection.Prepare(owner, selection, Inputs));
+        Assert.Equal(new[] { "Sea|Sunlit rocks|Move left", "Shore|Cloudy sky|Hold" }, proof.Review.Entries.Select(x => x.Fields));
+        var saved = System.Text.Json.JsonSerializer.Deserialize<Conversation>(System.Text.Json.JsonSerializer.Serialize(owner))!;
+        Assert.True(proof.MatchesPredecessor(saved));
+        Assert.Equal(new[] { "Sunlit rocks", "Cloudy sky" }, proof.ExpectedScenes([Id(), Id()])!.Skip(1).Select(scene => scene.Still));
+    }
+
+    [Fact]
     public void Matches_independent_saved_value_and_exact_reopened_activation()
     {
         var (owner, _, _) = Fixture();

@@ -150,17 +150,32 @@ public sealed partial class ChatSession
             notice = new ChatMessage
             {
                 Role = "assistant", CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = owner.Id,
-                Content = T($"Added panels {review.Range.First} to {review.Range.Last} as storyboard scenes {review.Entries[0].Position} to {review.Entries[^1].Position}. Nothing was rendered.",
-                    $"Aggiunte le vignette dalla {review.Range.First} alla {review.Range.Last} come scene dello storyboard dalla {review.Entries[0].Position} alla {review.Entries[^1].Position}. Non è stato generato nulla.")
+                Content = T($"Added panels {review.Range.Describe(italian: false)} as storyboard scenes {review.Entries[0].Position} to {review.Entries[^1].Position}. Nothing was rendered.",
+                    $"Aggiunte le vignette {review.Range.Describe(italian: true)} come scene dello storyboard dalla {review.Entries[0].Position} alla {review.Entries[^1].Position}. Non è stato generato nulla.")
             };
+            var expectedBoard = ComicStoryboardBridge.ExpectedAfterBatchAppend(selection.Board, review, ids);
+            bool AcceptsStagedSuffix() => owner.Messages.Count > edits.Length && ReferenceEquals(owner.Messages[^1], notice)
+                && owner.Messages.Skip(owner.Messages.Count - edits.Length - 1).Take(edits.Length).SequenceEqual(edits)
+                && ComicStoryboardBridge.MatchesBoard(expectedBoard, ReadStoryboard(owner));
+            bool OwnsWrite()
+            {
+                if (!Current() || !ReferenceEquals(selection.DraftMessage, LatestComicDraft(owner))
+                    || !AcceptsStagedSuffix()
+                    || !ReferenceEquals(selection.PinEvent, CurrentComicPin(owner))
+                    || selection.PinEvent.MessageId != selection.PinEventId
+                    || selection.PinEvent.CharacterReferenceIndex != selection.PinIndex) return false;
+                var (currentPin, currentDigest) = ChooseEditSource(owner, null, CharacterImageLimit);
+                return currentPin is not null && currentPin.FileName == selection.Name && currentPin.LocalPath == selection.Path
+                    && currentPin.MediaType == selection.MediaType && currentPin.SizeBytes == selection.Size
+                    && selection.Comic.Matches(owner, selection.DraftMessage, selection.PinEvent, currentPin.Id, currentDigest);
+            }
             owner.Messages.AddRange(edits);
             owner.Messages.Add(notice);
             bool saved = false;
             try
             {
-                if (Current() && ComicStoryboardBridge.MatchesBoard(
-                    ComicStoryboardBridge.ExpectedAfterBatchAppend(selection.Board, review, ids), ReadStoryboard(owner)))
-                    saved = HistoryStore.SaveComicStoryboardBatchAppend(owner, checkpoint, selection.Board, review, ids);
+                if (Current() && AcceptsStagedSuffix())
+                    saved = HistoryStore.SaveComicStoryboardBatchAppend(owner, checkpoint, selection.Board, review, ids, OwnsWrite);
             }
             finally
             {

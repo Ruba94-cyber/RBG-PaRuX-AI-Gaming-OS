@@ -187,7 +187,7 @@ public sealed partial class ChatView
 
     private Task ShowTextComicStoryboardBatchAppendAsync(ChatSession.TextComicBatchContext context, string composerText) =>
         ShowComicStoryboardBatchReviewAsync<TextComicBatchSelection>(context.Owner, context.Range, composerText,
-            (number, _) => context.Panels[number - context.Range.First].ImagePrompt,
+            (number, _) => context.Panels.Single(panel => panel.Number == number).ImagePrompt,
             (inputs, _) => context.Review(inputs),
             (confirmed, ownsReview) => ChatSession.Current.SaveTextComicStoryboardBatchAppend(context, confirmed, ownsReview),
             textOnly: true);
@@ -220,7 +220,7 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(continuity, "Chat_ComicStoryboard_BatchContinuity");
             fields.Children.Add(continuity);
         }
-        var inputs = Enumerable.Range(range.First, range.Last - range.First + 1).Select(number =>
+        var inputs = range.Ordinals().Select(number =>
         {
             var title = new TextBox { Header = T($"Scene title for panel {number}", $"Titolo scena per la vignetta {number}"),
                 Text = T($"Panel {number}", $"Vignetta {number}"), MaxLength = 96 };
