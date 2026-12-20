@@ -1,3 +1,9 @@
+## 2026-12-20 — Reject unsampled added STL features instead of dropping them
+
+The complete linked PrintableStlBuilderTests xUnit class passed 24/24 with two processors, including the rotated/rounded part, large thin-walled box, phone stand and cable clip. The new synthetic locating-ridge test reproduces the original silent feature drop (0/1 on exact baseline; 1/1 after the fix), then verifies the measurable ridge height and watertight output. No actual model inference, WinUI, slicer or printer test was run.
+
+Base `e05fbb6`.
+
 ## 2026-12-20 — Bound passive assistant idle observation bodies
 
 Actual linked passive quiescence, launch descriptor, release policy and xUnit passed 95/95 versus 83/95 on the exact original baseline. The exact byte boundary, unknown or contradictory length, and incomplete status and range evidence were exercised on controlled streams. No socket, real assistant, cache or VRAM release, native process or Windows test was run.

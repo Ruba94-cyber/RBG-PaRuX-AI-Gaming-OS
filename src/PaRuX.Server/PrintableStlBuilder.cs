@@ -140,9 +140,14 @@ internal static class PrintableStlBuilder
                     }
             }
             ct.ThrowIfCancellationRequested();
+            // Without one interior sample above the bed, this addition has
+            // no measured coverage. Do not silently export only the base:
+            // ask the design loop for a thicker or better placed feature.
+            if (within == 0)
+                return (null, $"added shape number {a + 1} is too small or too low to resolve on the mesh grid");
             // Compare the exact ratio; truncating within / 10 can hide an entirely erased small feature.
-            if (within > 0 && left * 10 < within)
-                return (null, $"the cuts remove almost all of added shape number {parts.Where(x => x.Op == "add").Take(a + 1).Count()}");
+            if (left * 10 < within)
+                return (null, $"the cuts remove almost all of added shape number {a + 1}");
         }
 
         var vertices = new List<Vector3>();

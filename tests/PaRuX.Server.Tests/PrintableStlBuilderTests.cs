@@ -132,6 +132,23 @@ public sealed class PrintableStlBuilderTests
     }
 
     [Fact]
+    public void The_same_clip_base_rejects_an_unsampled_locating_ridge_but_keeps_a_resolved_ridge()
+    {
+        // A 170 mm base samples at 1 mm; the thin ridge lies between the
+        // X sample planes but still overlaps the base and projects above it.
+        PrintablePart plate = Add(0, 0, 0, 170, 15, 4);
+        var thin = PrintableStlBuilder.Build([plate, Add(0.863, 0, 3.8, 0.5, 3, 2.2)]);
+        Assert.Null(thin.Mesh);
+        Assert.Contains("added shape number 2", thin.Problem, StringComparison.Ordinal);
+
+        var thick = PrintableStlBuilder.Build([plate, Add(0.863, 0, 3.8, 2.0, 3, 2.2)]);
+        Assert.Null(thick.Problem);
+        Assert.NotNull(thick.Mesh);
+        Assert.InRange(thick.Mesh.HeightMm, 5.7, 6.3);
+        AssertWatertight(thick.Mesh.Stl);
+    }
+
+    [Fact]
     public void Open_cable_clip_leaves_an_eight_millimetre_channel_and_a_flat_mounting_base()
     {
         var (mesh, problem) = PrintableStlBuilder.Build(
