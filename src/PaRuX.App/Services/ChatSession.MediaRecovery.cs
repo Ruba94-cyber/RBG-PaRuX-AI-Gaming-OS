@@ -619,7 +619,8 @@ namespace PaRuX.Services
                     try
                     {
                         sourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(characterSource, digest,
-                            CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                            CharacterImageLimit, cts.Token, requireCompletePng: scopedRetry?.Selection.RequiresCompletePng == true)
+                            .ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                     {

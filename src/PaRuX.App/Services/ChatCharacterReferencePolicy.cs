@@ -1489,6 +1489,8 @@ internal static class ChatCharacterReferencePolicy
         string? StillJob, ChatMessage Pin, string PinId, string PinDigest,
         string PinImageId, string PinImageName, string PinImagePath, string PinImageType, long PinImageSize, string? PinImageJob)
     {
+        internal bool RequiresCompletePng { get; init; }
+
         internal bool MatchesSource(ChatAttachment? source) =>
             source is not null && source.Id == StillId && source.FileName == StillName && source.LocalPath == StillPath
             && source.MediaType == StillType && source.SizeBytes == StillSize && source.MediaJobId == StillJob;
@@ -1566,7 +1568,7 @@ internal static class ChatCharacterReferencePolicy
         return new(owner, request, reply, owner.Id, request.MessageId!, reply.MessageId!, scope, active.ReopenedById,
             selected.Id, selected.RevisionId, selected.Motion, digest!, still.Id, still.FileName, still.LocalPath,
             still.MediaType, still.SizeBytes, still.MediaJobId, pin, pin.MessageId!, pin.CharacterReferenceDigest!,
-            pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId);
+            pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId) { RequiresCompletePng = selected.StillLineage is not null };
 
         bool Unique(string? id) => LocalStoryboardRenderArchive.IsCanonicalId(id)
             && owner.Messages.Count(row => row.MessageId == id) == 1;
@@ -1595,7 +1597,11 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal sealed record StoryboardVideoDispatch(Storyboard Board, ChatMessage Request, ChatMessage Reply,
-        string RequestId, string ReplyId, PaRuX.Contracts.StoryClipBinding Binding, string Motion, StoryboardVideoSource Source);
+        string RequestId, string ReplyId, PaRuX.Contracts.StoryClipBinding Binding, string Motion, StoryboardVideoSource Source)
+    {
+        internal bool RequiresCompletePng => Board.Scenes.Any(scene =>
+            scene.RevisionId == Binding.RevisionId && scene.StillLineage is not null);
+    }
 
     internal static StoryboardVideoDispatch? CaptureStoryboardVideoDispatch(Conversation chat,
         Storyboard? board, ChatMessage request, ChatMessage reply, long limit)
@@ -1706,6 +1712,39 @@ internal static class ChatCharacterReferencePolicy
             ? new(still.Id, still.MediaJobId!, digest!.ToUpperInvariant(),
                 Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(still.LocalPath))))
             : null;
+
+    internal sealed record WholeSceneStillReuse(string PinDigest, string ParentRevision, string Lineage,
+        StoryStillReuseReceipt Anchor);
+
+    // Reuse is a previously accepted local asset, not a new render or a
+    // replacement attachment. Both exact story histories must select it.
+    internal static WholeSceneStillReuse? ReviewWholeSceneStillReuse(Conversation owner, Conversation saved,
+        Storyboard reviewed, int sceneNumber, Scene proposed, long imageLimit, Func<ChatAttachment, bool> isManaged)
+    {
+        if (!MatchesNamedSceneEditCheckpoint(owner, saved, reviewed) || sceneNumber < 1 || sceneNumber > reviewed.Scenes.Count)
+            return null;
+        Scene prior = reviewed.Scenes[sceneNumber - 1];
+        if (proposed.Id != prior.Id || proposed.Title != prior.Title || proposed.Still != prior.Still
+            || proposed.Motion == prior.Motion || !LocalStoryboardRenderArchive.IsCanonicalId(prior.RevisionId)
+            || (prior.StillLineage?.Length ?? 0) > (MaximumStillParents - 1) * 33 - 1
+            || CurrentComicPin(owner)?.CharacterReferenceDigest is not { } pinDigest || !IsDigest(pinDigest)) return null;
+
+        var (livePin, livePinDigest) = ChooseEditSource(owner, null, imageLimit);
+        var (savedPin, savedPinDigest) = ChooseEditSource(saved, null, imageLimit);
+        if (livePin is null || savedPin is null || !SameStoryboardImage(livePin, savedPin)
+            || !string.Equals(livePinDigest, pinDigest, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(savedPinDigest, pinDigest, StringComparison.OrdinalIgnoreCase)
+            || !isManaged(livePin) || !isManaged(savedPin)) return null;
+
+        var (live, liveDigest) = ChooseActiveStoryboardStill(owner, imageLimit, prior.RevisionId, reviewed.ScopeId);
+        var (durable, durableDigest) = ChooseActiveStoryboardStill(saved, imageLimit, prior.RevisionId, reviewed.ScopeId);
+        if (live is null || durable is null || live.MediaType != "image/png" || !SameStoryboardImage(live, durable)
+            || !isManaged(live) || !isManaged(durable)
+            || MakeStillReuseReceipt(live, liveDigest) is not { } anchor
+            || MakeStillReuseReceipt(durable, durableDigest) != anchor) return null;
+        return new(pinDigest, prior.RevisionId,
+            prior.RevisionId + (prior.StillLineage is { } ancestors ? "," + ancestors : string.Empty), anchor);
+    }
 
     private static bool IsStillReuseReceipt(StoryStillReuseReceipt? anchor) =>
         anchor != null && LocalStoryboardRenderArchive.IsCanonicalId(anchor.AttachmentId)
@@ -4123,13 +4162,21 @@ internal static class ChatCharacterReferencePolicy
     internal static async Task<string> CaptureDigestAsync(ChatAttachment image, long limit, CancellationToken ct) =>
         Convert.ToHexString(SHA256.HashData(await ReadBytesAsync(image, limit, ct).ConfigureAwait(false)));
 
-    internal static async Task<string> ReadSourceAsync(ChatAttachment image, string? expectedDigest, long limit, CancellationToken ct)
+    internal static async Task<string> ReadSourceAsync(ChatAttachment image, string? expectedDigest, long limit,
+        CancellationToken ct, bool requireCompletePng = false)
     {
         if (!IsDigest(expectedDigest))
             throw new IOException("The character reference has no captured identity.");
         byte[] bytes = await ReadBytesAsync(image, limit, ct).ConfigureAwait(false);
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(expectedDigest!)))
             throw new IOException("The character reference no longer matches the original image.");
+        if (requireCompletePng)
+        {
+            if (!IsPinnedImageEditOutput(bytes, image.MediaType)
+                || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(bytes, MaximumBytes, ct))
+                throw new IOException("The retained storyboard still is not a complete supported PNG.");
+            ct.ThrowIfCancellationRequested();
+        }
         return Convert.ToBase64String(bytes);
     }
 

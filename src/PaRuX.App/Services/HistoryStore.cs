@@ -636,6 +636,69 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
 
+        internal static bool SaveWholeStoryboardMotionEdit(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, int sceneNumber, ChatCharacterReferencePolicy.Scene expected,
+            string fields, ChatCharacterReferencePolicy.WholeSceneStillReuse? reuse, long imageLimit,
+            Func<ChatAttachment, bool> isManaged, Func<bool> ownsWrite)
+        {
+            ChatAttachment? confirmedPin = null, confirmedStill = null;
+            Conversation? confirmedPredecessor = null;
+            ChatMessage? confirmedEdit = null, confirmedNotice = null;
+            return SaveCore(owner, localCheckpoint: true, checkpoint, (candidate, durable) =>
+            {
+                if (!ownsWrite() || sceneNumber < 1 || sceneNumber > reviewed.Scenes.Count
+                    || !MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                    || !MatchesStoryboardEditableHistory(owner, durable, stagedSuffix: 2)
+                    || !ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed))
+                    return false;
+                var prior = reviewed.Scenes[sceneNumber - 1];
+                if (prior.Id != expected.Id || prior.Still != expected.Still || prior.Motion == expected.Motion
+                    || prior.RevisionId == expected.RevisionId || expected.StillLineage != reuse?.Lineage
+                    || expected.StillAnchor != reuse?.Anchor
+                    || candidate.Messages[^2] is not { Role: "user", IsError: false, IsStreaming: false, Attachments.Count: 0 } edit
+                    || edit.MessageId != expected.RevisionId || edit.Content != fields
+                    || edit.CharacterReferenceAction != ChatCharacterReferencePolicy.StoryEdit
+                    || edit.CharacterReferenceOwnerId != candidate.Id || edit.CharacterStorySceneId != prior.Id
+                    || edit.CharacterStoryScopeId != reviewed.ScopeId || edit.CharacterReferenceDigest != reuse?.PinDigest
+                    || edit.CharacterStoryStillParentRevisionId != reuse?.ParentRevision || edit.CharacterStoryStillReuseReceipt != reuse?.Anchor
+                    || candidate.Messages[^1] is not { Role: "assistant", IsError: false, IsStreaming: false, Attachments.Count: 0 } notice
+                    || notice.CharacterReferenceAction != ChatCharacterReferencePolicy.StorySummary
+                    || notice.CharacterReferenceOwnerId != candidate.Id
+                    || ChatCharacterReferencePolicy.ReadStoryboard(candidate) is not { } updated
+                    || updated.ReopenedById != reviewed.ReopenedById || updated.ScopeId != reviewed.ScopeId
+                    || updated.Title != reviewed.Title || !updated.Scenes.SequenceEqual(reviewed.Scenes.Select(
+                        (scene, i) => i + 1 == sceneNumber ? expected : scene))) return false;
+
+                confirmedPredecessor = durable;
+                confirmedEdit = edit;
+                confirmedNotice = notice;
+                if (reuse is null) return true;
+                if (prior.Title != expected.Title) return false;
+                var (priorStill, priorDigest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(
+                    durable, imageLimit, prior.RevisionId, reviewed.ScopeId);
+                var (priorPin, priorPinDigest) = ChatCharacterReferencePolicy.ChooseEditSource(durable, null, imageLimit);
+                if (priorStill is null || priorPin is null || priorStill.MediaType != "image/png"
+                    || !string.Equals(priorPinDigest, reuse.PinDigest, StringComparison.OrdinalIgnoreCase)
+                    || !isManaged(priorStill) || !isManaged(priorPin) || reuse.ParentRevision != prior.RevisionId
+                    || ChatCharacterReferencePolicy.MakeStillReuseReceipt(priorStill, priorDigest) != reuse.Anchor
+                    || !ChatCharacterReferencePolicy.MatchesCurrentStoryboardStill(
+                        candidate, imageLimit, expected.RevisionId, reviewed.ScopeId, priorStill, priorDigest)) return false;
+                confirmedPin = priorPin;
+                confirmedStill = priorStill;
+                return true;
+            }, requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: () =>
+                ownsWrite() && confirmedPredecessor is not null
+                && MatchesStoryboardEditableHistory(owner, confirmedPredecessor, stagedSuffix: 2)
+                && owner.Messages is { Count: >= 2 } live
+                && SameSavedMessage(live[^2], confirmedEdit) && SameSavedMessage(live[^1], confirmedNotice)
+                && (reuse is null || confirmedPin is not null && confirmedStill is not null
+                    && isManaged(confirmedPin) && isManaged(confirmedStill)));
+
+            static bool SameSavedMessage(ChatMessage actual, ChatMessage? exact) => exact is not null
+                && JsonSerializer.SerializeToUtf8Bytes(actual, JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(exact, JsonOpts));
+        }
+
         internal static bool SaveNamedStoryboardSwap(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, StorySceneSwapReceipt swap, string markerId) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>

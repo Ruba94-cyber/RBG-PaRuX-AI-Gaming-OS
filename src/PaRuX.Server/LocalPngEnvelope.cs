@@ -38,4 +38,45 @@ internal static class LocalPngEnvelope
         }
         return false;
     }
+    // Existing generated-still consumers keep their envelope-only contract.
+    // Previously retained stills may enter a new video job only with complete
+    // chunk framing and all exact CRCs, not just a signature or metadata digest.
+    internal static bool IsCompleteWithValidChecksums(ReadOnlySpan<byte> bytes, long maximumBytes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsComplete(bytes, maximumBytes)) return false;
+        for (int offset = 8; offset < bytes.Length;)
+        {
+            int length = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes[offset..]);
+            ReadOnlySpan<byte> chunk = bytes.Slice(offset + 4, length + 4);
+            uint expected = BinaryPrimitives.ReadUInt32BigEndian(bytes[(offset + 8 + length)..]);
+            uint crc = uint.MaxValue;
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                if ((i & 0xffff) == 0) ct.ThrowIfCancellationRequested();
+                crc = ChunkChecksums.Table[(byte)(crc ^ chunk[i])] ^ (crc >> 8);
+            }
+            if (~crc != expected) return false;
+            offset += length + 12;
+        }
+        return true;
+    }
+
+    private static class ChunkChecksums
+    {
+        internal static readonly uint[] Table = BuildChunkCrcTable();
+    }
+
+    private static uint[] BuildChunkCrcTable()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < table.Length; i++)
+        {
+            uint entry = i;
+            for (int bit = 0; bit < 8; bit++)
+                entry = (entry >> 1) ^ ((entry & 1) != 0 ? 0xedb88320u : 0u);
+            table[i] = entry;
+        }
+        return table;
+    }
 }

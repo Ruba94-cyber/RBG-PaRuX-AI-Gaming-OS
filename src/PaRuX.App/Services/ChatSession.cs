@@ -3820,7 +3820,8 @@ namespace PaRuX.Services
                         try
                         {
                             videoSourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(scene,
-                                reviewedStoryboardStillDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                                reviewedStoryboardStillDigest, CharacterImageLimit, cts.Token,
+                                requireCompletePng: storyboardVideoDispatch?.RequiresCompletePng == true).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
                         {

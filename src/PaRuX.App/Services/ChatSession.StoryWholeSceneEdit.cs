@@ -302,6 +302,9 @@ public sealed partial class ChatSession
                     if (!Current() || IsBusy || _characterIntake) return;
                     Scene current = board.Scenes[command.Number - 1];
                     bool promptsChanged = current.Still != proposed.Still || current.Motion != proposed.Motion;
+                    bool motionOnly = current.Still == proposed.Still && current.Motion != proposed.Motion;
+                    if (motionOnly && checkpoint is null)
+                        checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
                     if (!promptsChanged && current.Title == proposed.Title)
                     {
                         text = titleOnly
@@ -310,17 +313,32 @@ public sealed partial class ChatSession
                             "Il titolo e le due descrizioni coincidono già. Nessuna modifica effettuata.");
                         error = false;
                     }
+                    else if (motionOnly && (checkpoint is not { } exactHistory
+                        || !MatchesNamedSceneEditCheckpoint(owner, exactHistory.Conversation, board)
+                        || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exactHistory)))
+                    {
+                        text = T("The scene or its saved chat changed. Reopen the chat before changing the motion.",
+                            "La scena o la chat salvata è cambiata. Riapri la chat prima di modificare il movimento.");
+                    }
                     else
                     {
+                        WholeSceneStillReuse? reuse = motionOnly ? ReviewWholeSceneStillReuse(owner, checkpoint!.Conversation,
+                            board, command.Number, proposed, CharacterImageLimit, IsManagedCharacterImage) : null;
                         edit = new ChatMessage
                         {
                             Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
                             CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
-                            CharacterStorySceneId = current.Id, CharacterStoryScopeId = board.ScopeId
+                            CharacterStorySceneId = current.Id, CharacterStoryScopeId = board.ScopeId,
+                            CharacterReferenceDigest = reuse?.PinDigest, CharacterStoryStillParentRevisionId = reuse?.ParentRevision,
+                            CharacterStoryStillReuseReceipt = reuse?.Anchor
                         };
-                        Scene expected = promptsChanged ? proposed with { RevisionId = edit.MessageId! }
+                        Scene expected = promptsChanged ? proposed with
+                            { RevisionId = edit.MessageId!, StillLineage = reuse?.Lineage, StillAnchor = reuse?.Anchor }
                             : current with { Title = proposed.Title };
-                        string success = namedStillEdit
+                        string success = reuse is not null
+                            ? T("Motion updated. The same saved still can be animated once its file is verified. Earlier clips and narration remain in this chat but are not part of this revision.",
+                                "Movimento aggiornato. Puoi animare la stessa immagine salvata dopo la verifica del file. Le clip e la narrazione precedenti restano nella chat, ma non fanno parte di questa revisione.")
+                            : namedStillEdit
                             ? T("Image description updated. The title and movement were kept. The new revision needs its own media; none was generated.",
                                 "Descrizione dell’immagine aggiornata. Titolo e movimento invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
                             : namedMotionEdit
@@ -348,8 +366,11 @@ public sealed partial class ChatSession
                                 // Named changes use the existing exact local checkpoint comparison.
                                 bool localCheckpoint = namedEdit || !titleOnly
                                     || owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
-                                saved = namedEdit
-                                    ? HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)
+                                saved = motionOnly
+                                    ? HistoryStore.SaveWholeStoryboardMotionEdit(owner, checkpoint!, board, command.Number,
+                                        expected, fields, reuse, CharacterImageLimit, IsManagedCharacterImage,
+                                        () => Current() && !IsBusy && !_characterIntake)
+                                    : namedEdit ? HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)
                                     : HistoryStore.Save(owner, localCheckpoint);
                                 notifySharedSave = saved && !localCheckpoint;
                             }

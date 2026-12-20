@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the exact still across reviewed motion-only scene edits
+
+Actual linked story handler and SQLite CAS replays passed 50/50; the exact original path passed 43/43 inherited cases with no whole-scene reuse API. Named and numbered edits keep only the exact prior owned PNG and unchanged character reference, including a reopened chat and another edit. Live/durable scope or file changes retire reuse; publication rechecks exact predecessors. Future scoped initial/retry video uses one bounded byte read and verifies the saved digest and complete PNG including chunk checksums and pixel bounds. Ordinary images and pinned/non-reused video retain their previous policy. Native Windows WinUI, rendering, CUDA, video and resident Diffusers remain NOT RUN.
+
+Integration range base `d0e7f2f`.
+
 ## 2026-12-20 — Bind Document Search indexing to its exact reviewed registration
 
 Actual linked ASP.NET, SQLite registry/index and owner admission passed 7/7. Exact Settings/Document Search callback and visit-scope replay passed 25/25 three successive times. A one-use current review binds the registered folder incarnation, restore generation and current job revision. Owner transport, current card and same Core are required, and older/replaced rows and scopes refuse; accepted work is not replayed. Explicit disabled-source maintenance does not enable Chat. No actual user files, native WinUI, loopback socket attestation, ONNX or Windows indexing was exercised.
