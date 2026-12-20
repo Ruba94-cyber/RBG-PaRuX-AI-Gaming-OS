@@ -115,6 +115,60 @@ working profile, installed personal models or private history.
    not file paths, hashes, candidate names, prompts or raw logs. No results
    here establish live GPU speed, promotion, or release readiness.
 
+### Verify interrupted storyboard recovery and narrated montage on Windows
+
+Run this one-command guided check only in an authorized, isolated synthetic
+Windows workspace with an already configured supported local image/video
+renderer and managed Story encoder. Use the reviewed client and Core
+executables and a trusted existing **decoder** `ffmpeg.exe` with sibling
+`ffprobe.exe`; that decoder is independent of PaRuX's managed encoder. The
+command will not start PaRuX, contact Core, open histories, read credentials,
+modify journals, install anything, download models or touch unrelated files.
+
+```powershell
+python tools/validation-runs/run-storyboard-recovery.py --windows-client $clientExe --core $coreExe --ffmpeg $trustedFfmpeg --new-fixture-dir $newLocalFixtureDirectory
+```
+
+The runner creates a small fictional character PNG and distinct 0.6-second
+PCM WAVs within the new directory. Its manual prompts guide two **16:9**
+scenes (strongly different red and blue backgrounds, each 1–6 seconds),
+individual animation of A then B, closing only Desktop after B's accepted
+job is recorded but before attachment, and reopening the same saved Chat.
+If a reviewed local diagnostics view exposes B's accepted job ID before the
+close, enter it when prompted. The runner compares it to B's final verified
+receipt without retaining or printing it; if that ID is unavailable, the
+interrupted-recovery evidence remains blocked even if the montage can be
+decoded. Keep the existing Core and local renderer running. If the close cancels the
+job, the accepted job cannot be identified, the same Core cannot be
+confirmed, or the exact completed B cannot be recovered, record `BLOCKED`
+or `NOT RUN` rather than retrying. Do not edit the durable media or Chat
+journals to manufacture the interrupted state. After recovery, attach A/B's
+respective WAVs, move B before A, and run `Check storyboard scene 1` and
+`Check storyboard scene 2` **after the reorder** to obtain two distinct Core
+JSON receipts. Export using `/character story assemble-narrated`. Confirm
+the same output stays attached after reopening and test a different synthetic
+Chat for safe recovery refusal.
+
+When asked to inspect, supply read-only local copies of the original A MP4,
+the recovered B MP4, their exact one-scene verified JSON receipts in that
+post-reorder state, and the final montage MP4. Only use synthetic copies
+from this run (each MP4 up to 16 MiB). The checker binds each source's hash,
+size and order to the corresponding verified receipt; then it decodes
+distinct frame samples, checks B before A, and measures 880 Hz then 440 Hz
+plus silence after each short cue. The final normalized H.264/AAC
+container and duration cannot substitute for these decoded checks. The
+offline helper does not read raw model/job logs or authenticate who observed
+the workflow, which model served, continuity, or GPU use; the operator
+records native workflow and GPU observations separately. A `PASS` content
+result alone is not native evidence, nor is a Linux synthetic fixture.
+
+Keep the local fixture and its new `storyboard-observations.json` private.
+The report and stdout contain only statuses and exact tool/build hashes,
+not paths, source frames, job IDs or prompts. Exit 0 means a complete
+operator record plus verified decoded fixture content, **not** release
+certification and **not** necessarily a GPU observation. Noninteractive or non-Windows runs report `NOT RUN` without creating files. The combined Windows
+validation report does not infer a native result from this check.
+
 ### Verify Incognito on the paired Windows PC and Android device
 
 This is a separate physical acceptance check. The combined runner always

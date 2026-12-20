@@ -1,3 +1,9 @@
+## 2026-12-20 — Guide native storyboard recovery and verify decoded scene order
+
+The new Python guided Windows acceptance runner passed 11/11 offline cases, including real local Linux FFmpeg/ffprobe composite positives and wrong original-job, swapped decoded image/sound and missing-silence refusals. The existing independent range-edit checker passed a further 8/8. The owner command in the validation README hashes reviewed binaries, creates a new local synthetic fixture and instructs the operator to recover the exact preexisting job after closing and reopening Chat, without starting PaRuX or altering its journals. Its independent decoder verifies output order and narration; operator observations are not inferred from that test. Unsupported or noninteractive platforms report NOT RUN before I/O. Native WinUI, running Core close/reopen, managed encoder, GPU and actual character continuity remain NOT RUN.
+
+Integration range base `438a346`.
+
 ## 2026-12-20 — Exercise the installed candidate file check with the Windows acceptance tool
 
 The expanded PowerShell acceptance harness passed 239 offline checks versus 126 on the exact original path before adding file-check coverage. The production attestation adapter compiled and synthetic fixed-request, bounded response and peer-retirement checks passed without sockets or credentials. On the native reference PC: `pwsh -NoProfile -File tools/validation-runs/check-reviewed-shortlist.ps1 -CheckExistingCandidateFile -BootstrapPath $bootstrap -CoreExecutable $server -CandidateKey $candidate -ManagedFileName $file -PublisherSha256 $sha -PublisherSizeBytes $bytes -ExpectFile Matched`. An already-reviewed mismatch or unavailable case can be recorded explicitly; refusal is not byte proof. On Linux the direct CLI returns exit 2 with all gates NOT RUN before any Core read. Real Windows transport, WinUI, GPU and runtime-held file/SHA-at-Use remain NOT RUN.
