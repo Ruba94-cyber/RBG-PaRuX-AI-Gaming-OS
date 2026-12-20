@@ -2456,8 +2456,13 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             ct.ThrowIfCancellationRequested();
             return; // An unparsable MATCH string never breaks a non-cancelled search.
         }
+        if (ranked.Count == 0) return;
+        // Reuse the same prepared SQLite lookup for this ranked batch. Keep
+        // hydration order and the per-hit cancellation and scope checks.
+        using SqliteCommand hydration = CreateHydrationCommand(c, namedFile);
         foreach ((long id, double bm25) in ranked)
-            Hydrate(c, id, boost * (1.0 + Math.Min(Math.Max(-bm25, 0), 50) / 50.0), label, sources, hits, ct, namedFile);   // bm25() is negative: lower = better
+            Hydrate(c, id, boost * (1.0 + Math.Min(Math.Max(-bm25, 0), 50) / 50.0), label, sources, hits, ct,
+                namedFile, hydration);   // bm25() is negative: lower = better
     }
 
     private void CollectScan(SqliteConnection c, string term, int limit, IReadOnlyCollection<string>? sources,
@@ -2498,15 +2503,24 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             + ".source_id IN (SELECT value FROM json_each($allowedSourceIds))";
     }
 
+    private static SqliteCommand CreateHydrationCommand(SqliteConnection connection, NamedFileSelection? namedFile)
+    {
+        SqliteCommand command = connection.CreateCommand();
+        command.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash,k.ord,f.tier
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + AppendNamedFileRestriction(command, namedFile, "f") + ";";
+        command.Parameters.Add("$i", SqliteType.Integer);
+        return command;
+    }
+
     private void Hydrate(SqliteConnection c, long chunkId, double score, string label, IReadOnlyCollection<string>? sources,
-        Dictionary<long, KnowledgeHit> hits, CancellationToken ct, NamedFileSelection? namedFile = null)
+        Dictionary<long, KnowledgeHit> hits, CancellationToken ct, NamedFileSelection? namedFile = null,
+        SqliteCommand? reusable = null)
     {
         ct.ThrowIfCancellationRequested();
         if (hits.TryGetValue(chunkId, out KnowledgeHit? known)) { hits[chunkId] = known with { Score = known.Score + score }; return; }
-        using SqliteCommand cmd = c.CreateCommand();
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash,k.ord,f.tier
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + AppendNamedFileRestriction(cmd, namedFile, "f") + ";";
-        cmd.Parameters.AddWithValue("$i", chunkId);
+        using SqliteCommand? owned = reusable is null ? CreateHydrationCommand(c, namedFile) : null;
+        SqliteCommand cmd = reusable ?? owned!;
+        cmd.Parameters["$i"].Value = chunkId;
         ct.ThrowIfCancellationRequested();
         using SqliteDataReader r = cmd.ExecuteReader();
         if (!DocumentSearchReadFence.ReadCurrent(r.Read, ct)) return;

@@ -1,3 +1,9 @@
+## 2026-12-20 — Reuse SQLite statements for ranked document hydration
+
+Actual linked SQLite/FTS, retrieval and cancellation replay passed 24/24 on both variants; the separate opt-in replay passed 6/6 on each and produced five identical full-record digests. Cancellation during the second hydration left no partial result or WAL-blocking reader. Eight alternating process pairs on one Debian x86-64 host with .NET 10.0.302 and the same store (3,000 synthetic files, 30,000 chunks) gave 64 warm samples per variant/workload. Scoped exact search at 50 hits improved p50/p95 from 60.005/87.323 ms to 24.032/31.770 ms and managed allocations from 935,896 to 546,192 bytes per query. All five workloads had identical serialized hits, including citations, scores and order; allocation savings ranged from 33–44%. Run the opt-in KnowledgeFtsHydrationTests with PARUX_BENCH_RAG_FTS=1 and DOTNET_TieredCompilation=0 on both revisions and compare the emitted proof and sample lines. This is a PaRuX-before/after synthetic result, not a competitor or Windows claim. Native Windows/WinUI, ONNX and matched competitor performance remain NOT RUN.
+
+Base `7105782`.
+
 ## 2026-12-20 — Exercise complete and invalid split-GGUF rosters
 
 Actual linked Onboarding, Model Hub Start and split-roster regression replay passed 311/311. The initial wider replay with the former fixture passed 308/310: its supposed valid split used unnumbered file names. The corrected fixture verifies both numbered positive controls and includes a separate unnumbered negative case with matching byte and hash metadata. The same 311 checks also passed on the original production sources with this fixture, confirming no production guard was relaxed. Two existing CS8602 warnings in neighboring Onboarding tests remain. Live publisher, split acquisition, runtime and WinUI remain NOT RUN.
