@@ -884,9 +884,10 @@ namespace PaRuX.Views
                     locateStatus.Text += GameUi.T(" The exact row is unavailable within the preview limits.",
                         " La riga esatta non è disponibile entro i limiti dell’anteprima.");
             };
+            bool clearingFindingDiffFilters = false;
             void ApplyFindingDiffFilters()
             {
-                if (!isCurrent()) return;
+                if (!isCurrent() || clearingFindingDiffFilters) return;
                 ClearLocatedLine();
                 matchingRows.Clear();
                 bool onlyReportedLines = lineFilter.IsChecked == true;
@@ -952,12 +953,23 @@ namespace PaRuX.Views
             lineFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             clearFilter.Click += (_, _) =>
             {
-                if (!isCurrent()) return;
-                lineFilter.IsChecked = false;
-                literalFilter.IsChecked = false;
-                sideFilter.SelectedIndex = 0;
-                compositionFilter.SelectedIndex = 0;
-                filter.Text = string.Empty;
+                if (!isCurrent() || clearingFindingDiffFilters) return;
+                // The controls raise change events synchronously. An intermediate filter
+                // could discard the selected block even though the final reset shows it.
+                clearingFindingDiffFilters = true;
+                try
+                {
+                    lineFilter.IsChecked = false;
+                    literalFilter.IsChecked = false;
+                    sideFilter.SelectedIndex = 0;
+                    compositionFilter.SelectedIndex = 0;
+                    filter.Text = string.Empty;
+                }
+                finally
+                {
+                    clearingFindingDiffFilters = false;
+                }
+                ApplyFindingDiffFilters();
                 filter.Focus(FocusState.Programmatic);
             };
             var preview = new ContentDialog

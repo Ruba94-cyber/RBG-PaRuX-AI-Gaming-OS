@@ -1,3 +1,9 @@
+## 2026-12-20 — Clear finding diff filters without losing the selected block
+
+Actual linked snapshot parsing, finding policy and exact filter event handlers passed 66/66 compared with 64/66 on the exact original baseline. The original dropped a selected block when the synchronous control events rendered an intermediate filter combination. Clear now rebuilds once from the complete reset and preserves the current block; retired views remain unchanged. The event replay used inert controls; WinUI, Git and project files were not exercised.
+
+Base `a270800`.
+
 ## 2026-12-20 — Require a whole reply before reporting paid API usage
 
 Actual linked task runner, transport, response reader and focused xUnit passed 79/79 versus 71/79 on the exact original baseline. The paid audit refused 202, 206, ranged replies and contradictory length declarations, without dropping valid text, changing the worst-case estimate or retrying. Complete replies retained exact usage. Inert HTTP handler only; no real provider, charge or Windows run.

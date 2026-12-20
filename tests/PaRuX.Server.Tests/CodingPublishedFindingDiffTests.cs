@@ -331,6 +331,32 @@ public sealed class CodingPublishedFindingDiffTests
     }
 
     [Fact]
+    public void Clearing_published_finding_filters_renders_only_the_final_combination()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views",
+            "ChatView.SelectiveHunkReview.cs"));
+        int apply = view.IndexOf("void ApplyFindingDiffFilters()", StringComparison.Ordinal);
+        int clear = view.IndexOf("clearFilter.Click += (_, _) =>", apply, StringComparison.Ordinal);
+        int end = view.IndexOf("var preview = new ContentDialog", clear, StringComparison.Ordinal);
+        Assert.True(apply >= 0 && clear > apply && end > clear);
+        string rebuild = view[apply..clear];
+        int guard = rebuild.IndexOf("if (!isCurrent() || clearingFindingDiffFilters) return;", StringComparison.Ordinal);
+        Assert.InRange(guard, 0, rebuild.IndexOf("matchingRows.Clear()", StringComparison.Ordinal) - 1);
+
+        string reset = view[clear..end];
+        int begin = reset.IndexOf("clearingFindingDiffFilters = true;", StringComparison.Ordinal);
+        int update = reset.IndexOf("lineFilter.IsChecked = false;", StringComparison.Ordinal);
+        int finalControl = reset.IndexOf("filter.Text = string.Empty;", StringComparison.Ordinal);
+        int release = reset.IndexOf("clearingFindingDiffFilters = false;", StringComparison.Ordinal);
+        int render = reset.IndexOf("ApplyFindingDiffFilters();", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && update > begin && finalControl > update && release > finalControl && render > release);
+        Assert.Equal(render, reset.LastIndexOf("ApplyFindingDiffFilters();", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Native_filter_consumes_only_admitted_snapshot_never_a_new_request_or_apply()
     {
         const string relativePath = "src/PaRuX.App/Views/ChatView.SelectiveHunkReview.cs";
@@ -342,7 +368,7 @@ public sealed class CodingPublishedFindingDiffTests
         int start = view.IndexOf("void ApplyFindingDiffFilters()", admission, StringComparison.Ordinal);
         int end = view.IndexOf("var preview = new ContentDialog", start, StringComparison.Ordinal);
         string filter = view[start..end];
-        Assert.Contains("if (!isCurrent()) return;", filter);
+        Assert.Contains("if (!isCurrent() || clearingFindingDiffFilters) return;", filter);
         Assert.Contains("(!onlyReportedLines || coversReportedLines)", filter);
         Assert.Contains("MatchesChangedText(hunk, filter.Text, side)", filter);
         Assert.Contains("sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();", filter);
