@@ -123,6 +123,31 @@ tests and emulator results cannot update this field. Use the same reviewed
 builds, an authorized pair and synthetic prompts only. Keep notes local and
 record only outcomes, exact build identifiers and any missing steps.
 
+For an owner-guided run, use this single command in an interactive Windows
+terminal with Python 3.11 or later. Supply the actual reviewed client executable,
+APK installed on the paired phone, and Core executable. Paths must be on a
+local fixed drive. The ZIP option is optional; it is opened only after separate
+confirmation that this exact export is authorized and synthetic-only. Omit
+that option if you cannot authorize/inspect the portable backup.
+
+```powershell
+python tools/validation-runs/run-paired-incognito.py --windows-client $clientExe --android-apk $reviewedApk --core $coreExe --receipt $newLocalReceipt --inspect-synthetic-archive $newSyntheticZip
+```
+
+The runner hashes the reviewed artifacts, generates six distinct synthetic
+markers and guides the observations below. Use the markers in the indicated
+turns only; append a request that relies on the preceding private turn when
+sending a private follow-up. Keep the terminal private: its prompts display
+these synthetic markers locally, but the new receipt and standard output
+contain metadata only. Do not capture or share the terminal transcript. The
+runner cannot confirm what is actually installed, establish a pair, drive
+either client, view live history, perform a restart or initiate an export.
+An absent marker cannot pass without its ordinary control and both private
+turns from that origin. Press `q` to finish with unchecked items marked `NOT RUN`.
+A valid result without an authorized archive stays `NOT RUN` or `BLOCKED`.
+Exit 0 means only **MANUAL RECORD COMPLETE**, never native certification.
+The same procedure can also be followed manually:
+
 1. Enable the ordinary history-sharing mode and verify an ordinary synthetic
    conversation appears on the other client. Test both directions before using
    absence as evidence; an inactive sync path cannot prove isolation.

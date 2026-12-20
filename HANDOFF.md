@@ -1,3 +1,9 @@
+## 2026-12-20 — Guide native paired Incognito acceptance without retaining content
+
+The new Python guided runner and existing assessor and archive inspector passed 34/34 in offline fixture replay; the 20 pre-existing tests also passed on the exact original path. The runner hashes the reviewed local Windows client, Android APK and Core, requires operator confirmation of the installed pair, and records only build digests plus the existing v3 outcomes, never conversation text or synthetic markers. A failed ordinary control blocks absence credit but does not suppress observed private exposure. The optional synthetic ZIP read requires independent confirmation and reuses the bounded inspector. On Linux direct invocation was NOT RUN before input or artifact reads. No app, network, pairing, credentials or real history are accessed by automation. Native Windows path and physical Android/Windows sync, restart and backup/export remain NOT RUN.
+
+Integration range base `b6d28d0`.
+
 ## 2026-12-20 — Confirm protected Corporate account setup in Settings
 
 Actual linked in-process owner route, protected fixture roots, sealed SQLite transactions, archive regressions and exact Settings consent replay passed 135/135. Explicit independent owner confirmations publish the installation identity then initialize an empty vault on the same attested Core, with bounded single-use review and no path, password, login, account writes, permission changes outside staged state or retries. Denied, changed, expired and replayed requests and cancellation before final moves did not publish. Existing account and archive boundaries remained intact; the empty audit does not invent an account or event. Native WinUI, peer attestation, Windows DPAPI/ACL, physical provisioning and account sessions remain NOT RUN.
