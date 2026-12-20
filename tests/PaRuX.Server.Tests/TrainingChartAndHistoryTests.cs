@@ -157,12 +157,30 @@ public sealed class TrainingChartAndHistoryTests : IDisposable
         string csv = TrainingRunHistoryStore.ToCsv(new[]
         {
             new TrainingMetricSample { Step = 1, Loss = 1.5, LearningRate = 2e-4 },
-            new TrainingMetricSample { Step = 2, GpuUtilPercent = 80, VramMib = 4096 }
+            new TrainingMetricSample { Step = 2, GpuUtilPercent = 80, VramMib = 4096 },
+            new TrainingMetricSample { Step = 3, WorkerCudaAllocatedMib = 123.5, WorkerCudaAllocationStep = 19 }
         });
         string[] lines = csv.TrimEnd('\n').Split('\n');
-        Assert.Equal("step,loss,grad_norm,learning_rate,epoch,tokens_per_second,gpu_util_percent,vram_mib", lines[0]);
-        Assert.Equal("1,1.5,,0.0002,,,,", lines[1]);
-        Assert.Equal("2,,,,,,80,4096", lines[2]);
+        Assert.Equal("step,loss,grad_norm,learning_rate,epoch,tokens_per_second,gpu_util_percent,vram_mib,worker_cuda_allocated_mib,worker_cuda_step", lines[0]);
+        Assert.Equal("1,1.5,,0.0002,,,,,,", lines[1]);
+        Assert.Equal("2,,,,,,80,4096,,", lines[2]);
+        Assert.Equal("3,,,,,,,,123.5,19", lines[3]);
+    }
+
+    [Fact]
+    public void Worker_allocator_round_trips_at_its_worker_step_without_reinterpreting_history()
+    {
+        TrainingJobStatus job = Job(2);
+        job.History[0].VramMib = 2077;
+        job.History[1].WorkerCudaAllocatedMib = 118.75;
+        job.History[1].WorkerCudaAllocationStep = 12;
+        TrainingRunHistoryStore.Save(_root, job);
+        var samples = TrainingRunHistoryStore.Load(_root, job.Id).Value!.Samples;
+        Assert.Equal(2077, samples[0].VramMib);
+        Assert.Null(samples[0].WorkerCudaAllocatedMib);
+        Assert.Null(samples[1].VramMib);
+        Assert.Equal(118.75, samples[1].WorkerCudaAllocatedMib);
+        Assert.Equal(12, samples[1].WorkerCudaAllocationStep);
     }
 
     [Fact]

@@ -41,14 +41,18 @@ namespace PaRuX.Views
                 (TrainingChartModel.SeriesKind.GradientNorm, "Gradient norm", "Norma del gradiente", s => s.GradientNorm),
                 (TrainingChartModel.SeriesKind.LearningRate, "Learning rate", "Learning rate", s => s.LearningRate),
                 (TrainingChartModel.SeriesKind.TokensPerSecond, "Tokens per second", "Token al secondo", s => s.TokensPerSecond),
-                (TrainingChartModel.SeriesKind.GpuUtilPercent, "GPU utilisation %", "Utilizzo GPU %", s => s.GpuUtilPercent),
-                (TrainingChartModel.SeriesKind.VramMib, "VRAM (MiB)", "VRAM (MiB)", s => s.VramMib),
+                (TrainingChartModel.SeriesKind.GpuUtilPercent, "Historical device GPU utilisation % (unverified)", "Utilizzo GPU storico % (non verificato)", s => s.GpuUtilPercent),
+                (TrainingChartModel.SeriesKind.VramMib, "Historical device VRAM (MiB, unverified)", "VRAM storica del dispositivo (MiB, non verificata)", s => s.VramMib),
+                (TrainingChartModel.SeriesKind.WorkerCudaAllocatedMib, "Training worker CUDA tensor memory (MiB)",
+                    "Memoria tensoriale CUDA del processo di addestramento (MiB)", s => s.WorkerCudaAllocatedMib),
             };
             int shown = 0;
             foreach (var def in defs)
             {
                 TrainingChartModel.Series series = TrainingChartModel.Build(
-                    def.Kind, history.Select(h => ((double)h.Step, def.Pick(h))));
+                    def.Kind, history.Select(h => def.Kind == TrainingChartModel.SeriesKind.WorkerCudaAllocatedMib
+                        ? ((double)h.WorkerCudaAllocationStep.GetValueOrDefault(), h.WorkerCudaAllocationStep > 0 ? def.Pick(h) : null)
+                        : ((double)h.Step, def.Pick(h))));
                 if (!series.HasData) continue;
                 Children.Add(BuildChart(series, T(def.En, def.It)));
                 shown++;

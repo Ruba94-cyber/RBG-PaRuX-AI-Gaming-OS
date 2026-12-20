@@ -13,7 +13,7 @@ namespace PaRuX.Intelligence;
 /// </summary>
 public static class TrainingChartModel
 {
-    public enum SeriesKind { Loss, GradientNorm, LearningRate, TokensPerSecond, GpuUtilPercent, VramMib }
+    public enum SeriesKind { Loss, GradientNorm, LearningRate, TokensPerSecond, GpuUtilPercent, VramMib, WorkerCudaAllocatedMib }
 
     public readonly record struct Point(double Step, double Value);
 

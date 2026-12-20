@@ -1132,6 +1132,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                 four_bytes = workerThresholds.Four
             }
             : null;
+        string? allocatorObservation = gpuPlan.Strategy == "single" ? Guid.NewGuid().ToString("N") : null;
         var config = new
         {
             train_jsonl = Path.GetFullPath(request.TrainJsonlPath),
@@ -1161,6 +1162,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             gpu_device_ids = gpuPlan.ExplicitDeviceIds,
             gpu_expected_count = gpuPlan.DeviceCount,
             cuda_batch_budget = workerBatchBudget,
+            allocator_observation = allocatorObservation,
             checkpoint_steps = Math.Clamp(Math.Min(request.MaxSteps, 50), 1, 50),
             resume_checkpoint = resumeCheckpoint
         };
@@ -1191,7 +1193,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             // that happened during Start invokes the callback immediately on registration.
             using var stop = executionLink.Token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
             TryPersistEntry(entry);
-            Task stdoutTask = PumpAsync(process.StandardOutput, entry);
+            Task stdoutTask = PumpAsync(process.StandardOutput, entry, allocatorObservation);
             Task stderrTask = PumpAsync(process.StandardError, entry);
             await process.WaitForExitAsync().ConfigureAwait(false);
             await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
@@ -1382,10 +1384,25 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         _ => null
     };
 
-    private async Task PumpAsync(StreamReader reader, Entry entry)
+    private async Task PumpAsync(StreamReader reader, Entry entry, string? allocatorObservation = null)
     {
+        int lastAllocatorStep;
+        lock (entry.Gate)
+            lastAllocatorStep = entry.Status.History.LastOrDefault(s => s.WorkerCudaAllocationStep.HasValue)
+                ?.WorkerCudaAllocationStep ?? 0;
+        (int Step, double Mib, double Loss)? pendingAllocation = null;
+        bool seenAllocationLine = false;
         while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
         {
+            if (line.StartsWith(WorkerAllocationPrefix, StringComparison.Ordinal))
+            {
+                pendingAllocation = seenAllocationLine ? null : ReadWorkerAllocation(line, allocatorObservation);
+                seenAllocationLine = true;
+                continue; // This internal receipt never enters user-facing output or retained history.
+            }
+            var allocation = pendingAllocation;
+            pendingAllocation = null;
+            seenAllocationLine = false;
             if (!string.IsNullOrWhiteSpace(line)) entry.RecentOutput.Record(line);
             if (ReadWorkerGpuBatchRefusal(line) is { } refusal)
             {
@@ -1403,11 +1420,19 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             TrainingMetricsParser.Sample sample = TrainingMetricsParser.Parse(line);
             if (sample.HasAnything)
             {
-                (double? GpuUtilPercent, double? VramMib)? resources = sample.Loss.HasValue ? ReadResources() : null;
+                double? allocatorMib = null;
+                int? allocatorStep = null;
+                if (allocation is { } candidate && candidate.Step > lastAllocatorStep
+                    && candidate.Step <= entry.Status.TotalSteps && sample.Loss == candidate.Loss)
+                {
+                    allocatorMib = candidate.Mib;
+                    allocatorStep = candidate.Step;
+                    lastAllocatorStep = candidate.Step;
+                }
                 lock (entry.Gate)
                 {
                     if (!IsTerminal(entry.Status.Status))
-                        ApplyMetricSample(entry.Status, sample, resources);
+                        ApplyMetricSample(entry.Status, sample, null, allocatorMib, allocatorStep);
                 }
                 continue;
             }
@@ -1447,27 +1472,36 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     private static void ApplyMetricSample(
         TrainingJobStatus status,
         TrainingMetricsParser.Sample sample,
-        (double? GpuUtilPercent, double? VramMib)? resources)
+        (double? GpuUtilPercent, double? VramMib)? resources,
+        double? allocatorMib = null, int? allocatorStep = null)
     {
         if (sample.Loss.HasValue) status.LastLoss = sample.Loss.Value;
         if (sample.GradientNorm.HasValue) status.LastGradientNorm = sample.GradientNorm.Value;
         if (sample.LearningRate.HasValue) status.LastLearningRate = sample.LearningRate.Value;
         if (sample.Epoch.HasValue) status.LastEpoch = sample.Epoch.Value;
-        AppendHistory(status, sample, resources);
+        AppendHistory(status, sample, resources, allocatorMib, allocatorStep);
         status.Stage = "Training";
         status.UpdatedUtc = DateTime.UtcNow;
     }
 
     internal const int MaximumHistorySamples = 500;
 
-    /// <summary>Optional GPU utilisation / VRAM sampler. Null (the default) records no resource
-    /// series at all - absent data is never reported as zero.</summary>
-    internal Func<(double? GpuUtilPercent, double? VramMib)?>? ResourceReader { get; set; } = TrainingGpuSampler.Shared.Read;
+    private const string WorkerAllocationPrefix = "[PaRuX CUDA allocation] ";
 
-    private (double? GpuUtilPercent, double? VramMib)? ReadResources()
+    internal static (int Step, double Mib, double Loss)? ReadWorkerAllocation(string line, string? observation)
     {
-        try { return ResourceReader?.Invoke(); }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return null; }
+        if (observation is null || line.Length > 160 || !line.StartsWith(WorkerAllocationPrefix, StringComparison.Ordinal))
+            return null;
+        string[] fields = line[WorkerAllocationPrefix.Length..].Split(' ');
+        const System.Globalization.NumberStyles Integer = System.Globalization.NumberStyles.None;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (fields.Length != 4 || !string.Equals(fields[0], observation, StringComparison.Ordinal)
+            || !int.TryParse(fields[1], Integer, culture, out int step) || step < 1
+            || !long.TryParse(fields[2], Integer, culture, out long bytes)
+            || !double.TryParse(fields[3], System.Globalization.NumberStyles.Float, culture, out double loss)
+            || !double.IsFinite(loss))
+            return null;
+        return (step, bytes / (1024d * 1024d), loss);
     }
 
     /// <summary>History for a run: the retained per-run file when present, else the live job.</summary>
@@ -1496,7 +1530,8 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     }
 
     internal static void AppendHistory(TrainingJobStatus status, TrainingMetricsParser.Sample sample,
-        (double? GpuUtilPercent, double? VramMib)? resources = null)
+        (double? GpuUtilPercent, double? VramMib)? resources = null,
+        double? allocatorMib = null, int? allocatorStep = null)
     {
         if (!sample.Loss.HasValue) return;
         int step = status.History.Count > 0 ? status.History[^1].Step + 1 : 1;
@@ -1509,7 +1544,9 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             Epoch = sample.Epoch,
             TokensPerSecond = sample.TokensPerSecond,
             GpuUtilPercent = resources?.GpuUtilPercent,
-            VramMib = resources?.VramMib
+            VramMib = resources?.VramMib,
+            WorkerCudaAllocatedMib = allocatorMib,
+            WorkerCudaAllocationStep = allocatorStep
         });
         status.CurrentStep = Math.Max(status.CurrentStep, step);
         if (status.History.Count <= MaximumHistorySamples) return;
@@ -1643,7 +1680,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
     }
 
     private const string TrainScriptSource = """
-import json, os, re, sys
+import json, math, os, re, sys
 from pathlib import Path
 
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -1797,6 +1834,50 @@ def apply_device_map_kwargs(fn, kwargs, device_map, max_memory):
     kwargs.update(placement)
     return kwargs
 
+def publish_worker_cuda_allocation(torch_mod, model, step, loss):
+    # Report live PyTorch tensor allocations in this worker, not device-wide
+    # NVML usage, free memory, reserved caching allocator bytes, or peak memory.
+    observation = cfg.get("allocator_observation")
+    if (multi_gpu_strategy != "single" or world_size != 1 or global_rank != 0
+            or type(step) is not int or step < 1 or type(loss) not in (int, float) or not math.isfinite(loss)
+            or not isinstance(observation, str) or re.fullmatch(r"[a-f0-9]{32}", observation) is None):
+        return
+    try:
+        device = None
+        count = 0
+        # Reject empty, empty-placement, mixed, CPU/offloaded and unproven placement.
+        for tensors in (model.parameters(), model.buffers()):
+            for tensor in tensors:
+                count += 1
+                current = tensor.device
+                if count > 32768 or current.type != "cuda" or type(current.index) is not int or current.index < 0:
+                    return
+                if device is not None and device.index != current.index:
+                    return
+                device = current
+        # CPU and ambiguous placements must not call a CUDA API. A qualified
+        # model is observed only when this worker already initialized CUDA.
+        if device is None or not torch_mod.version.cuda or not torch_mod.cuda.is_initialized():
+            return
+        amount = torch_mod.cuda.memory_allocated(device)
+        if type(amount) is not int or not (0 <= amount <= 2**63 - 1):
+            return
+        print(f"[PaRuX CUDA allocation] {observation} {step} {amount} {loss!r}", flush=True)
+    except Exception:
+        return
+
+def observe_training_allocator(torch_mod, trainer):
+    # Emit alongside the real loss step without mutating Trainer logs/checkpoints.
+    # An interposed output line makes the optional measurement unavailable.
+    original = trainer.log
+    def log_with_allocation(logs, *args, **kwargs):
+        if isinstance(logs, dict) and "loss" in logs:
+            step = getattr(getattr(trainer, "state", None), "global_step", None)
+            publish_worker_cuda_allocation(torch_mod, trainer.model, step, logs["loss"])
+        return original(logs, *args, **kwargs)
+    if multi_gpu_strategy == "single" and cfg.get("allocator_observation"):
+        trainer.log = log_with_allocation
+
 def rows():
     with open(cfg["train_jsonl"], encoding="utf-8") as f:
         for line in f:
@@ -1875,6 +1956,7 @@ if method == "tts-sft":
             save_strategy="steps", save_steps=checkpoint_steps, save_total_limit=2,
             report_to=[], fp16=torch.cuda.is_available() and not torch.cuda.is_bf16_supported(),
             bf16=torch.cuda.is_available() and torch.cuda.is_bf16_supported(), remove_unused_columns=False, **ddp_trainer_args))
+    observe_training_allocator(torch, trainer)
     trainer.train(resume_from_checkpoint=resume_checkpoint)
     if is_main_process:
         model.save_pretrained(adapter_dir)
@@ -1970,9 +2052,11 @@ elif method == "embedding-ft":
         optimizer.step()
         scheduler.step()
         elapsed = max(time.time() - started, 1e-6)
-        print("{'loss': %.6f, 'grad_norm': %.6f, 'learning_rate': %.8g, 'epoch': %.4f, 'tokens_per_second': %.1f}" % (
-            step_loss, grad_norm, optimizer.param_groups[0]["lr"], step * micro * accumulation / len(data),
-            counted["tokens"] / elapsed), flush=True)
+        metrics = {"loss": step_loss, "grad_norm": grad_norm,
+                   "learning_rate": optimizer.param_groups[0]["lr"], "epoch": step * micro * accumulation / len(data),
+                   "tokens_per_second": counted["tokens"] / elapsed}
+        publish_worker_cuda_allocation(torch, model, step, step_loss)
+        print(metrics, flush=True)
     model.save_pretrained(adapter_dir)
     tokenizer.save_pretrained(adapter_dir)
 else:
@@ -2029,6 +2113,7 @@ else:
                 output_dir=out_dir, report_to=[], remove_unused_columns=False,
                 dataset_text_field="", dataset_kwargs={"skip_prepare_dataset": True},
                 max_seq_length=cfg["max_seq_length"], **ddp_trainer_args))
+        observe_training_allocator(torch, trainer)
         trainer.train(resume_from_checkpoint=resume_checkpoint)
     else:
         from unsloth import FastLanguageModel
@@ -2104,6 +2189,7 @@ else:
                     logging_steps=1, save_strategy="steps", save_steps=checkpoint_steps,
                     save_total_limit=2, output_dir=out_dir, report_to=[],
                     fp16=not torch.cuda.is_bf16_supported(), bf16=torch.cuda.is_bf16_supported(), **ddp_trainer_args))
+            observe_training_allocator(torch, trainer)
             trainer.train(resume_from_checkpoint=resume_checkpoint)
         elif method == "orpo":
             # ORPO uses the same genuine paired preference schema as DPO, but it
@@ -2123,6 +2209,7 @@ else:
                     save_strategy="steps", save_steps=checkpoint_steps, save_total_limit=2,
                     output_dir=out_dir, report_to=[],
                     fp16=not torch.cuda.is_bf16_supported(), bf16=torch.cuda.is_bf16_supported(), **ddp_trainer_args))
+            observe_training_allocator(torch, trainer)
             trainer.train(resume_from_checkpoint=resume_checkpoint)
         elif method == "dpo":
             data = [{"prompt": r["prompt"], "chosen": r["chosen"], "rejected": r["rejected"]} for r in rows()]
@@ -2136,6 +2223,7 @@ else:
                     save_strategy="steps", save_steps=checkpoint_steps, save_total_limit=2,
                     output_dir=out_dir, report_to=[], beta=cfg.get("dpo_beta", .1),
                     fp16=not torch.cuda.is_bf16_supported(), bf16=torch.cuda.is_bf16_supported(), **ddp_trainer_args))
+            observe_training_allocator(torch, trainer)
             trainer.train(resume_from_checkpoint=resume_checkpoint)
         elif method == "grpo":
             reward_mode = cfg.get("grpo_reward_mode", "exact-reference")
@@ -2193,6 +2281,7 @@ else:
                     save_strategy="steps", save_steps=checkpoint_steps, save_total_limit=2,
                     output_dir=out_dir, report_to=[],
                     fp16=not torch.cuda.is_bf16_supported(), bf16=torch.cuda.is_bf16_supported(), **grpo_extra, **ddp_trainer_args))
+            observe_training_allocator(torch, trainer)
             trainer.train(resume_from_checkpoint=resume_checkpoint)
         else:
             if method == "continued-pretraining":
@@ -2230,6 +2319,7 @@ else:
                     save_strategy="steps", save_steps=checkpoint_steps, save_total_limit=2,
                     output_dir=out_dir, report_to=[], fp16=not torch.cuda.is_bf16_supported(),
                     bf16=torch.cuda.is_bf16_supported(), **extra_optim, **ddp_trainer_args))
+            observe_training_allocator(torch, trainer)
             trainer.train(resume_from_checkpoint=resume_checkpoint)
 
     if is_main_process:

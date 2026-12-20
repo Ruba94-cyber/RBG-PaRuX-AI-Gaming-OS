@@ -141,11 +141,11 @@ internal static class TrainingRunHistoryStore
 
     internal static string ToCsv(IEnumerable<TrainingMetricSample> samples)
     {
-        var sb = new StringBuilder("step,loss,grad_norm,learning_rate,epoch,tokens_per_second,gpu_util_percent,vram_mib\n");
+        var sb = new StringBuilder("step,loss,grad_norm,learning_rate,epoch,tokens_per_second,gpu_util_percent,vram_mib,worker_cuda_allocated_mib,worker_cuda_step\n");
         foreach (TrainingMetricSample s in samples)
         {
             sb.Append(s.Step.ToString(CultureInfo.InvariantCulture));
-            foreach (double? v in new[] { s.Loss, s.GradientNorm, s.LearningRate, s.Epoch, s.TokensPerSecond, s.GpuUtilPercent, s.VramMib })
+            foreach (double? v in new[] { s.Loss, s.GradientNorm, s.LearningRate, s.Epoch, s.TokensPerSecond, s.GpuUtilPercent, s.VramMib, s.WorkerCudaAllocatedMib, s.WorkerCudaAllocationStep })
             {
                 sb.Append(',');
                 if (v is { } d && double.IsFinite(d)) sb.Append(d.ToString("R", CultureInfo.InvariantCulture));

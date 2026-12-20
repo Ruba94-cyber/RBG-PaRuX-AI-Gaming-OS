@@ -1,3 +1,9 @@
+## 2026-12-20 — Separate worker CUDA allocation from host VRAM
+
+Linked C# production loss-pump, history, parser and chart checks: 32 passed; embedded Python worker checks: 6 passed. Actual PyTorch/CUDA/Unsloth/DDP execution, native WinUI and Windows performance: NOT RUN. The series is current tensor allocation in the worker, not device-wide, reserved or peak memory.
+
+Integration range base `46af7b3`.
+
 ## 2026-12-20 — Review streaming cleanup from Playnite
 
 Targeted streaming service/ASP.NET checks: 27 passed, including malformed body refusal and per-route request-limit metadata; Launcher callback checks: 19 passed; browser policy checks: 3 passed. Real Kestrel oversized-request enforcement, Windows, Playnite, Sunshine, HDR and controller acceptance: NOT RUN.

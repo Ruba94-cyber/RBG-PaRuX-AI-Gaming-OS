@@ -263,6 +263,9 @@ public sealed class TrainingMetricSample
     public double? GpuUtilPercent { get; set; }
     /// <summary>Sampled VRAM in use, MiB; null when no sampler could read it.</summary>
     public double? VramMib { get; set; }
+    /// <summary>Single worker live CUDA tensor allocations, not host device-wide VRAM.</summary>
+    public double? WorkerCudaAllocatedMib { get; set; }
+    public int? WorkerCudaAllocationStep { get; set; }
 }
 
 public sealed class TrainingPlanRequest
