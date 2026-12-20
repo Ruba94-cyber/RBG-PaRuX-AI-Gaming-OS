@@ -62,6 +62,42 @@ public sealed class NamedDocumentOverviewTests
     }
 
     [Fact]
+    public void A_ranked_first_chunk_does_not_hide_units_in_the_next_overlapping_chunk()
+    {
+        using var fixture = new Fixture();
+        var prefix = fixture.RankFirstChunk();
+        Assert.Equal(101, prefix.ChunkId);
+        Assert.Equal("Duration 100", prefix.Text);
+
+        var hits = DocumentChatPlanner.WithFileOverview(Query, [fixture.Admitted, prefix], fixture.Index, ["one"]);
+        Assert.Equal(2, hits.Count);
+        Assert.Equal(fixture.Admitted, hits[1]);
+        Assert.Equal(prefix.ChunkId, hits[0].ChunkId);
+        Assert.Equal(prefix.Position, hits[0].Position);
+        Assert.Equal(prefix.Citation, hits[0].Citation);
+        Assert.Equal("Duration 100 ms", hits[0].Text);
+        var plan = DocumentChatPlanner.Plan(Query, hits);
+        Assert.Equal("Duration 100 ms", plan.Hits[0].Text);
+        Assert.Equal(prefix.Citation, plan.Citations[0]);
+    }
+
+    [Fact]
+    public void First_chunk_identity_does_not_authorize_replacing_conflicting_text_or_position()
+    {
+        using var fixture = new Fixture();
+        var original = fixture.RankFirstChunk();
+        foreach (var changed in new[]
+        {
+            original with { Text = "Different evidence" },
+            original with { Position = original.Position with { Page = 2 } }
+        })
+        {
+            KnowledgeHit[] input = [changed];
+            Assert.Same(input, DocumentChatPlanner.WithFileOverview(Query, input, fixture.Index, ["one"]));
+        }
+    }
+
+    [Fact]
     public void Previous_marker_is_preserved_and_archive_member_cannot_inherit_an_overview()
     {
         using var fixture = new Fixture();
@@ -144,6 +180,18 @@ VALUES(100,1,0,'File: report.txt',NULL,'file name',0),
       (102,1,2,'100 ms',1,'Overview',9),
       (103,1,3,'following place',2,'Details',0),
       (201,2,1,'incorrect sibling duration 999 ms',1,'Overview',0);");
+        }
+
+        internal KnowledgeHit RankFirstChunk()
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Database, Pooling = false }.ToString());
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='kn_fts');";
+            if ((long)command.ExecuteScalar()! != 0)
+                Exec("INSERT INTO kn_fts(rowid,text,heading) SELECT id,text,heading FROM kn_chunks WHERE id=101;");
+            return Assert.Single(Index.Search("Duration 100", KnowledgeSearchMode.Exact, topK: 1, sourceIds: ["one"]));
         }
 
         internal void Exec(string text, string? value = null)

@@ -591,12 +591,20 @@ public static class DocumentChatPlanner
             return hits; // The requested basename can refer to more than one returned document version.
         KnowledgeHit? overview = index.ReadNamedFileOverview(first, allowed, ct);
         if (overview is null) return hits;
+        // A retrieved first-chunk prefix is not a duplicate of the
+        // assembled overview. It can omit a value or its units in the next
+        // overlapping chunk. Preserve unrelated passages and never splice a
+        // conflicting observation for the same chunk identity.
+        bool IsShortFirstChunk(KnowledgeHit hit) => SameVersion(hit) && hit.ChunkId == overview.ChunkId
+            && hit.Position == overview.Position && hit.Text.Length > 0 && hit.Text.Length < overview.Text.Length
+            && overview.Text.StartsWith(hit.Text, StringComparison.Ordinal);
+
         // Shared boilerplate on another page is not the same cited passage.
-        if (hits.Any(h => SameVersion(h) && (h.ChunkId == overview.ChunkId
+        if (hits.Any(h => SameVersion(h) && !IsShortFirstChunk(h) && (h.ChunkId == overview.ChunkId
             || (h.Position == overview.Position && h.Text.StartsWith(overview.Text, StringComparison.Ordinal)))))
             return hits;
         var list = new List<KnowledgeHit> { overview };
-        list.AddRange(hits);
+        list.AddRange(hits.Where(h => !IsShortFirstChunk(h)));
         return list;
     }
 

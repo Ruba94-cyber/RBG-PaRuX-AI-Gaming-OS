@@ -1,3 +1,9 @@
+## 2026-12-20 — Promote verified named overviews beyond their ranked prefix
+
+Actual linked Document Chat planner, KnowledgeIndex and SQLite/FTS passed 28/28 versus 27/28 on the exact original baseline. The new ranking-to-plan case preserves the cited chunk and obtains its units from the verified indexed continuation, without repeating the short prefix. Same-chunk conflicts, previous versions, synthetic Office formats, bounded passages and existing source restrictions were checked. No live Core, real Office, model or native Windows run.
+
+Base `7b543da`.
+
 ## 2026-12-20 — Require ordinary ancestors for installed MSI payload evidence
 
 Actual extracted PowerShell installed and uninstall evidence passed 66/66 versus 54/66 on the exact original baseline. The existing MSI evidence regression, including its seven inert repair cases and summary checks, also passed. No native Windows metadata or ACLs, installer invocation, installation, repair or signing were run.
