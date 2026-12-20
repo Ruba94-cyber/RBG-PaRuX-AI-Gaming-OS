@@ -688,6 +688,116 @@ public sealed partial class CorporateNamedAccountReviewTests
     }
 
     [Fact]
+    public async Task Reviewed_named_account_lifecycle_portable_fixture()
+    {
+        using var sandbox = new Sandbox();
+        await RunReviewedNamedAccountLifecycleAsync(sandbox);
+    }
+
+    private static async Task RunReviewedNamedAccountLifecycleAsync(Sandbox sandbox)
+    {
+        const string primary = "Exact Fixture", sibling = "Sibling Fixture";
+        const string initialSecret = "synthetic initial fixture passphrase";
+        const string changedSecret = "synthetic changed fixture passphrase";
+        const string siblingSecret = "synthetic sibling fixture passphrase";
+        const string statusAction = CorporateNamedHumanSignIn.Status;
+        var owner = Principal("desktop");
+        await using var core = WebApplication.CreateBuilder().Build();
+        core.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+
+        Assert.Equal("unavailable", Parse(await Setup(core, Command("empty-vault", null))).State);
+        Assert.Equal(403, (await Setup(core, Command("installation", null), Principal("device:fixture"))).Status);
+        foreach (string step in new[] { "installation", "empty-vault" })
+        {
+            var review = Parse(await Setup(core, Command(step, null)));
+            string nonce = Assert.IsType<string>(review.Review);
+            Assert.Equal("published", Parse(await Setup(core, Command(step, nonce))).State);
+            Assert.Equal("review-changed", Parse(await Setup(core, Command(step, nonce))).State);
+        }
+
+        await EnrollDisabledAsync(primary, initialSecret);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(core, primary, initialSecret)).State);
+        await ApplyAccessAsync(core, AccessProposal(await AccessSelection(core)));
+        await EnrollDisabledAsync(sibling, siblingSecret);
+        await ApplyAccessAsync(core, AccessProposal(await AccessSelection(core), name: sibling, newRole: "viewer"));
+
+        string first = await SignInAsync(core, primary, initialSecret, "operator");
+        string unaffected = await SignInAsync(core, sibling, siblingSecret, "viewer");
+        Assert.Equal("reviewed", HistoryReply(await OwnHistory(core, OwnCommand(first))).State);
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(core, OwnCommand(unaffected))).State);
+        Assert.Equal(403, (await OwnAccess(core, OwnCommand(first), Principal("device:fixture"))).Status);
+
+        var reviewRecovery = await Act(core, RecoveryProposal(await AccessSelection(core), "operator", true));
+        string recovery = Assert.IsType<string>(reviewRecovery.Review);
+        Assert.Equal("ready", reviewRecovery.State);
+        Assert.Equal(403, (await Post(core, CorporateNamedAccountAccess.Route,
+            RecoveryConfirm(recovery, changedSecret), Principal("device:fixture"))).Status);
+        Assert.Equal("applied", (await Act(core, RecoveryConfirm(recovery, changedSecret))).State);
+        Assert.Equal("review-changed", (await Act(core, RecoveryConfirm(recovery, changedSecret))).State);
+        Assert.Equal("unavailable", HumanReply(await Human(core, SessionCommand(statusAction, first))).State);
+        Assert.Equal("active", HumanReply(await Human(core, SessionCommand(statusAction, unaffected))).State);
+
+        // A fresh mapping uses the same durable protected fixture but none of the
+        // earlier Core's process-local admission, review or capability objects.
+        await using var reopened = WebApplication.CreateBuilder().Build();
+        reopened.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        Assert.Equal("unavailable", HumanReply(await Human(reopened, SessionCommand(statusAction, unaffected))).State);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(reopened, primary, initialSecret)).State);
+        string recovered = await SignInAsync(reopened, primary, changedSecret, "operator");
+        string siblingAfterRestart = await SignInAsync(reopened, sibling, siblingSecret, "viewer");
+        var revoke = AccessProposal(await AccessSelection(reopened), currentRole: "operator", currentEnabled: true, revoke: true);
+        await ApplyAccessAsync(reopened, revoke);
+        Assert.Equal("unavailable", HumanReply(await Human(reopened, SessionCommand(statusAction, recovered))).State);
+        Assert.Equal("active", HumanReply(await Human(reopened, SessionCommand(statusAction, siblingAfterRestart))).State);
+        _ = await SignInAsync(reopened, primary, changedSecret, "operator");
+
+        var persisted = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(6, persisted.Revision);
+        var account = Assert.Single(persisted.Accounts.Values, row => row.DisplayName == primary);
+        var other = Assert.Single(persisted.Accounts.Values, row => row.DisplayName == sibling);
+        Assert.Equal((true, CorporateHumanRole.Operator, 4L), (account.Enabled, account.Role, account.SessionGeneration));
+        Assert.Equal((true, CorporateHumanRole.Viewer, 2L), (other.Enabled, other.Role, other.SessionGeneration));
+        var vault = new CorporateHumanAccountVault(sandbox.Vault, sandbox.InstallationId(), sandbox.Protector, () => true);
+        var audit = vault.ReadOwnerAudit(owner, 10)!;
+        Assert.Equal(0, audit.EarlierEventsNotRetained);
+        Assert.Equal(new[]
+        {
+            CorporateHumanAuditAction.RevokeSessions, CorporateHumanAuditAction.ResetCredential,
+            CorporateHumanAuditAction.ChangeAccess, CorporateHumanAuditAction.EnrollDisabled,
+            CorporateHumanAuditAction.ChangeAccess, CorporateHumanAuditAction.EnrollDisabled
+        }, audit.Entries.Select(row => row.Action));
+        Assert.Equal(new[] { account.Id, account.Id, other.Id, other.Id, account.Id, account.Id },
+            audit.Entries.Select(row => row.AccountId));
+
+        async Task EnrollDisabledAsync(string displayName, string secret)
+        {
+            var proposed = Parse(await Enrollment(core, EnrollName(displayName)));
+            string nonce = Assert.IsType<string>(proposed.Review);
+            Assert.Equal("created-disabled", Parse(await Enrollment(core, EnrollSecret(nonce, secret))).State);
+            Assert.Equal("review-changed", Parse(await Enrollment(core, EnrollSecret(nonce, secret))).State);
+        }
+
+        static async Task ApplyAccessAsync(WebApplication host, string request)
+        {
+            var displayed = await Act(host, request);
+            Assert.Equal("ready", displayed.State);
+            string nonce = Assert.IsType<string>(displayed.Review);
+            Assert.Equal("applied", (await Act(host, AccessConfirm(nonce))).State);
+            Assert.Equal("review-changed", (await Act(host, AccessConfirm(nonce))).State);
+        }
+
+        static async Task<string> SignInAsync(WebApplication host, string name, string password, string role)
+        {
+            var result = HumanReply(await SignInFromList(host, name, password));
+            Assert.Equal("signed-in", result.State);
+            string capability = Assert.IsType<string>(result.Capability);
+            Assert.Equal(new CorporateNamedHumanOwnAccess("confirmed", name, role),
+                OwnReply(await OwnAccess(host, OwnCommand(capability))));
+            return capability;
+        }
+    }
+
+    [Fact]
     public async Task Exact_saved_access_and_separate_revocation_publish_one_generation_each_and_keep_other_accounts()
     {
         using var sandbox = new Sandbox();

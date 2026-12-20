@@ -76,6 +76,7 @@ function Get-PaRuXCorporateNamedSyntheticBatches {
     $class = 'PaRuX.Server.Tests.CorporateNamedAccountReviewTests'
     $cases = @(
         @{ Name = 'corporate-native-identity'; Method = 'NativeSyntheticProtectedInstallUsesDpapiAndRefusesWrongOwnerOrSharedAcl'; Feature = '' }
+        @{ Name = 'corporate-native-lifecycle'; Method = 'NativeSyntheticNamedAccountLifecycleUsesReviewedRoutesAcrossCoreRestart'; Feature = '' }
         @{ Name = 'corporate-native-operator'; Method = 'NativeSyntheticNamedOperatorChecksHeldMiniLmAssetAndRevocationRefuses'; Feature = '' }
         @{ Name = 'corporate-native-offline'; Method = 'NativeSyntheticHeldMiniLmProbeRefusesOfflineAttributedFile'; Feature = 'Offline' }
         @{ Name = 'corporate-native-reparse'; Method = 'NativeSyntheticHeldMiniLmProbeRefusesLeafAndAncestorReparse'; Feature = 'Reparse' }

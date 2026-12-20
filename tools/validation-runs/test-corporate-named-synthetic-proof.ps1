@@ -9,17 +9,22 @@ function Check([bool]$Condition, [string]$Label) {
 }
 $class = 'PaRuX.Server.Tests.CorporateNamedAccountReviewTests'
 $method = 'NativeSyntheticProtectedInstallUsesDpapiAndRefusesWrongOwnerOrSharedAcl'
-$names = @("$class.$method", "$class.NativeSyntheticNamedOperatorChecksHeldMiniLmAssetAndRevocationRefuses",
+$lifecycle = "$class.NativeSyntheticNamedAccountLifecycleUsesReviewedRoutesAcrossCoreRestart"
+$names = @("$class.$method", $lifecycle, "$class.NativeSyntheticNamedOperatorChecksHeldMiniLmAssetAndRevocationRefuses",
     "$class.NativeSyntheticHeldMiniLmProbeRefusesOfflineAttributedFile", "$class.NativeSyntheticHeldMiniLmProbeRefusesLeafAndAncestorReparse")
 $allFeatures = [pscustomobject]@{ Offline = $true; Reparse = $true }
 $ready = @(Get-PaRuXCorporateNamedSyntheticBatches -Names $names -Features $allFeatures)
-$blocked = @(Get-PaRuXCorporateNamedSyntheticBatches -Names $names[0..1] -Features ([pscustomobject]@{ Offline = $false; Reparse = $false }))
-Check ($ready.Count -eq 4 -and @($ready | Where-Object Blocked).Count -eq 0) 'four closed native methods'
+$blocked = @(Get-PaRuXCorporateNamedSyntheticBatches -Names $names[0..2] -Features ([pscustomobject]@{ Offline = $false; Reparse = $false }))
+Check ($ready.Count -eq 5 -and @($ready | Where-Object Blocked).Count -eq 0) 'five closed native methods'
 Check (@($ready | Where-Object { $_.Filter -cne "FullyQualifiedName=$($_.Methods[0])" -or $_.Expected -ne 1 }).Count -eq 0) 'each batch selects one exact method'
-Check ($blocked.Count -eq 4 -and @($blocked | Where-Object Blocked).Count -eq 2) 'unsupported filesystem features are blocked, not passed'
+Check ($blocked.Count -eq 5 -and @($blocked | Where-Object Blocked).Count -eq 2) 'unsupported filesystem features are blocked, not passed'
 $refused = $false
-try { $null = Get-PaRuXCorporateNamedSyntheticBatches -Names $names[0..2] -Features $allFeatures } catch { $refused = $true }
+try { $null = Get-PaRuXCorporateNamedSyntheticBatches -Names $names[0..3] -Features $allFeatures } catch { $refused = $true }
 Check $refused 'missing available required case rejected'
+Check (@($ready | Where-Object { $_.Name -ceq 'corporate-native-lifecycle' -and $_.Methods[0] -ceq $lifecycle -and -not $_.Blocked }).Count -eq 1) 'exact lifecycle case required'
+$refused = $false
+try { $null = Get-PaRuXCorporateNamedSyntheticBatches -Names @($names | Where-Object { $_ -cne $lifecycle }) -Features $allFeatures } catch { $refused = $true }
+Check $refused 'missing native lifecycle method cannot earn proof'
 $fixture = [IO.Directory]::CreateTempSubdirectory('parux-corporate-synthetic-proof-fixture-')
 $report = Join-Path $fixture.FullName 'one.trx'
 try {
@@ -35,7 +40,7 @@ try {
     Set-Content -LiteralPath $report -Value $passed -Encoding utf8
     Check ($null -ne (Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $ready[0])) 'exact pass row'
     Check ($null -eq (Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $ready[1])) 'other case cannot certify this batch'
-    Check ($null -eq (Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $blocked[3])) 'blocked fixture cannot certify'
+    Check ($null -eq (Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $blocked[4])) 'blocked fixture cannot certify'
     Set-Content -LiteralPath $report -Value ($passed.Replace('outcome="Passed"', 'outcome="NotExecuted"').
         Replace('executed="1" passed="1"', 'executed="0" passed="0"').Replace('notExecuted="0"', 'notExecuted="1"')) -Encoding utf8
     Check ($null -eq (Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $ready[0])) 'skipped test cannot certify'
@@ -43,4 +48,4 @@ try {
     [IO.File]::Delete($report)
     $fixture.Delete($false)
 }
-'PASS: Corporate synthetic batch selection and exact no-skip TRX proof fixtures (8 checks).'
+'PASS: Corporate synthetic batch selection and exact no-skip TRX proof fixtures (10 checks).'

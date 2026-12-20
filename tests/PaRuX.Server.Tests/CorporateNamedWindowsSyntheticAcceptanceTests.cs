@@ -49,6 +49,16 @@ public sealed partial class CorporateNamedAccountReviewTests
     }
 
     [OptInWindowsAcceptanceFact(NativeSynthetic, requiresOne: true)]
+    public async Task NativeSyntheticNamedAccountLifecycleUsesReviewedRoutesAcrossCoreRestart()
+    {
+        string sid = AssertNativeSyntheticHost();
+        using var sandbox = new Sandbox(sid);
+        Assert.IsType<PaRuX.Server.DpapiSecretProtector>(sandbox.Protector);
+        Assert.True(CorporateHumanAccountVault.IsPrivateLocalPath(sandbox.Server, directory: true));
+        await RunReviewedNamedAccountLifecycleAsync(sandbox);
+    }
+
+    [OptInWindowsAcceptanceFact(NativeSynthetic, requiresOne: true)]
     public async Task NativeSyntheticNamedOperatorChecksHeldMiniLmAssetAndRevocationRefuses()
     {
         string sid = AssertNativeSyntheticHost();

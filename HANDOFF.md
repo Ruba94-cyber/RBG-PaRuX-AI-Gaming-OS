@@ -1,3 +1,9 @@
+## 2026-12-20 — Add the complete reviewed named-account lifecycle to native acceptance
+
+Exact current source-linked disposable named ASP.NET and SQLite fixtures: 2 passed. PowerShell manifest and exact no-skip TRX proof: 10 passed; the old manifest cannot satisfy the new mandatory case. The new Windows Fact was compiled but not executed here. No actual accounts, service restart, Windows DPAPI/NTFS, WinUI or UAC: NOT RUN.
+
+Integration range base `2784dfc`.
+
 ## 2026-12-20 — Add the native synthetic Candidate custody prerequisite
 
 Portable production-linked regressions: 69 passed; the four new native Windows fixtures compile and are skipped here. PowerShell syntax, explicit opt-in and non-Windows refusal checked. No app, real profile, Core start, model work or authority change. Native file object, actual Use in Chat and inference: NOT RUN.
