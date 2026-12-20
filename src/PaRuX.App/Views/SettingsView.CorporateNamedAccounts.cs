@@ -194,12 +194,15 @@ public sealed partial class SettingsView
                 if (_namedDesktopSession is not { } session || !ReferenceEquals(session.Visit, visit) || session.Peer != peer) return;
                 sessionControls.Children.Add(Line(T("Named sign-in applies to this review only. Reviewing again or leaving this card clears it here.",
                     "Il login nominativo vale solo per questa verifica. Una nuova verifica o l’uscita dalla scheda lo termina qui.")));
+                var access = new Button { Content = T("Show my current role", "Mostra il mio ruolo attuale") };
                 var check = new Button { Content = T("Check named sign-in", "Verifica login nominativo") };
                 var end = new Button { Content = T("Sign out of named account", "Esci dall’account nominativo") };
+                access.Click += async (_, _) => await ShowOwnNamedAccessAsync(button, status, Owns, session, RefreshNamedSessionControls);
                 check.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: false,
                     RefreshNamedSessionControls);
                 end.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: true,
                     RefreshNamedSessionControls);
+                sessionControls.Children.Add(access);
                 sessionControls.Children.Add(check);
                 sessionControls.Children.Add(end);
             }
@@ -311,6 +314,46 @@ public sealed partial class SettingsView
         {
             password.Password = string.Empty;
             if (owns()) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowOwnNamedAccessAsync(Button refresh, TextBlock status, Func<bool> owns,
+        NamedDesktopSession session, Action renderSession)
+    {
+        bool OwnsSession() => owns() && ReferenceEquals(_namedDesktopSession, session) && !session.Visit.Token.IsCancellationRequested;
+        bool OnPeer() => PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer;
+        if (!refresh.IsEnabled || !OwnsSession()) return;
+        refresh.IsEnabled = false;
+        try
+        {
+            if (!OnPeer() || !OwnsSession()) throw new LocalAiException("Named sign-in Core changed.");
+            var access = await OwnerRecordsClient.Current.ReadNamedHumanOwnAccessAtPeerAsync(session.Peer,
+                session.Capability, session.Visit.Token);
+            if (!OwnsSession()) return;
+            if (!OnPeer() || !OwnsSession()) throw new LocalAiException("Named sign-in Core changed.");
+            if (access.IsDisplayable() && access is { State: CorporateNamedHumanOwnAccess.Confirmed, DisplayName: { } name, Role: { } role })
+            {
+                status.Text = T($"Verified own account: {name} · {EnglishRole()}. Permissions elsewhere in PaRuX are unchanged.",
+                    $"Account nominativo verificato: {name} · {ItalianRole()}. I permessi nel resto di PaRuX non cambiano.");
+                string EnglishRole() => role == CorporateNamedAccountReview.Viewer ? "Viewer" : "Operator";
+                string ItalianRole() => role == CorporateNamedAccountReview.Viewer ? "Lettore" : "Operatore";
+                return;
+            }
+            _namedDesktopSession = null;
+            status.Text = NamedSignInUnavailable();
+            renderSession();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!OwnsSession()) return;
+            _namedDesktopSession = null;
+            status.Text = T("Your named role could not be verified on the same Core. Nothing was retried.",
+                "Impossibile verificare il ruolo nominativo sullo stesso Core. Nessun nuovo tentativo.");
+            renderSession();
+        }
+        finally
+        {
+            if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
         }
     }
 

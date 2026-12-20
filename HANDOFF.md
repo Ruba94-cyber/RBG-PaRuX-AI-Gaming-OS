@@ -1,3 +1,9 @@
+## 2026-12-20 — Confirm own named Corporate access
+
+Actual linked owner routes, protected SQLite and Settings callback replays passed 243/243. Viewer and Operator can inspect only their own current safe local account name and role, only through the same attested Core with an active named session. Revoked or replaced accounts, retired cards and wrong peers cannot publish an identity; no account selector or downgrade to owner-only access is available. Ordinary owner administration and paired roles are unchanged. This verifies one dedicated read only; permission integration with other product operations and native Windows remain NOT RUN.
+
+Integration range base `21188cf`.
+
 ## 2026-12-20 — Fence reviewed Standard candidate loading and recovery
 
 Exact file and launch source-linked replays passed 23/23, and the actual linked pending store and transition replay passed 22/22. Windows FILE_ID_INFO compares the complete volume and 128-bit identifier for the retained and newly opened handles, with no legacy fallback. It is not a child-side file receipt. Early refusal, a changed reviewed policy or a late owner replacement no longer authorizes overwriting another runtime; an actual failed owned challenger can still restore the prior one where authorized. No new AUTO grant, download, ordinary or Corporate route behavior. See [Windows file identity semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_id_info). Actual native Win32 locks, PID/child/model identity, real model inference and Windows acceptance remain NOT RUN.

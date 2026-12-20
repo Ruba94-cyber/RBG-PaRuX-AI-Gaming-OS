@@ -178,6 +178,18 @@ namespace PaRuX.Services
             throw new LocalAiException("Invalid named account session response.");
         }
 
+        internal async Task<CorporateNamedHumanOwnAccess> ReadNamedHumanOwnAccessAtPeerAsync(
+            WorkflowQueueIdentity peer, string capability, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedHumanSignIn.IsCapability(capability))
+                throw new LocalAiException("Invalid named account session request.");
+            var result = await ReadAuditAsync<CorporateNamedHumanOwnAccess>(HttpMethod.Post, CorporateNamedHumanOwnAccess.Route,
+                new CorporateNamedHumanOwnAccessRequest(capability), ct,
+                CorporateNamedHumanOwnAccess.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            return result.IsDisplayable() ? result : throw new LocalAiException("Invalid own-account access response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.

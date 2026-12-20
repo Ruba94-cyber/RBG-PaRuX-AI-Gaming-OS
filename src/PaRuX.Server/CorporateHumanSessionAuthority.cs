@@ -89,19 +89,33 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
 
     /// <summary>Checks an exact current human grant for immediate admission only. A durable action
     /// must revalidate at its own commit boundary; no existing route trusts this as a transport role.</summary>
-    internal bool MayUse(HttpContext host, SessionHandle? handle, CorporateHumanRole required)
+    internal bool MayUse(HttpContext host, SessionHandle? handle, CorporateHumanRole required) =>
+        ReadAtNamedUse(host, handle, required, (issuer, identity, current) =>
+            issuer.IsCurrentNamedHuman(host, identity, current) ? Admission.Instance : null) is not null;
+
+    private sealed class Admission
+    {
+        internal static Admission Instance { get; } = new();
+    }
+
+    internal CorporateNamedHumanOwnAccess? ReadDesktopOwnAccess(HttpContext host, string capability) =>
+        ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Viewer,
+            (issuer, identity, current) => issuer.ReadNamedOwnAccess(host, identity, current));
+
+    private T? ReadAtNamedUse<T>(HttpContext host, SessionHandle? handle, CorporateHumanRole required,
+        Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, T?> read) where T : class
     {
         if (!Allowed(host) || handle is null || required is not (CorporateHumanRole.Viewer or CorporateHumanRole.Operator))
-            return false;
+            return null;
         Entry entry;
         long scope;
         lock (_gate)
         {
-            if (!ObserveTime(out long now)) return false;
+            if (!ObserveTime(out long now)) return null;
             RemoveExpired(now);
-            if (!_sessions.TryGetValue(handle, out entry!)) return false;
+            if (!_sessions.TryGetValue(handle, out entry!)) return null;
             if (required == CorporateHumanRole.Operator && entry.Identity.Role != CorporateHumanRole.Operator)
-                return false;
+                return null;
             scope = _scope;
         }
 
@@ -112,9 +126,9 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
             lock (_gate) return scope == _scope && ObserveTime(out long now) && IsLive(entry, now)
                 && _sessions.TryGetValue(handle, out var latest) && ReferenceEquals(latest, entry);
         }
-        if (issuer is not null && issuer.IsCurrentNamedHuman(host, entry.Identity, Current) && Current()) return true;
+        if (issuer is not null && read(issuer, entry.Identity, Current) is { } result && Current()) return result;
         lock (_gate) _sessions.Remove(handle);
-        return false;
+        return null;
     }
 
     internal void End(HttpContext host, SessionHandle? handle)

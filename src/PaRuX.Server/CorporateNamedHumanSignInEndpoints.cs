@@ -17,6 +17,8 @@ internal static class CorporateNamedHumanSignInEndpoints
                 : Results.StatusCode(StatusCodes.Status403Forbidden))));
         MarkPrivate(app.MapPost(CorporateNamedHumanSignIn.Route,
             (Func<HttpContext, Task<IResult>>)(context => RunAsync(context, authority, selection))));
+        MarkPrivate(app.MapPost(CorporateNamedHumanOwnAccess.Route,
+            (Func<HttpContext, Task<IResult>>)(context => ReadOwnAccessAsync(context, authority))));
 
         static void MarkPrivate(RouteHandlerBuilder route) => route.AddEndpointFilter((invocation, next) =>
         {
@@ -73,6 +75,19 @@ internal static class CorporateNamedHumanSignInEndpoints
         bool Allowed() => authority.ObserveOwnerTransportScope(context);
     }
 
+    private static async Task<IResult> ReadOwnAccessAsync(HttpContext context, CorporateHumanSessionAuthority authority)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        object? request = await ReadExactAsync(context.Request, context.RequestAborted, ownAccess: true);
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (request is not CorporateNamedHumanOwnAccessRequest own) return Results.BadRequest();
+
+        var current = authority.ReadDesktopOwnAccess(context, own.Capability);
+        if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        return Results.Ok(current ?? new(CorporateNamedHumanOwnAccess.Unavailable, null, null));
+    }
+
     private static IResult Reply(string state, string? capability = null) =>
         Results.Ok(new CorporateNamedHumanSignIn(state, capability));
 
@@ -83,10 +98,11 @@ internal static class CorporateNamedHumanSignInEndpoints
         RespectRequiredConstructorParameters = true
     };
 
-    private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken ct)
+    private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken ct, bool ownAccess = false)
     {
-        if (!request.HasJsonContentType() || request.ContentLength is > CorporateNamedHumanSignIn.MaximumRequestBytes) return null;
-        byte[] buffer = new byte[CorporateNamedHumanSignIn.MaximumRequestBytes + 1];
+        int limit = ownAccess ? CorporateNamedHumanOwnAccess.MaximumRequestBytes : CorporateNamedHumanSignIn.MaximumRequestBytes;
+        if (!request.HasJsonContentType() || request.ContentLength > limit) return null;
+        byte[] buffer = new byte[limit + 1];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
@@ -101,6 +117,11 @@ internal static class CorporateNamedHumanSignInEndpoints
             if (length == buffer.Length) return null;
             using var json = JsonDocument.Parse(buffer.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (ownAccess)
+            {
+                var requestForSelf = json.RootElement.Deserialize<CorporateNamedHumanOwnAccessRequest>(Wire);
+                return CorporateNamedHumanSignIn.IsCapability(requestForSelf?.Capability) ? requestForSelf : null;
+            }
             if (json.RootElement.TryGetProperty("action", out _))
             {
                 var command = json.RootElement.Deserialize<CorporateNamedHumanSessionRequest>(Wire);

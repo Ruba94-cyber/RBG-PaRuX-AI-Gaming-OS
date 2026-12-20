@@ -1063,6 +1063,11 @@ public sealed class CorporateNamedAccountReviewTests
         await dispatch(named);
         Assert.Equal(401, named.Response.StatusCode);
         Assert.Equal("no-store", named.Response.Headers.CacheControl.ToString());
+        var own = Principal(null);
+        own.Request.Path = CorporateNamedHumanOwnAccess.Route;
+        await dispatch(own);
+        Assert.Equal(401, own.Response.StatusCode);
+        Assert.Equal("no-store", own.Response.Headers.CacheControl.ToString());
         var ordinary = Principal(null);
         ordinary.Request.Path = "/api/v2/roles";
         await dispatch(ordinary);
@@ -1272,6 +1277,146 @@ public sealed class CorporateNamedAccountReviewTests
         using var json = JsonDocument.Parse(reply.Body);
         Assert.Equal(new[] { "state", "capability" }, json.RootElement.EnumerateObject().Select(field => field.Name));
         return JsonSerializer.Deserialize<CorporateNamedHumanSignIn>(reply.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    [Fact]
+    public async Task Named_viewer_and_operator_can_read_only_their_own_current_safe_access()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        var viewer = EnableNamed(vault, sandbox, "Viewer Fixture");
+        var pending = EnableNamed(vault, sandbox, "Operator Fixture");
+        var promoted = vault.ChangeAccess(owner, new(installation, 4), pending.Id, pending.SessionGeneration, CorporateHumanRole.Operator, true);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, promoted.Outcome);
+        int auditsBefore = vault.ReadOwnerAudit(owner, 10)!.Entries.Count;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+        string operatorGrant = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+
+        var viewerResult = await OwnAccess(app, OwnCommand(viewerGrant));
+        var operatorResult = await OwnAccess(app, OwnCommand(operatorGrant));
+        Assert.Equal(new CorporateNamedHumanOwnAccess("confirmed", "Viewer Fixture", "viewer"), OwnReply(viewerResult));
+        Assert.Equal(new CorporateNamedHumanOwnAccess("confirmed", "Operator Fixture", "operator"), OwnReply(operatorResult));
+        Assert.DoesNotContain("Operator Fixture", viewerResult.Body);
+        Assert.DoesNotContain("Viewer Fixture", operatorResult.Body);
+        Assert.Equal("unavailable", OwnReply(await OwnAccess(app, OwnCommand(new string('F', 64)))).State);
+        foreach (string value in new[] { installation, viewer.Id, pending.Id, viewerGrant, operatorGrant, "generation",
+                     "synthetic named account password", ReadSyntheticVerifier(sandbox, viewer.Id) })
+        {
+            Assert.DoesNotContain(value, viewerResult.Body, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(value, operatorResult.Body, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Equal(auditsBefore, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+        Assert.Equal(200, (await Read(app, owner)).Status);
+        Assert.Equal(403, (await Read(app, Principal("device:fixture"))).Status);
+
+        // A later admin action invalidates only the affected named witness.
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(installation, 5), viewer.Id, viewer.SessionGeneration).Outcome);
+        var revoked = OwnReply(await OwnAccess(app, OwnCommand(viewerGrant)));
+        Assert.Equal("unavailable", revoked.State);
+        Assert.Null(revoked.DisplayName);
+        Assert.Null(revoked.Role);
+        Assert.Equal("Operator Fixture", OwnReply(await OwnAccess(app, OwnCommand(operatorGrant))).DisplayName);
+    }
+
+    [Theory]
+    [InlineData("web:fixture", "127.0.0.1", true)]
+    [InlineData("device:fixture", "127.0.0.1", true)]
+    [InlineData("apikey:fixture", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Own_access_has_no_legacy_owner_only_or_non_desktop_grant(string? actor, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var denied = await OwnAccess(app, OwnCommand(new string('A', 64)), Principal(actor, remote));
+        Assert.Equal(403, denied.Status);
+        Assert.Equal("no-store", denied.Cache);
+        Assert.Empty(denied.Body);
+    }
+
+    [Fact]
+    public async Task Desktop_owner_without_a_matching_named_capability_does_not_consult_the_vault()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var response = OwnReply(await OwnAccess(app, OwnCommand(new string('F', 64)), Principal("desktop")));
+        Assert.Equal(new CorporateNamedHumanOwnAccess("unavailable", null, null), response);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"capability":null}""")]
+    [InlineData("""{"capability":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","name":"Other"}""")]
+    [InlineData("""{"capability":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","role":"operator"}""")]
+    [InlineData("""{"capability":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","capability":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""")]
+    public async Task Own_access_rejects_all_target_or_role_selectors_and_unbounded_bodies(string payload)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var malformed = await OwnAccess(app, payload);
+        Assert.Equal(400, malformed.Status);
+        Assert.Equal("no-store", malformed.Cache);
+        Assert.Empty(malformed.Body);
+        Assert.Equal(400, (await OwnAccess(app, payload.PadRight(257))).Status);
+    }
+
+    [Fact]
+    public async Task Retiring_the_exact_host_while_vault_read_is_in_flight_cannot_return_own_metadata()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        _ = EnableNamed(vault, sandbox, "Exact Fixture");
+        using var cancellation = new CancellationTokenSource();
+        var retired = Principal("desktop");
+        retired.RequestAborted = cancellation.Token;
+        bool arm = false;
+        var protection = new ObserveNamedRead(sandbox.Protector, () => { if (arm) cancellation.Cancel(); });
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, protection, () => true, () => "fixture-owner"), mapHumanSignIn: true);
+        string grant = HumanReply(await SignInFromList(app, "Exact Fixture")).Capability!;
+        arm = true;
+        var reply = await OwnAccess(app, OwnCommand(grant), retired);
+        Assert.Equal(403, reply.Status);
+        Assert.Empty(reply.Body);
+        Assert.Equal("no-store", reply.Cache);
+    }
+
+    private sealed class ObserveNamedRead(ISecretProtector inner, Action onRead) : ISecretProtector
+    {
+        public string Description => inner.Description;
+        public string Protect(string purpose, string plaintext) => inner.Protect(purpose, plaintext);
+        public string? Unprotect(string purpose, string blob)
+        {
+            if (purpose.StartsWith("parux.corporate-human-accounts.v1:", StringComparison.Ordinal)) onRead();
+            return inner.Unprotect(purpose, blob);
+        }
+    }
+
+    private static string OwnCommand(string capability) => JsonSerializer.Serialize(new { capability });
+    private static async Task<(int Status, string Body, string Cache)> OwnAccess(WebApplication app, string payload,
+        HttpContext? context = null)
+    {
+        context ??= Principal("desktop");
+        var result = await Post(app, CorporateNamedHumanOwnAccess.Route, payload, context);
+        return (result.Status, result.Body, context.Response.Headers.CacheControl.ToString());
+    }
+
+    private static CorporateNamedHumanOwnAccess OwnReply((int Status, string Body, string Cache) response)
+    {
+        Assert.Equal(200, response.Status);
+        Assert.Equal("no-store", response.Cache);
+        using var json = JsonDocument.Parse(response.Body);
+        Assert.Equal(new[] { "state", "displayName", "role" }, json.RootElement.EnumerateObject().Select(field => field.Name));
+        var current = JsonSerializer.Deserialize<CorporateNamedHumanOwnAccess>(response.Body,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(current.IsDisplayable());
+        return current;
     }
 
     private static void AssertReview(string body, string expectedState)

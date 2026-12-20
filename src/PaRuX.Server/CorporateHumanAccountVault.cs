@@ -210,13 +210,26 @@ internal sealed class CorporateHumanAccountVault
     }
 
     /// <summary>Admission at one SQLite snapshot, not an authorization receipt for a later mutation.</summary>
-    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, CorporateHumanReviewStamp? shown = null)
+    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, CorporateHumanReviewStamp? shown = null) =>
+        ReadCurrentNamedHuman(owner, identity, shown) is not null;
+
+    internal CorporateNamedHumanOwnAccess? ReadNamedOwnAccess(HttpContext owner, CorporateHumanCredentialWitness identity)
     {
-        if (!Authorized(owner) || identity.Installation != _installationId) return false;
+        if (ReadCurrentNamedHuman(owner, identity) is not { } account
+            || !CorporateNamedAccountReview.IsDisplayNameSafe(account.DisplayName)) return null;
+        return new(CorporateNamedHumanOwnAccess.Confirmed, account.DisplayName,
+            account.Role == CorporateHumanRole.Viewer ? CorporateNamedAccountReview.Viewer : CorporateNamedAccountReview.Operator);
+    }
+
+    private CorporateHumanAccount? ReadCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity,
+        CorporateHumanReviewStamp? shown = null)
+    {
+        if (!Authorized(owner) || identity.Installation != _installationId) return null;
         var registry = ReadReviewedAccounts(owner);
         return registry is not null && (shown is null || registry.InstallationId == shown.InstallationId
                 && registry.Revision == shown.RegistryRevision) && registry.Accounts.TryGetValue(identity.AccountId, out var account)
-            && account.Enabled && account.Role == identity.Role && account.SessionGeneration == identity.Generation && Authorized(owner);
+            && account.Enabled && account.Role == identity.Role && account.SessionGeneration == identity.Generation && Authorized(owner)
+                ? account : null;
     }
 
     internal CorporateHumanOwnerAuditPage? ReadOwnerAudit(HttpContext owner, int limit)

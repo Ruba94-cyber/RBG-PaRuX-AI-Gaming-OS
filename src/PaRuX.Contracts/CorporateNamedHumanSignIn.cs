@@ -17,8 +17,12 @@ public sealed record CorporateNamedHumanSignIn(string State, string? Capability)
     internal const int MaximumResponseBytes = 256;
 
     internal static bool IsCapability(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
-    internal static bool IsPrivateRoute(string? path) =>
-        string.Equals(path?.TrimEnd('/'), Route, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsPrivateRoute(string? path)
+    {
+        string? normalized = path?.TrimEnd('/');
+        return string.Equals(normalized, Route, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, CorporateNamedHumanOwnAccess.Route, StringComparison.OrdinalIgnoreCase);
+    }
 
     public override string ToString() => nameof(CorporateNamedHumanSignIn);
 }
