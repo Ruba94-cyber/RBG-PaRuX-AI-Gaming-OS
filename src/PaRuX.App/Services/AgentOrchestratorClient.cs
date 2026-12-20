@@ -71,6 +71,23 @@ namespace PaRuX.Services
             return response;
         }
 
+        internal static async Task<CommandCenterTaskReceipt> ReadReviewedComputerUseTaskAsync(
+            WorkflowQueueIdentity peer, string id, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(id, "N", out Guid task) || task == Guid.Empty || task.ToString("N") != id
+                || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw CommandCenterTaskReceipt.Unavailable();
+            var response = await MediaCheckpointsClient.SendReviewedAsync<CommandCenterTaskReceipt>(peer,
+                "/api/v1/orchestrator/tasks/" + id, null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: CommandCenterTaskReceipt.MaximumResponseBytes, timeout: TimeSpan.FromSeconds(8),
+                readResponse: (reply, token) => CommandCenterTaskReceipt.ReadAsync(reply, id, token)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw CommandCenterTaskReceipt.Unavailable();
+            return response;
+        }
+
         public Task<AgentTaskDto> CreateAsync(CreateAgentTaskRequest request, CancellationToken ct) =>
             SendAsync<AgentTaskDto>(HttpMethod.Post, "/api/v1/orchestrator/tasks", request, ct);
 

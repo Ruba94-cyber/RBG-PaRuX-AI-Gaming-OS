@@ -1,3 +1,9 @@
+## 2026-12-20 — Read only the exact Computer Use receipt during an existing signature review
+
+Production-linked receipt/custody tests: 50 passed (26 inherited); exact existing reviewed GET callback stand-ins: 6 passed. The established signature library and authority are unchanged. Actual Windows CNG, transport/UI, Computer Use and independently retained effect evidence: NOT RUN.
+
+Integration range base `b7e5b7f`.
+
 ## 2026-12-20 — Audition a reviewed range of existing storyboard narration
 
 Linked PCM, exact held synthetic WAV, parser, ownership, cancellation and existing read-aloud regressions: 61 passed versus 48 inherited; five C# files passed source syntax. No actual player, recording device, speech synthesis, Gaming or Windows acceptance: NOT RUN.

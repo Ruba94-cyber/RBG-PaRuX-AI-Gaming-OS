@@ -7624,7 +7624,7 @@ namespace PaRuX.Views
                         bool OwnsReviewedCore() => IsReviewCurrent()
                             && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer;
                         var checkedReview = await review.CheckAsync(
-                            async id => await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(reviewPeer, id, deadline.Token),
+                            async id => await AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token),
                             (id, run, receipt) => Task.Run(() =>
                                 WindowsComputerUseReceiptKey.TryVerifyActionDispatches(id, run, receipt), deadline.Token),
                             OwnsReviewedCore,

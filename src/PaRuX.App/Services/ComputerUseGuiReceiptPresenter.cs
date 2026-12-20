@@ -41,7 +41,7 @@ namespace PaRuX.Services
                 || displayed.Status is not (AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
                 || !Guid.TryParseExact(displayed.Id, "N", out Guid task) || task == Guid.Empty || displayed.Id != task.ToString("N")
                 || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
-                || displayed.ResultJson is not { Length: > 0 and <= 32_768 } receipt
+                || displayed.ResultJson is not { Length: > 0 and <= CommandCenterTaskReceipt.MaximumReceiptCharacters } receipt
                 || ComputerUseGuiReceiptPresenter.BuildTaskLine(displayed) is null)
                 return null;
             try
@@ -78,7 +78,7 @@ namespace PaRuX.Services
             static bool IsAlias(string name, string field) => name != field && name.Equals(field, StringComparison.OrdinalIgnoreCase);
         }
 
-        private bool Matches(AgentTaskDto? current) =>
+        private bool Matches(CommandCenterTaskReceipt? current) =>
             current is not null && string.Equals(current.Id, _taskId, StringComparison.Ordinal)
             && current.Role == "computer-use" && string.Equals(current.Status, _status, StringComparison.Ordinal)
             && string.Equals(current.VerificationStatus, _verificationStatus, StringComparison.Ordinal)
@@ -92,14 +92,14 @@ namespace PaRuX.Services
                 : null;
 
         internal async Task<CommandCenterDispatchReviewResult> CheckAsync(
-            Func<string, Task<AgentTaskDto?>> readTask,
+            Func<string, Task<CommandCenterTaskReceipt?>> readTask,
             Func<string, Guid, string, Task<ComputerUseRunAttestation.VerifiedActionDispatches?>> verifyActions,
             Func<bool> isCurrent, Func<string, Guid, string, Task<bool>>? verifySummary = null)
         {
             if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
             try
             {
-                AgentTaskDto? before = await readTask(_taskId);
+                CommandCenterTaskReceipt? before = await readTask(_taskId);
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
                 if (!Matches(before)) return new(CommandCenterDispatchReviewState.Changed);
 
@@ -110,7 +110,7 @@ namespace PaRuX.Services
 
                 // A different client can retry the task while CNG is reading
                 // the signature. A valid older signature is not a current result.
-                AgentTaskDto? after = await readTask(_taskId);
+                CommandCenterTaskReceipt? after = await readTask(_taskId);
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
                 if (!Matches(after)) return new(CommandCenterDispatchReviewState.Changed);
                 bool verified = RequiresActionSignatures

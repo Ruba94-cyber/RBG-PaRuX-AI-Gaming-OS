@@ -36,7 +36,7 @@ public sealed class CommandCenterDispatchReviewTests
             {
                 Assert.Equal(TaskId, id);
                 reads++;
-                return Task.FromResult<AgentTaskDto?>(TaskFixture(json));
+                return Observed(TaskFixture(json));
             },
             (id, attempt, signed) =>
             {
@@ -87,7 +87,7 @@ public sealed class CommandCenterDispatchReviewTests
         }
         int reads = 0, checks = 0;
         var result = await review.CheckAsync(
-            _ => Task.FromResult(++reads == 1 && afterCheck ? displayed : drift),
+            _ => Observed(++reads == 1 && afterCheck ? displayed : drift),
             (_, _, _) =>
             {
                 checks++;
@@ -115,7 +115,7 @@ public sealed class CommandCenterDispatchReviewTests
             {
                 reads++;
                 if (retireAt == "read" || (retireAt == "readback" && reads == 2)) active = false;
-                return Task.FromResult<AgentTaskDto?>(displayed);
+                return Observed(displayed);
             },
             (_, _, _) =>
             {
@@ -137,7 +137,7 @@ public sealed class CommandCenterDispatchReviewTests
         var review = CommandCenterDispatchReview.Capture(task)!;
         int reads = 0;
         var result = await review.CheckAsync(
-            _ => ++reads == 1 ? Task.FromResult<AgentTaskDto?>(task)
+            _ => ++reads == 1 ? Observed(task)
                 : throw new InvalidOperationException("private-data-canary"),
             (_, _, _) => Task.FromResult<ComputerUseRunAttestation.VerifiedActionDispatches?>(new(1, 1)),
             () => true);
@@ -155,7 +155,7 @@ public sealed class CommandCenterDispatchReviewTests
                  { null, new(1, 2), new(0, 0) })
         {
             var result = await review.CheckAsync(
-                _ => Task.FromResult<AgentTaskDto?>(task), (_, _, _) => Task.FromResult(set), () => true);
+                _ => Observed(task), (_, _, _) => Task.FromResult(set), () => true);
             Assert.Equal(CommandCenterDispatchReviewState.Unverified, result.State);
             Assert.Null(result.Dispatches);
         }
@@ -179,7 +179,7 @@ public sealed class CommandCenterDispatchReviewTests
         var review = Assert.IsType<CommandCenterDispatchReview>(CommandCenterDispatchReview.Capture(task));
         int reads = 0;
         var result = await review.CheckAsync(
-            _ => { reads++; return Task.FromResult<AgentTaskDto?>(TaskFixture(json)); },
+            _ => { reads++; return Observed(TaskFixture(json)); },
             (_, _, _) => Task.FromResult<ComputerUseRunAttestation.VerifiedActionDispatches?>(new(attempts, (uint)mask)),
             () => true);
         Assert.Equal(2, reads);
@@ -214,7 +214,7 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.DoesNotContain("reports PASS", ComputerUseGuiReceiptPresenter.BuildTaskLine(task));
         int reads = 0, summaries = 0;
         var result = await review.CheckAsync(
-            id => { Assert.Equal(TaskId, id); reads++; return Task.FromResult<AgentTaskDto?>(TaskFixture(json)); },
+            id => { Assert.Equal(TaskId, id); reads++; return Observed(TaskFixture(json)); },
             (_, _, _) => throw new InvalidOperationException("No action verifier may be called."),
             () => true, verifySummary: (id, run, bytes) =>
             {
@@ -245,7 +245,7 @@ public sealed class CommandCenterDispatchReviewTests
         int reads = 0;
         bool alive = true;
         var result = await review.CheckAsync(
-            _ => Task.FromResult<AgentTaskDto?>(++reads == 2 && scenario == "changed" ? TaskFixture(json + " ") : task),
+            _ => Observed(++reads == 2 && scenario == "changed" ? TaskFixture(json + " ") : task),
             (_, _, _) => throw new InvalidOperationException("No action verifier may be called."),
             () => alive, verifySummary: (_, _, _) =>
             {
@@ -270,7 +270,7 @@ public sealed class CommandCenterDispatchReviewTests
         var review = Assert.IsType<CommandCenterDispatchReview>(CommandCenterDispatchReview.Capture(task));
         Assert.True(review.RequiresActionSignatures);
         int checks = 0;
-        var result = await review.CheckAsync(_ => Task.FromResult<AgentTaskDto?>(task), (_, _, _) =>
+        var result = await review.CheckAsync(_ => Observed(task), (_, _, _) =>
         {
             checks++;
             return Task.FromResult<ComputerUseRunAttestation.VerifiedActionDispatches?>(null);
@@ -292,7 +292,7 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.True(start >= 0 && start < end);
         string action = view[start..end];
         Assert.Contains("TryReadReviewedCoreIdentity() is not { } reviewPeer", action);
-        Assert.Contains("AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(reviewPeer, id, deadline.Token)", action);
+        Assert.Contains("AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token)", action);
         Assert.Contains("OwnsReviewedCore,", action);
         Assert.Contains("WindowsComputerUseReceiptKey.TryVerifyAcceptedEnvelope", action);
         Assert.Contains("expectedActionCount: null", action);
@@ -304,11 +304,13 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.Contains("!OwnsReviewedCore() || checkedReview.State", action);
         Assert.DoesNotContain("AgentOrchestratorClient.Current.GetAsync", action);
         string client = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "AgentOrchestratorClient.cs"));
-        int beginRead = client.IndexOf("internal static async Task<AgentTaskDto> ReadReviewedDispatchTaskAsync", StringComparison.Ordinal);
+        int beginRead = client.IndexOf("internal static async Task<CommandCenterTaskReceipt> ReadReviewedComputerUseTaskAsync", StringComparison.Ordinal);
         Assert.True(beginRead >= 0);
         string read = client[beginRead..client.IndexOf("public Task<AgentTaskDto> CreateAsync", beginRead, StringComparison.Ordinal)];
-        Assert.Contains("SendReviewedAsync<AgentTaskDto>(peer,", read);
+        Assert.Contains("SendReviewedAsync<CommandCenterTaskReceipt>(peer,", read);
         Assert.Contains("method: HttpMethod.Get", read);
+        Assert.Contains("CommandCenterTaskReceipt.ReadAsync(reply, id, token)", read);
+        Assert.DoesNotContain("GetAsync", read);
         Assert.Equal(2, read.Split("TryReadReviewedCoreIdentity() != peer", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("EnsureRunningAsync", read);
         Assert.Contains("WindowsComputerUseReceiptKey.TryVerifyActionDispatches", action);
@@ -321,6 +323,10 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.DoesNotContain("TrySign", action);
         Assert.DoesNotContain("CreateAsync", action);
     }
+
+    private static Task<CommandCenterTaskReceipt?> Observed(AgentTaskDto? task) =>
+        Task.FromResult<CommandCenterTaskReceipt?>(task is null ? null : new(
+            task.Id, task.Role, task.Status, task.VerificationStatus, task.ComputerUseRunId, task.ResultJson));
 
     private static string EvidenceJson(int attempts, uint mask, bool includeActions, bool explicitNull = false)
     {

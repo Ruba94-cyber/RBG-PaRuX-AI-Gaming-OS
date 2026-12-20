@@ -314,6 +314,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseGuiRepairBudget.cs" Link="ComputerUse\ComputerUseGuiRepairBudget.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseGuiRunTrace.cs" Link="ComputerUse\ComputerUseGuiRunTrace.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseGuiReceiptPresenter.cs" Link="ComputerUse\ComputerUseGuiReceiptPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CommandCenterTaskReceipt.cs" Link="ComputerUse\CommandCenterTaskReceipt.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatComputerUseReceipt.cs" Link="ComputerUse\ChatComputerUseReceipt.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalChatComputerUseArchive.cs" Link="ComputerUse\LocalChatComputerUseArchive.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalStoryboardRenderArchive.cs" Link="Chat\LocalStoryboardRenderArchive.cs" />
