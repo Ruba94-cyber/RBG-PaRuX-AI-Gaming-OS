@@ -62,6 +62,93 @@ public sealed class PlayniteGameSessionTrackerTests
         Assert.Equal("game", r.Primary!.Name);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Sparse_table_keeps_exact_ancestry_and_reads_only_related_processes(bool reverse)
+    {
+        var world = new FakeProcessWorld()
+            .Add(100, 4, "pLaYnItE.DeskTOPapp.ExE", -50)
+            .Add(101, 4, "Playnite.FullscreenApp.exe.exe", -50)
+            .Add(200, 100, "wrapper.EXE", 0, window: false)
+            .Add(201, 200, "game.exe.exe", 1)
+            .Add(202, 101, "unrelated.exe", 2)
+            .Add(300, 4, "StEaM.EXE", -100)
+            .Add(301, 300, "storegame.exe", 3)
+            .Add(302, 300, "steamwebhelper.exe", 1);
+        for (int pid = 1000; pid < 2200; pid++)
+            world.Add(pid, 4, "ordinary-host-" + pid + ".Exe");
+        IReadOnlyList<ProcEntry> table = world.CapturePresent();
+        if (reverse) table = table.Reverse().ToArray();
+        var trace = new List<int>();
+        PlayniteTrackerResult result = Tracker().Sample(table, FakeProcessWorld.T0.AddSeconds(5),
+            TimeSpan.FromSeconds(5), pid => { trace.Add(pid); return world.Identify(pid); });
+
+        Assert.True(result.PlayniteAlive);
+        Assert.False(result.RestoreEvidenceIncomplete);
+        Assert.Equal(new[] { "wrapper", "game.exe", "storegame" }, result.Game.Select(game => game.Name));
+        Assert.Equal(reverse ? new[] { 100, 301, 300, 200, 201 } : new[] { 100, 200, 201, 301, 300 }, trace);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Missing_root_keeps_unreadable_generation_but_does_not_infer_ancestry(bool hasUnconfirmedRoot)
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 0);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 0).Event);
+        Assert.Equal(PlayniteTrackerEvent.Start, At(tracker, world, 4).Event);
+
+        if (!hasUnconfirmedRoot) world.Remove(100);
+        world.Add(201, 200, "possible-child.exe", 2);
+        world.Add(300, 4, "steam.exe", -100).Add(301, 300, "unrelated-game.exe", 3);
+        var trace = new List<int>();
+        ProcDetail? Observe(int pid)
+        {
+            trace.Add(pid);
+            return pid is 100 or 200 ? null : world.Identify(pid);
+        }
+
+        PlayniteTrackerResult observed = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(5),
+            TimeSpan.FromSeconds(5), Observe);
+        Assert.True(observed.GameActive);
+        Assert.False(observed.PlayniteAlive);
+        Assert.Equal(hasUnconfirmedRoot, observed.RestoreEvidenceIncomplete);
+        Assert.Equal(200, Assert.Single(observed.Game).Pid);
+        Assert.Null(observed.Primary);
+        Assert.Null(observed.ControllerCandidate);
+        Assert.Equal(hasUnconfirmedRoot ? new[] { 200, 100 } : new[] { 200 }, trace);
+        Assert.False(tracker.ConfirmRestoreIdle(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(6),
+            TimeSpan.FromSeconds(6), Observe, installFolder: null, ownedPlaynite: null));
+    }
+
+    [Fact]
+    public void Rootless_snapshot_only_builds_the_index_and_checks_for_roots()
+    {
+        var world = new FakeProcessWorld().Add(300, 4, "steam.exe", -100).Add(301, 300, "unrelated-game.exe");
+        for (int pid = 1000; pid < 2200; pid++) world.Add(pid, 4, "unrelated.exe");
+        var snapshot = new ScanCountingSnapshot(world.CapturePresent());
+        var result = Tracker().Sample(snapshot, FakeProcessWorld.T0.AddSeconds(5), TimeSpan.FromSeconds(5),
+            _ => throw new InvalidOperationException("No process detail is relevant without a root."));
+        Assert.Empty(result.Game);
+        Assert.False(result.RestoreEvidenceIncomplete);
+        Assert.Equal(2, snapshot.Enumerations);
+    }
+
+    private sealed class ScanCountingSnapshot(IReadOnlyList<ProcEntry> rows) : IReadOnlyList<ProcEntry>
+    {
+        internal int Enumerations { get; private set; }
+        public int Count => rows.Count;
+        public ProcEntry this[int index] => rows[index];
+        public IEnumerator<ProcEntry> GetEnumerator()
+        {
+            Enumerations++;
+            return rows.GetEnumerator();
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     [Fact]
     public void Wall_clock_jumps_do_not_shorten_or_prolong_entry_and_restore()
     {

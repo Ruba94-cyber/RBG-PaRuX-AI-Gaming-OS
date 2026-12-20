@@ -1,3 +1,9 @@
+## 2026-12-20 — Skip one unnecessary rootless Playnite process-table scan
+
+Rootless full samples now skip the fixed-point descendant traversal only when neither a verified root nor a revalidated tracked parent can seed it. Focused source-linked checks passed 57/57 (56/57 on the exact baseline); 336 captured behavior rows matched. At 600 synthetic rows, median was 52.18 to 24.67 microseconds and allocation 109832 to 70640 bytes. Active-session tail timing was noisy; native Playnite, Windows, hardware and FPS were NOT RUN.
+
+Integration range base `c7f5028`.
+
 ## 2026-12-20 — Add an opt-in exact saved model-pair check
 
 The owner-only pilot reads the existing compare receipt without running a benchmark, starting Core, or downloading anything. The exact candidate and incumbent pins, whole proof, and recent saved timings are required. The PowerShell artifact passed 275 focused checks (241 existing checks on the baseline). Actual Core, Windows and GPU measurements remain NOT RUN.

@@ -180,7 +180,10 @@ internal sealed class PlayniteGameSessionTracker
 
         // Expand to a fixed point: the table is unordered, so a grandchild can precede its parent.
         bool unresolvedOwnedControllerWindow = false;
-        bool grew = true;
+        // Without a current root or a revalidated tracked parent no row can
+        // seed expansion, including the store-launcher fallback. Keep any
+        // unreadable tracked generation for the normal exit grace below.
+        bool grew = roots.Count > 0 || confirmed.Count > 0;
         while (grew && _tracked.Count < MaxTracked)
         {
             grew = false;
