@@ -12,8 +12,8 @@ internal static class VideoConcatFile
         File.WriteAllLinesAsync(manifestPath, clipPaths.Select(FileEntry).ToArray(), Utf8, ct);
 
     /// <summary>After the assembler exits, publish only a finished file with complete
-    /// top-level MP4 framing. This neither decodes tracks nor checks frame count.</summary>
-    internal static async Task PublishCompletedMp4Async(string stagedPath, string destination, CancellationToken ct)
+    /// MP4 framing and the exact declared sample count. This does not decode video or certify presentation timestamps.</summary>
+    internal static async Task PublishCompletedMp4Async(string stagedPath, string destination, int requestedFrames, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if ((File.GetAttributes(stagedPath)
@@ -22,7 +22,7 @@ internal static class VideoConcatFile
         await using (var stream = new FileStream(stagedPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 1, FileOptions.Asynchronous | FileOptions.RandomAccess))
         {
-            await RequireCompleteMp4EnvelopeAsync(stream, ct).ConfigureAwait(false);
+            await CompleteMp4Envelope.RequireCompleteAsync(stream, ct, expectedJoinedSamples: requestedFrames).ConfigureAwait(false);
         }
 
         // Staging is private to this operation. This check is not atomic

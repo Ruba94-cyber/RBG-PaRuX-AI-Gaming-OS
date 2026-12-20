@@ -5,14 +5,15 @@ namespace PaRuX.Contracts;
 /// <summary>Checks bounded MP4 framing on one seekable handle, optionally requiring declared narration tracks without decoding.</summary>
 internal static class CompleteMp4Envelope
 {
-    internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false)
+    internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false,
+        int? expectedJoinedSamples = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
         long openedLength = stream.Length;
         const int maxBoxes = 1024;
         bool sawMovie = false, sawMedia = false;
-        long movieStart = 0, movieEnd = 0;
+        long movieStart = 0, movieEnd = 0, mediaBytes = 0;
         var header = new byte[16];
         long offset = 0;
         for (int box = 0; offset < openedLength; box++)
@@ -48,15 +49,29 @@ internal static class CompleteMp4Envelope
                 movieStart = offset + headerSize;
                 movieEnd = offset + (long)declaredLength;
             }
+            if (expectedJoinedSamples.HasValue && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
+                throw JoinedMp4VideoSamples.InvalidOutput();
             if (type == mdat)
             {
                 if (payload == 0) throw InvalidOutput();
                 sawMedia = true;
+                mediaBytes += (long)payload;
             }
             offset += (long)declaredLength;
         }
         if (!sawMovie || !sawMedia) throw InvalidOutput();
         if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
+        if (expectedJoinedSamples is int exact)
+        {
+            long length = movieEnd - movieStart;
+            if (length > JoinedMp4VideoSamples.MaximumMovieBytes
+                || exact is < 1 or > JoinedMp4VideoSamples.MaximumSamples)
+                throw JoinedMp4VideoSamples.InvalidOutput();
+            var movie = new byte[(int)length];
+            stream.Position = movieStart;
+            await ReadHeaderAsync(stream, movie, ct).ConfigureAwait(false);
+            JoinedMp4VideoSamples.RequireExact(movie, mediaBytes, exact, ct);
+        }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();
     }

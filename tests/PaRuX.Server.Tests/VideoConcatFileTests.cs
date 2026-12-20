@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using PaRuX.Server;
 using Xunit;
@@ -42,15 +43,16 @@ public sealed class VideoConcatFileTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Publishes_only_the_exact_bytes_after_complete_mp4_framing(bool extendedMediaSize)
+    public async Task Publishes_only_the_exact_bytes_after_complete_mp4_framing_and_trimmed_sample_check(bool extendedMediaSize)
     {
         DirectoryInfo temp = Directory.CreateTempSubdirectory("video-assembly-fixture");
         string staged = Path.Combine(temp.FullName, "private.mp4"), final = Path.Combine(temp.FullName, "final.mp4");
         try
         {
-            byte[] data = [.. Box("ftyp", 12), .. Box("free", 0), .. Box("mdat", 7, extendedMediaSize), .. Box("moov", 8)];
+            // The 49 + 25 clip plan first drops one overlap and then trims to 72.
+            byte[] data = Joined(72, 72, extendedMediaSize);
             await File.WriteAllBytesAsync(staged, data);
-            await VideoConcatFile.PublishCompletedMp4Async(staged, final, default);
+            await VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default);
             Assert.False(File.Exists(staged));
             Assert.Equal(data, await File.ReadAllBytesAsync(final));
         }
@@ -97,7 +99,7 @@ public sealed class VideoConcatFileTests
             };
             await File.WriteAllBytesAsync(staged, data);
             InvalidDataException refused = await Assert.ThrowsAsync<InvalidDataException>(() =>
-                VideoConcatFile.PublishCompletedMp4Async(staged, final, default));
+                VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default));
             Assert.Contains("No final video was published", refused.Message);
             Assert.Equal(data, await File.ReadAllBytesAsync(staged));
             Assert.False(File.Exists(final));
@@ -112,18 +114,97 @@ public sealed class VideoConcatFileTests
         string staged = Path.Combine(temp.FullName, "private.mp4"), final = Path.Combine(temp.FullName, "final.mp4");
         try
         {
-            byte[] data = [.. Box("ftyp", 8), .. Box("moov", 8), .. Box("mdat", 5)];
+            byte[] data = Joined(72, 72);
             await File.WriteAllBytesAsync(staged, data);
             await File.WriteAllBytesAsync(final, [1, 2, 3]);
-            await Assert.ThrowsAsync<IOException>(() => VideoConcatFile.PublishCompletedMp4Async(staged, final, default));
+            await Assert.ThrowsAsync<IOException>(() => VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default));
             using var cancel = new CancellationTokenSource();
             cancel.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                VideoConcatFile.PublishCompletedMp4Async(staged, final, cancel.Token));
+                VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, cancel.Token));
             Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(final));
             Assert.Equal(data, await File.ReadAllBytesAsync(staged));
         }
         finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("untrimmed")]
+    [InlineData("contradictory-clock")]
+    [InlineData("large-clock-count")]
+    [InlineData("large-clock-rows")]
+    [InlineData("zero-clock-delta")]
+    [InlineData("zero-sample-size")]
+    [InlineData("overdeclared-media")]
+    [InlineData("duplicate-size")]
+    [InlineData("extra-size-values")]
+    [InlineData("missing-timing")]
+    [InlineData("compact-size")]
+    [InlineData("nested-truncated")]
+    [InlineData("nested-large")]
+    [InlineData("encrypted-entry")]
+    [InlineData("protection-info")]
+    [InlineData("ambiguous-track")]
+    [InlineData("fragmented-movie")]
+    [InlineData("fragmented-file")]
+    public async Task Complete_top_level_does_not_authorize_short_ambiguous_or_unsupported_joined_output(string scenario)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("video-join-sample-fixture");
+        string staged = Path.Combine(temp.FullName, "private.mp4"), final = Path.Combine(temp.FullName, "final.mp4");
+        try
+        {
+            byte[] data = Joined(scenario == "short" ? 71u : scenario == "untrimmed" ? 73u : 72u,
+                scenario is "short" or "contradictory-clock" ? 71u : scenario == "untrimmed" ? 73u : 72u, scenario: scenario);
+            await File.WriteAllBytesAsync(staged, data);
+            using (var ordinary = new MemoryStream(data))
+                await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(ordinary, default); // pre-existing other routes are not tightened
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default));
+            Assert.False(File.Exists(final));
+            Assert.Equal(data, await File.ReadAllBytesAsync(staged));
+        }
+        finally { temp.Delete(true); }
+    }
+
+    private static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null)
+    {
+        uint[] values = Enumerable.Repeat(1u, (int)sizeCount).ToArray();
+        if (scenario == "zero-sample-size") values[0] = 0;
+        if (scenario == "overdeclared-media") values[0] = uint.MaxValue;
+        byte[] sizes = Atom("stsz", [.. Words(0, 0, sizeCount), .. Words(values),
+            .. (scenario == "extra-size-values" ? Words(1) : [])]);
+        byte[] timing = Atom("stts", Words(0, scenario == "large-clock-rows" ? uint.MaxValue : 2,
+            1, 1000, scenario == "large-clock-count" ? uint.MaxValue : timingCount - 1,
+            scenario == "zero-clock-delta" ? 0u : 1000u));
+        byte[] avc = Atom(scenario == "encrypted-entry" ? "encv" : "avc1",
+            [.. new byte[78], .. Atom("avcC", [1]), .. (scenario == "protection-info" ? Atom("sinf", [1]) : [])]);
+        byte[] table = Atom("stbl", [.. Atom("stsd", [.. Words(0, 1), .. avc]), .. sizes,
+            .. (scenario == "duplicate-size" ? sizes : []), .. (scenario == "missing-timing" ? [] : timing),
+            .. (scenario == "compact-size" ? Atom("stz2", [1]) : []),
+            .. (scenario == "nested-truncated" ? new byte[3] : []),
+            .. (scenario == "nested-large" ? Words(1, 0x66726565, uint.MaxValue, uint.MaxValue) : [])]);
+        byte[] track = Atom("trak", Atom("mdia", [.. Atom("hdlr", [.. Words(0, 0), .. "vide"u8, .. new byte[12]]),
+            .. Atom("minf", table)]));
+        return [.. Box("ftyp", 12), .. Box("free", 0), .. Box("mdat", (int)sizeCount, extended),
+            .. (scenario == "fragmented-file" ? Box("moof", 8) : []),
+            .. Atom("moov", [.. track, .. (scenario == "ambiguous-track" ? track : []),
+                .. (scenario == "fragmented-movie" ? Box("mvex", 0) : [])])];
+    }
+
+    private static byte[] Words(params uint[] words)
+    {
+        byte[] bytes = new byte[4 * words.Length];
+        for (int i = 0; i < words.Length; i++)
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4 * i, 4), words[i]);
+        return bytes;
+    }
+
+    private static byte[] Atom(string type, byte[] payload)
+    {
+        byte[] result = Box(type, payload.Length);
+        payload.CopyTo(result, 8);
+        return result;
     }
 
     private static byte[] Box(string type, int payloadBytes, bool extended = false)
@@ -149,7 +230,8 @@ public sealed class VideoConcatFileTests
         Assert.Contains("await ConcatenateWithFfmpegAsync(paths, clipFrameCounts, requestedFrames, fps, ct)", source);
         Assert.Contains("return await FinalizeVideoAsync(paths, intent.VideoClips.Select", source);
         int completed = source.IndexOf("await RunMediaCommandAsync(args, resultPath, ct)", StringComparison.Ordinal);
-        int publish = source.IndexOf("await VideoConcatFile.PublishCompletedMp4Async(resultPath, finalPath, ct)", StringComparison.Ordinal);
+        int publish = source.IndexOf("await VideoConcatFile.PublishCompletedMp4Async(resultPath, finalPath, requestedFrames, ct)", StringComparison.Ordinal);
         Assert.True(completed >= 0 && publish > completed);
+        Assert.Contains("paths.Count == 1 && generatedUniqueFrames == requestedFrames\n            ? paths[0]", source);
     }
 }

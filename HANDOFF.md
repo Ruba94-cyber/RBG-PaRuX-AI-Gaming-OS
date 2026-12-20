@@ -1,3 +1,9 @@
+## 2026-12-20 — Reject joined video that is shorter or longer than the exact plan
+
+Managed parser, owned publication and exact production concatenation callback using an inert writer: 43 passed. The baseline was 22 of 24 comparable cases and published complete but short or untrimmed samples. Correct fixture preserved exact bytes; ordinary single-clip envelope and narration remain unchanged. Actual FFmpeg, ComfyUI, Windows, model behavior and speech-to-video: NOT RUN.
+
+Integration range base `2784dfc`.
+
 ## 2026-12-20 — Add the complete reviewed named-account lifecycle to native acceptance
 
 Exact current source-linked disposable named ASP.NET and SQLite fixtures: 2 passed. PowerShell manifest and exact no-skip TRX proof: 10 passed; the old manifest cannot satisfy the new mandatory case. The new Windows Fact was compiled but not executed here. No actual accounts, service restart, Windows DPAPI/NTFS, WinUI or UAC: NOT RUN.
