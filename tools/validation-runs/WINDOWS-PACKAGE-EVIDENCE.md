@@ -65,6 +65,11 @@ The current runner rechecks the relevant MSI's length and SHA-256 immediately
 before each install, downgrade attempt or uninstall, then checks the inputs
 again at the end. Use stable local copies; a point-in-time check does not
 hold the package path open while Windows Installer runs.
+Installed payload evidence checks parent directories before observing each
+leaf. Observed linked, offline or recall-required ancestors and leaves
+cannot prove an ordinary installed payload; the missing-CLI probe uses the
+same metadata rules for its parents. This does not acquire a directory lease
+or prove files cannot change between observations.
 The current harness checks the same named MSI-owned payload slots after
 uninstall as after install, including license and third-party notices. An
 occupied slot fails the check; unrelated directories and the user-state

@@ -265,14 +265,34 @@ function Get-MsiObservedPayload {
     }
 }
 
+function Test-MsiAvailablePayloadMetadata([int]$Attributes) {
+    # The recall flags can exist even when Windows does not report ReparsePoint.
+    $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor [IO.FileAttributes]::Device -bor 0x00440000
+    return ($Attributes -band $unavailable) -eq 0
+}
+
+function Assert-OrdinaryMsiPayloadParents([string]$Path) {
+    $ancestors = [Collections.Generic.Stack[string]]::new()
+    for ($directory = [IO.Directory]::GetParent($Path); $null -ne $directory; $directory = $directory.Parent) {
+        $ancestors.Push($directory.FullName)
+    }
+    # An unavailable ancestor cannot authorize even a metadata read of its children.
+    foreach ($ancestor in $ancestors) {
+        $entry = Get-Item -LiteralPath $ancestor -Force -ErrorAction Stop
+        if ($entry -isnot [IO.DirectoryInfo] -or -not (Test-MsiAvailablePayloadMetadata $entry.Attributes)) {
+            throw 'The observed MSI payload must have ordinary available parent directories.'
+        }
+    }
+}
+
 function Assert-Installed([bool]$RequireUpdateHelper = $true) {
     foreach ($item in (Get-MsiObservedPayload)) {
         if (-not $RequireUpdateHelper -and $item['LegacyOptional']) { continue }
         # Existence alone admits empty files and linked/deferred leaves.
         # Observe metadata only; this does not authenticate or launch the payload.
+        Assert-OrdinaryMsiPayloadParents $item.Path
         $file = Get-Item -LiteralPath $item.Path -Force -ErrorAction SilentlyContinue
-        $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor [IO.FileAttributes]::Device
-        if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band $unavailable) -or $file.Length -le 0) {
+        if ($file -isnot [IO.FileInfo] -or -not (Test-MsiAvailablePayloadMetadata $file.Attributes) -or $file.Length -le 0) {
             throw "PaRuX $($item.Label) was not observed as a nonempty ordinary file after install: $($item.Path)"
         }
     }
@@ -280,23 +300,12 @@ function Assert-Installed([bool]$RequireUpdateHelper = $true) {
     Assert-Sentinel
 }
 
-function Assert-OrdinaryRepairParents([string]$Path) {
-    $directory = [IO.Directory]::GetParent($Path)
-    while ($null -ne $directory) {
-        $entry = Get-Item -LiteralPath $directory.FullName -Force -ErrorAction Stop
-        if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'The repair target must have ordinary local parent directories.'
-        }
-        $directory = $directory.Parent
-    }
-}
-
 function Invoke-MsiMissingCliRepair([string]$Path, $Expected, [string]$ProbeFile) {
     # Called only by the explicitly opted-in, clean disposable lifecycle run.
     # Touch only the MSI-owned CLI executable; never touch actual user state.
     Assert-MsiInputEvidence $Path $Expected
     Assert-Installed
-    Assert-OrdinaryRepairParents $ProbeFile
+    Assert-OrdinaryMsiPayloadParents $ProbeFile
     $before = Get-MsiInputEvidence $ProbeFile
     Remove-Item -LiteralPath $ProbeFile -ErrorAction Stop
     if (Test-Path -LiteralPath $ProbeFile) { throw 'The MSI repair probe file was not absent before repair.' }
@@ -304,7 +313,7 @@ function Invoke-MsiMissingCliRepair([string]$Path, $Expected, [string]$ProbeFile
     # /fp reinstalls missing files from the installed product. Supplying the
     # already measured candidate package selects that product, not a filename alias.
     Invoke-CheckedMsi $Path $Expected /fp '03a-repair-missing-cli' | Out-Null
-    Assert-OrdinaryRepairParents $ProbeFile
+    Assert-OrdinaryMsiPayloadParents $ProbeFile
     if (-not (Test-Path -LiteralPath $ProbeFile -PathType Leaf)) {
         throw 'MSI repair did not restore the missing installed CLI.'
     }

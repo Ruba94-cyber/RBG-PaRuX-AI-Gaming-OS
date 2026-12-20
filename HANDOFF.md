@@ -1,3 +1,9 @@
+## 2026-12-20 — Require ordinary ancestors for installed MSI payload evidence
+
+Actual extracted PowerShell installed and uninstall evidence passed 66/66 versus 54/66 on the exact original baseline. The existing MSI evidence regression, including its seven inert repair cases and summary checks, also passed. No native Windows metadata or ACLs, installer invocation, installation, repair or signing were run.
+
+Base `d5044ce`.
+
 ## 2026-12-20 — Keep Desktop GPU capacity and live usage distinct in both locales
 
 Actual linked resource mapper, GPU topology and model fit xUnit passed 74/74 versus 67/74 on the exact original baseline. The Settings Diagnostics presentation distinguishes shared RAM, dedicated capacity, absent or contradictory inventory, and independently measured usage in both locales. No WinUI, DXGI, NVIDIA probe or real GPU was run.

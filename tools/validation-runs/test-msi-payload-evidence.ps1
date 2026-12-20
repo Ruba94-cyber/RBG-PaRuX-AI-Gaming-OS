@@ -4,13 +4,13 @@ $ErrorActionPreference = 'Stop'
 $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$null, [ref]$parseErrors)
 if ($parseErrors.Count) { throw 'MSI harness failed syntax parsing.' }
-foreach ($name in @('Get-MsiObservedPayload', 'Assert-Installed', 'Assert-Uninstalled')) {
+foreach ($name in @('Get-MsiObservedPayload', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents', 'Assert-Installed', 'Assert-Uninstalled')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true)
-    # The exact parent did not have the shared inventory function.
-    if (-not $function -and $name -eq 'Get-MsiObservedPayload') { continue }
+    # Allow replaying the prior harness as a differential control.
+    if (-not $function -and $name -in @('Get-MsiObservedPayload', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents')) { continue }
     if (-not $function) { throw "Missing MSI evidence function: $name" }
     Invoke-Expression $function.Extent.Text
 }
@@ -77,16 +77,27 @@ try {
     # Overlay only metadata on the FileInfo returned for one inert fixture.
     # No link creation privilege or filesystem attribute modification is needed.
     $script:flaggedPath = $cliExe
+    $script:leafChecks = 0
     function Get-Item {
         param([string]$LiteralPath, [switch]$Force)
+        if ($LiteralPath -ceq $appExe) { $script:leafChecks++ }
         $item = Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath -Force:$Force -ErrorAction SilentlyContinue
         if ($null -ne $item -and $LiteralPath -ceq $script:flaggedPath) {
             $item | Add-Member -NotePropertyName Attributes -NotePropertyValue ($item.Attributes -bor $script:flag) -Force
         }
         $item
     }
-    foreach ($script:flag in @([IO.FileAttributes]::ReparsePoint, [IO.FileAttributes]::Offline, [IO.FileAttributes]::Device)) {
+    $unavailableFlags = @([IO.FileAttributes]::ReparsePoint, [IO.FileAttributes]::Offline, [IO.FileAttributes]::Device, 0x00040000, 0x00400000)
+    foreach ($script:flag in $unavailableFlags) {
         Assert-Proof ("unavailable installed slot: $script:flag") { Assert-Installed } $false
+    }
+    $script:flaggedPath = $fixture
+    foreach ($script:flag in $unavailableFlags) {
+        $priorLeafReads = $script:leafChecks
+        Assert-Proof ("unavailable installed ancestor: $script:flag") { Assert-Installed } $false
+        Assert-Proof ("unavailable ancestor prevented first leaf read: $script:flag") {
+            if ($script:leafChecks -ne $priorLeafReads) { throw 'A leaf was probed through an unconfirmed ancestor.' }
+        } $true
     }
     $script:flaggedPath = $null
     Assert-Proof 'all ordinary payload slots still pass after refused metadata' { Assert-Installed } $true
