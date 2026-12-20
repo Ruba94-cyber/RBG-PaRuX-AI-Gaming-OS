@@ -275,6 +275,9 @@ public static class OllamaCompatibilityEndpoints
             foreach ((string name, JsonNode? value) in root)
             {
                 if (value == null || EmbeddingFields.Contains(name) || (legacy && name == "prompt")) continue;
+                // Native SDKs can serialize an initialized option map as {}.
+                // No options were requested; populated or malformed maps remain unsupported.
+                if (name == "options" && value is JsonObject { Count: 0 }) continue;
                 if (!legacy && name == "truncate")
                 {
                     if (value is not JsonValue flag || !flag.TryGetValue(out truncate))

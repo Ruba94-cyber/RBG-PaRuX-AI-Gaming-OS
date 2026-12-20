@@ -1,3 +1,9 @@
+## 2026-12-20 — Accept empty native Ollama embedding option maps
+
+Actual linked native embedding route handlers, embedding service and xUnit with a controlled engine passed 66/66 versus 62/66 on the exact original baseline. The official Go request structs cover both native forms. The accepted empty map does not enable any model settings; populated or malformed input is refused. No live server, external client or native ONNX was run.
+
+Base `013be61`.
+
 ## 2026-12-20 — Keep LoRA search bound to the active Workflows view
 
 Actual linked presenter and exact production view entry, retirement and result guards passed 15/15 xUnit cases. The original source failed all four new comparable wiring checks. The change leaves the existing provider, consent and install flow intact; no live catalogue, Windows accessibility, WinUI or install was run.

@@ -47,6 +47,33 @@ public sealed class OllamaEmbeddingInputShapeTests
         }
     }
 
+    [Theory]
+    [InlineData(true, "{}", 503)]
+    [InlineData(false, "{}", 503)]
+    [InlineData(true, "null", 503)]
+    [InlineData(false, "null", 503)]
+    [InlineData(true, """{"num_ctx":2048}""", 400)]
+    [InlineData(false, """{"num_ctx":2048}""", 400)]
+    [InlineData(true, """{"num_ctx":null}""", 400)]
+    [InlineData(false, """{"num_ctx":null}""", 400)]
+    [InlineData(true, "[]", 400)]
+    [InlineData(false, "false", 400)]
+    public void Native_embedding_handlers_accept_an_empty_option_map_without_enabling_runtime_options(
+        bool legacy, string options, int expected)
+    {
+        // An unavailable engine produces a distinct response only after real
+        // request admission. No installed model, host, or socket is needed.
+        using var engine = new EmbeddingService(Path.Combine(Path.GetTempPath(), "parux-no-embedding-" + Guid.NewGuid()));
+        var service = new LocalApiEmbeddingsService(engine);
+        string body = "{\"model\":\"parux-embedding\",\"" + (legacy ? "prompt" : "input")
+            + "\":\"fixture\",\"options\":" + options + "}";
+        IResult result = legacy
+            ? OllamaCompatibilityEndpoints.HandleEmbeddings(body, service)
+            : OllamaCompatibilityEndpoints.HandleEmbed(body, service);
+        Assert.Equal(expected, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.False(engine.IsLoaded);
+    }
+
     [Fact]
     public void A_different_embedding_model_is_still_refused()
     {
