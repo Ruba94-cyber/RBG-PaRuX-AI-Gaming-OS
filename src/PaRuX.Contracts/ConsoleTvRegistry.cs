@@ -416,6 +416,18 @@ public static class ConsoleStartupTvProbe
                 && ConsoleTvRegistry.ConnectedTvs(current, Snapshot, ReviewedSimulation)
                     .Any(tv => string.Equals(tv.DisplayId, DisplayId, StringComparison.OrdinalIgnoreCase));
         }
+
+        /// <summary>Bind the concrete screen seen in the held startup review,
+        /// not another display which later acquires its endpoint alias.</summary>
+        public PlayniteConnectedTvLaunchRequest? ReviewedStartupTarget(IEnumerable<ConsoleTvEntry?> selection, string? projectedDisplayId)
+        {
+            if (Snapshot?.Displays is not { } displays || displays.Any(display => display is null)
+                || !MatchesProjectedTvStartup(selection, projectedDisplayId)) return null;
+            var observed = displays.FirstOrDefault(display => display.Width > 0 && display.Height > 0
+                && string.Equals(display.DisplayId, DisplayId, StringComparison.OrdinalIgnoreCase));
+            var target = new PlayniteConnectedTvLaunchRequest(DisplayId, observed?.StableId);
+            return PlayniteTvConnectionGate.Matches(Snapshot, target) ? target : null;
+        }
     }
 
     public static async Task<Result> RunAsync(IConsoleTopologyProvider provider, Func<IReadOnlyList<ConsoleTvEntry>> selection,

@@ -114,11 +114,19 @@ public sealed partial class MainWindow
                 case LogonMode.Launcher: ShowPlayniteLauncher(PlayniteLauncherAction.Open, App.StartupLauncherRequest.Gamepad, fromRequest: true); break;
                 case LogonMode.Console:
                     bool explicitConsole = request.Force || resolution.Action == PlayniteLauncherAction.Console;
+                    bool tvDependent = !settings.StartInConsoleMode && !explicitConsole;
+                    var reviewedTv = tvDependent
+                        ? tvReview?.ReviewedStartupTarget(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) : null;
+                    if (tvDependent)
+                    {
+                        _reviewedTvStartupClaimed = true;
+                        if (reviewedTv is null) break;
+                    }
                     await StartLogonConsoleAsync(settings.StartInConsoleMode || explicitConsole,
                         ownsStartupPreference: explicitConsole ? null
                             : () => ConsoleStartupPreferenceStillEnabled(settings.StartInConsoleMode)
-                                && (settings.StartInConsoleMode || tvReview?.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) == true),
-                        reviewedStartupDisplayId: settings.StartInConsoleMode || explicitConsole ? null : tvReview?.DisplayId);
+                                && (!tvDependent || tvReview?.ReviewedStartupTarget(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) == reviewedTv),
+                        reviewedStartupTv: reviewedTv);
                     break;
                 default:
                     // The owner's "without TV" choice: minimised only when chosen; otherwise the window opens normally and comes to the front.
@@ -172,14 +180,14 @@ public sealed partial class MainWindow
     }
 
     private async Task StartLogonConsoleAsync(bool playniteOnly, Func<bool>? ownsStartupPreference,
-        string? reviewedStartupDisplayId)
+        PlayniteConnectedTvLaunchRequest? reviewedStartupTv)
     {
         if (_consoleRoutingInProgress || GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()) return;
         _consoleRoutingInProgress = true;
         try
         {
             ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly,
-                ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId);
+                ownsStartupPreference: ownsStartupPreference, reviewedStartupTv: reviewedStartupTv);
             ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: playniteOnly);
             if (follow == ConsoleStartFollowUp.MinimizePaRuX)
             {

@@ -2,6 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Linq;
+using System.IO;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
@@ -93,6 +94,60 @@ namespace PaRuX.Services
 
         internal Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchForConnectedTvAsync(PlayniteConnectedTvLaunchRequest target, CancellationToken ct) =>
             SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch-connected-tv", target, ct);
+
+        internal async Task<bool> IsReviewedStartupTvStillPresentAsync(WorkflowQueueIdentity peer,
+            PlayniteConnectedTvLaunchRequest target, CancellationToken ct)
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer) return false;
+            var topology = await SendReviewedStartupRequestAsync<GamingDisplaySnapshotDto>(peer, HttpMethod.Get,
+                "/api/v1/gaming/displays", null, 128 * 1024, TimeSpan.FromSeconds(2),
+                requireNoStore: false, () => true, ct).ConfigureAwait(false);
+            return PlayniteTvConnectionGate.Matches(topology, target);
+        }
+
+        internal async Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchReviewedTvStartupAsync(
+            WorkflowQueueIdentity peer, PlayniteConnectedTvLaunchRequest target, Func<bool> mayDispatch, CancellationToken ct)
+        {
+            var result = await SendReviewedStartupRequestAsync<PlayniteLaunchResultDto>(peer, HttpMethod.Post,
+                Root + "/launch-reviewed-tv-startup", target, 8192, TimeSpan.FromSeconds(15),
+                requireNoStore: true, mayDispatch, ct).ConfigureAwait(false);
+            return result is { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }
+                ? GamingCallResult<PlayniteLaunchResultDto>.Ok(result)
+                : GamingCallResult<PlayniteLaunchResultDto>.Fail("The reviewed TV startup was not confirmed.");
+        }
+
+        private static async Task<T?> SendReviewedStartupRequestAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
+            string route, object? body, int maximumBytes, TimeSpan timeout, bool requireNoStore,
+            Func<bool> mayDispatch, CancellationToken ct) where T : class
+        {
+            bool SamePeer() => PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+            if (!mayDispatch() || !SamePeer()) return null;
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            budget.CancelAfter(timeout);
+            try
+            {
+                var expected = new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath);
+                using var client = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+                    endpoint => endpoint.Port == peer.Endpoint.Port ? new[] { expected } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+                    allowUnattestedWhenPlatformUnsupported: false));
+                using var request = new HttpRequestMessage(method, new Uri(peer.Endpoint, route));
+                request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+                if (body is not null) request.Content = JsonContent.Create(body);
+                if (!mayDispatch() || !SamePeer()) return null;
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
+                if (!SamePeer() || response.StatusCode != HttpStatusCode.OK
+                    || response.Headers.NonValidated.Contains("Content-Range") || response.Content.Headers.ContentEncoding.Count != 0
+                    || (requireNoStore && response.Headers.CacheControl?.NoStore != true)) return null;
+                var result = await ReviewedAuditHttpBody.ReadAsync<T>(response, maximumBytes, budget.Token).ConfigureAwait(false);
+                return SamePeer() ? result : null;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or LocalAiException
+                or JsonException or InvalidOperationException or OperationCanceledException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
 
         public Task<GamingCallResult<PlayniteLaunchResultDto>> SwitchReviewedAsync(string? displayId,
             PlayniteSwitchReturnAnchor source, CancellationToken ct = default) =>

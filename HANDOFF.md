@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind approved Playnite startup to the exact observed TV
+
+Production-linked Playnite launcher, inert actual endpoint, topology and prior hot-plug regressions: 139 passed versus 130 inherited. Exact transport stand-ins: 11 passed. Existing explicit and independent starts are unchanged; no generic fallback for a claimed selected-TV startup. Actual Windows sign-in, hot-plug, Playnite process and Fullscreen placement: NOT RUN.
+
+Integration range base `e798290`.
+
 ## 2026-12-20 — Reject joined video that is shorter or longer than the exact plan
 
 Managed parser, owned publication and exact production concatenation callback using an inert writer: 43 passed. The baseline was 22 of 24 comparable cases and published complete but short or untrimmed samples. Correct fixture preserved exact bytes; ordinary single-clip envelope and narration remain unchanged. Actual FFmpeg, ComfyUI, Windows, model behavior and speech-to-video: NOT RUN.

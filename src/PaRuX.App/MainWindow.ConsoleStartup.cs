@@ -33,6 +33,9 @@ public sealed partial class MainWindow
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, ConsoleStartupProbeInterval);
+            // Once this boot reached the selected-present path, a stale
+            // result or unavailable exact route must not trigger the generic hook.
+            if (probe.TvPresent) _reviewedTvStartupClaimed = true;
             if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
             RememberStartupTvAbsence(probe);
@@ -43,8 +46,10 @@ public sealed partial class MainWindow
             switch (ConsoleStartupPolicy.DecideFromTvProbe(current.ConsoleStartOnTvWhenPresent, probe, current.StartupWithoutTv))
             {
                 case ConsoleStartupDecision.EnterConsole:
+                    var reviewedTv = probe.ReviewedStartupTarget(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId());
+                    if (reviewedTv is null) return;
                     bool OwnsReviewedTvStartup() => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
-                        && probe.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId());
+                        && probe.ReviewedStartupTarget(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) == reviewedTv;
                     if (!OwnsReviewedTvStartup()) return;
                     if (_consoleRoutingInProgress || GamingManager.Current.IsActive
                         || LocalAiController.Current.IsGameActive())
@@ -55,7 +60,7 @@ public sealed partial class MainWindow
                         // Preferred Console UI is Playnite Fullscreen + the owner's Aniki theme:
                         // avoid creating the heavy legacy Gaming Home just to cover it immediately.
                         ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(
-                            ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId);
+                            ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupTv: reviewedTv);
                         ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: false);
                         if (follow == ConsoleStartFollowUp.MinimizePaRuX)
                         {

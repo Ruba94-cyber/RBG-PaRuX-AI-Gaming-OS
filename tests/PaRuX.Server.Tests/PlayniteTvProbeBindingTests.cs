@@ -76,7 +76,7 @@ public sealed class PlayniteTvProbeBindingTests
         int launch = handoff.IndexOf("await PlayniteClient.Current.LaunchForConnectedTvAsync", StringComparison.Ordinal);
         Assert.True(before >= 0 && before < status && status < after && after < launch);
         Assert.Contains("ownsAutomaticTv?.Invoke() == true", handoff[..before]);
-        Assert.Contains("var result = automaticTv == null", handoff[after..launch]);
+        Assert.Contains("result = automaticTv == null", handoff[after..launch]);
     }
     [Fact]
     public void The_automatic_start_acknowledgement_is_fenced_before_any_shell_handoff()

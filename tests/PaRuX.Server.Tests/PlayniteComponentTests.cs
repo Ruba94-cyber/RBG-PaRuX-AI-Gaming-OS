@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming.Playnite;
 using Xunit;
@@ -606,6 +607,60 @@ public sealed class PlayniteLauncherTests
                 store, displayId: null, canDispatch: () => true).Ok);
             Assert.True(launcher.Launch(component, store.Get(), PlayniteModes.Console, null, explicitRequest: true).Ok);
             Assert.EndsWith("Playnite.FullscreenApp.exe", Assert.Single(host.Starts).Exe);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("exact", 200)]
+    [InlineData("alias-rebound", 409)]
+    [InlineData("weak", 400)]
+    [InlineData("cancelled", 409)]
+    [InlineData("opt-out", 409)]
+    [InlineData("browser", 403)]
+    [InlineData("already-running", 409)]
+    public void Reviewed_tv_startup_owner_dispatch_never_falls_back_to_another_screen(string scenario, int status)
+    {
+        var (_, host, env, component, dir) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsStore(Path.Combine(dir, "fixture-settings.json"));
+            Assert.Null(settings.Save(new PlayniteSettingsDto
+            {
+                ConsoleOnlyWhenTargetConnected = false,
+                TargetDisplayId = "display:other",
+                StartMode = PlayniteModes.Desktop,
+                FallbackWithoutDisplay = ConsoleStartupPolicy.FallbackMinimized
+            }).Error);
+            int inspected = 0, boosted = 0, inventoryReads = 0;
+            const string observed = "ABC1234-001122334455";
+            string hardware = observed;
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = scenario == "browser" ? "browser" : "desktop";
+            using var cancelled = new CancellationTokenSource();
+            context.RequestAborted = cancelled.Token;
+            env.OnProcessSnapshot = () =>
+            {
+                if (++inventoryReads != 2) return;
+                if (scenario == "alias-rebound") hardware = "ABC1234-554433221100";
+                if (scenario == "cancelled") cancelled.Cancel();
+                if (scenario == "opt-out") Assert.True(settings.SetSkipped(true));
+            };
+            if (scenario == "already-running")
+                env.Running.Add(new PlayniteRunningProcess(321, Path.Combine(dir, "Playnite.FullscreenApp.exe")));
+            var launcher = new PlayniteLauncher(host, env, _ => true, (alias, stable) =>
+                alias == "display:fixture" && stable == hardware);
+            var outcome = PlayniteEndpoints.LaunchReviewedTvStartup(context,
+                new("display:fixture", scenario == "weak" ? "win:display:fixture" : observed), launcher, settings,
+                () => { inspected++; return component; }, () => false, () => true, () => boosted++);
+            Assert.Equal(status, Assert.IsAssignableFrom<IStatusCodeHttpResult>(outcome).StatusCode);
+            Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+            Assert.Equal(status is 403 or 400 ? 0 : 1, inspected);
+            Assert.Empty(host.Focused);
+            Assert.Equal(status == 200 ? 1 : 0, boosted);
+            if (status == 200) Assert.EndsWith("Playnite.FullscreenApp.exe", Assert.Single(host.Starts).Exe);
+            else Assert.Empty(host.Starts);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

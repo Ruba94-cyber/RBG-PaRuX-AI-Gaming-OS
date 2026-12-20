@@ -86,6 +86,26 @@ public sealed class ConsoleStartupCompleteTopologyTests
     }
 
     [Fact]
+    public async Task Startup_review_pins_the_observed_hardware_and_refuses_a_weak_endpoint()
+    {
+        const string model = "BBB0002";
+        var selected = new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true, MonitorCode = model };
+        var replacement = Tv with { StableId = model + "-dddddddddddd", MonitorCode = model };
+        var topology = Snapshot(false, Pc, replacement);
+        var reviewed = await ConsoleStartupTvProbe.RunAsync(new Provider(topology), () => [selected],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        var witness = Assert.IsType<PlayniteConnectedTvLaunchRequest>(reviewed.ReviewedStartupTarget([selected], Tv.DisplayId));
+        Assert.Equal(replacement.StableId, witness.StableDisplayId);
+        Assert.True(PlayniteTvConnectionGate.Matches(topology, witness));
+        Assert.False(PlayniteTvConnectionGate.Matches(Snapshot(false, Pc, Tv), witness));
+        Assert.Null(reviewed.ReviewedStartupTarget([selected], Pc.DisplayId));
+        var weak = replacement with { StableId = null };
+        var weakReview = await ConsoleStartupTvProbe.RunAsync(new Provider(Snapshot(false, Pc, weak)), () => [selected],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        Assert.Null(weakReview.ReviewedStartupTarget([selected], Tv.DisplayId));
+    }
+
+    [Fact]
     public void Normal_and_logon_startup_carry_the_review_into_existing_preflight_and_fallback_checks()
     {
         string normal = Source("ConsoleStartup");
@@ -93,20 +113,22 @@ public sealed class ConsoleStartupCompleteTopologyTests
         string launcher = Source("PlayniteStartup");
         InOrder(normal, "ConsoleStartupTvProbe.RunAsync", "!probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)",
             "switch (ConsoleStartupPolicy.DecideFromTvProbe(current.ConsoleStartOnTvWhenPresent, probe, current.StartupWithoutTv))",
-            "bool OwnsReviewedTvStartup()", "probe.MatchesProjectedTvStartup(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId())",
-            "if (!OwnsReviewedTvStartup()) return;", "ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId",
+            "bool OwnsReviewedTvStartup()", "probe.ReviewedStartupTarget(SettingsStore.Current.Data.ConsoleTvs, PlayniteDisplayId()) == reviewedTv",
+            "if (!OwnsReviewedTvStartup()) return;", "ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupTv: reviewedTv",
             "if (OwnsReviewedTvStartup() && TryMinimizeForPlayniteConsole())", "case ConsoleStartupDecision.Minimize:",
             "if (probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)");
         InOrder(logon, "tvReview = probe;", "}, tvReview);", "var (settings, probe, tvReview)", "ownsStartupPreference: explicitConsole ? null",
-            "settings.StartInConsoleMode || tvReview?.MatchesProjectedTvStartup", "reviewedStartupDisplayId: settings.StartInConsoleMode || explicitConsole ? null : tvReview?.DisplayId",
+            "(!tvDependent || tvReview?.ReviewedStartupTarget", "reviewedStartupTv: reviewedTv",
             "tvReview is null || (ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)",
             "&& tvReview.MatchesTvSelection(current.ConsoleTvs)",
             "LogonStartupPolicy.MayApplyDesktopMinimize(plan, current.StartupWithoutTv, currentTvReview)",
-            "ownsStartupPreference: ownsStartupPreference, reviewedStartupDisplayId: reviewedStartupDisplayId");
-        InOrder(launcher, "ownsStartupPreference?.Invoke() ?? true", "GetStatusAsync(cancellationToken)",
+            "ownsStartupPreference: ownsStartupPreference, reviewedStartupTv: reviewedStartupTv");
+        InOrder(launcher, "ownsStartupPreference?.Invoke() ?? true", "TryReadReviewedCoreIdentity() is not { } peer",
+            "IsReviewedStartupTvStillPresentAsync(", "LaunchReviewedTvStartupAsync(", "IsReviewedStartupTvStillPresentAsync(",
+            "GetStatusAsync(cancellationToken)",
             "if (!CanDispatchManual())", "ReadAsync(cancellationToken)", "if (!CanDispatchManual())",
             "if (automaticTv == null && !CanDispatchManual())", "LaunchAsync(PlayniteModes.Console, PlayniteDisplayId()",
-            "LaunchAsync(PlayniteModes.Console, reviewedStartupDisplayId",
+            "LaunchForConnectedTvAsync(automaticTv",
             "if (automaticTv == null && !CanDispatchManual())", "ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff");
     }
 

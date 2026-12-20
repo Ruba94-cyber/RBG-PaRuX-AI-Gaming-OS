@@ -14,7 +14,7 @@ public sealed class PlayniteOptionalStartupWiringTests
         Assert.Contains("ownsStartupPreference?.Invoke() ?? true", startup);
         Assert.Contains("ownsStartupPreference: () => ConsoleStartupPreferenceStillEnabled(alwaysConsole: true)", startup);
         Assert.Contains("bool OwnsReviewedTvStartup() => ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)", normal);
-        Assert.Contains("ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupDisplayId: probe.DisplayId", normal);
+        Assert.Contains("ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupTv: reviewedTv", normal);
         Assert.Contains("ownsStartupPreference: explicitConsole ? null", logon);
         Assert.Contains("ownsStartupPreference: ownsStartupPreference", logon);
         Assert.Contains("if (ownsStartupPreference?.Invoke() ?? true) TryMinimizeForPlayniteConsole();", logon);
@@ -71,6 +71,27 @@ public sealed class PlayniteOptionalStartupWiringTests
         Assert.True(clientBegin >= 0 && clientEnd > clientBegin);
         Assert.Contains("HttpMethod.Post, Root + \"/launch-at-startup\"", client[clientBegin..clientEnd]);
         Assert.DoesNotContain("LaunchAsync(", client[clientBegin..clientEnd]);
+    }
+
+    [Fact]
+    public void Reviewed_selected_tv_startup_maps_only_an_exact_owner_route_and_disables_generic_fallback()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string Source(string name) => File.ReadAllText(Path.Combine(root.FullName, "src", name));
+        string core = Source("PaRuX.Server/Orchestration/Gaming/Playnite/PlayniteEndpoints.cs");
+        int begin = core.IndexOf("app.MapPost(root + \"/launch-reviewed-tv-startup\"", StringComparison.Ordinal);
+        int end = core.IndexOf("app.MapPost(root + \"/switch\"", StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        Assert.Contains(".RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(1024))", core[begin..end]);
+        string startup = Source("PaRuX.App/MainWindow.PlayniteStartup.cs");
+        string client = Source("PaRuX.App/Services/PlayniteClient.cs");
+        Assert.Contains("!_reviewedTvStartupClaimed", startup);
+        Assert.Contains("LaunchReviewedTvStartupAsync(", startup);
+        Assert.Contains("Root + \"/launch-reviewed-tv-startup\"", client);
+        Assert.Contains("requireNoStore: true, mayDispatch, ct", client);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", client);
     }
 
     [Fact]

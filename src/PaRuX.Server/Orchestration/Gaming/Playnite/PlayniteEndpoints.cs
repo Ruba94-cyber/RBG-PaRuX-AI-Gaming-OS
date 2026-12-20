@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Contracts;
 
@@ -21,6 +22,26 @@ internal static class PlayniteForegroundAdmission
 
 public static class PlayniteEndpoints
 {
+    internal static IResult LaunchReviewedTvStartup(HttpContext context, PlayniteConnectedTvLaunchRequest? request,
+        PlayniteLauncher launcher, PlayniteSettingsStore settings, Func<PlayniteComponentDto> inspect,
+        Func<bool> blockedBeforeInspect, Func<bool> idleAtDispatch, Action boost)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (context.RequestAborted.IsCancellationRequested || PlayniteForegroundAdmission.Check(blockedBeforeInspect()) is { })
+            return Results.Conflict();
+        if (request is null || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
+            || !PlayniteLauncher.IsStrongDisplayId(request.StableDisplayId))
+            return Results.BadRequest();
+        PlayniteLaunchResultDto result = launcher.LaunchForConnectedTv(inspect(), settings,
+            request.DisplayId, request.StableDisplayId,
+            () => !context.RequestAborted.IsCancellationRequested && idleAtDispatch());
+        if (result.Outcome == "refused") return Results.Conflict(result);
+        boost();
+        return Results.Ok(result);
+    }
+
+
     /// <summary>Registers the Playnite component services. The watcher itself is added by the caller outside of test hosts.</summary>
     public static IServiceCollection AddPlayniteIntegration(this IServiceCollection services)
     {
@@ -168,6 +189,15 @@ public static class PlayniteEndpoints
             session.Boost();
             return Results.Ok(result);
         }).RequireDesktopOwner();
+
+        // A selected-TV startup is not a generic launch. A retired or older
+        // Core cannot reinterpret this required identity as a loose alias.
+        app.MapPost(root + "/launch-reviewed-tv-startup", (PlayniteConnectedTvLaunchRequest? request,
+            PlayniteSessionService session, PlayniteLauncher launcher, PlayniteSettingsStore settings,
+            PaRuX.Server.LocalRuntimeService runtime, HttpContext context) => LaunchReviewedTvStartup(context, request,
+                launcher, settings, () => session.Component(true), () => session.GameRunning || runtime.GamingMode,
+                () => !session.GameRunningAtDispatch && !runtime.GamingMode, () => session.Boost()))
+            .RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(1024));
 
         app.MapPost(root + "/switch", (PlayniteLaunchRequest? request, PlayniteSessionService session, PlayniteLauncher launcher, PlayniteSettingsStore settings) =>
         {
