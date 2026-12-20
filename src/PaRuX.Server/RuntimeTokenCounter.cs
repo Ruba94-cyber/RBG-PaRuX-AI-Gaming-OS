@@ -632,7 +632,7 @@ public sealed class RuntimeTokenCounter
         }
     }
 
-    private static bool TryReadWholeCountHeader(HttpResponseMessage response, int maximum, out long? length)
+    internal static bool TryReadWholeCountHeader(HttpResponseMessage response, int maximum, out long? length)
     {
         length = null;
         if (response.StatusCode != HttpStatusCode.OK || response.Headers.NonValidated.Contains("Content-Range")
@@ -656,7 +656,7 @@ public sealed class RuntimeTokenCounter
 
     // An HTTP success status is only transport evidence. A contradictory
     // application error cannot certify a tokenizer count for the prompt.
-    private static bool IsSuccessfulCountShape(JsonElement root) =>
+    internal static bool IsSuccessfulCountShape(JsonElement root) =>
         root.ValueKind == JsonValueKind.Object && !HasCaseAlias(root, "error")
         && (!root.TryGetProperty("error", out JsonElement error) || error.ValueKind == JsonValueKind.Null);
 

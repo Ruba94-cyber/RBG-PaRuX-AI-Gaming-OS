@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -1337,21 +1338,30 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             && calls[0].GetProperty("id").GetString() == "call_1");
     }
 
-    [Fact]
-    public async Task Count_tokens_returns_a_labelled_count_over_http()
+    [Theory]
+    [InlineData("claude-sonnet-4-5")]
+    [InlineData("parux-fast")]
+    public async Task Count_tokens_returns_a_labelled_estimate_without_starting_or_reassigning_a_model(string selector)
     {
         using var provider = new RecordingProviderHandler("{}", "application/json");
         using var providerHttp = new HttpClient(provider);
-        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        var router = new FakeRoleRouter { Succeed = true };
+        using var appFactory = CreateConfiguredFactory(router, providerHttp);
         using HttpClient client = CreateAuthenticatedClient(appFactory);
-
-        using HttpResponseMessage response = await client.PostAsync("/v1/messages/count_tokens", JsonBody(
-            "{\"model\":\"claude-sonnet-4-5\",\"messages\":[{\"role\":\"user\",\"content\":\"hello there, how are you today?\"}]}"));
-        string payload = await response.Content.ReadAsStringAsync();
+        string body = new JsonObject
+        {
+            ["model"] = selector,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "hello there" })
+        }.ToJsonString();
+        using HttpResponseMessage response = await client.PostAsync("/v1/messages/count_tokens", JsonBody(body));
+        using JsonDocument data = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(JsonDocument.Parse(payload).RootElement.GetProperty("input_tokens").GetInt32() > 0);
-        Assert.Contains(response.Headers.GetValues("X-PaRuX-Token-Count").Single(), new[] { "exact", "estimated" });
+        Assert.True(data.RootElement.GetProperty("input_tokens").GetInt32() > 0);
+        Assert.False(data.RootElement.GetProperty("exact").GetBoolean());
+        Assert.Equal("estimated", response.Headers.GetValues("X-PaRuX-Token-Count").Single());
+        Assert.Empty(router.Calls);
+        Assert.Null(provider.LastRequestBody);
     }
 
     [Fact]

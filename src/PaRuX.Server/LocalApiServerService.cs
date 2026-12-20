@@ -27,7 +27,7 @@ namespace PaRuX.Server;
 /// routed through the same IRoleRouter seam AgentWorkerService already uses. An external
 /// OpenAI-compatible backend (LocalRuntimeService.UsesExternalProvider) has no role/GGUF concept
 /// at all - that path remains a plain reachability probe before proxying.</summary>
-public sealed class LocalApiServerService
+public sealed partial class LocalApiServerService
 {
     private static readonly HttpClient SharedHttp = new(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromMinutes(5) };
 

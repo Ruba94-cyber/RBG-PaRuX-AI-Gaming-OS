@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind Anthropic input counting to the verified resident model
+
+Actual linked tokenizer and exact old/new handler replays passed 147/147 versus 145/147 on the original code. The old route could ask local-default and reject a different explicitly selected model at the wrong ceiling. The new route uses the exact assigned current single resident listener, keeps the structured payload, and requires bounded coherent props only from the same listener for a hard limit. Absent or stale proof gives an existing labelled estimate without any other model request or load. Malformed input remains rejected. See [Anthropic token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting) and [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md). Local exact rendering is not hosted billing; actual client/runtime/WinUI and Windows remain NOT RUN.
+
+Integration range base `8cf1d97`.
+
 ## 2026-12-20 — Recheck resources at actual automatic RAG repair admission
 
 Actual linked SQLite, knowledge index and background recovery replay passed 22/22 versus 18/22 on the original code. Newly observed low or unreadable RAM, changed provider selection or Gaming during the resource check refuses the pending invocation and preserves exact stored data. Safe retry uses the same indexed passages; accepted earlier batch completion and manual/Stop/Gaming behavior remain as before. No actual ONNX provider, live Windows RAM, real files or WinUI was exercised.

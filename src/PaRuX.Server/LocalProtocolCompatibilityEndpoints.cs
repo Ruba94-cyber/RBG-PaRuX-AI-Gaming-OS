@@ -26,7 +26,6 @@ public static partial class LocalProtocolCompatibilityEndpoints
 
     private static readonly ConcurrentDictionary<string, ResponseState> ResponseStates = new(StringComparer.Ordinal);
     private static readonly ConcurrentQueue<string> ResponseOrder = new();
-    private static readonly RuntimeTokenCounter TokenCounter = new(new HttpClient(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromSeconds(30) });
 
     internal sealed record CompatMessage(string Role, string Content);
     private sealed record ResponseState(string Model, List<JsonObject> Messages, DateTime CreatedUtc);
@@ -110,7 +109,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
         // served model's own chat template and tools when the managed runtime is up; otherwise a
         // labelled estimate, never a silent guess.
         app.MapPost("/v1/messages/count_tokens", async (
-            HttpRequest request, HttpResponse response, LocalRuntimeService runtime, CancellationToken ct) =>
+            HttpRequest request, HttpResponse response, LocalApiServerService localApi, CancellationToken ct) =>
         {
             string? body = await ReadBodyAsync(request, (status, message) => WriteAnthropicErrorAsync(response, status, message, ct), ct).ConfigureAwait(false);
             if (body == null) return;
@@ -121,13 +120,10 @@ public static partial class LocalProtocolCompatibilityEndpoints
                     error ?? "Invalid count_tokens request.", ct).ConfigureAwait(false);
                 return;
             }
-            normalized["model"] = "local-default";
-            await WriteInputTokenCountResponseAsync(
-                response,
-                normalized,
-                (payload, token) => TokenCounter.TryCountRenderedChatPromptAsync(runtime.ProviderEndpoint, payload, token),
-                ct,
-                await TryReadMaxInputTokensAsync(runtime.ProviderEndpoint, ct).ConfigureAwait(false))
+            ManagedAnthropicPromptCount? measurement = await localApi
+                .MeasureResidentAnthropicPromptAsync(normalized, ct).ConfigureAwait(false);
+            await WriteInputTokenCountResponseAsync(response, normalized,
+                (_, _) => Task.FromResult(measurement?.InputTokens), ct, measurement?.MaxInputTokens)
                 .ConfigureAwait(false);
         });
 
@@ -264,21 +260,6 @@ public static partial class LocalProtocolCompatibilityEndpoints
         CopyGenerationOption(input, normalized, "parallel_tool_calls");
         if (input["max_output_tokens"] is JsonNode max) normalized["max_tokens"] = max.DeepClone();
         return (normalized, null, stream, model, compatibilityMessages);
-    }
-
-    private static readonly HttpClient ContextProbeHttp =
-        new(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromSeconds(3) };
-
-    /// <summary>Safe input budget (window minus the chat reply reserve) of the live runtime, or null when unknown.</summary>
-    private static async Task<int?> TryReadMaxInputTokensAsync(string providerEndpoint, CancellationToken ct)
-    {
-        try
-        {
-            int window = await ActiveContextWindow.GetAsync(ContextProbeHttp, providerEndpoint, ct).ConfigureAwait(false);
-            return window > ChatInputReserveTokens ? window - ChatInputReserveTokens : null;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { return null; }
     }
 
     internal const int ChatInputReserveTokens = 1024;
