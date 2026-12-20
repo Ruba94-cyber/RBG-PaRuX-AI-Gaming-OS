@@ -19,6 +19,8 @@ import com.parux.android.core.network.ManagedChatModelInfo
 import com.parux.android.core.network.MediaJobModelOption
 import com.parux.android.core.network.MediaJobStatus
 import com.parux.android.core.network.PaRuXHttpClient
+import com.parux.android.core.network.RetainedHistoryRow
+import com.parux.android.core.network.reconcileRetainedHistoryRows
 import com.parux.android.ui.jobs.MediaAdvancedOptions
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.core.network.SetChatRoutingPreferenceRequest
@@ -41,7 +43,7 @@ import retrofit2.HttpException
 enum class LiveVoicePhase { Off, Checking, Listening, Transcribing, Thinking, Speaking }
 
 data class ChatUiState(
-    val conversations: List<com.parux.android.core.network.ConversationSummary> = emptyList(),
+    val conversations: List<RetainedHistoryRow> = emptyList(),
     val current: UiConversation = UiConversation(),
     val isStreaming: Boolean = false,
     /** Incognito transcript stays in this screen session; inference runs on the paired Core. */
@@ -344,9 +346,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(isLoadingList = true)
         historyListJob = viewModelScope.launch {
             try {
-                val conversations = scope.onCurrentRoute { it.api.listConversations() }?.rows ?: return@launch
+                val admitted = scope.onCurrentRoute { it.api.listConversations() }?.rows ?: return@launch
                 if (scope.isCurrent() && currentCoroutineContext().isActive) {
-                    _state.value = _state.value.copy(conversations = conversations, isLoadingList = false)
+                    val state = _state.value
+                    val conversations = reconcileRetainedHistoryRows(state.conversations, admitted)
+                    _state.value = state.copy(conversations = conversations, isLoadingList = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -512,14 +516,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         refreshConversationList()
     }
 
+    private fun ownsHistoryRow(target: RetainedHistoryRow): Boolean =
+        !_state.value.incognito && _state.value.conversations.any { it === target }
+
     /** Renames a saved conversation on the PC after any preceding turn write. */
-    internal fun renameConversation(id: String, newTitle: String,
+    internal fun renameConversation(target: RetainedHistoryRow, newTitle: String,
         scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
         val client = currentPairedRoutingClient() ?: return
-        if (!scope.isCurrent()) return
+        if (!scope.isCurrent() || !ownsHistoryRow(target)) return
+        val id = target.id
         val title = newTitle.trim().take(120)
         if (title.isEmpty() || !beginHistoryMutation()) return
-        fun canApply() = scope.isCurrent()
+        fun canApply() = scope.isCurrent() && ownsHistoryRow(target)
         viewModelScope.launch {
             try {
                 historyPersistence.afterPendingWrites {
@@ -544,11 +552,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    internal fun deleteConversation(id: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+    internal fun deleteConversation(target: RetainedHistoryRow, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
         val client = currentPairedRoutingClient() ?: return
-        if (!scope.isCurrent()) return
+        if (!scope.isCurrent() || !ownsHistoryRow(target)) return
+        val id = target.id
         if (!beginHistoryMutation()) return
-        fun canApply() = scope.isCurrent()
+        fun canApply() = scope.isCurrent() && ownsHistoryRow(target)
         viewModelScope.launch {
             try {
                 historyPersistence.afterPendingWrites {
@@ -617,8 +626,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         return match.id to if (end < text.length) text.substring(end).trimStart() else ""
     }
 
-    internal fun openConversation(id: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
-        if (!scope.isCurrent()) return
+    internal fun openConversation(target: RetainedHistoryRow, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent() || !ownsHistoryRow(target)) return
+        val id = target.id
         if (_state.value.mediaSubmitting || _state.value.isStreaming || _state.value.incognito) return
         val client = currentPairedRoutingClient() ?: return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
@@ -626,7 +636,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         val previous = _state.value.current
-        fun ownsOpen(): Boolean = retainedChatOpen.owns(ticket) && scope.isCurrent() &&
+        fun ownsOpen(): Boolean = retainedChatOpen.owns(ticket) && scope.isCurrent() && ownsHistoryRow(target) &&
             !_state.value.incognito && !_state.value.isStreaming && !_state.value.mediaSubmitting
         fun canApply() = ownsOpen() && _state.value.current === previous
         historyOpenJob = viewModelScope.launch {

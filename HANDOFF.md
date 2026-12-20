@@ -1,3 +1,9 @@
+## 2026-12-20 — Withdraw ambiguous paired history identities on Android
+
+The Android retained-summary decoder suppresses every collision with a private, invalid or conflicting summary before opening a history document. Equivalent UUID spellings are grouped without rewriting admitted route IDs. A stable ordinary row survives an unrelated refresh; a withdrawn identical row gets a new identity on reappearance, including with StateFlow conflation and Compose callback reuse. The existing Open, Rename and Delete actions recheck the selected identity when dispatching and before applying a result. An already-delivered remote mutation is not claimed to be cancelled. Actual Kotlin serializer/document/row-state/wiring checks: 22 passed. Extracted exact view-model callbacks with an inert delayed transport: 21 passed. Android UI, paired Windows and physical private-chat isolation: NOT RUN.
+
+Integration range base `66434ed`.
+
 ## 2026-12-20 — Keep shortlist evidence scoped to its exact reviewed comparison
 
 The shortlist now rechecks only the exact challengers, incumbent, pinned workloads and environments that affected the result under the existing final ledger gate. The ledger still must be globally valid and within retention bounds. The measured result and its recovery hints remain review-only. Production-linked candidate/store/App checks: 226 passed, including real disposable ledger updates across an awaited observation. Two previously blocked unrelated-attempt paths changed; prior pair outcomes and relevant/legacy/overflow/corruption refusals remain covered. Measured reference-host routing, local model execution, native WinUI and Windows acceptance: NOT RUN. No AUTO authority or actual model-use admission was added.

@@ -71,7 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.parux.android.core.network.ChatRoutingPreference
-import com.parux.android.core.network.ConversationSummary
+import com.parux.android.core.network.RetainedHistoryRow
 import com.parux.android.core.network.ManagedChatModelInfo
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.ui.jobs.CreateJobDialog
@@ -457,9 +457,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     if (showHistory && sharedRoutingScope != null) {
         HistorySheet(if (ordinaryChatVisible) state.conversations else emptyList(), { showHistory = false },
-            { id -> viewModel.deleteConversation(id, sharedRoutingScope) },
-            { id, title -> viewModel.renameConversation(id, title, sharedRoutingScope) }) { id ->
-            viewModel.openConversation(id, sharedRoutingScope)
+            { target -> viewModel.deleteConversation(target, sharedRoutingScope) },
+            { target, title -> viewModel.renameConversation(target, title, sharedRoutingScope) }) { target ->
+            viewModel.openConversation(target, sharedRoutingScope)
             showHistory = false
         }
     }
@@ -789,31 +789,31 @@ private fun Composer(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HistorySheet(
-    conversations: List<ConversationSummary>,
+    conversations: List<RetainedHistoryRow>,
     onDismiss: () -> Unit,
-    onDelete: (String) -> Unit,
-    onRename: (String, String) -> Unit,
-    onSelect: (String) -> Unit
+    onDelete: (RetainedHistoryRow) -> Unit,
+    onRename: (RetainedHistoryRow, String) -> Unit,
+    onSelect: (RetainedHistoryRow) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState()
-    var pendingDelete by remember { mutableStateOf<ConversationSummary?>(null) }
-    var pendingRename by remember { mutableStateOf<ConversationSummary?>(null) }
-    pendingRename?.let { target ->
-        var draft by remember(target.id) { mutableStateOf(target.title) }
+    var pendingDelete by remember { mutableStateOf<RetainedHistoryRow?>(null) }
+    var pendingRename by remember { mutableStateOf<RetainedHistoryRow?>(null) }
+    pendingRename?.takeIf { old -> conversations.any { it === old } }?.let { target ->
+        var draft by remember(target) { mutableStateOf(target.title) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingRename = null },
             title = { Text(stringResource(R.string.chat_rename_title)) },
             text = { OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true, label = { Text(stringResource(R.string.chat_rename_hint)) }) },
-            confirmButton = { TextButton(onClick = { onRename(target.id, draft); pendingRename = null }, enabled = draft.isNotBlank()) { Text(stringResource(R.string.common_save)) } },
+            confirmButton = { TextButton(onClick = { onRename(target, draft); pendingRename = null }, enabled = draft.isNotBlank()) { Text(stringResource(R.string.common_save)) } },
             dismissButton = { TextButton(onClick = { pendingRename = null }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
-    pendingDelete?.let { target ->
+    pendingDelete?.takeIf { old -> conversations.any { it === old } }?.let { target ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.chat_delete_confirm_title)) },
             text = { Text(stringResource(R.string.chat_delete_confirm_body)) },
-            confirmButton = { TextButton(onClick = { onDelete(target.id); pendingDelete = null }) { Text(stringResource(R.string.chat_delete)) } },
+            confirmButton = { TextButton(onClick = { onDelete(target); pendingDelete = null }) { Text(stringResource(R.string.chat_delete)) } },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.common_cancel)) } }
         )
     }
@@ -824,7 +824,7 @@ private fun HistorySheet(
             LazyColumn {
                 items(conversations, key = { it.id }) { conversation ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(onClick = { onSelect(conversation.id) }, modifier = Modifier.weight(1f)) {
+                        Surface(onClick = { onSelect(conversation) }, modifier = Modifier.weight(1f)) {
                             Text(conversation.title, Modifier.padding(vertical = 12.dp))
                         }
                         IconButton(onClick = { pendingRename = conversation }) {
