@@ -1,3 +1,9 @@
+## 2026-12-20 — Exercise the installed candidate file check with the Windows acceptance tool
+
+The expanded PowerShell acceptance harness passed 239 offline checks versus 126 on the exact original path before adding file-check coverage. The production attestation adapter compiled and synthetic fixed-request, bounded response and peer-retirement checks passed without sockets or credentials. On the native reference PC: `pwsh -NoProfile -File tools/validation-runs/check-reviewed-shortlist.ps1 -CheckExistingCandidateFile -BootstrapPath $bootstrap -CoreExecutable $server -CandidateKey $candidate -ManagedFileName $file -PublisherSha256 $sha -PublisherSizeBytes $bytes -ExpectFile Matched`. An already-reviewed mismatch or unavailable case can be recorded explicitly; refusal is not byte proof. On Linux the direct CLI returns exit 2 with all gates NOT RUN before any Core read. Real Windows transport, WinUI, GPU and runtime-held file/SHA-at-Use remain NOT RUN.
+
+Integration range base `438a346`.
+
 ## 2026-12-20 — Enroll reviewed disabled Corporate local accounts
 
 Actual linked in-process owner route, SQLite, existing Desktop Owner gate, captured framework audit output and exact inert Settings handlers passed 159/159. The two request shapes keep the normalized name and role separate from the password, which is only sent after private masked confirmation on the same attested Core; that confirmation does not enable the account or grant a session. Denied transports, stale or concurrent review, expired/replayed requests and cancellation before the SQLite commit do not create an account. Reopening confirms one disabled account and one sealed owner audit event, not a generic HTTP event. Synthetic verifier, credential and identity fields did not appear in the response, ordinary settings, account projection or tested logs. Native WinUI, Windows peer attestation, DPAPI, ACL, physical provisioning, login and real human sessions remain NOT RUN.

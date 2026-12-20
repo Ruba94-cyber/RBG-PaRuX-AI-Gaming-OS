@@ -11,7 +11,9 @@ param(
     [string]$ExpectedReferenceKey,
     [ValidateSet('ReviewOnly','NoWinner')][string]$Expect,
     [string]$ExpectedNoWinnerReason,
-    [switch]$Trending
+    [switch]$Trending,
+    [switch]$CheckExistingCandidateFile,
+    [ValidateSet('Matched','Mismatch','Unavailable')][string]$ExpectFile
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -29,6 +31,25 @@ function New-ShortlistReport {
             coreRead = New-ShortlistGate 'NOT RUN' 'no-local-read'
             shortlistReceipt = New-ShortlistGate 'NOT RUN' 'no-reviewed-receipt'
             incumbentComparison = New-ShortlistGate 'NOT RUN' 'no-measured-pair'
+            expectedOutcome = New-ShortlistGate 'NOT RUN' 'no-reviewed-outcome'
+            nativeUi = New-ShortlistGate 'NOT RUN' 'requires-separate-ui-observation'
+            physicalBenchmark = New-ShortlistGate 'NOT RUN' 'does-not-run-inference'
+            candidateUseCustody = New-ShortlistGate 'NOT RUN' 'does-not-activate-or-load'
+        }
+    }
+}
+
+function New-CandidateFileReport {
+    [ordered]@{
+        schemaVersion = 1
+        scenario = 'existing-reviewed-standard-candidate-file'
+        status = 'NOT RUN'
+        gates = [ordered]@{
+            nativeRunner = New-ShortlistGate 'NOT RUN' 'native-windows-amd64-required'
+            reviewedInput = New-ShortlistGate 'NOT RUN' 'operator-review-required'
+            coreRead = New-ShortlistGate 'NOT RUN' 'no-local-read'
+            fileCheckReceipt = New-ShortlistGate 'NOT RUN' 'no-reviewed-receipt'
+            fileBytes = New-ShortlistGate 'NOT RUN' 'no-confirmed-byte-observation'
             expectedOutcome = New-ShortlistGate 'NOT RUN' 'no-reviewed-outcome'
             nativeUi = New-ShortlistGate 'NOT RUN' 'requires-separate-ui-observation'
             physicalBenchmark = New-ShortlistGate 'NOT RUN' 'does-not-run-inference'
@@ -230,21 +251,21 @@ function Test-SameShortlistPeer($before, $after) {
         $before.start -eq $after.start -and $before.published -eq $after.published -and $before.image -ieq $after.image
 }
 
-function Read-ShortlistResponseEnvelope([Net.Http.HttpResponseMessage]$response, [Threading.CancellationToken]$ct) {
+function Read-ShortlistResponseEnvelope([Net.Http.HttpResponseMessage]$response, [Threading.CancellationToken]$ct, [int]$max = (16 * 1024)) {
     if ($response.StatusCode -ne [Net.HttpStatusCode]::OK) { throw 'local-read-not-admitted' }
     $type = $response.Content.Headers.ContentType
     if ($response.Headers.NonValidated.Contains('Content-Range') -or
         $response.Content.Headers.NonValidated.Contains('Content-Range') -or
-        $response.Content.Headers.ContentEncoding.Count -ne 0 -or
+        $response.Headers.NonValidated.Contains('Content-Length') -or
+        $response.Content.Headers.NonValidated.Contains('Content-Encoding') -or
         $null -eq $type -or $type.MediaType -ine 'application/json' -or
         ($type.CharSet -and $type.CharSet -ine 'utf-8')) { throw [IO.InvalidDataException]::new('invalid-local-response') }
     $lengths = [Net.Http.Headers.HeaderStringValues]::new()
     $expectedBytes = $null
-    $max = 16 * 1024
     if ($response.Content.Headers.NonValidated.TryGetValues('Content-Length', [ref]$lengths)) {
         [long]$value = 0
         if ($lengths.Count -ne 1 -or -not [long]::TryParse($lengths.ToString(), [Globalization.NumberStyles]::None,
-                [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or $value -gt $max) { throw [IO.InvalidDataException]::new('invalid-local-response') }
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or $value -lt 2 -or $value -gt $max) { throw [IO.InvalidDataException]::new('invalid-local-response') }
         $expectedBytes = $value
     }
     $stream = $response.Content.ReadAsStreamAsync($ct).GetAwaiter().GetResult()
@@ -322,20 +343,119 @@ function Invoke-ShortlistObservation($report, $request, [string]$reference, [str
     return $report
 }
 
-$report = New-ShortlistReport
+function Read-ReviewedCandidateFileResponse([Net.Http.HttpResponseMessage]$response, [Threading.CancellationToken]$ct) {
+    $ct.ThrowIfCancellationRequested()
+    switch ([int]$response.StatusCode) {
+        409 { return @{ notRun = 'gaming-active' } }
+        429 { return @{ notRun = 'local-file-read-busy' } }
+        404 { return @{ notRun = 'candidate-file-route-unavailable' } }
+        403 { return @{ notRun = 'owner-read-not-admitted' } }
+    }
+    if ($response.StatusCode -ne [Net.HttpStatusCode]::OK) {
+        if ($response.IsSuccessStatusCode) { return @{ invalidEnvelope = $true } }
+        return @{ notRun = 'local-file-read-not-admitted' }
+    }
+
+    try {
+        $body = Read-ShortlistResponseEnvelope $response $ct 128
+        if ($body.Count -ne 1 -or -not $body.ContainsKey('status') -or
+            $body['status'] -isnot [string] -or $body['status'] -cnotin @('matched', 'mismatch', 'unavailable', 'timed_out')) {
+            return @{ invalidEnvelope = $true }
+        }
+        if ($body['status'] -ceq 'timed_out') { return @{ notRun = 'local-file-read-timed-out' } }
+        return @{ observation = $body['status'] }
+    } catch [IO.InvalidDataException] { return @{ invalidEnvelope = $true } }
+}
+
+function New-ReviewedCandidateFileRequest($peer, $request) {
+    $message = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post,
+        [uri]::new($peer.uri, '/api/v1/models/candidate-utility/check-local-file'))
+    try {
+        $message.Headers.Add('X-PaRuX-Token', $peer.token)
+        $message.Content = [Net.Http.StringContent]::new(
+            (ConvertTo-Json -InputObject $request -Depth 3 -Compress), [Text.Encoding]::UTF8, 'application/json')
+        return $message
+    } catch { $message.Dispose(); throw }
+}
+
+function Read-ReviewedCandidateFileReply($peer, $request) {
+    $handler = [PaRuX.LocalValidation.ReviewedShortlistAttestedPeer]::CreateHandler(
+        $peer.uri.Port, $peer.pid, $peer.start, $peer.image)
+    $client = [Net.Http.HttpClient]::new($handler)
+    $budget = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(35))
+    try {
+        $message = New-ReviewedCandidateFileRequest $peer $request
+        try {
+            $response = $client.SendAsync($message, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $budget.Token).GetAwaiter().GetResult()
+            try { return (Read-ReviewedCandidateFileResponse $response $budget.Token) }
+            finally { $response.Dispose() }
+        } finally { $message.Dispose() }
+    } finally { $budget.Dispose(); $client.Dispose() }
+}
+
+function Invoke-CandidateFileObservation($report, $request, [string]$expectFile, [scriptblock]$readPeer, [scriptblock]$readReceipt) {
+    try {
+        $peer = & $readPeer
+        if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
+            $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'reviewed-core-changed'
+            return $report
+        }
+        $receipt = & $readReceipt $peer $request
+        if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
+            $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'reviewed-core-changed'
+            return $report
+        }
+        $report.gates.coreRead = New-ShortlistGate 'PASS' 'same-local-core-before-and-after-read'
+        if ($receipt.ContainsKey('invalidEnvelope')) {
+            $report.gates.fileCheckReceipt = New-ShortlistGate 'FAIL' 'invalid-local-file-response'
+            $report.status = 'FAIL'
+            return $report
+        }
+        if ($receipt.ContainsKey('notRun')) {
+            $report.gates.fileCheckReceipt = New-ShortlistGate 'NOT RUN' $receipt.notRun
+            return $report
+        }
+        $report.gates.fileCheckReceipt = New-ShortlistGate 'PASS' 'bounded-reviewed-file-receipt'
+        switch -CaseSensitive ($receipt.observation) {
+            'matched' { $report.gates.fileBytes = New-ShortlistGate 'PASS' 'opened-file-bytes-matched-publisher' }
+            'mismatch' { $report.gates.fileBytes = New-ShortlistGate 'FAIL' 'opened-file-bytes-differed-from-publisher' }
+            'unavailable' { $report.gates.fileBytes = New-ShortlistGate 'NOT RUN' 'file-byte-observation-unconfirmed' }
+            default { throw 'unsupported-file-result' }
+        }
+        if ($receipt.observation -ceq $expectFile.ToLowerInvariant()) {
+            $report.gates.expectedOutcome = New-ShortlistGate 'PASS' 'observed-requested-file-outcome'
+            # Overall result is scenario acceptance, not a byte integrity or runtime readiness label.
+            $report.status = 'PASS'
+        } else {
+            $report.gates.expectedOutcome = New-ShortlistGate 'FAIL' 'different-file-outcome'
+            $report.status = 'FAIL'
+        }
+    } catch { $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'local-core-read-could-not-be-confirmed' }
+    return $report
+}
+
+$report = if ($CheckExistingCandidateFile) { New-CandidateFileReport } else { New-ShortlistReport }
 try {
     . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
     Assert-PaRuXNativeWindowsAmd64
     $report.gates.nativeRunner = New-ShortlistGate 'PASS' 'native-windows-amd64'
 } catch { $report | ConvertTo-Json -Depth 5; exit 2 }
-if (-not $ReviewExistingEvidence -or -not $BootstrapPath -or -not $CoreExecutable -or
+if (-not $BootstrapPath -or -not $CoreExecutable -or
     -not (Test-ShortlistDigest $CandidateKey) -or -not (Test-ShortlistDigest $PublisherSha256) -or
-    -not (Test-ShortlistDigest $ExpectedReferenceKey) -or $CandidateKey -ceq $ExpectedReferenceKey -or
-    -not (Test-ShortlistFileName $ManagedFileName) -or $PublisherSizeBytes -le 0 -or $PublisherSizeBytes -gt 16GB -or
-    $Expect -cnotin @('ReviewOnly','NoWinner') -or
-    ($Expect -ceq 'NoWinner' -and -not (Test-AllowedShortlistNoWinner $ExpectedNoWinnerReason)) -or
-    ($Expect -ceq 'ReviewOnly' -and $ExpectedNoWinnerReason)) { $report | ConvertTo-Json -Depth 5; exit 2 }
-$report.gates.reviewedInput = New-ShortlistGate 'PASS' 'one-explicit-pinned-candidate-and-reference'
+    -not (Test-ShortlistFileName $ManagedFileName) -or $PublisherSizeBytes -le 0 -or $PublisherSizeBytes -gt 16GB) {
+    $report | ConvertTo-Json -Depth 5; exit 2
+}
+if ($CheckExistingCandidateFile) {
+    if ($ReviewExistingEvidence -or $Trending -or $ExpectedReferenceKey -or $Expect -or $ExpectedNoWinnerReason -or
+        $ExpectFile -cnotin @('Matched','Mismatch','Unavailable')) { $report | ConvertTo-Json -Depth 5; exit 2 }
+    $report.gates.reviewedInput = New-ShortlistGate 'PASS' 'one-explicit-pinned-candidate'
+} else {
+    if (-not $ReviewExistingEvidence -or $ExpectFile -or -not (Test-ShortlistDigest $ExpectedReferenceKey) -or
+        $CandidateKey -ceq $ExpectedReferenceKey -or $Expect -cnotin @('ReviewOnly','NoWinner') -or
+        ($Expect -ceq 'NoWinner' -and -not (Test-AllowedShortlistNoWinner $ExpectedNoWinnerReason)) -or
+        ($Expect -ceq 'ReviewOnly' -and $ExpectedNoWinnerReason)) { $report | ConvertTo-Json -Depth 5; exit 2 }
+    $report.gates.reviewedInput = New-ShortlistGate 'PASS' 'one-explicit-pinned-candidate-and-reference'
+}
 try {
     Add-Type -Path @((Join-Path $PSScriptRoot '../../src/PaRuX.Server/ConnectedPeerAttestation.cs'),
         (Join-Path $PSScriptRoot 'review-shortlist-attested-peer.cs')) -CompilerOptions '/nullable:enable' -ErrorAction Stop
@@ -346,11 +466,20 @@ try {
 }
 $request = [ordered]@{ candidateKey = $CandidateKey; managedFileName = $ManagedFileName
     reviewedPublisherSha256 = $PublisherSha256; reviewedPublisherSizeBytes = $PublisherSizeBytes }
-$report = Invoke-ShortlistObservation $report $request $ExpectedReferenceKey $Expect $ExpectedNoWinnerReason ([bool]$Trending) {
-    Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
-} {
-    param($peer, $selection, $useTrending)
-    Read-ReviewedShortlistReply $peer $selection $useTrending
+if ($CheckExistingCandidateFile) {
+    $report = Invoke-CandidateFileObservation $report $request $ExpectFile {
+        Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
+    } {
+        param($peer, $selection)
+        Read-ReviewedCandidateFileReply $peer $selection
+    }
+} else {
+    $report = Invoke-ShortlistObservation $report $request $ExpectedReferenceKey $Expect $ExpectedNoWinnerReason ([bool]$Trending) {
+        Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable
+    } {
+        param($peer, $selection, $useTrending)
+        Read-ReviewedShortlistReply $peer $selection $useTrending
+    }
 }
 $report | ConvertTo-Json -Depth 5
 exit $(if ($report.status -ceq 'PASS') { 0 } elseif ($report.status -ceq 'FAIL') { 1 } else { 2 })

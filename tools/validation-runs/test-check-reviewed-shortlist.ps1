@@ -164,6 +164,94 @@ foreach ($scenario in @('positive','expected-refusal','unexpected-outcome','befo
     }
 }
 
+$fileRequest = New-ReviewedCandidateFileRequest $testPeer $request
+try {
+    Check ($fileRequest.Method -eq [Net.Http.HttpMethod]::Post -and
+        $fileRequest.RequestUri.Authority -ceq $testEndpoint.Authority -and
+        $fileRequest.RequestUri.PathAndQuery -ceq '/api/v1/models/candidate-utility/check-local-file' -and
+        $fileRequest.Content.Headers.ContentType.MediaType -ceq 'application/json') 'One fixed file check route only.'
+    $outbound = Convert-ShortlistJson $fileRequest.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+    Check ($outbound.Count -eq 4 -and $outbound['candidateKey'] -ceq $request.candidateKey -and
+        $outbound['managedFileName'] -ceq $request.managedFileName -and
+        $outbound['reviewedPublisherSha256'] -ceq $request.reviewedPublisherSha256 -and
+        $outbound['reviewedPublisherSizeBytes'] -eq $request.reviewedPublisherSizeBytes) 'Only the reviewed pin crosses the local route.'
+} finally { $fileRequest.Dispose() }
+
+foreach ($case in @('matched','mismatch','unavailable','timed_out','206','202','403','404','409','429',
+    'extra','duplicate-field','wrong-case','malformed','too-long','ranged','wrong-type','encoding','duplicate-length',
+    'too-short','too-big-declared','no-length')) {
+    $payload = '{"status":"matched"}'
+    if ($case -cin @('matched','mismatch','unavailable','timed_out')) { $payload = '{"status":"' + $case + '"}' }
+    switch ($case) {
+        'extra' { $payload = '{"status":"matched","active":true}' }
+        'duplicate-field' { $payload = '{"status":"matched","status":"mismatch"}' }
+        'wrong-case' { $payload = '{"Status":"matched"}' }
+        'malformed' { $payload = '{"status":"matched"' }
+        'too-long' { $payload += ' ' * 128 }
+    }
+    $status = if ($case -match '^[0-9]+$') { [int]$case } else { 200 }
+    $reply = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]$status)
+    try {
+        $reply.Content = [Net.Http.ByteArrayContent]::new([Text.Encoding]::UTF8.GetBytes($payload))
+        $reply.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('application/json')
+        switch ($case) {
+            'ranged' { $null = $reply.Content.Headers.TryAddWithoutValidation('Content-Range', 'invalid') }
+            'encoding' { $null = $reply.Content.Headers.TryAddWithoutValidation('Content-Encoding', 'invalid') }
+            'wrong-type' { $reply.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('text/plain') }
+            'duplicate-length' { $null = $reply.Content.Headers.TryAddWithoutValidation('Content-Length', [string[]]@('20','20')) }
+            'too-short' { $reply.Content.Headers.ContentLength = 1 }
+            'too-big-declared' { $reply.Content.Headers.ContentLength = 129 }
+        }
+        $result = Read-ReviewedCandidateFileResponse $reply ([Threading.CancellationToken]::None)
+        if ($case -cin @('matched','mismatch','unavailable','no-length')) {
+            $expected = if ($case -ceq 'no-length') { 'matched' } else { $case }
+            Check ($result.observation -ceq $expected) "Whole file reply refused: $case."
+        } elseif ($case -cin @('timed_out','403','404','409','429')) {
+            Check ($result.ContainsKey('notRun') -and -not $result.ContainsKey('observation')) "Refusal credited: $case."
+        } else {
+            Check ($result.ContainsKey('invalidEnvelope') -and -not $result.ContainsKey('observation')) "Contradictory HTTP evidence accepted: $case."
+        }
+    } finally { $reply.Dispose() }
+}
+
+foreach ($scenario in @('matched','mismatch','unavailable','unexpected','before-replaced','after-replaced','invalid-envelope','timed-out','no-connection')) {
+    $script:calls = 0; $script:observations = 0
+    $expected = if ($scenario -cin @('mismatch','unavailable')) { $scenario } else { 'Matched' }
+    $report = Invoke-CandidateFileObservation (New-CandidateFileReport) $request $expected {
+        $script:observations++
+        $peerCopy = $testPeer.Clone()
+        if (($scenario -ceq 'before-replaced' -and $script:observations -eq 2) -or
+            ($scenario -ceq 'after-replaced' -and $script:observations -eq 3)) { $peerCopy.start++ }
+        $peerCopy
+    } {
+        param($peer, $selected)
+        $script:calls++
+        Check ((Test-SameShortlistPeer $peer $testPeer) -and $selected.candidateKey -ceq $a -and
+            $selected.reviewedPublisherSha256 -ceq $pin) 'One exact reviewed input only.'
+        switch -CaseSensitive ($scenario) {
+            'invalid-envelope' { return @{ invalidEnvelope = $true } }
+            'timed-out' { return @{ notRun = 'local-file-read-timed-out' } }
+            'no-connection' { throw 'synthetic transport exception' }
+            'unexpected' { return @{ observation = 'unavailable' } }
+            'mismatch' { return @{ observation = 'mismatch' } }
+            'unavailable' { return @{ observation = 'unavailable' } }
+            default { return @{ observation = 'matched' } }
+        }
+    }
+    $overall = if ($scenario -cin @('matched','mismatch','unavailable')) { 'PASS' }
+        elseif ($scenario -cin @('unexpected','invalid-envelope')) { 'FAIL' } else { 'NOT RUN' }
+    $integrity = if ($scenario -ceq 'matched') { 'PASS' }
+        elseif ($scenario -ceq 'mismatch') { 'FAIL' } else { 'NOT RUN' }
+    Check ($report.status -ceq $overall -and $report.gates.fileBytes.status -ceq $integrity) "Wrong overall vs. integrity gate: $scenario."
+    Check ($script:calls -eq $(if ($scenario -ceq 'before-replaced') { 0 } else { 1 })) "Unsafe repeat/new-Core call: $scenario."
+    Check ($report.gates.nativeUi.status -ceq 'NOT RUN' -and $report.gates.physicalBenchmark.status -ceq 'NOT RUN' -and
+        $report.gates.candidateUseCustody.status -ceq 'NOT RUN') 'A file receipt does not prove which bytes the runtime opens.'
+    $output = $report | ConvertTo-Json -Depth 5
+    foreach ($privateField in @($testPeer.token, $testPeer.image, $testEndpoint.AbsoluteUri, $request.managedFileName, $a, $pin)) {
+        Check (-not $output.Contains($privateField)) 'Evidence must not copy private inputs, raw errors or peer secrets.'
+    }
+}
+
 # Compile the production callback and the narrow wrapper together. No connection is opened.
 Add-Type -Path @((Join-Path $PSScriptRoot '../../src/PaRuX.Server/ConnectedPeerAttestation.cs'),
     (Join-Path $PSScriptRoot 'review-shortlist-attested-peer.cs')) -CompilerOptions '/nullable:enable'
@@ -175,5 +263,7 @@ try {
 $wrapper = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'review-shortlist-attested-peer.cs'))
 Check ($wrapper.Contains('allowUnattestedWhenPlatformUnsupported: false')) 'Never fall back to unattested transport.'
 $command = [IO.File]::ReadAllText($source)
-Check ($command.Contains("'/api/v1/models/candidate-utility/measured-shortlist'") -and ($command -split '/api/v1/').Count -eq 2) 'Only the fixed read-only local route may be called.'
+Check ($command.Contains("'/api/v1/models/candidate-utility/measured-shortlist'") -and
+    $command.Contains("'/api/v1/models/candidate-utility/check-local-file'") -and
+    ($command -split '/api/v1/').Count -eq 3) 'Only two fixed read-only local routes may be called.'
 Write-Output "$count checks PASS. Windows, Core attachment, providers, GPU and native UI NOT RUN."
