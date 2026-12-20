@@ -1,3 +1,9 @@
+## 2026-12-20 — Require matched first-visible boundaries in competitive timing
+
+Linked cell evidence: 297 passed versus 276 inherited; inert HTTP/SSE: 46 passed versus 45 inherited; schedule fixtures: 15 passed; fresh actual PowerShell Add-Type compile passed. No live stacks, GPU, Windows, provider, or measured competitive victory: NOT RUN.
+
+Integration range base `521215d`.
+
 ## 2026-12-20 — Bind final rendered prompt counts to the exact managed text launch
 
 Linked Core parser, scoped request and budget/accounting regressions: 108 passed versus 89 inherited. No startup or extra provider call; pool, Vision, legacy and unavailable scopes remain non-exact. Native Windows sockets, real credentials, GPU/runtime, model inference, MCP and full project tests: NOT RUN.

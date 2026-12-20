@@ -32,6 +32,10 @@ function Get-ReferenceSequenceLength([int]$outputLimit) {
     return [int][Math]::Max(12, [Math]::Floor($outputLimit / 5.0))
 }
 
+function Get-ReferenceVisibleOutput([int]$sequenceLength) {
+    return ((1..$sequenceLength | ForEach-Object { $_.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join ',')
+}
+
 function Get-ContextPromptShape([int]$targetTokens, [int]$sequenceLength) {
     $prefix = 'PaRuX competitive long-context benchmark. Preserve beginning marker BEGIN-314159 and ending marker END-271828. '
     $unit = 'Local inference must preserve constraints, evidence, ordering and exact state across a long context. '
@@ -129,6 +133,7 @@ public sealed class PaRuXBenchResult
     public bool VisibleTimingComplete { get; set; }
     public string ResponseModelEvidence { get; set; }
     public bool ExactVisibleOutput { get; set; }
+    public int? VerifiedFirstVisiblePrefixUtf8Bytes { get; set; }
     public double WinnerFirstVisibleMs { get; set; }
     public int WinnerPromptTokens { get; set; }
     public int? WinnerCachedPromptTokens { get; set; }
@@ -229,6 +234,7 @@ internal sealed class PaRuXVisibleFrameClock
     private bool modelConflict;
     private readonly string expectedOutput;
     private int outputOffset;
+    private int? firstVisiblePrefixUtf8Bytes;
     private bool outputMismatch;
     public PaRuXVisibleFrameClock(string expectedModel) : this(expectedModel, null) { }
     public PaRuXVisibleFrameClock(string expectedModel, string expectedOutput)
@@ -246,6 +252,8 @@ internal sealed class PaRuXVisibleFrameClock
     public bool CanCertifyWinner => Complete && finished && reportedUsage && ModelEvidence == "matched" &&
         (expectedOutput == null || ExactVisibleOutput) &&
         ((replyId == null && usageId == null) || (!replyWithoutId && replyId != null && replyId == usageId));
+    public int? VerifiedFirstVisiblePrefixUtf8Bytes => CanCertifyWinner && ExactVisibleOutput
+        ? firstVisiblePrefixUtf8Bytes : null;
     public long FirstTicks { get; private set; } = -1;
     public long LastTicks { get; private set; } = -1;
     public bool Complete => !ambiguous && (!hasData || !(IsStandardEvent || IsErrorEvent));
@@ -265,7 +273,16 @@ internal sealed class PaRuXVisibleFrameClock
                 if (overflow) ambiguous = true;
                 else if (IsVisible(pending.ToString()))
                 {
-                    if (FirstTicks < 0) FirstTicks = elapsedTicks;
+                    if (FirstTicks < 0)
+                    {
+                        FirstTicks = elapsedTicks;
+                        // The decoder has matched this event's actual visible
+                        // text against the expected prefix, without keeping it.
+                        // A whole answer in the first event has no decode span.
+                        if (!ambiguous && expectedOutput != null && !outputMismatch
+                            && outputOffset > 0 && outputOffset < expectedOutput.Length)
+                            firstVisiblePrefixUtf8Bytes = Encoding.UTF8.GetByteCount(expectedOutput.AsSpan(0, outputOffset));
+                    }
                     LastTicks = elapsedTicks;
                 }
             }
@@ -719,6 +736,7 @@ public static class PaRuXCompetitiveHttpBench
                 result.VisibleTimingComplete = visibleFrames.CanCertifyWinner;
                 result.ResponseModelEvidence = visibleFrames.ModelEvidence;
                 result.ExactVisibleOutput = visibleFrames.ExactVisibleOutput;
+                result.VerifiedFirstVisiblePrefixUtf8Bytes = visibleFrames.VerifiedFirstVisiblePrefixUtf8Bytes;
                 if (result.VisibleTimingComplete)
                 {
                     result.WinnerPromptTokens = visibleFrames.PromptTokens;
@@ -881,7 +899,7 @@ function Get-WinnerBatchTps($completionTokens, $milliseconds) {
 function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,[string]$token,[string]$model) {
     $rows = New-Object System.Collections.Generic.List[object]
     $sequenceLength = Get-ReferenceSequenceLength $MaxOutputTokens
-    $expectedOutput = ((1..$sequenceLength | ForEach-Object { $_.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join ',')
+    $expectedOutput = Get-ReferenceVisibleOutput $sequenceLength
     foreach ($context in $ContextTargets) {
         $prompt = New-ContextPrompt $context $sequenceLength
         $prepared = [PaRuXBenchmarkRequest]::PrepareScheduled(
@@ -913,7 +931,8 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                 $aggregateTps=if($comparable.Count -eq $results.Count -and $batchWatch.Elapsed.TotalSeconds -gt 0){$aggregateTokens/$batchWatch.Elapsed.TotalSeconds}else{$null}
                 $winnerBatchMs = $batchWatch.Elapsed.TotalMilliseconds
                 $winnerBatchRows = @($results | Where-Object {
-                    $_.Success -and $_.VisibleTimingComplete -and $_.WinnerCompletionTokens -le $MaxOutputTokens -and $null -ne
+                    $_.Success -and $_.VisibleTimingComplete -and $null -ne $_.VerifiedFirstVisiblePrefixUtf8Bytes -and
+                        $_.WinnerCompletionTokens -le $MaxOutputTokens -and $null -ne
                         (Get-ObservedVisibleDecodeTps $_.WinnerFirstVisibleMs $_.LastVisibleMs $_.EndToEndMs $_.WinnerCompletionTokens)
                 })
                 $winnerBatchTps = if ($winnerBatchRows.Count -eq $c -and $winnerBatchMs -gt 0) {
@@ -921,7 +940,8 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                 } else { $null }
                 for($i=0;$i -lt $results.Count;$i++){
                     $r=$results[$i]
-                    $winnerDecode=if($r.Success -and $r.VisibleTimingComplete -and $r.WinnerCompletionTokens -le $MaxOutputTokens){
+                    $winnerDecode=if($r.Success -and $r.VisibleTimingComplete -and $null -ne $r.VerifiedFirstVisiblePrefixUtf8Bytes -and
+                        $r.WinnerCompletionTokens -le $MaxOutputTokens){
                         Get-ObservedVisibleDecodeTps $r.WinnerFirstVisibleMs $r.LastVisibleMs $r.EndToEndMs $r.WinnerCompletionTokens
                     }else{$null}
                     # Preserve the old heuristic strictly as a diagnostic, never a winner input.
@@ -940,12 +960,16 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             'reported completion usage exceeded the requested output token limit'
                         } elseif ($r.VisibleTimingComplete -and $null -eq $r.WinnerCachedPromptTokens) {
                             'exact prompt-cache usage was not reported on the verified usage receipt'
+                        } elseif ($r.VisibleTimingComplete -and $null -eq $r.VerifiedFirstVisiblePrefixUtf8Bytes) {
+                            'first nonterminal visible prefix was not verified'
                         } else { [string]$r.InconclusiveReason }; finishReason=[string]$r.FinishReason;
                         reasoningObserved=[bool]$r.ReasoningObserved; reasoningTokens=$r.ReasoningTokens;
                         outputCharacters=$r.OutputCharacters; ttftMs=if($r.TtftMs -gt 0){$r.TtftMs}else{$null};
                         lastVisibleMs=if($r.LastVisibleMs -gt 0){$r.LastVisibleMs}else{$null};
-                        winnerComparable=$null -ne $winnerDecode -and $null -ne $winnerBatchTps -and $null -ne $r.WinnerCachedPromptTokens;
+                        winnerComparable=$null -ne $winnerDecode -and $null -ne $winnerBatchTps -and $null -ne $r.WinnerCachedPromptTokens -and
+                            $null -ne $r.VerifiedFirstVisiblePrefixUtf8Bytes;
                         responseModelEvidence=$r.ResponseModelEvidence; exactVisibleOutput=[bool]$r.ExactVisibleOutput;
+                        firstVisiblePrefixUtf8Bytes=$r.VerifiedFirstVisiblePrefixUtf8Bytes;
                         winnerFinishReason=$r.WinnerFinishReason; winnerTtftMs=$r.WinnerFirstVisibleMs;
                         winnerPromptTokens=$r.WinnerPromptTokens; winnerCachedPromptTokens=$r.WinnerCachedPromptTokens; winnerCompletionTokens=$r.WinnerCompletionTokens;
                         winnerDecodeTps=Round3 $winnerDecode; winnerBatchMs=$winnerBatchMs; winnerBatchTps=Round3 $winnerBatchTps;
@@ -965,7 +989,8 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             success=$false; comparable=$false; error=[string]$_.Exception.Message;
                             inconclusiveReason='row-construction-failed'; finishReason=''; reasoningObserved=$false;
                             reasoningTokens=$null; outputCharacters=$null; ttftMs=$null; lastVisibleMs=$null; endToEndMs=$null;
-                            winnerComparable=$false; responseModelEvidence='missing'; exactVisibleOutput=$false; winnerFinishReason=$null; winnerTtftMs=$null;
+                            winnerComparable=$false; responseModelEvidence='missing'; exactVisibleOutput=$false; firstVisiblePrefixUtf8Bytes=$null;
+                            winnerFinishReason=$null; winnerTtftMs=$null;
                             winnerPromptTokens=$null; winnerCachedPromptTokens=$null; winnerCompletionTokens=$null;
                             winnerDecodeTps=$null; winnerBatchMs=$null; winnerBatchTps=$null;
                             promptTokens=$null; completionTokens=$null; tokenSource='';
@@ -1077,9 +1102,15 @@ function Test-FrozenPromptDigest($row, [string]$expectedDigest) {
         $claim.Value -is [string] -and $claim.Value -ceq $expectedDigest
 }
 
+function Test-FirstVisiblePrefix($row, [int]$expectedOutputBytes) {
+    $claim = $row.PSObject.Properties['firstVisiblePrefixUtf8Bytes']
+    return $null -ne $claim -and $claim.Value -is [int] -and
+        $claim.Value -gt 0 -and $claim.Value -lt $expectedOutputBytes
+}
+
 function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
     [string]$leftModel, [string]$rightModel, [int]$outputLimit, [string]$expectedPromptDigest) {
-    if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1) {
+    if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1 -or $outputLimit -gt 4096) {
         return New-PairingEvidenceIssue 'invalid_schedule'
     }
     $expected = [long]$runs * $parallel
@@ -1088,10 +1119,16 @@ function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
             elseif ($left.Count -ne $expected) { 'PaRuX' } else { 'Competitor' }
         return New-PairingEvidenceIssue 'unexpected_slot_count' $stack
     }
+    # The canonical answer uses only ASCII digits and commas. Use its
+    # actual byte budget, not the output-token request or diagnostic body length.
+    $expectedOutputBytes = (Get-ReferenceVisibleOutput (Get-ReferenceSequenceLength $outputLimit)).Length
     $slots = @{}
     foreach ($row in $left) {
         if (-not (Test-FrozenPromptDigest $row $expectedPromptDigest)) {
             return New-PairingEvidenceIssue 'fixture_prompt_unverified' 'PaRuX' $row
+        }
+        if (-not (Test-FirstVisiblePrefix $row $expectedOutputBytes)) {
+            return New-PairingEvidenceIssue 'first_visible_prefix_unverified' 'PaRuX' $row
         }
         if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel $outputLimit)) {
             return New-PairingEvidenceIssue 'request_not_comparable' 'PaRuX' $row
@@ -1103,6 +1140,9 @@ function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
     foreach ($row in $right) {
         if (-not (Test-FrozenPromptDigest $row $expectedPromptDigest)) {
             return New-PairingEvidenceIssue 'fixture_prompt_unverified' 'Competitor' $row
+        }
+        if (-not (Test-FirstVisiblePrefix $row $expectedOutputBytes)) {
+            return New-PairingEvidenceIssue 'first_visible_prefix_unverified' 'Competitor' $row
         }
         if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel $outputLimit)) {
             return New-PairingEvidenceIssue 'request_not_comparable' 'Competitor' $row
@@ -1118,6 +1158,9 @@ function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
         }
         if ($matched.winnerCompletionTokens -ne $row.winnerCompletionTokens) {
             return New-PairingEvidenceIssue 'completion_tokens_differ' '' $row
+        }
+        if ($matched.firstVisiblePrefixUtf8Bytes -ne $row.firstVisiblePrefixUtf8Bytes) {
+            return New-PairingEvidenceIssue 'first_visible_prefix_bytes_differ' '' $row
         }
         $slots.Remove($slot)
     }
@@ -1268,13 +1311,14 @@ $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $endpointPairingCode = Get-EndpointPairingCode $parux $competitor
 $summary=[pscustomobject]@{
-    schemaVersion=15; benchmark='external-openai-compatible-same-hardware-v15';
+    schemaVersion=16; benchmark='external-openai-compatible-same-hardware-v16';
     evidenceRunId=$evidenceRunId;
     requestEvidence=[pscustomobject]@{fileName=$rawCsvName;sha256=$rawCsvSha256};
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=($cells.Count -gt 0 -and $inconclusive.Count -eq 0);
         promptContentEvidence='sha256-of-decoded-utf8-single-synthetic-user-message';
+        visiblePrefixEvidence='matched-first-nonterminal-visible-event-utf8-byte-count';
         promptContentSchedule=@(foreach ($context in $ContextTargets) {
             [pscustomobject]@{contextTargetTokens=$context;promptContentSha256=$frozenPromptDigests[$context]}
         });
@@ -1284,7 +1328,7 @@ $summary=[pscustomobject]@{
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Every admitted warmup and measurement must bind the actual client request to its frozen synthetic UTF-8 message-content digest. JSON escapes are not part of this digest. Missing or conflicting input evidence blocks ranking; samePromptBytes is true only for fully admitted cells. This does not attest bytes used by a provider or its rendered prompt. Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Redirects are not followed and cannot supply comparable observations. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Counterbalance order with a separate run on the same setup; recorded order does not attest residency, thermal state, or an order-independent result. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Every admitted warmup and measurement must bind the actual client request to its frozen synthetic UTF-8 message-content digest. JSON escapes are not part of this digest. Missing or conflicting input evidence blocks ranking; samePromptBytes is true only for fully admitted cells. This does not attest bytes used by a provider or its rendered prompt. Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Redirects are not followed and cannot supply comparable observations. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Counterbalance order with a separate run on the same setup; recorded order does not attest residency, thermal state, or an order-independent result. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. Both stacks must deliver the same nonterminal prefix of the exact answer in the first accepted event in every paired warmup and measurement. This matches the visible timing boundary, not the remaining token count, later fragment boundaries, or kernel timing. Old rows without this field stay diagnostic. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;

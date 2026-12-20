@@ -284,7 +284,22 @@ public static class PaRuXCompetitiveTargetFixture
         return result.Success && result.Comparable && result.VisibleTimingComplete && result.ExactVisibleOutput
             && result.ResponseModelEvidence == "matched" && result.WinnerFinishReason == "stop"
             && result.WinnerPromptTokens == 40 && result.WinnerCompletionTokens == 3
-            && result.WinnerCachedPromptTokens == 0;
+            && result.WinnerCachedPromptTokens == 0
+            && result.VerifiedFirstVisiblePrefixUtf8Bytes == 1;
+    }
+
+    public static bool RetainsOnlyDiagnosticReceiptForSingleVisibleFrame()
+    {
+        const string frames =
+            "data: {\"model\":\"fixture\",\"choices\":[{\"delta\":{\"content\":\"1,2\"}}]}\n\n" +
+            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
+            "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        { Content = new StringContent(frames, Encoding.UTF8, "text/event-stream") };
+        var result = Invoke(response);
+        return result.Success && result.Comparable && result.ExactVisibleOutput
+            && result.WinnerCompletionTokens == 3 && result.VerifiedFirstVisiblePrefixUtf8Bytes == null;
     }
 
     public static bool ChecksBodyEncoding(string mode, bool expected)
@@ -441,6 +456,7 @@ $cases = [ordered]@{
     'body length: duplicate' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('duplicate', $false)
     'body length: missing' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('missing', $true)
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+    'single accepted output frame retains diagnostics without a prefix witness' = [PaRuXCompetitiveTargetFixture]::RetainsOnlyDiagnosticReceiptForSingleVisibleFrame()
     'declared oversized success body is never read' = [PaRuXCompetitiveTargetFixture]::DeclaredOversizeIsNeverRead()
     'unknown-length success remains comparable at the exact byte limit' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(0)
     'unknown-length oversized tail cannot certify a winner' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(1024)

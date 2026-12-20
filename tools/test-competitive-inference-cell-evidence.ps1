@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-FrozenPromptDigest','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -332,6 +332,37 @@ Check-FiniteReference 'extra prose followed by the expected list' @('Here: ', '1
 Check-FiniteReference 'exact prefix with trailing extra comma' @('1,2,3', ',4,') $false
 Check-FiniteReference 'exact prefix with invisible extra spacing' @('1,2,3', ',4 ') $false
 
+function Check-PrefixWitness([string]$case, [string]$answer, [string[]]$lines, $expected) {
+    $clock = [PaRuXVisibleFrameClock]::new('fixture', $answer)
+    $tick = 0
+    foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
+    if ($clock.VerifiedFirstVisiblePrefixUtf8Bytes -cne $expected) {
+        Write-Host "FAIL ${case}: bound prefix was $($clock.VerifiedFirstVisiblePrefixUtf8Bytes)"
+        $script:clockFailures++
+    } else { $script:clockChecks++ }
+}
+
+$escaped = 'data: {"model":"fixture","choices":[{"delta":{"content":"\u0031"}}]}'
+$rest = 'data: {"choices":[{"delta":{"content":",2"}}]}'
+$full = 'data: {"model":"fixture","choices":[{"delta":{"content":"1,2"}}]}'
+Check-PrefixWitness 'decoded escape length is the actual first accepted text, never raw syntax' '1,2' (@($escaped,'',$rest,'') + $terminal) 1
+Check-PrefixWitness 'first event can include multiple answer characters' '1,2' (
+    @('data: {"model":"fixture","choices":[', 'data: {"delta":{"content":"1,"}}]}','',
+      'data: {"choices":[{"delta":{"content":"2"}}]}','') + $terminal) 2
+Check-PrefixWitness 'UTF-8 byte extent does not confuse UTF-16 code units with bytes' 'é👣x' (
+    @('data: {"model":"fixture","choices":[{"delta":{"content":"é👣"}}]}','',
+      'data: {"choices":[{"delta":{"content":"x"}}]}','') + $terminal) 6
+Check-PrefixWitness 'a role event and a nonstandard output event do not set the boundary' '1,2' (
+    @('data: {"model":"fixture","choices":[{"delta":{"role":"assistant"}}]}','','event: progress',$full,'',$escaped,'',$rest,'') + $terminal) 1
+Check-PrefixWitness 'one full visible frame has no nonterminal prefix' '1,2' (@($full,'') + $terminal) $null
+Check-PrefixWitness 'wrong full answer cannot claim an accepted prefix' '1,3' (@($escaped,'',$rest,'') + $terminal) $null
+Check-PrefixWitness 'later error retires previously observed prefix' '1,2' (@($escaped,'',$rest,'') + $terminal + @('event: error','data: synthetic','')) $null
+Check-PrefixWitness 'hidden reasoning is not measurable visible prefix evidence' '1,2' (
+    @('data: {"model":"fixture","choices":[{"delta":{"content":"1","reasoning_content":"synthetic"}}]}','',$rest,'') + $terminal) $null
+Check-PrefixWitness 'tool output is not measurable visible prefix evidence' '1,2' (
+    @('data: {"model":"fixture","choices":[{"delta":{"content":"1","tool_calls":[{}]}}]}','',$rest,'') + $terminal) $null
+Check-PrefixWitness 'no completed usage means no certified prefix' '1,2' @($escaped,'',$rest,'',$finish,'') $null
+
 $sequencePolicy = Get-Command Get-ReferenceSequenceLength -ErrorAction SilentlyContinue
 if ($null -eq $sequencePolicy) {
     $clockFailures += 3
@@ -367,7 +398,7 @@ function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
         tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
         decodeTokensPerSecond = $decode; aggregateBatchTokensPerSecond = $batchRate
         effectivePromptTokensPerSecond = 100; visibleTimingComplete = $true
-        winnerComparable = $true; exactVisibleOutput = $true; winnerFinishReason = 'stop'; winnerTtftMs = $first;
+        winnerComparable = $true; exactVisibleOutput = $true; firstVisiblePrefixUtf8Bytes = 1; winnerFinishReason = 'stop'; winnerTtftMs = $first;
         winnerPromptTokens = 8192; winnerCachedPromptTokens = 0; winnerCompletionTokens = 100; winnerDecodeTps = $decode
         winnerBatchMs = 100000.0 * $parallel / $batchRate; winnerBatchTps = $batchRate
     }
@@ -561,6 +592,20 @@ $rows = @(Cohort); foreach ($r in $rows) { if ($r.stack -eq 'PaRuX') { $r.winner
 Check 'complete matched evidence; real loss is conclusive' $rows $false $false
 $rows = @(Cohort); $rows[5].winnerPromptTokens++
 Check 'unequal prompt workload' $rows $false $true -measurementCode 'prompt_tokens_differ' -measurementSlot '1/2'
+
+$rows = @(Cohort); $rows[5].firstVisiblePrefixUtf8Bytes = 11
+Check 'unequal first accepted prefix blocks a favorable timing comparison with identical output and usage' $rows $false $true -measurementCode 'first_visible_prefix_bytes_differ' -measurementSlot '1/2'
+$rows = @(Cohort); $rows[1].firstVisiblePrefixUtf8Bytes = $rows[5].firstVisiblePrefixUtf8Bytes = 11
+Check 'different prefix sizes across slots are allowed when exact paired prefixes match' $rows $true $false
+foreach ($badPrefix in @($null, '1', 1L, 0, -1, 2000, (Get-ReferenceVisibleOutput 102).Length)) {
+    $rows = @(Cohort); $rows[5].firstVisiblePrefixUtf8Bytes = $badPrefix
+    Check "missing or invalid first visible prefix remains diagnostic: $badPrefix" $rows $false $true -measurementCode 'first_visible_prefix_unverified' -measurementStack 'Competitor' -measurementSlot '1/2'
+}
+$rows = @(Cohort); $rows[5].PSObject.Properties.Remove('firstVisiblePrefixUtf8Bytes')
+Check 'legacy evidence without a prefix cannot earn a win and remains diagnostic' $rows $false $true -measurementCode 'first_visible_prefix_unverified' -measurementStack 'Competitor'
+$prefixWarm = @(foreach ($stack in @('PaRuX','Competitor')) { foreach ($slot in 1..2) { Row $stack 1 $slot 2 'warmup' } })
+$prefixWarm[3].firstVisiblePrefixUtf8Bytes = 9
+Check 'unequal first visible boundary in warmup does not condition matched measurements' (@(Cohort) + $prefixWarm) $false $true -WarmupRuns 1 -conditioning 'inconclusive' -warmupCode 'first_visible_prefix_bytes_differ' -measurementCode 'matched'
 $rows = @(Cohort); $rows[5].winnerCompletionTokens++
 $rows[5].winnerDecodeTps = Round3 (Get-ObservedVisibleDecodeTps $rows[5].winnerTtftMs $rows[5].lastVisibleMs $rows[5].endToEndMs $rows[5].winnerCompletionTokens)
 $rows[4].winnerBatchTps = $rows[5].winnerBatchTps = Round3 (Get-WinnerBatchTps 201 $rows[5].winnerBatchMs)
@@ -660,7 +705,8 @@ function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512, $secondC
             PromptContentSha256=$defaultFixtureDigest
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
-            VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
+            VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; VerifiedFirstVisiblePrefixUtf8Bytes=if ($proof) { 1 } else { $null }
+            ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
             WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCachedPromptTokens=if ($sample -eq 0) { 0 } else { $secondCached }; WinnerCompletionTokens=3
             PromptTokens=45; CompletionTokens=50; TokenSource='openai-usage'
         }
@@ -672,12 +718,13 @@ $proofRows = @(Project-Batch $true)
 if ($proofRows.Count -ne 2 -or -not $proofRows[0].winnerComparable -or -not $proofRows[1].winnerComparable -or
     $proofRows[0].winnerBatchTps -ne 0.6 -or $proofRows[0].aggregateBatchTokensPerSecond -ne 10 -or
     $proofRows[0].winnerDecodeTps -ne 1 -or $proofRows[0].winnerPromptTokens -ne 40 -or
-    $proofRows[0].promptContentSha256 -cne $defaultFixtureDigest) {
+    $proofRows[0].promptContentSha256 -cne $defaultFixtureDigest -or $proofRows[0].firstVisiblePrefixUtf8Bytes -ne 1) {
     throw 'The actual row/batch projection must use the exact stream counts for winner rates only.'
 }
 $missingProofRows = @(Project-Batch $false)
 if ($missingProofRows.Count -ne 2 -or $missingProofRows[0].winnerComparable -or $missingProofRows[1].winnerComparable -or
-    $null -ne $missingProofRows[0].winnerBatchTps -or $missingProofRows[0].aggregateBatchTokensPerSecond -ne 10) {
+    $null -ne $missingProofRows[0].winnerBatchTps -or $null -ne $missingProofRows[1].firstVisiblePrefixUtf8Bytes -or
+    $missingProofRows[0].aggregateBatchTokensPerSecond -ne 10) {
     throw 'One missing standard request proof must withhold the whole winner batch and preserve the legacy batch.'
 }
 $capRows = @(Project-Batch $true 3)
@@ -802,11 +849,13 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
              $wire.requestEvidence.fileName -cne $rawCsvName -or $wire.requestEvidence.sha256 -cne $rawCsvSha256)) {
             throw 'The summary has no exact private sibling receipt binding.'
         }
-        if ($wire.schemaVersion -ne 15 -or $wire.fairness.samePromptBytes -ne ($observedCells.Count -gt 0 -and $unknown -eq 0) -or
+        if ($wire.schemaVersion -ne 16 -or
+            $wire.fairness.visiblePrefixEvidence -cne 'matched-first-nonterminal-visible-event-utf8-byte-count' -or
+            $wire.fairness.samePromptBytes -ne ($observedCells.Count -gt 0 -and $unknown -eq 0) -or
             $wire.fairness.promptContentSchedule.Count -ne 1 -or
             $wire.fairness.promptContentSchedule[0].promptContentSha256 -cne $frozenPromptDigests[8192] -or
             $wire.fairness.promptContentEvidence -cne 'sha256-of-decoded-utf8-single-synthetic-user-message') {
-            throw 'The v15 report must bind the exact schedule without claiming provider input identity.'
+            throw 'The v16 report must specify the paired visible-prefix evidence and exact schedule without claiming provider input identity.'
         }
         if ($pairingCode) {
             $observedPairing = $wire.fairness.PSObject.Properties['endpointPairingCode']
