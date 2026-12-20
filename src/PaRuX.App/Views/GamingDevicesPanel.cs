@@ -20,7 +20,7 @@ namespace PaRuX.Views;
 /// the resting sticks once, and nothing here polls. Timers exist only while a display change is pending
 /// or while the owner-started virtual-controller forwarding is running.
 /// </summary>
-internal sealed class GamingDevicesPanel : StackPanel
+internal sealed partial class GamingDevicesPanel : StackPanel
 {
     private static bool Italian => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
     private static string T(string en, string it) => Italian ? it : en;
@@ -145,6 +145,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         Unloaded += (_, _) =>
         {
             _controllerDetectionVisit++;
+            RetireGameFeelReview();
             _countdown.Stop();
             _guidedTimer.Stop();
             VirtualPadActivationController.Current.Changed -= OnPadStateChanged;
@@ -871,11 +872,14 @@ internal sealed class GamingDevicesPanel : StackPanel
         row.Children.Add(saveProfile);
         row.Children.Add(deleteProfile);
         panel.Children.Add(row);
+        AddGameFeelControls(panel);
         return panel;
     }
 
     private async Task LoadGameChoicesAsync()
     {
+        RetireGameFeelReview();
+        _gameFeelChoicesCurrent = false;
         try
         {
             var games = await GamingOrchestratorClient.Current.ListManualGamesAsync();
@@ -893,6 +897,7 @@ internal sealed class GamingDevicesPanel : StackPanel
             foreach (var entry in choices)
                 _gameChoice.Items.Add(new ComboBoxItem { Content = ManualGamePadProfilePicker.ChoiceLabel(entry, Italian), Tag = entry.Id });
             _gameChoice.SelectedIndex = selection;
+            _gameFeelChoicesCurrent = true;
             _rawDeviceStatus.Text = ManualGamePadProfilePicker.ListStatus(true, choices.Count, Italian);
         }
         catch (Exception)

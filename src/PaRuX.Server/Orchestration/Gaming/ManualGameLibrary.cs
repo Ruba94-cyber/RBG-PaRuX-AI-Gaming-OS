@@ -53,6 +53,31 @@ public sealed class ManualGameLibrary
         }
     }
 
+    // This reuses the saved native Playnite path matcher, not a discovery scan.
+    // Write lock order mirrors the reviewed HDR route: library then profile store.
+    internal TResult? WithUniqueControllerFeelGame<TResult>(string id,
+        bool editing, Func<ManualGameDto, string, TResult> action) where TResult : class
+    {
+        if (!ManualGameHdrPreferencePolicy.ValidManualGameKey(id)) return null;
+        lock (_gate)
+        {
+            if (!IsOrdinaryControllerLibrary()) return null;
+            using var lease = editing ? AcquireWriteLease() : null;
+            if (!IsOrdinaryControllerLibrary()) return null;
+
+            var games = Read().Games;
+            var matches = games.Where(game => string.Equals(game.Id, id, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches is not [var selected]
+                || Playnite.PlaynitePadSessionTarget.Resolve(selected.ExecutablePath, games) != selected)
+                return null;
+            string key = ManualGameSessionService.SessionTitleKey(selected);
+            if (GameControllerProfileStore.ValidateKey(key) is not null ||
+                games.Count(game => ManualGameSessionService.SessionTitleKey(game) == key) != 1)
+                return null;
+            return IsOrdinaryControllerLibrary() ? action(selected, key) : null;
+        }
+    }
+
     public ManualGameDto Add(AddManualGameRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

@@ -1,3 +1,9 @@
+## 2026-12-20 — Edit a saved game's controller response in Controller Tools
+
+Production-linked mapped ASP.NET owner route and local library/profile store: 37 passed versus 24 inherited. Exact Desktop callback stand-ins: 16 passed. Changed or ambiguous game, retired review, browser or paired access do not write; complex A/B and other remaps are preserved. Existing active-session behavior and canonical title storage are unchanged. Real Windows/WinUI, Playnite and controller: NOT RUN.
+
+Integration range base `1786343`.
+
 ## 2026-12-20 — Append an explicitly ordered set of comic panels to the same storyboard
 
 Source-linked preparation, exact callbacks and isolated real SQLite through both ordinary storyboard routes: 96 passed versus 78 inherited. Order survives reopen, prior bytes and scene IDs stay unchanged, and failed or retired writes roll back both variants. No model or render used. Native WinUI, rendered media and GPU: NOT RUN.

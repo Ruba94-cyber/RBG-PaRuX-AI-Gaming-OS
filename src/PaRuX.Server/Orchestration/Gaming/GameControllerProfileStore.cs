@@ -29,6 +29,7 @@ public sealed class GameControllerProfileStore
     private bool _writeEligible;
     // Null denotes an observed missing file only when _writeEligible is true.
     private byte[]? _loadedHash;
+    private long _editGeneration;
 
     public GameControllerProfileStore() : this(PaRuXDataRoot.Combine("server", "game-controller-profiles.json")) { }
 
@@ -57,6 +58,46 @@ public sealed class GameControllerProfileStore
     }
 
     public int Count { get { lock (_gate) return _profiles.Count; } }
+
+    internal enum ReviewedEdit { Applied, Changed, Invalid, Unavailable }
+
+    internal bool TryReadReviewed(string titleKey, out long generation, out GamingControllerProfile? own)
+    {
+        lock (_gate)
+        {
+            generation = _editGeneration;
+            own = null;
+            if (!_writeEligible || !MatchesLoadedSnapshot()) return false;
+            if (_profiles.TryGetValue(titleKey, out var saved)) own = Detach(saved);
+            return true;
+        }
+    }
+
+    internal ReviewedEdit ApplyReviewed(string titleKey, long generation, ReviewedGameControllerFeelEdit edit,
+        Func<bool> stillCurrent, out GamingControllerProfile? applied)
+    {
+        lock (_gate)
+        {
+            applied = null;
+            if (generation != _editGeneration || !stillCurrent()) return ReviewedEdit.Changed;
+            if (!_writeEligible || !MatchesLoadedSnapshot()) return ReviewedEdit.Unavailable;
+            var next = new Dictionary<string, GamingControllerProfile>(_profiles, StringComparer.Ordinal);
+            if (edit.Action == ReviewedGameControllerFeelEdit.Remove)
+            {
+                if (!next.Remove(titleKey)) return ReviewedEdit.Changed;
+            }
+            else
+            {
+                if (edit.Values?.ApplyTo(next.GetValueOrDefault(titleKey)) is not { } replacement) return ReviewedEdit.Invalid;
+                if (!next.ContainsKey(titleKey) && next.Count >= MaximumProfiles) return ReviewedEdit.Unavailable;
+                applied = replacement;
+                next[titleKey] = replacement;
+            }
+            if (!Persist(next, stillCurrent)) return ReviewedEdit.Unavailable;
+            if (applied is not null) applied = Detach(applied);
+            return ReviewedEdit.Applied;
+        }
+    }
 
     /// <returns>Null on success, otherwise the reason. Nothing is stored on failure.</returns>
     public string? Save(string titleKey, GamingControllerProfile profile)
@@ -97,7 +138,7 @@ public sealed class GameControllerProfileStore
     private static GamingControllerProfile Detach(GamingControllerProfile source) =>
         source with { ButtonRemap = new Dictionary<ushort, ushort>(source.ButtonRemap) };
 
-    private bool Persist(Dictionary<string, GamingControllerProfile> next)
+    private bool Persist(Dictionary<string, GamingControllerProfile> next, Func<bool>? stillCurrent = null)
     {
         string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         bool ownsTemp = false;
@@ -114,11 +155,12 @@ public sealed class GameControllerProfileStore
             }
             // Recheck after staging to avoid publishing from an observed stale base.
             // This is not a cross-process compare-and-swap.
-            if (!MatchesLoadedSnapshot()) return false;
+            if (!MatchesLoadedSnapshot() || stillCurrent?.Invoke() == false) return false;
             File.Move(temp, _path, overwrite: _loadedHash is not null);
             ownsTemp = false;
             _profiles = next;
             _loadedHash = writtenHash;
+            _editGeneration++;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }

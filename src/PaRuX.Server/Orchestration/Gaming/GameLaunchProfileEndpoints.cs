@@ -14,6 +14,7 @@ public static class GameLaunchProfileEndpoints
 
     public static void MapGameLaunchProfileEndpoints(this WebApplication app)
     {
+        ReviewedGameControllerFeelEndpoints.Map(app);
         app.MapGet(ManualHdrRoute, (string id, ManualGameLibrary library, GameLaunchProfileStore store, HttpResponse response) =>
         {
             response.Headers.CacheControl = "no-store";
