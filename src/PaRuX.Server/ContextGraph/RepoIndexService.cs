@@ -1639,6 +1639,9 @@ public sealed class RepoIndexService
         HashSet<string>? directJvm = null, HashSet<string>? refusedJvm = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (JavaScriptDeclarationIndex.RequiresOwnedModuleSyntax(extension))
+            return JavaScriptDeclarationIndex.ReadStaticRelativeImports(extension, lines, cancellationToken, jsSyntax)
+                .Distinct(StringComparer.Ordinal).Take(MaximumImportSpecsPerFile).ToArray();
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         CppIncludeLexicalState? cpp = UsesCppImportSyntax(extension) ? new() : null;

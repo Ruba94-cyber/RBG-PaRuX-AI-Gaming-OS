@@ -1,3 +1,9 @@
+## 2026-12-20 — Require exact JavaScript module syntax for saved dependencies
+
+Actual Acornima and SQLite linked checks: 133 passed; unchanged baseline passed 126 with seven new cases failing. Covers full, incremental and detached captured inputs. Native Windows, LSP and the 50,000-file benchmark: NOT RUN.
+
+Integration range base `01f96a2`.
+
 ## 2026-12-20 — Record live publisher discovery and retain the prior handoff
 
 Both exact public GGUF repository responses were accepted by the current discovery provider; the public 16-row GGUF Trending query independently contained both. No weights were downloaded; the official text weights and projector together exceed 16 GiB before cache or runtime overhead. Native Windows and RTX qualification: NOT RUN. The rolled prior handoff remains verbatim in its exact public ancestor; no second active plan was created.

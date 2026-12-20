@@ -380,6 +380,10 @@ internal static class JavaScriptDeclarationIndex
         }
     }
 
+    // Explicit file modes do not need a best-effort interpretation of text
+    // that the real JavaScript parser did not confirm as a source dependency.
+    internal static bool RequiresOwnedModuleSyntax(string extension) => extension is ".mjs" or ".cjs";
+
     internal static bool SupportsStaticRelativeImports(string extension) => SupportsExtension(extension);
 
     internal static IEnumerable<string> ReadStaticRelativeImports(string extension, string[] lines, CancellationToken ct,
@@ -404,7 +408,12 @@ internal static class JavaScriptDeclarationIndex
         foreach (Statement statement in syntax.Body)
         {
             ct.ThrowIfCancellationRequested();
-            if (statement is ImportDeclaration { Specifiers.Count: 0, Source.Value: string spec }
+            if (statement is not ImportDeclaration { Specifiers.Count: 0 } bare) continue;
+            if (RequiresOwnedModuleSyntax(extension))
+            {
+                if (TryReadSimpleRelativeModule(bare.Source, out string exact)) yield return exact;
+            }
+            else if (bare.Source.Value is string spec
                 && (spec.StartsWith("./", StringComparison.Ordinal) || spec.StartsWith("../", StringComparison.Ordinal))
                 && spec.Length <= 1024 && !spec.Any(char.IsControl))
                 yield return spec;

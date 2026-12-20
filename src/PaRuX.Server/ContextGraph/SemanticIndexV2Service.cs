@@ -61,6 +61,7 @@ public sealed partial class SemanticIndexV2Service
     private const int JvmQualifiedProjectionEpoch = JvmQualifiedDeclarationIndex.Version;
     private const int JavaScriptProjectionEpoch = 11;
     private const int JavaScriptTopologyEpoch = 6;
+    private const int OwnedJavaScriptTopologyEpoch = 1;
     // Bump when the pinned optional compiler or its declaration projection changes.
     private const int TypeScriptProjectionEpoch = 3;
     private const int TypeScriptTopologyEpoch = 1;
@@ -76,6 +77,7 @@ public sealed partial class SemanticIndexV2Service
     private const string JvmQualifiedProjectionTable = "semantic_jvm_qualified_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private const string JavaScriptTopologyTable = "semantic_javascript_topology";
+    private const string OwnedJavaScriptTopologyTable = "semantic_owned_javascript_topology";
     private const string TypeScriptProjectionTable = "semantic_typescript_projection";
     private const string TypeScriptTopologyTable = "semantic_typescript_topology";
     private const string PythonTopologyTable = "semantic_python_topology";
@@ -129,7 +131,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", CSharpProjectionTable, GoProjectionTable, JvmQualifiedProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
+                "semantic_pending", CSharpProjectionTable, GoProjectionTable, JvmQualifiedProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable, OwnedJavaScriptTopologyTable,
                 TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable, JvmImportTopologyTable, RustModuleTopologyTable, RustDeclarationProjectionTable, CppIncludeTopologyTable, RubyImportTopologyTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
@@ -169,6 +171,12 @@ CREATE TABLE IF NOT EXISTS semantic_javascript_projection (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_javascript_topology (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_owned_javascript_topology (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -321,7 +329,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_owned_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -360,7 +368,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_owned_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias; DELETE FROM semantic_ruby_import_topology WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -467,7 +475,7 @@ ON CONFLICT(alias) DO UPDATE SET
         HashSet<string> pending;
         bool hasCompletedSync, csharpProjectionCurrent, goProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent, jvmQualifiedProjectionCurrent;
         bool rustDeclarationProjectionCurrent;
-        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent, rustModuleTopologyCurrent, cppIncludeTopologyCurrent, rubyImportTopologyCurrent;
+        bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, ownedJavaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent, rustModuleTopologyCurrent, cppIncludeTopologyCurrent, rubyImportTopologyCurrent;
         bool mayHavePython = MayHavePython;
         bool mayHaveTypeScript = MayHaveTypeScript;
         lock (snapshot.Lease.Scope)
@@ -495,6 +503,8 @@ ON CONFLICT(alias) DO UPDATE SET
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             javaScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 JavaScriptTopologyTable, JavaScriptTopologyEpoch);
+            ownedJavaScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                OwnedJavaScriptTopologyTable, OwnedJavaScriptTopologyEpoch);
             typeScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 TypeScriptTopologyTable, TypeScriptTopologyEpoch);
             typeScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
@@ -527,8 +537,13 @@ ON CONFLICT(alias) DO UPDATE SET
         bool NeedsRubyImportTopologyRefresh(string path) => !rubyImportTopologyCurrent
             && string.Equals(Path.GetExtension(path), ".rb", StringComparison.OrdinalIgnoreCase);
         bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
-        bool NeedsJavaScriptTopologyRefresh(string path) => !javaScriptTopologyCurrent &&
-            JavaScriptDeclarationIndex.SupportsStaticRelativeImports(Path.GetExtension(path).ToLowerInvariant());
+        bool NeedsJavaScriptTopologyRefresh(string path)
+        {
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            return JavaScriptDeclarationIndex.RequiresOwnedModuleSyntax(extension)
+                ? !ownedJavaScriptTopologyCurrent || !javaScriptTopologyCurrent
+                : !javaScriptTopologyCurrent && JavaScriptDeclarationIndex.SupportsStaticRelativeImports(extension);
+        }
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
             || (!rustDeclarationProjectionCurrent && string.Equals(Path.GetExtension(path), ".rs", StringComparison.OrdinalIgnoreCase))
@@ -680,7 +695,7 @@ ON CONFLICT(alias) DO UPDATE SET
 
             // The import policy is independent of symbol projection. A retry is idempotent:
             // each source's checked inputs and owned edges commit together before the manifest witnesses this epoch.
-            if (!full && (!javaScriptTopologyCurrent || !typeScriptTopologyCurrent || !jvmImportTopologyCurrent
+            if (!full && (!javaScriptTopologyCurrent || !ownedJavaScriptTopologyCurrent || !typeScriptTopologyCurrent || !jvmImportTopologyCurrent
                 || !rustModuleTopologyCurrent || !pythonTopologyCurrent || !cppIncludeTopologyCurrent || !rubyImportTopologyCurrent))
                 _index.RefreshVerifiedImports(root, current.Keys.Where(path =>
                     NeedsJavaScriptTopologyRefresh(path) || NeedsTypeScriptTopologyRefresh(path) || NeedsJvmImportTopologyRefresh(path)
@@ -876,6 +891,7 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
                 WriteDeclarationWitness(GoProjectionTable, GoProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptProjectionTable, JavaScriptProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptTopologyTable, JavaScriptTopologyEpoch);
+                WriteDeclarationWitness(OwnedJavaScriptTopologyTable, OwnedJavaScriptTopologyEpoch);
             }
             // Both paths stage the current Rust declarations from the verified source bytes.
             WriteDeclarationWitness(RustDeclarationProjectionTable, RustDeclarationProjectionEpoch);

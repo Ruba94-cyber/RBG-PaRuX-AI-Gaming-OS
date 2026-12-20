@@ -8,7 +8,7 @@ public sealed class RepoIndexJavaScriptSharedParseTests
     [Theory]
     [InlineData(".js")]
     [InlineData(".mjs")]
-    public void Full_projection_preserves_legacy_import_order_and_parses_once(string extension)
+    public void Full_projection_preserves_each_mode_import_order_and_parses_once(string extension)
     {
         string path = "src/fixture" + extension;
         string[] lines =
@@ -28,7 +28,8 @@ public sealed class RepoIndexJavaScriptSharedParseTests
 
         Assert.Equal(1, parseAttempts);
         Assert.Equal(new[] { ("run", "function run", 6) }, symbols);
-        Assert.Equal(new[] { "./named.js", "./first.js", "./last.js" }, imports);
+        Assert.Equal(extension == ".mjs" ? new[] { "./first.js", "./named.js", "./last.js" }
+            : new[] { "./named.js", "./first.js", "./last.js" }, imports);
         Assert.Equal(RepoIndexService.ExtractSymbols(path, lines), symbols);
         Assert.Equal(RepoIndexService.ExtractImportSpecs(path, lines), imports);
     }
@@ -51,7 +52,7 @@ public sealed class RepoIndexJavaScriptSharedParseTests
         var shared = new JavaScriptDeclarationIndex.FileSyntax(extension, lines, default, () => parseAttempts++);
 
         Assert.Contains(RepoIndexService.ExtractSymbols(path, lines, jsSyntax: shared), row => row.Name == "incomplete");
-        Assert.Equal(new[] { "./legacy.js" }, RepoIndexService.ExtractImportSpecs(path, lines, jsSyntax: shared));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs(path, lines, jsSyntax: shared));
         Assert.Equal(1, parseAttempts);
     }
 
@@ -70,7 +71,7 @@ public sealed class RepoIndexJavaScriptSharedParseTests
     }
 
     [Fact]
-    public void Legacy_import_cap_precedes_syntax_for_modules_and_common_js()
+    public void Owned_import_cap_is_applied_after_syntax_and_refusal_is_not_replaced()
     {
         string[] lines = Enumerable.Range(0, 2048).Select(i => $"import thing{i} from './legacy{i}.js';")
             .Append("import './bare.js';").ToArray();
@@ -78,11 +79,11 @@ public sealed class RepoIndexJavaScriptSharedParseTests
         var module = new JavaScriptDeclarationIndex.FileSyntax(".mjs", lines, default, () => parseAttempts++);
         var specs = RepoIndexService.ExtractImportSpecs("src/fixture.mjs", lines, jsSyntax: module);
         Assert.Equal(2048, specs.Count);
-        Assert.DoesNotContain("./bare.js", specs);
-        Assert.Equal(0, parseAttempts);
+        Assert.Contains("./bare.js", specs);
+        Assert.Equal(1, parseAttempts);
         var script = new JavaScriptDeclarationIndex.FileSyntax(".cjs", lines, default, () => parseAttempts++);
-        Assert.Equal(specs, RepoIndexService.ExtractImportSpecs("src/fixture.cjs", lines, jsSyntax: script));
-        Assert.Equal(0, parseAttempts);
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/fixture.cjs", lines, jsSyntax: script));
+        Assert.Equal(1, parseAttempts); // No CommonJS loader token needs an AST here.
     }
 
     [Fact]

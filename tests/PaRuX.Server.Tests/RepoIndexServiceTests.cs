@@ -103,9 +103,11 @@ public sealed class RepoIndexServiceTests : IDisposable
             "/* export { trap } from",
             "  './comment.js'; */"
         ];
-        Assert.Equal(new[] { "./old.js", "./same-line.mjs", "./bare.js", "./selected.js", "../nested/named.mjs", "./star.cjs" },
+        Assert.Equal(extension == ".mjs"
+            ? new[] { "./bare.js", "./selected.js", "./same-line.mjs", "../nested/named.mjs", "./star.cjs", "./old.js" }
+            : new[] { "./old.js", "./same-line.mjs", "./bare.js", "./selected.js", "../nested/named.mjs", "./star.cjs" },
             RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
-        Assert.Equal(new[] { "./old.js", "./same-line.mjs" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
         Assert.Equal(new[] { "./old.js", "./same-line.mjs" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
         Assert.Equal(new[] { "./export-only.mjs" },
             RepoIndexService.ExtractImportSpecs("src/out" + extension, ["export * from", " './export-only.mjs';"]));
@@ -149,17 +151,21 @@ public sealed class RepoIndexServiceTests : IDisposable
             "const dynamic = import(",
             "  './dynamic.js');"
         ];
-        Assert.Equal(new[]
+        Assert.Equal(extension == ".mjs" ? new[]
+        {
+            "./bare.js", "./named.js", "./export.cjs", "./mixed-named.js",
+            "./default.js", "../lib/namespace.mjs", "./combined.cjs", "./same-line.js"
+        } : new[]
         {
             "./same-line.js", "./bare.js", "./named.js", "./export.cjs", "./mixed-named.js",
             "./default.js", "../lib/namespace.mjs", "./combined.cjs"
         }, RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
-        Assert.Equal(new[] { "./same-line.js" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
         Assert.Equal(new[] { "./same-line.js" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
     }
 
     [Fact]
-    public void CommonJs_literal_requires_are_scope_limited_and_follow_legacy_specs()
+    public void CommonJs_literal_requires_are_scope_limited_and_use_ast_source_order()
     {
         string[] lines =
         [
@@ -175,10 +181,10 @@ public sealed class RepoIndexServiceTests : IDisposable
             "const other = require(",
             "  './anything.ts');"
         ];
-        Assert.Equal(new[] { "./legacy.cjs", "./side.cjs", "../lib/helper.js" },
+        Assert.Equal(new[] { "./side.cjs", "../lib/helper.js", "./legacy.cjs" },
             RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
         Assert.Equal(new[] { "./legacy.cjs" }, RepoIndexService.ExtractImportSpecs("src/main.js", lines));
-        Assert.Equal(new[] { "./legacy.cjs" }, RepoIndexService.ExtractImportSpecs("src/main.mjs", lines));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.mjs", lines));
     }
 
     [Theory]
@@ -191,7 +197,7 @@ public sealed class RepoIndexServiceTests : IDisposable
     [InlineData("const other = requ\\u0069re('./aliased.js');")]
     [InlineData("eval(source);")]
     [InlineData("with (source) { }")]
-    public void CommonJs_ambiguous_loader_use_refuses_the_additional_syntax_hints(string other)
+    public void CommonJs_ambiguous_loader_use_refuses_all_owned_loader_hints(string other)
     {
         string[] lines = ["const dep = require(", "  './dependency.js');", other];
         Assert.DoesNotContain("./dependency.js", RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
@@ -235,11 +241,14 @@ public sealed class RepoIndexServiceTests : IDisposable
             "await import(",
             "  'package.js');"
         ];
-        Assert.Equal(new[]
+        Assert.Equal(extension == ".mjs" ? new[]
+        {
+            "./bare.js", "./named.js", "./first.js", "./fallback.js", "./side.js", "../lib/entry.mjs", "./bound.cjs"
+        } : new[]
         {
             "./first.js", "./bare.js", "./named.js", "./fallback.js", "./side.js", "../lib/entry.mjs", "./bound.cjs"
         }, RepoIndexService.ExtractImportSpecs("src/main" + extension, lines));
-        Assert.Equal(new[] { "./first.js" }, RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
         Assert.Equal(new[] { "./first.js" }, RepoIndexService.ExtractImportSpecs("src/main.ts", lines));
     }
 
