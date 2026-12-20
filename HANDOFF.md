@@ -1,3 +1,9 @@
+## 2026-12-20 — Distinguish package-qualified Java and Kotlin symbols
+
+Actual linked SQLite, full, detached and warm incremental index replays passed 52/52 versus 49/52 on the exact original path. Bounded lexical evidence distinguishes explicitly packaged direct Java/Kotlin declarations, binds their real physical line and retires an old package alias after change. Stored aliases are typed projection data, not imports or reverse tokens. Existing file IDs, general symbol IDs, owner links and JVM import topology remain intact. Native Windows, LSP/compiler and 50,000-file acceptance remain NOT RUN.
+
+Integration range base `4bf0264`.
+
 ## 2026-12-20 — Jump to a source line in verified saved diffs
 
 Actual linked saved diff replays passed 87/87 versus 80/87 on the original code; exact read-only UI callbacks passed 10/10 using lightweight controls. The review requires one selected file and an exact old or new coordinate, invalidates the displayed result on selection or visit changes, and reads only the verified in-memory snapshot. No worktree read, Git operation or Apply permission was introduced. Native Windows WinUI and a real project review remain NOT RUN.

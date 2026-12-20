@@ -635,6 +635,10 @@ public sealed class RepoIndexService
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? ProjectPythonDeclarations(pythonSyntax, lines, maxSymbols, ct)
             : ExtractSymbols(relativePath, lines, ct, jsSyntax);
+        JvmQualifiedDeclarationIndex.Declaration? qualifiedJvm = declarations.Count < maxSymbols
+            ? JvmQualifiedDeclarationIndex.TryRead(relativePath, extension, lines, ct) : null;
+        if (qualifiedJvm is not null)
+            declarations.Add((qualifiedJvm.QualifiedName, qualifiedJvm.Signature, qualifiedJvm.PhysicalLine));
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
@@ -647,6 +651,9 @@ public sealed class RepoIndexService
                 + ",\"line\":" + lineNumber
                 + (syntax != null ? ",\"syntaxProvider\":\"typescript-6.0.3\""
                     : pythonSyntax != null ? ",\"syntaxProvider\":\"python-3.15.1\"" : string.Empty)
+                + (qualifiedJvm?.QualifiedName == name
+                    ? ",\"jvmQualifiedDeclarationVersion\":" + JvmQualifiedDeclarationIndex.Version
+                    : string.Empty)
                 + historyMetadata
                 + (embeddingBase64 == null ? string.Empty : ",\"embeddingBase64\":" + JsonQuote(embeddingBase64))
                 + "}";

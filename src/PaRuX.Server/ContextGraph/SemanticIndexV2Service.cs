@@ -58,6 +58,7 @@ public sealed partial class SemanticIndexV2Service
     // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 39;
     private const int GoProjectionEpoch = 12;
+    private const int JvmQualifiedProjectionEpoch = JvmQualifiedDeclarationIndex.Version;
     private const int JavaScriptProjectionEpoch = 11;
     private const int JavaScriptTopologyEpoch = 6;
     // Bump when the pinned optional compiler or its declaration projection changes.
@@ -72,6 +73,7 @@ public sealed partial class SemanticIndexV2Service
     private const int PythonProjectionEpoch = 2;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
     private const string GoProjectionTable = "semantic_go_projection";
+    private const string JvmQualifiedProjectionTable = "semantic_jvm_qualified_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private const string JavaScriptTopologyTable = "semantic_javascript_topology";
     private const string TypeScriptProjectionTable = "semantic_typescript_projection";
@@ -127,7 +129,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", CSharpProjectionTable, GoProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
+                "semantic_pending", CSharpProjectionTable, GoProjectionTable, JvmQualifiedProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
                 TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable, JvmImportTopologyTable, RustModuleTopologyTable, RustDeclarationProjectionTable, CppIncludeTopologyTable, RubyImportTopologyTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
@@ -191,6 +193,12 @@ CREATE TABLE IF NOT EXISTS semantic_python_projection (
     epoch INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS semantic_python_topology (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_jvm_qualified_projection (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -457,7 +465,7 @@ ON CONFLICT(alias) DO UPDATE SET
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
-        bool hasCompletedSync, csharpProjectionCurrent, goProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
+        bool hasCompletedSync, csharpProjectionCurrent, goProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent, jvmQualifiedProjectionCurrent;
         bool rustDeclarationProjectionCurrent;
         bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent, rustModuleTopologyCurrent, cppIncludeTopologyCurrent, rubyImportTopologyCurrent;
         bool mayHavePython = MayHavePython;
@@ -481,6 +489,8 @@ ON CONFLICT(alias) DO UPDATE SET
                 CSharpProjectionTable, CSharpProjectionEpoch);
             goProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 GoProjectionTable, GoProjectionEpoch);
+            jvmQualifiedProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                JvmQualifiedProjectionTable, JvmQualifiedProjectionEpoch);
             javaScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             javaScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
@@ -522,6 +532,8 @@ ON CONFLICT(alias) DO UPDATE SET
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
             || (!rustDeclarationProjectionCurrent && string.Equals(Path.GetExtension(path), ".rs", StringComparison.OrdinalIgnoreCase))
+            || (!jvmQualifiedProjectionCurrent
+                && JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))
             || (!goProjectionCurrent && string.Equals(Path.GetExtension(path), ".go", StringComparison.OrdinalIgnoreCase))
             || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))
             || (mayHaveTypeScript && !typeScriptProjectionCurrent && IsTypeScript(path))
@@ -605,7 +617,7 @@ ON CONFLICT(alias) DO UPDATE SET
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
         bool refreshAnyDeclarations = !csharpProjectionCurrent || !goProjectionCurrent || !javaScriptProjectionCurrent
-            || !rustDeclarationProjectionCurrent
+            || !rustDeclarationProjectionCurrent || !jvmQualifiedProjectionCurrent
             || (mayHaveTypeScript && !typeScriptProjectionCurrent)
             || (mayHavePython && !pythonProjectionCurrent);
         string[] declarationRefresh = refreshAnyDeclarations ? current
@@ -867,6 +879,7 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
             }
             // Both paths stage the current Rust declarations from the verified source bytes.
             WriteDeclarationWitness(RustDeclarationProjectionTable, RustDeclarationProjectionEpoch);
+            WriteDeclarationWitness(JvmQualifiedProjectionTable, JvmQualifiedProjectionEpoch);
             if (certifyTypeScript)
                 WriteDeclarationWitness(TypeScriptProjectionTable, TypeScriptProjectionEpoch);
             if (certifyPython)
