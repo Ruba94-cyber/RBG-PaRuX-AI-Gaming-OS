@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind Developer Browser online policy to the exact running Core
+
+Production-linked scope/parser regressions: 41 passed versus 14 inherited and exact navigation callback stand-ins: 7 passed. No new host, trust, permissions, browser startup outside existing owner path or Core wake. Native Windows, real browser, sockets/DNS, actual external requests and OS confinement: NOT RUN.
+
+Integration range base `506d046`.
+
 ## 2026-12-20 — Capture one native DPI scale without changing the owner display settings
 
 Inert capture-boundary checks: 12 passed; offline DPI parser: 122 passed (115 inherited). Owner command from a clean checkout after preparing the local unpackaged x64 Release Desktop/Core/FlaUI build and manually selecting the scale: `pwsh -NoProfile -File tools/validation-runs/run-native-dpi-scale.ps1 -Run -Scale 125 -ExactSourceCommit <full-sha>`. Keep the fresh TRX private; use the existing three-report verifier for the full matrix. Native Windows, FlaUI and DPI layout on hardware: NOT RUN.

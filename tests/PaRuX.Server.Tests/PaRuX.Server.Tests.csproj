@@ -352,6 +352,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserUiMutationPolicy.cs" Link="ComputerUse\BrowserUiMutationPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserTaskOwnerLease.cs" Link="ComputerUse\BrowserTaskOwnerLease.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserOfflineEgressPolicy.cs" Link="ComputerUse\BrowserOfflineEgressPolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\BrowserInternetCoreScope.cs" Link="ComputerUse\BrowserInternetCoreScope.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserOfflineEgressSink.cs" Link="ComputerUse\BrowserOfflineEgressSink.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserInternetSwitchWatch.cs" Link="ComputerUse\BrowserInternetSwitchWatch.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BrowserScreenshotStore.cs" Link="ComputerUse\BrowserScreenshotStore.cs" />

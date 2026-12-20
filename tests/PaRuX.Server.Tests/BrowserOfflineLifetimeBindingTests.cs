@@ -107,11 +107,31 @@ public sealed class BrowserOfflineLifetimeBindingTests
         int end = browser.IndexOf("\n        private ", start + "private ".Length, StringComparison.Ordinal);
         var lifecycle = browser[start..end];
         InOrder(lifecycle, "await _lifecycleGate.WaitAsync(ct)",
-            "GetStatusIfRunningAsync(token)", "if (CanReuseSession())",
-            "await RequireCurrentInternetOptInAsync()", "if (CanReuseSession()) return;",
-            "await StopCoreAsync(ct)", "await RequireCurrentInternetOptInAsync()", "Process.Start(info)",
+            "_onlineCoreAtLaunch == onlinePeer", "ReadInternetAtPeerAsync(scope.Peer, token)", "TryReadReviewedCoreIdentity() != scope.Peer",
+            "if (CanReuseSession())", "cleanupOwned = true", "await RequireCurrentInternetOptInAsync()",
+            "if (CanReuseSession()) return;", "TryReadReviewedCoreIdentity() != scope.Peer",
+            "cleanupOwned = true", "await StopCoreAsync(ct)", "await RequireCurrentInternetOptInAsync()", "Process.Start(info)",
             "Fetch.enable", "await RequireCurrentInternetOptInAsync()", "if (!HasActiveGuardTransport())",
-            "_fetchGuardReady = true;", "StartInternetSwitchWatch()", "StopCoreAsync(cleanup.Token)");
+            "_fetchGuardReady = true;", "StartInternetSwitchWatch(onlinePeer)", "if (cleanupOwned)", "StopCoreAsync(cleanup.Token)");
+    }
+
+    [Fact]
+    public void Navigation_existing_dns_guard_reader_and_watch_use_the_original_core_scope()
+    {
+        string browser = Read("BrowserDevToolsService.cs");
+        int navigation = browser.IndexOf("public async Task<BrowserResult> NavigateAsync", StringComparison.Ordinal);
+        int next = browser.IndexOf("public async Task<BrowserResult> GetDomAsync", navigation, StringComparison.Ordinal);
+        InOrder(browser[navigation..next], "CaptureInternetScopeAsync(ct)",
+            "TryReadReviewedCoreIdentity() != internet.Peer", "BrowserResolvedAddressPolicy.SystemResolver",
+            "EnsureSessionAsync(internet, ct)", "Page.navigate", "RejectUnsafeCurrentPageAsync(internet, ct)");
+        Assert.Contains("ReadLoopAsync(_socket, onlinePeer, _readerCts.Token)", browser);
+        Assert.Contains("ResolvePausedRequestAsync(parameters.Clone(), onlinePeer, ct)", browser);
+        Assert.Contains("await ReadInternetAtPeerAsync(onlinePeer, ct)", browser);
+        Assert.Contains("TryReadReviewedCoreIdentity() != onlinePeer", browser);
+        Assert.Contains("StartInternetSwitchWatch(WorkflowQueueIdentity onlinePeer)", browser);
+        Assert.DoesNotContain("GetStatusIfRunningAsync", browser);
+        Assert.DoesNotContain("GetStatusAsync", browser);
+        Assert.DoesNotContain("EnsureRunningAsync", browser);
     }
 
     private static string Read(string name)

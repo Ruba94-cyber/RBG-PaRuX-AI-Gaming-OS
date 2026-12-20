@@ -27,7 +27,7 @@ namespace PaRuX.Services
     /// When PaRuX Internet is disabled, the browser is launched with external hostname resolution
     /// blocked while localhost/loopback remains available. This gives the coding agent a real
     /// edit -> launch -> inspect DOM/console/network -> repair loop for local web apps without making
-    /// the coding AppContainer's no-network boundary meaningless.
+    /// claiming that the separate coding AppContainer confines the browser.
     /// </summary>
     public sealed class BrowserDevToolsService : IAsyncDisposable
     {
@@ -42,6 +42,8 @@ namespace PaRuX.Services
         private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
         private readonly SemaphoreSlim _sendGate = new(1, 1);
         private readonly BrowserTaskOwnerLease _taskLease = new();
+        private readonly BrowserInternetCoreTransport _internetPolicy = new(
+            PaRuXServerController.TryReadReviewedCoreIdentity, CreateInternetPolicyClient);
         private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
         private readonly ConcurrentQueue<string> _console = new();
         private readonly ConcurrentQueue<string> _network = new();
@@ -60,6 +62,7 @@ namespace PaRuX.Services
         private int _port;
         private int _nextId;
         private bool _internetEnabledAtLaunch;
+        private WorkflowQueueIdentity? _onlineCoreAtLaunch;
         private bool _fetchGuardReady;
         private int _pendingPausedRequests;
         private long _blockedRequests;
@@ -101,19 +104,23 @@ namespace PaRuX.Services
                 return new BrowserResult(false, string.Empty, error);
 
             bool external = !IsLocal(uri!);
-            InternetStatus internet;
-            try { internet = await InternetClient.Current.GetStatusAsync(ct).ConfigureAwait(false); }
-            catch (Exception ex) { return new BrowserResult(false, string.Empty, "Could not read PaRuX Internet policy: " + ex.Message); }
+            BrowserInternetCoreScope internet;
+            try { internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            { return new BrowserResult(false, string.Empty, BrowserInternetCoreScope.UnavailableMessage); }
             if (external && !internet.Enabled)
                 return new BrowserResult(false, string.Empty, "PaRuX Internet is OFF. The developer browser may navigate only to localhost/loopback.");
-            if (!await BrowserRequestAdmissionPolicy.IsAllowedAsync(
-                    uri!.AbsoluteUri, internet.Enabled, BrowserResolvedAddressPolicy.SystemResolver, ct).ConfigureAwait(false))
-                return new BrowserResult(false, string.Empty,
-                    "Developer browser URL is not admitted by the current PaRuX Internet policy.");
-
             try
             {
-                await EnsureSessionAsync(internet.Enabled, ct).ConfigureAwait(false);
+                // Refuse the initial online intent before the existing hostname lookup.
+                if (internet.Enabled && PaRuXServerController.TryReadReviewedCoreIdentity() != internet.Peer)
+                    return new BrowserResult(false, string.Empty, BrowserInternetCoreScope.UnavailableMessage);
+                if (!await BrowserRequestAdmissionPolicy.IsAllowedAsync(
+                        uri!.AbsoluteUri, internet.Enabled, BrowserResolvedAddressPolicy.SystemResolver, ct).ConfigureAwait(false))
+                    return new BrowserResult(false, string.Empty,
+                        "Developer browser URL is not admitted by the current PaRuX Internet policy.");
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
                 // Explain the common case before the request guard: a public page cannot open a local URL.
                 if (BrowserInitiatorPolicy.IsLoopbackDestination(uri)
                     && !BrowserInitiatorPolicy.MayIssueLoopbackRequest(_frames.ChainFrom(_frames.TopFrameId)))
@@ -124,8 +131,7 @@ namespace PaRuX.Services
                 _pendingNavigationUrl = uri!.AbsoluteUri;
                 JsonElement result = await SendCommandAsync("Page.navigate", new { url = uri!.AbsoluteUri }, ct).ConfigureAwait(false);
                 await Task.Delay(350, ct).ConfigureAwait(false);
-                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
-                    internet.Enabled, ct).ConfigureAwait(false);
+                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 if (!BrowserDevToolsNavigationResultPolicy.IsSuccessful(
                         result, Interlocked.Read(ref _blockedRequests) != blockedBefore))
@@ -150,10 +156,9 @@ namespace PaRuX.Services
         {
             try
             {
-                bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
-                await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
-                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
-                    internetEnabled, ct).ConfigureAwait(false);
+                var internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false);
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
+                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 JsonElement result = await EvaluateRawAsync("document.documentElement ? document.documentElement.outerHTML : ''", returnByValue: true, ct).ConfigureAwait(false);
                 if (!BrowserDevToolsEvaluationPolicy.IsSuccessful(result))
@@ -172,14 +177,13 @@ namespace PaRuX.Services
             if (expression.Length > 8_000) return new BrowserResult(false, string.Empty, "JavaScript expression exceeds the 8,000-character browser-tool limit.");
             try
             {
-                bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
-                await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
+                var internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false);
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
                 if (!await IsCurrentPageMutationAllowedAsync(ct).ConfigureAwait(false))
                     return new BrowserResult(false, string.Empty,
                         "Coding-agent browser mutations are limited to local web apps until explicit per-site authority is available.");
                 JsonElement result = await EvaluateRawAsync(expression, returnByValue: true, ct).ConfigureAwait(false);
-                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
-                    internetEnabled, ct).ConfigureAwait(false);
+                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 bool actionSucceeded = BrowserDevToolsEvaluationPolicy.IsSuccessful(result);
                 string rendered = result.GetRawText();
@@ -210,14 +214,13 @@ namespace PaRuX.Services
                 return new BrowserResult(false, string.Empty, "Invalid or oversized UI action.");
             try
             {
-                bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
-                await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
+                var internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false);
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
                 if (!await IsCurrentPageMutationAllowedAsync(ct).ConfigureAwait(false))
                     return new BrowserResult(false, string.Empty,
                         "Coding-agent browser mutations are limited to local web apps until explicit per-site authority is available.");
                 JsonElement result = await EvaluateRawAsync(expression, returnByValue: true, ct).ConfigureAwait(false);
-                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
-                    internetEnabled, ct).ConfigureAwait(false);
+                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 BrowserDomActionResultPolicy.Decision outcome =
                     BrowserDomActionResultPolicy.Classify(result);
@@ -252,18 +255,16 @@ namespace PaRuX.Services
             string script = BrowserDomAssertionPolicy.BuildScript(selector, target, expected);
             try
             {
-                bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
-                await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
+                var internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false);
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
                 for (int attempt = 0; attempt < 12; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    BrowserResult? deniedBefore = await RejectUnsafeCurrentPageAsync(
-                        internetEnabled, ct).ConfigureAwait(false);
+                    BrowserResult? deniedBefore = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                     if (deniedBefore != null) return deniedBefore;
                     JsonElement cdp = await EvaluateRawAsync(script, returnByValue: true, ct)
                         .ConfigureAwait(false);
-                    BrowserResult? deniedAfter = await RejectUnsafeCurrentPageAsync(
-                        internetEnabled, ct).ConfigureAwait(false);
+                    BrowserResult? deniedAfter = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                     if (deniedAfter != null) return deniedAfter;
 
                     BrowserDomAssertionResultPolicy.Decision observed =
@@ -293,7 +294,7 @@ namespace PaRuX.Services
         {
             try
             {
-                await EnsureSessionAsync(await InternetEnabledAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                await EnsureSessionAsync(await CaptureInternetScopeAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
                 string[] events = _console.ToArray();
                 return new BrowserResult(true, events.Length == 0 ? "(no console events captured)" : string.Join("\n", events.TakeLast(120)));
             }
@@ -304,7 +305,7 @@ namespace PaRuX.Services
         {
             try
             {
-                await EnsureSessionAsync(await InternetEnabledAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                await EnsureSessionAsync(await CaptureInternetScopeAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 return new BrowserResult(true, BrowserNetworkEvidencePolicy.RenderCapture(_network.ToArray()));
             }
@@ -330,10 +331,9 @@ namespace PaRuX.Services
                 // Remove only old, owned leftovers; new screenshots are not saved to disk.
                 BrowserScreenshotStore.SweepStale(BrowserScreenshotStore.DirectoryUnder(AppPaths.PaRuXRoot),
                     DateTime.UtcNow, TimeSpan.FromHours(1));
-                bool internetEnabled = await InternetEnabledAsync(ct).ConfigureAwait(false);
-                await EnsureSessionAsync(internetEnabled, ct).ConfigureAwait(false);
-                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(
-                    internetEnabled, ct).ConfigureAwait(false);
+                var internet = await CaptureInternetScopeAsync(ct).ConfigureAwait(false);
+                await EnsureSessionAsync(internet, ct).ConfigureAwait(false);
+                BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
                 JsonElement result = await SendCommandAsync("Page.captureScreenshot", new { format = "png", fromSurface = true }, ct).ConfigureAwait(false);
                 if (!result.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.String
@@ -354,9 +354,12 @@ namespace PaRuX.Services
             finally { _lifecycleGate.Release(); }
         }
 
-        private async Task EnsureSessionAsync(bool internetEnabled, CancellationToken ct)
+        private async Task EnsureSessionAsync(BrowserInternetCoreScope scope, CancellationToken ct)
         {
+            bool internetEnabled = scope.Enabled;
+            WorkflowQueueIdentity? onlinePeer = internetEnabled ? scope.Peer : null;
             await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+            bool cleanupOwned = false;
             try
             {
                 bool HasActiveGuardTransport() => _socket is { State: WebSocketState.Open }
@@ -364,20 +367,31 @@ namespace PaRuX.Services
                     && _readerTask is { IsCompleted: false }
                     && Volatile.Read(ref _uncontrolledChildTargetDetected) == 0;
                 bool CanReuseSession() => HasActiveGuardTransport()
-                    && _internetEnabledAtLaunch == internetEnabled && _fetchGuardReady;
-                Task RequireCurrentInternetOptInAsync() => BrowserOfflineEgressPolicy.RequireCurrentInternetOptInAsync(
-                    internetEnabled,
-                    async token => (await InternetClient.Current.GetStatusIfRunningAsync(token).ConfigureAwait(false)).Enabled,
-                    ct);
+                    && _internetEnabledAtLaunch == internetEnabled && _onlineCoreAtLaunch == onlinePeer && _fetchGuardReady;
+                async Task RequireCurrentInternetOptInAsync()
+                {
+                    await BrowserOfflineEgressPolicy.RequireCurrentInternetOptInAsync(
+                        internetEnabled, token => ReadInternetAtPeerAsync(scope.Peer, token), ct).ConfigureAwait(false);
+                    if (internetEnabled && PaRuXServerController.TryReadReviewedCoreIdentity() != scope.Peer)
+                        throw BrowserInternetCoreScope.Unavailable();
+                }
+                // A stale task cannot retire a session on a replacement Core.
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() != scope.Peer)
+                    throw BrowserInternetCoreScope.Unavailable();
                 if (CanReuseSession())
                 {
+                    cleanupOwned = true;
                     await RequireCurrentInternetOptInAsync().ConfigureAwait(false);
                     // The reader can settle independently while the lookup is in flight.
                     if (CanReuseSession()) return;
                 }
 
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() != scope.Peer)
+                    throw BrowserInternetCoreScope.Unavailable();
+                cleanupOwned = true;
                 await StopCoreAsync(ct).ConfigureAwait(false);
                 _internetEnabledAtLaunch = internetEnabled;
+                _onlineCoreAtLaunch = onlinePeer;
                 if (!internetEnabled)
                     BrowserOfflineEgressPolicy.RequireLifetimeBinding(internetEnabled, ChildProcessJob.IsAvailable);
                 _port = FindFreeLoopbackPort();
@@ -445,7 +459,7 @@ namespace PaRuX.Services
                         throw new TimeoutException("The private developer browser did not accept its local control connection.");
                     }
                 }
-                _readerTask = ReadLoopAsync(_socket, _readerCts.Token);
+                _readerTask = ReadLoopAsync(_socket, onlinePeer, _readerCts.Token);
 
                 // The page-level Fetch guard does not automatically cover
                 // popup tabs, service workers or out-of-process iframes.
@@ -486,16 +500,19 @@ namespace PaRuX.Services
                 _fetchGuardReady = true;
                 // A browser launched while Internet is ON has no egress sink. Watch the switch, and close the browser
                 // when it goes OFF, so its WebSocket and WebRTC connections do not outlive the switch.
-                if (internetEnabled) StartInternetSwitchWatch();
+                if (onlinePeer is not null) StartInternetSwitchWatch(onlinePeer);
             }
             catch
             {
                 // Refused metadata or incomplete interception must not leave a
                 // browser running. Keep the existing exit-proof rule on cleanup.
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                try { await StopCoreAsync(cleanup.Token).ConfigureAwait(false); }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                { Log.Write("Developer browser startup cleanup incomplete: " + ex.GetType().Name); }
+                if (cleanupOwned)
+                {
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                    try { await StopCoreAsync(cleanup.Token).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    { Log.Write("Developer browser startup cleanup incomplete: " + ex.GetType().Name); }
+                }
                 throw;
             }
             finally { _lifecycleGate.Release(); }
@@ -547,7 +564,7 @@ namespace PaRuX.Services
             }
         }
 
-        private async Task ReadLoopAsync(ClientWebSocket socket, CancellationToken ct)
+        private async Task ReadLoopAsync(ClientWebSocket socket, WorkflowQueueIdentity? onlinePeer, CancellationToken ct)
         {
             byte[] buffer = new byte[64 * 1024];
             var receiveBuffer = new ArraySegment<byte>(buffer);
@@ -623,7 +640,7 @@ namespace PaRuX.Services
                         // Bounded inflight work prevents a hostile page from
                         // spawning an unbounded number of policy lookups.
                         if (Interlocked.Increment(ref _pendingPausedRequests) <= 128)
-                            _ = ResolvePausedRequestAsync(parameters.Clone(), ct);
+                            _ = ResolvePausedRequestAsync(parameters.Clone(), onlinePeer, ct);
                         else
                         {
                             Interlocked.Decrement(ref _pendingPausedRequests);
@@ -666,7 +683,7 @@ namespace PaRuX.Services
             catch (Exception ex) { Log.Write("Developer browser control stream cleanup: " + ex.GetType().Name); }
         }
 
-        private async Task ResolvePausedRequestAsync(JsonElement parameters, CancellationToken ct)
+        private async Task ResolvePausedRequestAsync(JsonElement parameters, WorkflowQueueIdentity? onlinePeer, CancellationToken ct)
         {
             try
             {
@@ -692,8 +709,8 @@ namespace PaRuX.Services
                     // per CSS/JS/image request while that stricter mode is active.
                     // For online sessions, still re-check the switch on EVERY
                     // request so disabling Internet starts denying new egress.
-                    internetEnabled = _internetEnabledAtLaunch
-                        && await InternetEnabledAsync(ct).ConfigureAwait(false);
+                    internetEnabled = onlinePeer is not null
+                        && await ReadInternetAtPeerAsync(onlinePeer, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
                 catch { internetEnabled = false; }
@@ -710,6 +727,9 @@ namespace PaRuX.Services
                 if (allowed && IsLoopbackAddress(address))
                     allowed = BrowserInitiatorPolicy.MayIssueLoopbackRequest(
                         InitiatorEvidence(ReadFrameId(parameters), request));
+                else if (allowed && BrowserInternetCoreScope.NeedsOnlineNetworkAuthority(address)
+                    && (onlinePeer is null || PaRuXServerController.TryReadReviewedCoreIdentity() != onlinePeer))
+                    allowed = false;
                 if (!allowed)
                 {
                     Interlocked.Increment(ref _blockedRequests);
@@ -818,7 +838,7 @@ namespace PaRuX.Services
         }
 
         private async Task<BrowserResult?> RejectUnsafeCurrentPageAsync(
-            bool internetEnabled, CancellationToken ct)
+            BrowserInternetCoreScope internet, CancellationToken ct)
         {
             // Read the page's actual URL AFTER a navigation or JS action.
             // Location can differ from the URL the model requested due to
@@ -828,8 +848,8 @@ namespace PaRuX.Services
             string actual = ExtractEvaluationString(value);
             // Recheck the toggle as well as the launch policy. Internet may
             // have been switched OFF while the page was redirecting.
-            bool stillAllowedByUser = internetEnabled
-                && await InternetEnabledAsync(ct).ConfigureAwait(false);
+            bool stillAllowedByUser = internet.Enabled
+                && await ReadInternetAtPeerAsync(internet.Peer, ct).ConfigureAwait(false);
             if (BrowserRedirectObservationPolicy.IsAllowedPage(actual, stillAllowedByUser))
                 return null;
 
@@ -851,8 +871,21 @@ namespace PaRuX.Services
                 && BrowserUiMutationPolicy.IsAllowed(ExtractEvaluationString(location));
         }
 
-        private async Task<bool> InternetEnabledAsync(CancellationToken ct) =>
-            (await InternetClient.Current.GetStatusAsync(ct).ConfigureAwait(false)).Enabled;
+        private Task<BrowserInternetCoreScope> CaptureInternetScopeAsync(CancellationToken ct) =>
+            BrowserInternetCoreScope.CaptureAsync(PaRuXServerController.TryReadReviewedCoreIdentity, _internetPolicy.SendAsync, ct);
+
+        private Task<bool> ReadInternetAtPeerAsync(WorkflowQueueIdentity peer, CancellationToken ct) =>
+            BrowserInternetCoreScope.ReadAsync(peer, PaRuXServerController.TryReadReviewedCoreIdentity, _internetPolicy.SendAsync, ct);
+
+        private static HttpClient CreateInternetPolicyClient(WorkflowQueueIdentity peer)
+        {
+            var owner = new ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath);
+            var handler = AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == peer.Endpoint.Port ? new[] { owner } : Array.Empty<ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false);
+            handler.UseCookies = false;
+            return new HttpClient(handler) { Timeout = BrowserInternetCoreScope.ResponseLimit };
+        }
 
         private static bool TryNormalizeUrl(string value, out Uri? uri, out string? error)
         {
@@ -1185,16 +1218,16 @@ namespace PaRuX.Services
 
         // A browser launched with Internet ON has no egress sink. This watch closes it when the switch goes OFF. Its read
         // uses a server that is already running, so the watch cannot start one, and a failed read counts as OFF.
-        private void StartInternetSwitchWatch()
+        private void StartInternetSwitchWatch(WorkflowQueueIdentity onlinePeer)
         {
             CancellationTokenSource watch = new();
             _internetWatch = watch;
             _ = BrowserInternetSwitchWatch.RunAsync(
-                async ct => (bool?)(await InternetClient.Current.GetStatusIfRunningAsync(ct).ConfigureAwait(false)).Enabled,
+                async ct => await ReadInternetAtPeerAsync(onlinePeer, ct).ConfigureAwait(false),
                 () => CloseForInternetSwitchOffAsync(watch),
                 InternetSwitchPollInterval,
                 watch.Token,
-                failure => Log.Write("Closing the developer browser after an Internet switch-off failed; retrying: " + failure.Message));
+                failure => Log.Write("Closing the developer browser after an Internet switch-off failed; retrying: " + failure.GetType().Name));
         }
 
         private void CancelInternetSwitchWatch()
@@ -1228,6 +1261,7 @@ namespace PaRuX.Services
 
         private async Task StopBrowserAsync(CancellationToken ct)
         {
+            _onlineCoreAtLaunch = null;
             _fetchGuardReady = false;
             _frames.Clear();
             _pendingNavigationUrl = null;
@@ -1255,7 +1289,11 @@ namespace PaRuX.Services
         {
             await _lifecycleGate.WaitAsync().ConfigureAwait(false);
             try { await StopCoreAsync(CancellationToken.None).ConfigureAwait(false); }
-            finally { _lifecycleGate.Release(); }
+            finally
+            {
+                _internetPolicy.Dispose();
+                _lifecycleGate.Release();
+            }
             _lifecycleGate.Dispose();
             _sendGate.Dispose();
         }
