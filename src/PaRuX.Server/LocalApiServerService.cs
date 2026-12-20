@@ -373,10 +373,18 @@ public sealed class LocalApiServerService
         return await CompletePreparedAsync(prepared!, upstream, _http, expectedProviderAlias: null, cancellationToken);
     }
 
-    internal async Task<LocalApiCompletionResult> CompleteOllamaReasoningReplayAsync(
-        string rawBody, CancellationToken cancellationToken)
+    internal Task<LocalApiCompletionResult> CompleteOllamaReasoningReplayAsync(
+        string rawBody, CancellationToken cancellationToken) =>
+        ReplayOllamaReasoningHistoryAsync(rawBody, null, cancellationToken);
+
+    internal Task<LocalApiCompletionResult> StreamOllamaReasoningReplayAsync(
+        string rawBody, OllamaStreamTranslator destination, CancellationToken cancellationToken) =>
+        ReplayOllamaReasoningHistoryAsync(rawBody, destination, cancellationToken);
+
+    private async Task<LocalApiCompletionResult> ReplayOllamaReasoningHistoryAsync(
+        string rawBody, OllamaStreamTranslator? destination, CancellationToken cancellationToken)
     {
-        // Only the native buffered translator can select this path. A caller
+        // Only the native translator can select this path. A caller
         // cannot select it via an OpenAI body member or a provider URL.
         if (_runtime.UsesExternalProvider) return ReplayUnavailable();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
@@ -390,6 +398,7 @@ public sealed class LocalApiServerService
             // Do not call PrepareAsync/ResolveAsync here: an unsupported
             // replay must not start or swap a runtime to investigate support.
             if (body?["model"] is not JsonValue selector || !selector.TryGetValue(out string? requestedModel)
+                || RequestsStreaming(rawBody) != (destination is not null)
                 || !OllamaManagedReasoningReplay.TryBindCurrent(launch, requestedModel,
                     LocalAiPaths.GetRoleModelPathOrNull, out string alias, out string role)
                 || PaRuX.Server.Gateway.ConstrainedOutputGuard.Validate(body) is not null)
@@ -423,7 +432,19 @@ public sealed class LocalApiServerService
             {
                 Content = new StringContent(prepared.Body.ToJsonString(), Encoding.UTF8, "application/json")
             };
-            LocalApiCompletionResult result = await CompletePreparedAsync(prepared, upstream, http, alias, ct);
+            if (!StillCurrent()) return ReplayUnavailable();
+            LocalApiCompletionResult result;
+            if (destination is null)
+                result = await CompletePreparedAsync(prepared, upstream, http, alias, ct);
+            else
+            {
+                using var deadline = StartBufferedProviderDeadline(ct);
+                upstream.Headers.TryAddWithoutValidation("Accept", "text/event-stream");
+                using HttpResponseMessage response = await http.SendAsync(
+                    upstream, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+                result = await ObserveOllamaReasoningReplayStreamAsync(response, destination,
+                    prepared.RequestedModel, alias, StillCurrent, ct).ConfigureAwait(false);
+            }
             if (!StillCurrent()) return ReplayUnavailable();
             return result.StatusCode == 200 ? result : ReplayFailed();
         }
@@ -435,6 +456,35 @@ public sealed class LocalApiServerService
         {
             // Provider diagnostics may include transcript fragments. Preserve
             // the failure without echoing or logging those diagnostics.
+            return ReplayFailed();
+        }
+    }
+
+    internal static async Task<LocalApiCompletionResult> ObserveOllamaReasoningReplayStreamAsync(HttpResponseMessage response,
+        OllamaStreamTranslator destination, string logicalModel, string alias, Func<bool> stillCurrent, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var representation = response.Content.Headers.ContentType;
+        if (response.StatusCode != HttpStatusCode.OK
+            || response.Headers.NonValidated.Contains("Content-Range")
+            || response.Content.Headers.NonValidated.Contains("Content-Range")
+            || response.Content.Headers.NonValidated.Contains("Content-Encoding")
+            || !string.Equals(representation?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase)
+            || (representation?.CharSet is { } charset
+                && !string.Equals(charset.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase))
+            || !stillCurrent()) return ReplayFailed();
+
+        try
+        {
+            destination.RequireManagedReplayWitness(alias, stillCurrent);
+            await PumpSseAsync(response.Content, destination, logicalModel, stopAtDoneMarker: true, ct)
+                .ConfigureAwait(false);
+            return destination.ManagedReplayWitnessComplete ? LocalApiCompletionResult.Ok(string.Empty) : ReplayFailed();
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException
+            or DecoderFallbackException)
+        {
+            // Fixed diagnostic: this lane never echoes an upstream event or its history.
             return ReplayFailed();
         }
     }
@@ -929,7 +979,9 @@ public sealed class LocalApiServerService
         HttpContent content, Stream destination, string requestedModel, bool stopAtDoneMarker, CancellationToken cancellationToken)
     {
         await using Stream source = await content.ReadAsStreamAsync(cancellationToken);
-        using var reader = new StreamReader(source, Encoding.UTF8);
+        bool strictReplay = destination is OllamaStreamTranslator { HasManagedReplayWitness: true };
+        using var reader = new StreamReader(source, strictReplay ? new UTF8Encoding(false, true) : Encoding.UTF8,
+            detectEncodingFromByteOrderMarks: !strictReplay);
         var bounded = new BoundedSseLineReader(reader);
         bool completed = false;
         if (stopAtDoneMarker)

@@ -42,6 +42,59 @@ internal sealed class OllamaStreamTranslator : Stream
     internal const int MaximumEventDataFields = 256;
     private const string ProviderStreamError = "the model reported a streaming error";
 
+    private string? _replayExpectedAlias;
+    private Func<bool>? _replayStillCurrent;
+    private string? _replayCompletionId;
+    private bool _replaySawFinish;
+    private bool _replaySawOutput;
+    private bool _replayConfirmed;
+
+    internal sealed class ReplayWitnessUnavailableException : IOException
+    {
+        internal const string MessageText = "The exact managed local reasoning stream could not be confirmed.";
+        internal ReplayWitnessUnavailableException() : base(MessageText) { }
+    }
+
+    internal void RequireManagedReplayWitness(string alias, Func<bool> stillCurrent)
+    {
+        if (_generate || _toolProposals is not null || _replayStillCurrent is not null || WroteAnyContent)
+            throw new InvalidOperationException("The selected translator cannot accept this replay scope.");
+        _replayExpectedAlias = alias;
+        _replayStillCurrent = stillCurrent;
+    }
+
+    internal bool HasManagedReplayWitness => _replayStillCurrent is not null;
+    internal bool ManagedReplayWitnessComplete => _replayConfirmed && ReplayScopeCurrent();
+
+    private bool ReplayScopeCurrent()
+    {
+        try { return _replayStillCurrent?.Invoke() == true; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+            or ArgumentException or System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private void EnsureManagedReplayProjectionIsCurrent()
+    {
+        if (HasManagedReplayWitness && !ReplayScopeCurrent()) throw new ReplayWitnessUnavailableException();
+    }
+
+    private void ObserveReplayEvent(StreamEvent? piece)
+    {
+        if (_replayStillCurrent is null) return;
+        if (!ReplayScopeCurrent() || piece is not { Id: { Length: > 0 } id, IdInvalid: false, ProviderModelInvalid: false,
+                DoneReasonInvalid: false } || !string.Equals(piece.ProviderModel, _replayExpectedAlias, StringComparison.Ordinal)
+            || (_replayCompletionId is not null && _replayCompletionId != id)
+            || (_replaySawFinish && piece.ChoiceObserved))
+            throw new ReplayWitnessUnavailableException();
+        _replayCompletionId ??= id;
+        _replaySawOutput |= piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 };
+        if (piece.DoneReason is not null)
+        {
+            if (piece.DoneReason is not ("stop" or "length")) throw new ReplayWitnessUnavailableException();
+            _replaySawFinish = true;
+        }
+    }
+
     internal enum SseSignal { None, Finish, Done }
 
     private string? _eventFirstData;
@@ -91,7 +144,8 @@ internal sealed class OllamaStreamTranslator : Stream
     {
         if (WroteAnyContent || !WithholdsUnstartedFlush) _destination.Flush();
     }
-    private bool WithholdsUnstartedFlush => _includeLogprobs || _toolProposals != null || _structuredOutput != null;
+    private bool WithholdsUnstartedFlush => _includeLogprobs || _toolProposals != null || _structuredOutput != null
+        || _replayStillCurrent is not null;
 
     public override Task FlushAsync(CancellationToken cancellationToken) =>
         !WroteAnyContent && WithholdsUnstartedFlush
@@ -130,6 +184,12 @@ internal sealed class OllamaStreamTranslator : Stream
         if (message == null) return SseSignal.None;
         if (message == "[DONE]")
         {
+            if (_replayStillCurrent is not null)
+            {
+                if (!ReplayScopeCurrent() || !_replaySawFinish || !_replaySawOutput || _replayCompletionId is null)
+                    throw new ReplayWitnessUnavailableException();
+                _replayConfirmed = true;
+            }
             _dispatchedDone = true;
             if (_toolProposals != null)
             {
@@ -139,7 +199,9 @@ internal sealed class OllamaStreamTranslator : Stream
             return SseSignal.Done;
         }
         StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs,
-            allowToolProposals: _toolProposals is not null, validateRequestedThinking: _includeThinking);
+            allowToolProposals: _toolProposals is not null, validateRequestedThinking: _includeThinking,
+            requireSingleChoice: HasManagedReplayWitness);
+        ObserveReplayEvent(parsed);
         _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
         ObserveDispatchedMessage(parsed);
@@ -160,11 +222,13 @@ internal sealed class OllamaStreamTranslator : Stream
         // content frame, so emit the still-separate thinking frame first.
         if (_includeThinking && parsed.Thinking is { Length: > 0 })
         {
+            EnsureManagedReplayProjectionIsCurrent();
             WroteAnyContent = true;
             await WriteFrameAsync(string.Empty, parsed.Thinking, done: false, cancellationToken).ConfigureAwait(false);
         }
         if (parsed.Content is { Length: > 0 } || parsed.Logprobs is { Count: > 0 })
         {
+            EnsureManagedReplayProjectionIsCurrent();
             WroteAnyContent = true;
             await WriteFrameAsync(parsed.Content ?? string.Empty, thinking: null, done: false, cancellationToken, parsed.Logprobs).ConfigureAwait(false);
         }
@@ -278,6 +342,8 @@ internal sealed class OllamaStreamTranslator : Stream
     internal Task WriteDoneAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_replayStillCurrent is not null && !ManagedReplayWitnessComplete)
+            throw new ReplayWitnessUnavailableException();
         if (_toolProposals != null && !_confirmedToolStream)
             throw new IOException("the stream ended before streaming tool proposals were confirmed");
         return WriteFrameAsync(string.Empty, thinking: null, done: true, cancellationToken);
@@ -301,6 +367,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private async Task WriteFrameAsync(
         string content, string? thinking, bool done, CancellationToken cancellationToken, JsonArray? logprobs = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var payload = new JsonObject
         {
             ["model"] = _model,
@@ -357,7 +424,7 @@ internal sealed class OllamaStreamTranslator : Stream
     }
 
     private static StreamEvent? ExtractDispatchedPayload(string data, bool includeLogprobs, int? requestedTopLogprobs,
-        bool allowToolProposals = false, bool validateRequestedThinking = false)
+        bool allowToolProposals = false, bool validateRequestedThinking = false, bool requireSingleChoice = false)
     {
         if (data.Length == 0 || data == "[DONE]") return null;
         try
@@ -382,6 +449,8 @@ internal sealed class OllamaStreamTranslator : Stream
             JsonElement choices = ReadCanonicalProperty(root, "choices");
             if (choices.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array))
                 throw new IOException(ProviderStreamError);
+            if (requireSingleChoice && OllamaReportedTokenUsage.HasAmbiguousChoice(choices))
+                throw new ReplayWitnessUnavailableException();
             OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.HasAmbiguousChoice(choices)
                 ? OllamaReportedTokenUsage.Conflicting : OllamaReportedTokenUsage.Read(root);
 

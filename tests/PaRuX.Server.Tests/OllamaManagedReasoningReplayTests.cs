@@ -32,9 +32,9 @@ public sealed class OllamaManagedReasoningReplayTests
     }
 
     [Theory]
-    [InlineData("streaming")]
-    [InlineData("omitted-stream")]
     [InlineData("tools")]
+    [InlineData("streaming-tools")]
+    [InlineData("streaming-images")]
     [InlineData("images")]
     [InlineData("non-assistant")]
     [InlineData("over-budget")]
@@ -44,14 +44,29 @@ public sealed class OllamaManagedReasoningReplayTests
         var messages = request["messages"]!.AsArray();
         switch (scenario)
         {
-            case "streaming": request["stream"] = true; break;
-            case "omitted-stream": request.Remove("stream"); break;
+            case "streaming-tools": request["stream"] = true; goto case "tools";
+            case "streaming-images": request["stream"] = true; goto case "images";
             case "tools": request["tools"] = JsonNode.Parse("""[{"type":"function","function":{"name":"tool","parameters":{"type":"object"}}}]"""); break;
             case "images": messages[0]!["images"] = JsonNode.Parse("""["iVBORw0KGgo="]"""); break;
             case "non-assistant": messages[1]!["role"] = "user"; break;
             case "over-budget": messages[1]!["thinking"] = new string('x', 128 * 1024 + 1); break;
         }
         Assert.Throws<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(() => Translate(request, out _));
+    }
+
+    [Theory]
+    [InlineData("explicit-stream")]
+    [InlineData("default-stream")]
+    public void Go_and_python_streamed_history_uses_the_dedicated_reasoning_boundary(string requestMode)
+    {
+        var request = Request();
+        if (requestMode == "explicit-stream") request["stream"] = true;
+        else request.Remove("stream");
+        JsonNode upstream = JsonNode.Parse(Translate(request, out bool replay))!;
+        Assert.True(replay);
+        Assert.Equal("visible answer", upstream["messages"]![1]!["content"]!.GetValue<string>());
+        Assert.Equal("prior reasoning", upstream["messages"]![1]!["reasoning_content"]!.GetValue<string>());
+        Assert.Null(upstream["messages"]![1]!["thinking"]);
     }
 
     [Fact]
@@ -154,6 +169,13 @@ public sealed class OllamaManagedReasoningReplayTests
         Assert.DoesNotContain("fixture reasoning", refused.Body);
         Assert.Equal(1, transport.Calls);
         Assert.Single(router.Calls); // The first ordinary turn is the only general routing decision.
+        followUp["stream"] = true;
+        refused = await Answer(followUp);
+        Assert.Equal(StatusCodes.Status400BadRequest, refused.Status);
+        Assert.Contains("current verified single-model local runtime", refused.Body);
+        Assert.DoesNotContain("fixture reasoning", refused.Body);
+        Assert.Single(router.Calls);
+        Assert.Equal(1, transport.Calls);
 
         followUp["model"] = "parux-auto";
         var wrongSelector = await Answer(followUp);

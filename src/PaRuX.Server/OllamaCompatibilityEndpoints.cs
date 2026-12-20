@@ -147,6 +147,7 @@ public static class OllamaCompatibilityEndpoints
             format_json_schema = true,
             think_boolean = true,
             think_levels = false,
+            thinking_history = "explicit-attested-managed-text",
             keep_alive = false,
             logprobs = true
         },
@@ -513,7 +514,7 @@ public static class OllamaCompatibilityEndpoints
             logicalModel = NormalizeCompletionSelector(ReadOptionalString(request, "model"));
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
             openAiRequest = TranslateCompletionRequest(request, logicalModel, generate,
-                allowManagedReasoningReplay: !stream, out requiresManagedReasoningReplay);
+                allowManagedReasoningReplay: !generate, out requiresManagedReasoningReplay);
             requestedFormat = OllamaStructuredCompletion.ForRequest(request["format"]);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
@@ -575,7 +576,10 @@ public static class OllamaCompatibilityEndpoints
 
         var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs,
             requestedTopLogprobs, offeredTools, requestedFormat);
-        LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
+        string streamingRequest = WithStreaming(openAiRequest);
+        LocalApiCompletionResult streamed = requiresManagedReasoningReplay
+            ? await localApi.StreamOllamaReasoningReplayAsync(streamingRequest, translator, ct)
+            : await localApi.StreamOllamaAsync(streamingRequest, translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
         {
@@ -616,7 +620,19 @@ public static class OllamaCompatibilityEndpoints
             return;
         }
 
-        await translator.WriteDoneAsync(ct);
+        try { await translator.WriteDoneAsync(ct); }
+        catch (OllamaStreamTranslator.ReplayWitnessUnavailableException) when (requiresManagedReasoningReplay)
+        {
+            if (translator.WroteAnyContent)
+                await translator.WriteErrorAsync(OllamaStreamTranslator.ReplayWitnessUnavailableException.MessageText, ct);
+            else
+            {
+                response.StatusCode = StatusCodes.Status502BadGateway;
+                response.ContentType = "application/json";
+                await response.WriteAsJsonAsync(new { error = OllamaStreamTranslator.ReplayWitnessUnavailableException.MessageText },
+                    cancellationToken: ct);
+            }
+        }
     }
 
     /// <summary>
@@ -690,8 +706,6 @@ public static class OllamaCompatibilityEndpoints
         bool allowManagedReasoningReplay, out bool requiresManagedReasoningReplay)
     {
         ValidateTopLevel(root, generate);
-        // No caller can use the buffered translation on a streamed request.
-        allowManagedReasoningReplay &= !ReadCompletionFlag(root, "stream", defaultValue: true);
         requiresManagedReasoningReplay = false;
         var request = new JsonObject
         {
@@ -873,7 +887,7 @@ public static class OllamaCompatibilityEndpoints
             if (!string.IsNullOrEmpty(thinking))
             {
                 if (!allowManagedReasoningReplay)
-                    throw Unsupported("assistant thinking history", "use a buffered text Chat request on a verified managed reasoning-preserve runtime");
+                    throw Unsupported("assistant thinking history", "use native text Chat on a verified managed reasoning-preserve runtime");
                 if (role != "assistant" || thinking.Length > remainingReasoningCharacters)
                     throw new OllamaCompatibilityException("assistant thinking history exceeds the bounded replay limit or has an invalid role");
                 remainingReasoningCharacters -= thinking.Length;
@@ -894,7 +908,7 @@ public static class OllamaCompatibilityEndpoints
         }
 
         if (requiresManagedReasoningReplay && !ordinaryTextHistory)
-            throw Unsupported("assistant thinking history", "reasoning replay is limited to buffered text Chat without tools or images");
+            throw Unsupported("assistant thinking history", "reasoning replay is limited to text Chat without tools or images");
         return output;
     }
 
