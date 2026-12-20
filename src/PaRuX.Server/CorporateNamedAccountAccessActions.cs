@@ -65,6 +65,18 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         }
     }
 
+    internal CorporateHumanReviewStamp? NamedSignInStamp(HttpContext context, string selected)
+    {
+        if (!Allowed(context)) return null;
+        lock (_gate)
+        {
+            if (_committing || _snapshot is not { } shown || shown.Nonce != selected
+                || !Fresh(shown.ReviewedAt) || !shown.Issuer.SameConfiguredRoots(bootstrap()) || !Allowed(context))
+                return null;
+            return shown.Stamp;
+        }
+    }
+
     internal async Task<IResult> RunAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";

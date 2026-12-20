@@ -185,7 +185,7 @@ internal sealed class CorporateHumanAccountVault
         new PasswordHasher<CorporateHumanAccount>().HashPassword(DummyAccount, Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
 
     /// <summary>Verify an enabled named account with the standard Identity hasher. Never write on authentication.</summary>
-    internal CorporateHumanCredentialWitness? VerifyNamedHuman(HttpContext owner, string displayName, string password)
+    internal CorporateHumanCredentialWitness? VerifyNamedHuman(HttpContext owner, string displayName, string password, CorporateHumanReviewStamp? shown = null)
     {
         if (!Authorized(owner) || !CorporateNamedAccountReview.IsDisplayNameSafe(displayName) || !AdmitPassword(password))
             return null;
@@ -194,6 +194,8 @@ internal sealed class CorporateHumanAccountVault
             using var db = OpenExisting();
             using var read = db.BeginTransaction(deferred: true);
             State state = ReadState(db, read);
+            if (shown is not null && (state.Registry.InstallationId != shown.InstallationId
+                || state.Registry.Revision != shown.RegistryRevision)) return null;
             var account = state.Registry.Accounts.Values.SingleOrDefault(row => row.Enabled
                 && string.Equals(row.DisplayName, displayName, StringComparison.Ordinal));
             if (!Authorized(owner)) return null;
@@ -208,11 +210,12 @@ internal sealed class CorporateHumanAccountVault
     }
 
     /// <summary>Admission at one SQLite snapshot, not an authorization receipt for a later mutation.</summary>
-    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity)
+    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, CorporateHumanReviewStamp? shown = null)
     {
         if (!Authorized(owner) || identity.Installation != _installationId) return false;
         var registry = ReadReviewedAccounts(owner);
-        return registry is not null && registry.Accounts.TryGetValue(identity.AccountId, out var account)
+        return registry is not null && (shown is null || registry.InstallationId == shown.InstallationId
+                && registry.Revision == shown.RegistryRevision) && registry.Accounts.TryGetValue(identity.AccountId, out var account)
             && account.Enabled && account.Role == identity.Role && account.SessionGeneration == identity.Generation && Authorized(owner);
     }
 

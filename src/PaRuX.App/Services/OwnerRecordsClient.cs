@@ -140,6 +140,44 @@ namespace PaRuX.Services
                 ? reply : throw new LocalAiException("Invalid local credential recovery response.");
         }
 
+        internal async Task<bool> SupportsNamedHumanSignInAtPeerAsync(WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            var result = await ReadAuditAsync<CorporateNamedHumanSignIn>(HttpMethod.Get, CorporateNamedHumanSignIn.Route,
+                null, ct, CorporateNamedHumanSignIn.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            return result.State == CorporateNamedHumanSignIn.Ready && result.Capability is null;
+        }
+
+        internal async Task<CorporateNamedHumanSignIn> BeginNamedHumanAtPeerAsync(
+            WorkflowQueueIdentity peer, string selection, string displayName, string password, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            var result = await ReadAuditAsync<CorporateNamedHumanSignIn>(HttpMethod.Post, CorporateNamedHumanSignIn.Route,
+                new CorporateNamedHumanSignInRequest(selection, displayName, password), ct,
+                CorporateNamedHumanSignIn.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            if (result.State == CorporateNamedHumanSignIn.Unavailable && result.Capability is null
+                || result.State == CorporateNamedHumanSignIn.SignedIn && CorporateNamedHumanSignIn.IsCapability(result.Capability))
+                return result;
+            throw new LocalAiException("Invalid named account sign-in response.");
+        }
+
+        internal async Task<string> CheckOrEndNamedHumanAtPeerAsync(
+            WorkflowQueueIdentity peer, string action, string capability, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (action is not (CorporateNamedHumanSignIn.Status or CorporateNamedHumanSignIn.End)
+                || !CorporateNamedHumanSignIn.IsCapability(capability))
+                throw new LocalAiException("Invalid named account session request.");
+            var result = await ReadAuditAsync<CorporateNamedHumanSignIn>(HttpMethod.Post, CorporateNamedHumanSignIn.Route,
+                new CorporateNamedHumanSessionRequest(action, capability), ct,
+                CorporateNamedHumanSignIn.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            if (result.Capability is null && (action == CorporateNamedHumanSignIn.Status
+                    ? result.State is CorporateNamedHumanSignIn.Active or CorporateNamedHumanSignIn.Unavailable
+                    : result.State == CorporateNamedHumanSignIn.SignedOut))
+                return result.State;
+            throw new LocalAiException("Invalid named account session response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.
@@ -164,7 +202,8 @@ namespace PaRuX.Services
         }
 
         private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
-            CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false, WorkflowQueueIdentity? peer = null)
+            CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false, WorkflowQueueIdentity? peer = null,
+            bool requireNoStore = false)
         {
             RequireAuditPeer(peer, ct);
             using HttpClient? owned = peer is null ? null : CreateAuditPeerClient(peer);
@@ -184,7 +223,7 @@ namespace PaRuX.Services
                 RequireAuditPeer(peer, readToken);
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     throw new AuditReadDeniedException();
-                if (response.StatusCode != HttpStatusCode.OK)
+                if (response.StatusCode != HttpStatusCode.OK || requireNoStore && response.Headers.CacheControl?.NoStore != true)
                     throw new LocalAiException("Local audit response unavailable.");
                 T? result;
                 if (peer is not null)

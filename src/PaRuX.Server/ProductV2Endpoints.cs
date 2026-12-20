@@ -183,7 +183,7 @@ public static class ProductV2Endpoints
             return result is null ? Results.NotFound() : Results.Ok(result);
         }).RequireDesktopOwner();
 
-        app.MapCorporateNamedAccountReview();
+        app.MapCorporateNamedAccountReview(mapHumanSignIn: true);
 
         app.MapGet("/api/v2/roles", (PrincipalRoleStore roles, HttpContext context) =>
         {

@@ -1,9 +1,10 @@
+using System.Security.Cryptography;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>Staged in-process named-human admission. No HTTP, dependency registration, startup hook,
-/// settings, persistence, token serialization, or grant to a desktop/paired/browser principal.</summary>
+/// <summary>Process-local named-human admission. A scoped desktop transport can carry an ephemeral
+/// capability; neither that transport nor any existing device/browser route becomes a named-human grant.</summary>
 internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
     Func<CorporateHumanInstallationBootstrap?> bootstrap, TimeProvider? timeProvider = null)
 {
@@ -30,9 +31,11 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
     {
         internal CorporateHumanCredentialWitness Identity { get; } = identity;
         internal long IssuedAt { get; } = issuedAt;
+        internal byte[]? DesktopCapabilityDigest { get; set; }
     }
 
-    internal SessionHandle? Begin(HttpContext host, string displayName, string password)
+    internal SessionHandle? Begin(HttpContext host, string displayName, string password,
+        CorporateHumanReviewStamp? shown = null, Func<bool>? stillReviewed = null)
     {
         if (!Allowed(host) || !CorporateNamedAccountReview.IsDisplayNameSafe(displayName)
             || password is not { Length: >= 15 and <= 128 }) return null;
@@ -54,13 +57,14 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
             if (issuer is null) return null;
             bool Current()
             {
-                if (!Allowed(host) || !issuer.SameConfiguredRoots(bootstrap()) || !Allowed(host)) return false;
+                if (!Allowed(host) || !issuer.SameConfiguredRoots(bootstrap()) || !Allowed(host)
+                    || !(stillReviewed?.Invoke() ?? true)) return false;
                 lock (_gate) return scope == _scope && ObserveTime(out long now)
                     && _clock.GetElapsedTime(startedAt, now) < VerificationBudget;
             }
 
-            var identity = issuer.VerifyNamedHuman(host, displayName, password, Current);
-            if (identity is null || !issuer.IsCurrentNamedHuman(host, identity, Current) || !Current()) return null;
+            var identity = issuer.VerifyNamedHuman(host, displayName, password, Current, shown);
+            if (identity is null || !issuer.IsCurrentNamedHuman(host, identity, Current, shown) || !Current()) return null;
 
             lock (_gate)
             {
@@ -118,6 +122,79 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         if (!Allowed(host) || handle is null) return;
         lock (_gate) _sessions.Remove(handle);
     }
+
+    internal string? BeginDesktopTransport(HttpContext host, string displayName, string password, CorporateHumanReviewStamp shown,
+        Func<bool> stillReviewed)
+    {
+        if (Begin(host, displayName, password, shown, stillReviewed) is not { } handle) return null;
+        if (!MayUse(host, handle, CorporateHumanRole.Viewer) || !stillReviewed())
+        {
+            lock (_gate) _sessions.Remove(handle);
+            return null;
+        }
+        Span<byte> capability = stackalloc byte[32];
+        bool issued = false;
+        try
+        {
+            RandomNumberGenerator.Fill(capability);
+            lock (_gate)
+            {
+                if (host.RequestAborted.IsCancellationRequested || !ObserveTime(out long now)
+                    || !_sessions.TryGetValue(handle, out var entry) || !IsLive(entry, now)
+                    || entry.DesktopCapabilityDigest is not null)
+                    return null;
+                entry.DesktopCapabilityDigest = SHA256.HashData(capability);
+                issued = true;
+                return Convert.ToHexString(capability);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(capability);
+            if (!issued)
+                lock (_gate) _sessions.Remove(handle);
+        }
+    }
+
+    internal bool IsDesktopTransportActive(HttpContext host, string capability) =>
+        ResolveDesktopTransport(host, capability) is { } handle && MayUse(host, handle, CorporateHumanRole.Viewer);
+
+    internal void EndDesktopTransport(HttpContext host, string capability)
+    {
+        // Remove the exact presently resolved handle (not an account name or
+        // latest handle); a delayed sign-out cannot touch its successor.
+        if (ResolveDesktopTransport(host, capability) is { } handle) End(host, handle);
+    }
+
+    private SessionHandle? ResolveDesktopTransport(HttpContext host, string capability)
+    {
+        if (!Allowed(host) || !CorporateNamedHumanSignIn.IsCapability(capability)) return null;
+        Span<byte> raw = stackalloc byte[32];
+        Span<byte> digest = stackalloc byte[32];
+        try
+        {
+            if (Convert.FromHexString(capability, raw, out _, out int bytes) != System.Buffers.OperationStatus.Done || bytes != raw.Length)
+                return null;
+            SHA256.HashData(raw, digest);
+            lock (_gate)
+            {
+                if (!ObserveTime(out long now)) return null;
+                RemoveExpired(now);
+                SessionHandle? match = null;
+                foreach (var (handle, entry) in _sessions)
+                    if (entry.DesktopCapabilityDigest is { } pin && CryptographicOperations.FixedTimeEquals(pin, digest))
+                        match = handle;
+                return match;
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(raw);
+            CryptographicOperations.ZeroMemory(digest);
+        }
+    }
+
+    internal bool ObserveOwnerTransportScope(HttpContext host) => Allowed(host);
 
     private bool Allowed(HttpContext host)
     {

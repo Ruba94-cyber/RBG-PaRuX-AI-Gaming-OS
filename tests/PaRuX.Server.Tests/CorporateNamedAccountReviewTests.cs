@@ -1028,6 +1028,252 @@ public sealed class CorporateNamedAccountReviewTests
     private static string RecoveryConfirm(string review, string password = "synthetic fixture replacement") =>
         JsonSerializer.Serialize(new { review, password });
 
+    [Theory]
+    [InlineData("web:fixture", "127.0.0.1", true)]
+    [InlineData("device:fixture", "127.0.0.1", true)]
+    [InlineData("apikey:fixture", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Named_sign_in_status_and_logout_require_actual_desktop_owner_marker_and_never_cache(
+        string? principal, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        foreach (string request in new[] { SignIn("Fixture"), SessionCommand("status", new string('A', 64)),
+                     SessionCommand("sign-out", new string('A', 64)) })
+        {
+            var denied = await Human(app, request, Principal(principal, remote));
+            Assert.Equal(403, denied.Status);
+            Assert.Equal("no-store", denied.Cache);
+            Assert.Empty(denied.Body);
+        }
+    }
+
+    [Fact]
+    public async Task Pre_authentication_named_route_denial_is_private_without_affecting_other_routes()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.ProtectCorporateNamedHumanSignInResponses();
+        IApplicationBuilder pipeline = app;
+        pipeline.Run(context => { context.Response.StatusCode = 401; return Task.CompletedTask; });
+        var dispatch = pipeline.Build();
+        var named = Principal(null);
+        named.Request.Path = "/api/v2/corporate/named-human/sign-in/";
+        await dispatch(named);
+        Assert.Equal(401, named.Response.StatusCode);
+        Assert.Equal("no-store", named.Response.Headers.CacheControl.ToString());
+        var ordinary = Principal(null);
+        ordinary.Request.Path = "/api/v2/roles";
+        await dispatch(ordinary);
+        Assert.Equal(401, ordinary.Response.StatusCode);
+        Assert.Empty(ordinary.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task Named_factor_issues_one_capability_without_affecting_paired_roles_and_never_reports_identity_on_status()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var first = EnableNamed(vault, sandbox, "Exact Fixture");
+        _ = EnableNamed(vault, sandbox, "Sibling Fixture");
+        var deniedAccount = vault.Enroll(owner, new(sandbox.InstallationId(), 4), "Disabled Fixture",
+            CorporateHumanRole.Viewer, "synthetic named account password");
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, deniedAccount.Outcome);
+        int before = vault.ReadOwnerAudit(owner, 10)!.Entries.Count;
+        var builder = WebApplication.CreateBuilder();
+        using var logs = new EnrollmentLogCapture();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(logs);
+        builder.Logging.SetMinimumLevel(LogLevel.Trace);
+        await using var app = builder.Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        var routerAudit = new List<string>();
+        void Record(string action, string subject, string detail) => routerAudit.Add($"{action} {subject} {detail}");
+        var absent = await SignInFromList(app, "Absent Fixture", audit: Record);
+        Assert.Equal("unavailable", HumanReply(absent).State);
+        Assert.Equal(absent.Body, (await SignInFromList(app, "Disabled Fixture", audit: Record)).Body);
+        Assert.Equal(absent.Body, (await SignInFromList(app, "Exact Fixture", "different valid fixture password", Record)).Body);
+        var accepted = await SignInFromList(app, "Exact Fixture", audit: Record);
+        var active = HumanReply(accepted);
+        Assert.Equal("signed-in", active.State);
+        string capability = Assert.IsType<string>(active.Capability);
+        Assert.True(CorporateNamedHumanSignIn.IsCapability(capability));
+        var sibling = HumanReply(await SignInFromList(app, "Sibling Fixture", audit: Record));
+        Assert.NotEqual(capability, sibling.Capability);
+        Assert.Equal("signed-out", HumanReply(await Human(app, SessionCommand("sign-out", sibling.Capability!), audit: Record)).State);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", sibling.Capability!), audit: Record)).State);
+        var status = await Human(app, SessionCommand("status", capability), audit: Record);
+        Assert.Equal("active", HumanReply(status).State);
+        Assert.Null(HumanReply(status).Capability);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", new string('A', 64)), audit: Record)).State);
+        Assert.Equal(403, (await Human(app, SessionCommand("sign-out", capability), Principal("device:fixture"), Record)).Status);
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", capability), audit: Record)).State);
+        var admin = await Read(app, owner);
+        Assert.Equal(200, admin.Status);
+        Assert.Equal(403, (await Read(app, Principal("device:fixture"))).Status);
+        Assert.Equal(before, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+        Assert.Empty(routerAudit);
+        Assert.NotEmpty(logs.Messages);
+        string verifier = ReadSyntheticVerifier(sandbox, first.Id);
+        foreach (string privateText in new[] { capability, sibling.Capability!, "synthetic named account password",
+                     "Exact Fixture", first.Id, verifier })
+        {
+            Assert.DoesNotContain(privateText, status.Body);
+            Assert.DoesNotContain(logs.Messages, message => message.Contains(privateText, StringComparison.Ordinal));
+        }
+        foreach (string privateText in new[] { "synthetic named account password", "Exact Fixture", first.Id, verifier })
+            Assert.DoesNotContain(privateText, accepted.Body);
+        Assert.DoesNotContain(capability, admin.Body);
+        Assert.DoesNotContain(verifier, admin.Body);
+    }
+
+    [Fact]
+    public async Task Same_account_supersession_stale_logout_reset_restart_and_observed_profile_retirement_are_exact()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var account = EnableNamed(vault, sandbox, "Exact Fixture");
+        bool corporate = true;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, sandbox.Open, mapHumanSignIn: true);
+        string first = HumanReply(await SignInFromList(app, "Exact Fixture")).Capability!;
+        string next = HumanReply(await SignInFromList(app, "Exact Fixture")).Capability!;
+        Assert.NotEqual(first, next);
+        Assert.Equal("signed-out", HumanReply(await Human(app, SessionCommand("sign-out", first))).State);
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", next))).State);
+        await using var siblingCore = WebApplication.CreateBuilder().Build();
+        siblingCore.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        Assert.Equal("unavailable", HumanReply(await Human(siblingCore, SessionCommand("status", next))).State);
+        corporate = false;
+        Assert.Equal(403, (await Human(app, SessionCommand("status", next))).Status);
+        corporate = true;
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", next))).State);
+        var checkedIn = HumanReply(await SignInFromList(app, "Exact Fixture"));
+        Assert.Equal("signed-in", checkedIn.State);
+        const string replacement = "replacement named account fixture password";
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ResetCredential(owner,
+            new(sandbox.InstallationId(), 2), account.Id, account.SessionGeneration, replacement).Outcome);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", checkedIn.Capability!))).State);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(app, "Exact Fixture")).State);
+        var current = HumanReply(await SignInFromList(app, "Exact Fixture", replacement));
+        Assert.Equal("signed-in", current.State);
+        Assert.Equal("signed-out", HumanReply(await Human(app, SessionCommand("sign-out", current.Capability!))).State);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SessionCommand("status", current.Capability!))).State);
+    }
+
+    [Fact]
+    public async Task Capability_probe_is_no_store_typed_and_does_not_touch_the_vault_or_request_a_password()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var probe = await HumanProbe(app, Principal("desktop"));
+        Assert.Equal("named-sign-in-v1", HumanReply(probe).State);
+        Assert.Null(HumanReply(probe).Capability);
+        var denied = await HumanProbe(app, Principal("web:fixture"));
+        Assert.Equal(403, denied.Status);
+        Assert.Equal("no-store", denied.Cache);
+        Assert.Empty(denied.Body);
+    }
+
+    [Fact]
+    public async Task Stale_row_and_superseded_selection_cannot_sign_in_but_unrelated_mutations_do_not_revoke_an_active_human()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        var account = EnableNamed(vault, sandbox, "Exact Fixture");
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string stale = await AccessSelection(app);
+        var disabled = vault.ChangeAccess(owner, new(installation, 2), account.Id, account.SessionGeneration,
+            CorporateHumanRole.Viewer, false);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, disabled.Outcome);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.ChangeAccess(owner, new(installation, 3), account.Id,
+            disabled.Account!.SessionGeneration, CorporateHumanRole.Viewer, true).Outcome);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SignIn("Exact Fixture", review: stale))).State);
+        string obsolete = await AccessSelection(app);
+        string exact = await AccessSelection(app);
+        Assert.NotEqual(obsolete, exact);
+        Assert.Equal("unavailable", HumanReply(await Human(app, SignIn("Exact Fixture", review: obsolete))).State);
+        var session = HumanReply(await Human(app, SignIn("Exact Fixture", review: exact)));
+        Assert.Equal("signed-in", session.State);
+        _ = EnableNamed(vault, sandbox, "Unrelated Fixture");
+        Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", session.Capability!))).State);
+    }
+
+    private static async Task<(int Status, string Body, string Cache)> HumanProbe(WebApplication app, HttpContext context)
+    {
+        var route = Route(app, CorporateNamedHumanSignIn.Route);
+        await using var body = new MemoryStream();
+        context.Request.Path = CorporateNamedHumanSignIn.Route;
+        context.Request.Method = HttpMethods.Get;
+        context.SetEndpoint(route);
+        context.RequestServices = app.Services;
+        context.Response.Body = body;
+        await route.RequestDelegate!(context);
+        return (context.Response.StatusCode, System.Text.Encoding.UTF8.GetString(body.ToArray()), context.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData("""{"displayName":"Fixture","password":"synthetic fixture credential","action":"status"}""")]
+    [InlineData("""{"displayName":"Fixture","password":"synthetic fixture credential","password":"duplicate"}""")]
+    [InlineData("""{"displayName":"Fixture","password":"synthetic fixture credential","role":"operator"}""")]
+    [InlineData("""{"action":"status","capability":"wrong","displayName":"Fixture"}""")]
+    [InlineData("""{"action":"other","capability":"wrong"}""")]
+    public async Task Named_transport_rejects_mixed_duplicate_or_oversized_requests_without_opening_storage(string payload)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException(), mapHumanSignIn: true);
+        var malformed = await Human(app, payload);
+        Assert.Equal(400, malformed.Status);
+        Assert.Equal("no-store", malformed.Cache);
+        Assert.Empty(malformed.Body);
+        Assert.Equal(400, (await Human(app, payload.PadRight(1025))).Status);
+    }
+
+    private static CorporateHumanAccount EnableNamed(CorporateHumanAccountVault vault, Sandbox sandbox, string name)
+    {
+        var owner = Principal("desktop");
+        long revision = vault.ReadReviewedAccounts(owner)!.Revision;
+        var created = vault.Enroll(owner, new(sandbox.InstallationId(), revision), name, CorporateHumanRole.Viewer,
+            "synthetic named account password");
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, created.Outcome);
+        var changed = vault.ChangeAccess(owner, new(sandbox.InstallationId(), revision + 1), created.Account!.Id,
+            created.Account.SessionGeneration, CorporateHumanRole.Viewer, true);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, changed.Outcome);
+        return changed.Account!;
+    }
+
+    private static string SignIn(string displayName, string password = "synthetic named account password",
+        string? review = null) =>
+        JsonSerializer.Serialize(new { selection = review ?? new string('A', 32), displayName, password });
+
+    private static async Task<(int Status, string Body, string Cache)> SignInFromList(WebApplication app, string name,
+        string password = "synthetic named account password", Action<string, string, string>? audit = null) =>
+        await Human(app, SignIn(name, password, await AccessSelection(app)), audit: audit);
+    private static string SessionCommand(string action, string capability) => JsonSerializer.Serialize(new { action, capability });
+
+    private static async Task<(int Status, string Body, string Cache)> Human(WebApplication app, string payload,
+        HttpContext? context = null, Action<string, string, string>? audit = null)
+    {
+        context ??= Principal("desktop");
+        var result = await Post(app, CorporateNamedHumanSignIn.Route, payload, context, audit);
+        return (result.Status, result.Body, context.Response.Headers.CacheControl.ToString());
+    }
+
+    private static CorporateNamedHumanSignIn HumanReply((int Status, string Body, string Cache) reply)
+    {
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("no-store", reply.Cache);
+        using var json = JsonDocument.Parse(reply.Body);
+        Assert.Equal(new[] { "state", "capability" }, json.RootElement.EnumerateObject().Select(field => field.Name));
+        return JsonSerializer.Deserialize<CorporateNamedHumanSignIn>(reply.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
     private static void AssertReview(string body, string expectedState)
     {
         using var json = JsonDocument.Parse(body);

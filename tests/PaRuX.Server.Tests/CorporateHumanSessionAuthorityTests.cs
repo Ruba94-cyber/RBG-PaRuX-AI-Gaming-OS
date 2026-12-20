@@ -247,7 +247,7 @@ public sealed class CorporateHumanSessionAuthorityTests
     }
 
     [Fact]
-    public void Named_human_authority_remains_absent_from_startup_routes_settings_and_backups()
+    public void Named_human_authority_is_not_registered_as_a_general_permission_or_portable_setting()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;

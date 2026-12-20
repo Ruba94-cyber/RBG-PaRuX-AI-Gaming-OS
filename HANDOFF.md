@@ -1,3 +1,9 @@
+## 2026-12-20 — Sign in to a reviewed named Corporate account
+
+Actual linked owner-route, no-store middleware, protected SQLite and Settings callback replays passed 223/223. The card requests a no-secret typed capability on the same attested Core before showing the masked password. The stable review selection, installation and registry revision must match the exact enabled account through admission. A stale selection or unavailable Core cannot establish access. Per-card capabilities are ephemeral; status revalidates the exact current account generation, and sign-out cannot spend an unrelated or superseding handle. Ordinary owner operations and paired permissions remain unchanged. Actual Windows WinUI, loopback attestation, DPAPI/ACL, backup and named access at protected operation boundaries remain NOT RUN.
+
+Integration range base `5901ff8`.
+
 ## 2026-12-20 — Stage protected named Corporate human sessions
 
 Actual linked named-account, vault and owner-route regression replay passed 198/198 using isolated SQLite data and the standard Identity hasher. Tests cover disabled and revoked accounts, generation changes after role change or recovery, restart, expiry, bounded capacity, logout and concurrent verification. Session handles are in-process references, not wire or persisted credentials; the transport desktop owner is required but cannot substitute for the named credential. This is snapshot admission, not durable-operation enforcement. No HTTP, DI, Settings, startup, paired-device or backup boundary was changed. Native Windows, UI sign-in and operation enforcement remain NOT RUN.

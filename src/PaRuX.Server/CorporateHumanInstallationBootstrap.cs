@@ -291,15 +291,16 @@ internal sealed class CorporateHumanInstallationBootstrap
     }
 
     internal CorporateHumanCredentialWitness? VerifyNamedHuman(HttpContext owner, string displayName,
-        string password, Func<bool> stillConfigured)
+        string password, Func<bool> stillConfigured, CorporateHumanReviewStamp? shown = null)
     {
-        try { return BindNamedVault(owner, stillConfigured)?.Vault.VerifyNamedHuman(owner, displayName, password); }
+        try { return BindNamedVault(owner, stillConfigured)?.Vault.VerifyNamedHuman(owner, displayName, password, shown); }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
-    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, Func<bool> stillConfigured)
+    internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, Func<bool> stillConfigured,
+        CorporateHumanReviewStamp? shown = null)
     {
-        try { return BindNamedVault(owner, stillConfigured)?.Vault.IsCurrentNamedHuman(owner, identity) == true; }
+        try { return BindNamedVault(owner, stillConfigured)?.Vault.IsCurrentNamedHuman(owner, identity, shown) == true; }
         catch (Exception ex) when (Unavailable(ex)) { return false; }
     }
 

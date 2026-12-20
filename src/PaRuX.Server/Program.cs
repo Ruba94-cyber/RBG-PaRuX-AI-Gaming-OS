@@ -584,10 +584,11 @@ builder.Services.AddSingleton(sp => IdleCalibrationComposition.Create(sp));
 StartupTrace.Mark("services-registered");
 StartupTrace.WrapHostedServices(builder.Services);
 WebApplication app = builder.Build();
+app.ProtectCorporateNamedHumanSignInResponses();
 // First of all: anything that arrived on the tunnel-only loopback port is confined to the paired-device API (see TunnelBoundaryMiddleware).
 app.UseMiddleware<PaRuX.Server.Tunnel.TunnelBoundaryMiddleware>();
 if (PaRuX.Server.ChatPhaseTrace.Enabled)
-    app.Use((context, next) => { PaRuX.Server.ChatPhaseTrace.BeginRequest(context); return next(); });
+    app.Use((context, next) => { if (!CorporateNamedHumanSignIn.IsPrivateRoute(context.Request.Path.Value)) PaRuX.Server.ChatPhaseTrace.BeginRequest(context); return next(); });
 
 // Corporate Lite remains AI/documents-only. Local GGUF import is always allowed (desktop owner);
 // model downloads are the sole optionally enabled online operation, explicitly opted in at launch.

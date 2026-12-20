@@ -11,21 +11,35 @@ namespace PaRuX.Views;
 public sealed partial class SettingsView
 {
     private readonly AuditReviewVisit _namedAccountVisit = new();
+    private NamedDesktopSession? _namedDesktopSession;
+
+    // Per card and attested peer, never reflected into ordinary settings or app sessions.
+    private sealed class NamedDesktopSession(AuditReviewVisit.Read visit, WorkflowQueueIdentity peer, string capability)
+    {
+        internal AuditReviewVisit.Read Visit { get; } = visit;
+        internal WorkflowQueueIdentity Peer { get; } = peer;
+        internal string Capability { get; } = capability;
+    }
+
 
     private StackPanel BuildCorporateNamedAccountsSection()
     {
         StackPanel section = OwnerSection("Privacy & Network", T("LOCAL USER ACCOUNTS", "ACCOUNT UTENTE LOCALI"),
-            T("Review or create a disabled named account on this PC. These accounts are separate from paired devices. Sign-in is not available here.",
-              "Consulta o crea un account nominativo disabilitato su questo PC. Questi account sono separati dai dispositivi abbinati. L’accesso non è disponibile qui."),
+            T("Review named accounts stored on this PC. Named sign-in applies only within this card and is separate from paired devices.",
+              "Consulta gli account nominativi salvati su questo PC. Il login nominativo vale solo in questa scheda ed è separato dai dispositivi abbinati."),
             out var list, out var status, "Settings_CorporateNamedAccounts");
         var button = new Button { Content = T("Review local accounts", "Verifica gli account locali") };
         AutomationProperties.SetAutomationId(button, "Settings_CorporateNamedAccounts_Review");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         section.Children.Add(button);
+        var sessionControls = new StackPanel();
+        section.Children.Add(sessionControls);
 
         void Retire()
         {
             _namedAccountVisit.Retire();
+            _namedDesktopSession = null;
+            sessionControls.Children.Clear();
             list.Children.Clear();
             status.Text = T("Not reviewed in this visit.", "Non verificati in questa visita.");
             button.IsEnabled = true;
@@ -41,18 +55,20 @@ public sealed partial class SettingsView
         {
             if (Visibility != Visibility.Visible) Retire();
         });
-        button.Click += async (_, _) => await ReviewCorporateNamedAccountsAsync(section, list, status, button);
+        button.Click += async (_, _) => await ReviewCorporateNamedAccountsAsync(section, list, status, button, sessionControls);
         Retire();
         return section;
     }
 
-    private async Task ReviewCorporateNamedAccountsAsync(StackPanel section, StackPanel list, TextBlock status, Button button)
+    private async Task ReviewCorporateNamedAccountsAsync(StackPanel section, StackPanel list, TextBlock status, Button button, StackPanel sessionControls)
     {
         XamlRoot? VisibleRoot() => CorporateMode.IsActive && IsLoaded && Visibility == Visibility.Visible
             && XamlRoot is { } root && section.IsLoaded && section.Visibility == Visibility.Visible
             && ReferenceEquals(section.XamlRoot, root) ? root : null;
 
         if (!button.IsEnabled || _namedAccountVisit.Begin(VisibleRoot()) is not { } visit) return;
+        _namedDesktopSession = null;
+        sessionControls.Children.Clear();
         bool Owns() => _namedAccountVisit.Owns(visit, VisibleRoot());
         string unavailable = T("Could not verify local accounts with the same running Core.",
             "Impossibile verificare gli account locali con lo stesso Core in esecuzione.");
@@ -171,6 +187,22 @@ public sealed partial class SettingsView
                     VisibleRoot, Owns, peer, visit);
                 list.Children.Add(enroll);
             }
+            void RefreshNamedSessionControls()
+            {
+                if (!Owns()) return;
+                sessionControls.Children.Clear();
+                if (_namedDesktopSession is not { } session || !ReferenceEquals(session.Visit, visit) || session.Peer != peer) return;
+                sessionControls.Children.Add(Line(T("Named sign-in applies to this review only. Reviewing again or leaving this card clears it here.",
+                    "Il login nominativo vale solo per questa verifica. Una nuova verifica o l’uscita dalla scheda lo termina qui.")));
+                var check = new Button { Content = T("Check named sign-in", "Verifica login nominativo") };
+                var end = new Button { Content = T("Sign out of named account", "Esci dall’account nominativo") };
+                check.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: false,
+                    RefreshNamedSessionControls);
+                end.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: true,
+                    RefreshNamedSessionControls);
+                sessionControls.Children.Add(check);
+                sessionControls.Children.Add(end);
+            }
             foreach (CorporateNamedAccountRow account in review.Accounts)
             {
                 string name = account.DisplayName ?? T("Name withheld", "Nome non mostrato");
@@ -192,6 +224,14 @@ public sealed partial class SettingsView
                     AddAction(T("Review saved access", "Verifica accesso salvato"), CorporateNamedAccountAccess.Change);
                     AddAction(T("Review session revocation", "Verifica revoca sessioni"), CorporateNamedAccountAccess.Revoke);
                     AddAction(T("Review password recovery", "Verifica recupero password"), CorporateNamedAccountAccess.Recover);
+                    if (account.Enabled)
+                    {
+                        var signIn = new Button { Content = T("Sign in to this named account", "Accedi con questo account nominativo") };
+                        AutomationProperties.SetName(signIn, $"{signIn.Content}: {name}");
+                        signIn.Click += async (_, _) => await BeginNamedDesktopSessionAsync(button, status, VisibleRoot, Owns,
+                            peer, visit, selection, name, RefreshNamedSessionControls);
+                        list.Children.Add(signIn);
+                    }
                 }
             }
         }
@@ -204,6 +244,129 @@ public sealed partial class SettingsView
             if (Owns()) button.IsEnabled = true;
         }
     }
+    private async Task BeginNamedDesktopSessionAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
+        Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, string selection, string name, Action renderSession)
+    {
+        bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
+        if (!refresh.IsEnabled || visibleRoot() is not { } root || !Current()) return;
+        if (_namedDesktopSession is not null)
+        {
+            status.Text = T("Sign out of the named account on this card before signing in again.",
+                "Esci dall’account nominativo in questa scheda prima di accedere di nuovo.");
+            return;
+        }
+
+        refresh.IsEnabled = false;
+        var password = PrivateCorporatePasswordField(T("Named account password", "Password dell’account nominativo"));
+        var fields = new StackPanel();
+        fields.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap });
+        fields.Children.Add(new TextBlock
+        {
+            Text = T("This only signs in to the named account within this card. It does not change device access or other app permissions.",
+                "Questo login vale solo per l’account nominativo in questa scheda. Non cambia l’accesso dei dispositivi né gli altri permessi."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        fields.Children.Add(password);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root, Title = T("Sign in to named account?", "Accedere all’account nominativo?"), Content = fields,
+            PrimaryButtonText = T("Sign in", "Accedi"), CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        try
+        {
+            if (!Current() || !await OwnerRecordsClient.Current.SupportsNamedHumanSignInAtPeerAsync(peer, visit.Token)
+                || !Current())
+            {
+                if (owns()) status.Text = NamedSignInUnavailable();
+                return;
+            }
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+            string secret = password.Password;
+            password.Password = string.Empty;
+            if (secret.Length is < 15 or > 128)
+            {
+                status.Text = NamedSignInUnavailable();
+                return;
+            }
+            if (!Current()) return;
+            var operation = OwnerRecordsClient.Current.BeginNamedHumanAtPeerAsync(peer, selection, name, secret, visit.Token);
+            secret = string.Empty;
+            var result = await operation;
+            if (!Current()) return;
+            if (result.State != CorporateNamedHumanSignIn.SignedIn || result.Capability is not string capability)
+            {
+                status.Text = NamedSignInUnavailable();
+                return;
+            }
+            _namedDesktopSession = new(visit, peer, capability);
+            status.Text = T("Named sign-in confirmed on this card.", "Login nominativo confermato in questa scheda.");
+            renderSession();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (owns()) status.Text = NamedSignInUnavailable();
+        }
+        finally
+        {
+            password.Password = string.Empty;
+            if (owns()) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task CheckOrEndNamedSessionAsync(Button refresh, TextBlock status, Func<bool> owns,
+        NamedDesktopSession session, bool end, Action renderSession)
+    {
+        bool SameVisit() => owns() && !session.Visit.Token.IsCancellationRequested;
+        bool Exact() => SameVisit() && ReferenceEquals(_namedDesktopSession, session);
+        if (!refresh.IsEnabled || !Exact()) return;
+        refresh.IsEnabled = false;
+        if (end)
+        {
+            _namedDesktopSession = null; // Drop the exact local grant before the one best-effort call.
+            renderSession();
+        }
+        bool MayPresent() => end ? SameVisit() && _namedDesktopSession is null : Exact();
+        try
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != session.Peer || !MayPresent())
+                throw new LocalAiException("Named sign-in Core changed.");
+            string outcome = await OwnerRecordsClient.Current.CheckOrEndNamedHumanAtPeerAsync(session.Peer,
+                end ? CorporateNamedHumanSignIn.End : CorporateNamedHumanSignIn.Status, session.Capability, session.Visit.Token);
+            if (!MayPresent()) return;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != session.Peer)
+                throw new LocalAiException("Named sign-in Core changed.");
+            if (!MayPresent()) return;
+            if (end)
+                status.Text = T("Signed out of this named account.", "Accesso all’account nominativo terminato.");
+            else if (outcome == CorporateNamedHumanSignIn.Active)
+                status.Text = T("Named sign-in is still valid on this card.", "Il login nominativo è ancora valido in questa scheda.");
+            else
+            {
+                _namedDesktopSession = null;
+                status.Text = NamedSignInUnavailable();
+                renderSession();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!MayPresent()) return;
+            _namedDesktopSession = null;
+            status.Text = end
+                ? T("Signed out on this desktop. The same Core could not confirm; nothing was retried.",
+                    "Uscita effettuata su questo desktop. Lo stesso Core non ha confermato; nessun nuovo tentativo.")
+                : NamedSignInUnavailable();
+            renderSession();
+        }
+        finally
+        {
+            if (SameVisit()) refresh.IsEnabled = true;
+        }
+    }
+
+    private string NamedSignInUnavailable() =>
+        T("Named sign-in could not be verified.", "Impossibile verificare il login nominativo.");
+
     private async Task ChangeNamedAccountAccessAsync(Button refresh, Button button, StackPanel list, TextBlock status,
         Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit,
         CorporateNamedAccountRow account, string selection, string action)
@@ -279,10 +442,10 @@ public sealed partial class SettingsView
             else
             {
                 string detail = revokeOnly
-                    ? T("This invalidates prior session authorization. Saved role and status will not change. Sign-in remains unavailable.",
-                        "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’accesso resta indisponibile.")
-                    : T("This saves the role and status and invalidates prior session authorization. It does not enable sign-in.",
-                        "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’accesso non verrà abilitato.");
+                    ? T("This invalidates prior session authorization. Saved role and status will not change. This does not sign in the account.",
+                        "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’account non viene autenticato.")
+                    : T("This saves the role and status and invalidates prior session authorization. It does not sign in the account.",
+                        "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’account non verrà autenticato.");
                 string current = $"{Role(account.Role)} · {Saved(account.Enabled)}";
                 string changes = revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
                 var confirmation = new ContentDialog
@@ -303,12 +466,12 @@ public sealed partial class SettingsView
             status.Text = confirmed.State switch
             {
                 CorporateNamedAccountAccess.Applied when recovering
-                    => T("Password replaced and prior session authorization revoked. Saved status did not change; sign-in remains unavailable.",
-                        "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; il login resta indisponibile."),
+                    => T("Password replaced and prior session authorization revoked. Saved status did not change; no new sign-in was performed.",
+                        "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; non è stato effettuato un nuovo login."),
                 CorporateNamedAccountAccess.Applied when revokeOnly
                     => T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali."),
                 CorporateNamedAccountAccess.Applied
-                    => T("Account access saved. Sign-in was not enabled. Review local accounts again.", "Ruolo e stato salvati. Il login non è stato abilitato. Verifica di nuovo gli account locali."),
+                    => T("Account access saved. No sign-in was performed. Review local accounts again.", "Ruolo e stato salvati. Non è stato effettuato un login. Verifica di nuovo gli account locali."),
                 CorporateNamedAccountEnrollment.InvalidPassword
                     => T("The replacement password was not accepted. Review local accounts again.", "La nuova password non è stata accettata. Verifica di nuovo gli account locali."),
                 _ => T("The action was not confirmed. Review local accounts again before another action.",
@@ -345,8 +508,8 @@ public sealed partial class SettingsView
         fields.Children.Add(new TextBlock { Text = $"{name} · {saved}", TextWrapping = TextWrapping.Wrap });
         fields.Children.Add(new TextBlock
         {
-            Text = T("Choose a new password for this account, not your own. This invalidates prior session authorization. Saved role and status do not change; sign-in remains unavailable.",
-                "Scegli una nuova password per questo account, non la tua. Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambiano; il login resta indisponibile."),
+            Text = T("Choose a new password for this account, not your own. This invalidates prior session authorization. Saved role and status do not change; this does not sign in the account.",
+                "Scegli una nuova password per questo account, non la tua. Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambiano; l’account non viene autenticato."),
             TextWrapping = TextWrapping.Wrap
         });
         fields.Children.Add(password);
