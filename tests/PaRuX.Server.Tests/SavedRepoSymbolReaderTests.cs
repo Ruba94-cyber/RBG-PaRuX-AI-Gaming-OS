@@ -57,6 +57,32 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
     }
 
     [Fact]
+    public void Name_filtered_search_preserves_exact_unicode_rank_scope_presence_and_location()
+    {
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, "src/Ordinary.cs", "Ordinary", null);
+            Add(db, Exact, "../shadow.cs", "Prüfen", null);
+            Add(db, Exact + "::sub", "src/Shadow.cs", "Prüfen", null);
+            Add(db, Exact, "src/Bad.cs", "Prüfen\u202e", null);
+            Add(db, Exact, "src/Call.cs", "CallPrüfen",
+                """{"relativePath":"src/Call.cs","line":2}""");
+            Add(db, Exact, "src/Exact.cs", "Prüfen",
+                """{"relativePath":"src/Exact.cs","line":8}""");
+        }
+        var result = Read("PRÜFEN");
+        Assert.Equal("indexed", result.Status);
+        Assert.Equal(new SavedRepoSymbol[]
+        {
+            new("Prüfen", "src/Exact.cs", 8),
+            new("CallPrüfen", "src/Call.cs", 2)
+        }, result.Symbols);
+        var absent = Read("not found");
+        Assert.Equal("indexed", absent.Status);
+        Assert.Empty(absent.Symbols);
+    }
+
+    [Fact]
     public void Ambiguous_or_foreign_line_metadata_is_never_displayed_as_a_location()
     {
         using (var db = CreateSchema())

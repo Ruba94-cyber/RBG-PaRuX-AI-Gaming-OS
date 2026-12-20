@@ -1,3 +1,9 @@
+## 2026-12-20 — Skip nonmatching saved-symbol path validation
+
+Actual linked SQLite reader and xUnit passed 54/54. In eight alternating runs per case on one prebuilt 50,000-path and 200,000-symbol graph, baseline to candidate medians were 365.67 to 192.35 ms (rare Unicode), 328.07 to 169.21 ms (no result), 314.78 to 163.07 ms (narrow ASCII), and 432.01 to 412.90 ms (common); exact ordered outcomes and truncation were unchanged. Same-thread managed allocations also fell for selective cases. This is lookup performance only; no native Windows, live indexing, LSP or competitor benchmark.
+
+Base `68cf667`.
+
 ## 2026-12-20 — Derive Corporate access changes with session revocation
 
 Actual linked registry, metadata codec and xUnit passed 38/38, including reviewed role, disable and re-enable transitions, stale review refusal, and exact generation round-trip. No protected transaction, persistence, authentication, session, permissions or native Windows run.

@@ -50,8 +50,8 @@ internal static class SavedRepoSymbolReader
             connection.CreateFunction<string, bool>("parux_saved_name", name =>
             {
                 ct.ThrowIfCancellationRequested();
-                return SavedRepoSymbolSearchPolicy.IsSafeName(name)
-                    && (!matchName || name.Contains(query, StringComparison.OrdinalIgnoreCase));
+                return (!matchName || name?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+                    && SavedRepoSymbolSearchPolicy.IsSafeName(name);
             }, isDeterministic: true);
             // Match query semantics for Unicode names; SQLite NOCASE is only the existing
             // deterministic alphabetical tie-breaker, not exact name identity.
@@ -95,7 +95,14 @@ internal static class SavedRepoSymbolReader
             if (exactFile) command.Parameters.AddWithValue("$requested", exactRelativePath!);
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
             const string boundedMetadata = "CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END";
-            string where = " WHERE +entity_type = 'symbol' AND " + scope + " AND parux_saved_name(name)";
+            // CASE guarantees lazy evaluation regardless of SQLite's choice of predicate order.
+            // A nonmatch does not need path decoding, splitting, and Unicode validation.
+            // Keep the prefix range separately available to the source index and use the
+            // original path-aware scope for the independent index-presence check above.
+            string where = " WHERE +entity_type = 'symbol' AND " + (exactFile
+                ? scope + " AND parux_saved_name(name)"
+                : ExactSource + " AND CASE WHEN parux_saved_name(name) THEN parux_saved_path(" + Relative
+                    + ") ELSE 0 END");
             if (window is { } boundedWindow)
             {
                 command.Parameters.AddWithValue("$firstLine", boundedWindow.StartLine);
