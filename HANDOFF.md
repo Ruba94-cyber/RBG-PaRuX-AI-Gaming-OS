@@ -1,3 +1,9 @@
+## 2026-12-20 — Confirm the durable Storyboard receipt before opening its saved clip
+
+The exact current, named, or explicitly previous recorded scene is matched by value in a read-only bounded SQLite snapshot before opening and after the held file hash, just before player construction. Unrelated changes and supported older receipts remain eligible; replaced/deleted/recreated or retired selections do not open. Root independently replayed 156 focused checks with actual SQLite and an inert player, 133 inherited at base and 140 of 145 comparable red cases on unchanged production. Native WinUI, Windows playback and sharing, rendering and actual hardware remain NOT RUN.
+
+Integration range base `b1164e2`.
+
 ## 2026-12-20 — Optimize scoped import matching for large incremental repository changes
 
 The indexed graph now uses a bounded ordinal multi-pattern selector only for larger exact ASCII term groups, with SQLite's existing lower semantics and scoped legacy fallback when rows contain NUL or terms are outside the bound. Sixteen real SQLite and incremental C++ checks passed; the same pooled native handle was independently reused without retaining the connection-local matcher. In matched synthetic 24,000-row SQLite selector tests, 1050 sparse terms reduced median from 8135 to 32.4 milliseconds; 256 dense terms from 426 to 123 milliseconds. Data and encountered order matched; fallback timing was noisy. This does not measure full sync, Windows, external LSP or native 50,000-file acceptance.

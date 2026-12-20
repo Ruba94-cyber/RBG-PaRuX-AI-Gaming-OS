@@ -229,6 +229,65 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.Contains(lateRequest, story.Chat.Messages);
     }
 
+    [Theory]
+    [InlineData("current", true)]
+    [InlineData("named", true)]
+    [InlineData("previous", true)]
+    [InlineData("unrelated-chat-text", true)]
+    [InlineData("foreign-owner", false)]
+    [InlineData("removed-clip", false)]
+    [InlineData("changed-attachment", false)]
+    [InlineData("changed-clip-scope", false)]
+    [InlineData("changed-render-id", false)]
+    [InlineData("previous-selected-as-current", false)]
+    public void Recorded_clip_requires_same_saved_projection_not_the_same_attachment_instance(string scenario, bool allowed)
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        var render = story.Chat.Messages[^1];
+        PreparePreviewMp4(story.Clip, render);
+        bool previous = scenario is "previous" or "previous-selected-as-current";
+        if (previous) Add(story.Chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Dusk | Stand",
+            story.Board.ScopeId, story.Board.Scenes[1].Id, ImageDigest);
+        string? title = scenario == "named" ? "Second" : null;
+        var selected = Assert.IsType<ChatCharacterReferencePolicy.StoryClipPreview>(previous
+            ? ChatCharacterReferencePolicy.CapturePreviousStoryClipPreview(story.Chat, 2, Limit)
+            : ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
+        var stored = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(story.Chat))!;
+        var storedRender = Assert.Single(stored.Messages.Where(m => m.MessageId == render.MessageId));
+        Assert.NotSame(selected.Attachment, Assert.Single(storedRender.Attachments));
+        switch (scenario)
+        {
+            case "unrelated-chat-text": stored.Messages.Add(new ChatMessage { Content = "Other conversation text." }); break;
+            case "foreign-owner": stored.Id = Guid.NewGuid().ToString("N"); break;
+            case "removed-clip": storedRender.Attachments.Clear(); break;
+            case "changed-attachment": storedRender.Attachments[0].Id = Guid.NewGuid().ToString("N"); break;
+            case "changed-clip-scope": storedRender.CharacterStoryScopeId = Guid.NewGuid().ToString("N"); break;
+            case "changed-render-id": storedRender.MessageId = Guid.NewGuid().ToString("N"); break;
+            case "previous-selected-as-current": previous = false; break;
+        }
+
+        Assert.Equal(allowed, ChatCharacterReferencePolicy.MatchesSavedStoryClipPreview(
+            selected, stored, 2, title, previous, Limit));
+    }
+
+    [Fact]
+    public void Recorded_open_checks_saved_history_before_media_and_again_after_held_hash()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.VideoRange.cs"));
+        int region = source.IndexOf("private async Task PreviewRecordedStoryboardClipAsync", StringComparison.Ordinal);
+        int readOnly = source.IndexOf("HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", region, StringComparison.Ordinal);
+        int firstGate = source.IndexOf("StillSelected() && await ConfirmRecordedPreviewAsync()", readOnly, StringComparison.Ordinal);
+        int hash = source.IndexOf("MatchesOpenStoryClipAsync(checkedSource", firstGate, StringComparison.Ordinal);
+        int finalGate = source.IndexOf("!await confirmRecordedPreview() || !OriginallySelected()", hash, StringComparison.Ordinal);
+        int player = source.IndexOf("MediaSource.CreateFromStream(storyStream", finalGate, StringComparison.Ordinal);
+        Assert.True(region >= 0 && readOnly > region && firstGate > readOnly && hash > firstGate && finalGate > hash && player > finalGate);
+    }
+
     [Fact]
     public void Previous_preview_refuses_unconfirmed_receipts_ambiguous_edits_and_incognito()
     {
@@ -472,7 +531,7 @@ public sealed class ChatStorySingleClipCheckTests
         Ordered(handler, "EnsureRunningAsync", "RequireScopedRetry(trackingStarted: false);", "RunTrackedMediaJobAsync(reply, \"video\"",
             "scopedVideo ? () => RequireScopedRetry(trackingStarted: true)", "verifyBeforeTracking: scopedVideo ?");
         Ordered(tracked, "verifyBeforeTracking?.Invoke();", "BeginStep(reply", "MediaJobClient.Current.RunAsync(", "verifyBeforeCreate: verifyCreate");
-        Ordered(client, "verifyBeforeCreate?.Invoke();", "ct.ThrowIfCancellationRequested();", "Http.SendAsync(create, ct)");
+        Ordered(client, "verifyBeforeCreate?.Invoke();", "ct.ThrowIfCancellationRequested();", "transport.SendAsync(create, completion, createToken)");
 
         static void Ordered(string text, params string[] markers)
         {

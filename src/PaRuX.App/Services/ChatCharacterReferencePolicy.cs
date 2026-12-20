@@ -3554,7 +3554,7 @@ internal static class ChatCharacterReferencePolicy
 
     private static (SceneClipReceipt Receipt, ChatAttachment Attachment) ReadRecordedSceneClip(
         Conversation chat, Storyboard board, long imageLimit, Scene scene, int order, bool requireScope = false,
-        bool exactLiveHandoff = false, bool requireCurrentClipEvent = false)
+        bool exactLiveHandoff = false, bool requireCurrentClipEvent = false, Action<ChatMessage>? observeRender = null)
     {
         var (still, stillDigest, _) = exactLiveHandoff
             ? ResolveLiveStoryboardStill(chat, board, scene, imageLimit) : ResolveStoryboardStill(chat, board, scene, imageLimit);
@@ -3574,6 +3574,7 @@ internal static class ChatCharacterReferencePolicy
             throw new StoryClipCheckException("missing", order);
         ChatAttachment? clip = ExactVideoAttachment(render);
         if (clip == null) throw new StoryClipCheckException("path", order);
+        observeRender?.Invoke(render);
         return (new SceneClipReceipt(order, scene.Id, scene.RevisionId, render.MediaJobId!, clip.MediaType.ToLowerInvariant(),
             clip.SizeBytes, render.CharacterReferenceDigest!.ToUpperInvariant(), stillDigest!.ToUpperInvariant()), clip);
     }
@@ -3675,7 +3676,7 @@ internal static class ChatCharacterReferencePolicy
 
     internal sealed record StoryClipPreview(string OwnerId, string Scope, string? Activation, SceneClipReceipt Receipt,
         ChatAttachment Attachment, string AttachmentId, string AttachmentPath, string AttachmentName,
-        string? PreviousEdit = null);
+        string? PreviousEdit = null, string? RenderRowId = null);
 
     internal static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, int number, long imageLimit)
     {
@@ -3739,16 +3740,34 @@ internal static class ChatCharacterReferencePolicy
         if (NumberedScene(board, number) is not { } scene) return null;
         try
         {
+            string? renderRowId = null;
             var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true,
-                exactLiveHandoff: previousEdit is not null, requireCurrentClipEvent: previousEdit is null);
+                exactLiveHandoff: previousEdit is not null, requireCurrentClipEvent: previousEdit is null,
+                observeRender: render => renderRowId = render.MessageId);
             if (receipt.MediaType != "video/mp4" || receipt.SizeBytes is < 24 or > MaximumStoryClipBytes
                 || !string.Equals(Path.GetExtension(clip.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase)
                 || !LocalStoryboardRenderArchive.IsCanonicalId(Path.GetFileNameWithoutExtension(clip.LocalPath)))
                 return null;
             return new(chat.Id, board.ScopeId!, board.ReopenedById, receipt, clip, clip.Id, clip.LocalPath, clip.FileName,
-                previousEdit);
+                previousEdit, renderRowId);
         }
         catch (StoryClipCheckException) { return null; }
+    }
+
+    internal static bool MatchesSavedStoryClipPreview(StoryClipPreview selected, Conversation saved, int number,
+        string? title, bool previous, long imageLimit)
+    {
+        if (saved.Id != selected.OwnerId || saved.IsIncognito || (previous && title is not null)) return false;
+        var stored = previous ? CapturePreviousStoryClipPreview(saved, number, imageLimit)
+            : title is null ? CaptureStoryClipPreview(saved, number, imageLimit)
+            : CaptureNamedStoryClipPreview(saved, title, imageLimit, out _);
+        // Storage reconstructs the attachment object. Match its recorded values,
+        // not object reference or bytes from a different scene's receipt.
+        return stored is not null && stored.OwnerId == selected.OwnerId && stored.Scope == selected.Scope
+            && stored.Activation == selected.Activation && stored.PreviousEdit == selected.PreviousEdit
+            && stored.RenderRowId == selected.RenderRowId
+            && stored.Receipt == selected.Receipt && stored.AttachmentId == selected.AttachmentId
+            && stored.AttachmentPath == selected.AttachmentPath && stored.AttachmentName == selected.AttachmentName;
     }
 
     internal static async Task<bool> MatchesOpenStoryClipAsync(Stream stream, long size, string digest,

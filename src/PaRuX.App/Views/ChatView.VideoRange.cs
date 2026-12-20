@@ -280,6 +280,28 @@ public sealed partial class ChatView
             try { return selected == Capture(); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { return false; }
         }
+        string? savedCreation = null;
+        string ownerId = owner.Id;
+        async Task<bool> ConfirmRecordedPreviewAsync()
+        {
+            if (!visit.IsCurrent || !StillSelected()) return false;
+            var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true));
+            if (!visit.IsCurrent || !StillSelected() || ChatSession.CharacterImageLimit != imageLimit) return false;
+            if (checkpoint is null || string.IsNullOrEmpty(checkpoint.Identity.CreatedUtc)
+                || (savedCreation is not null && savedCreation != checkpoint.Identity.CreatedUtc)
+                || !ChatCharacterReferencePolicy.MatchesSavedStoryClipPreview(selected, checkpoint.Conversation,
+                    number, title, previous, imageLimit))
+            {
+                ShowTransientStatus(T("The recorded clip could not be confirmed in this saved storyboard.",
+                    "Non è stato possibile confermare la clip registrata nello storyboard salvato."));
+                return false;
+            }
+            // Unrelated changes may update the saved document without changing this
+            // exact selected clip or creating a new history row incarnation.
+            savedCreation = checkpoint.Identity.CreatedUtc;
+            return true;
+        }
+
         void StoryChanged(ChatMessage changed)
         {
             if (changed.CharacterReferenceAction is not null && !StillSelected()) visit.Retire();
@@ -289,8 +311,9 @@ public sealed partial class ChatView
         session.MessageUpdated += StoryChanged;
         try
         {
-            if (visit.IsCurrent && StillSelected())
-                await ShowChatVideoRangeAsync(owner, selected.AttachmentPath, selected.Attachment, visit, selected, StillSelected);
+            if (visit.IsCurrent && StillSelected() && await ConfirmRecordedPreviewAsync())
+                await ShowChatVideoRangeAsync(owner, selected.AttachmentPath, selected.Attachment, visit, selected,
+                    StillSelected, ConfirmRecordedPreviewAsync);
         }
         finally
         {
@@ -301,7 +324,7 @@ public sealed partial class ChatView
 
     private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment,
         ChatVideoReviewLifetime visit, ChatCharacterReferencePolicy.StoryClipPreview? story = null,
-        Func<bool>? stillSelected = null)
+        Func<bool>? stillSelected = null, Func<Task<bool>>? confirmRecordedPreview = null)
     {
         ChatSession session = ChatSession.Current;
         string? selectedId = attachment?.Id, selectedName = attachment?.FileName,
@@ -343,7 +366,8 @@ public sealed partial class ChatView
                 if (!await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(checkedSource, story.Receipt.SizeBytes,
                     story.Receipt.Sha256, () => visit.IsCurrent))
                     throw new InvalidDataException("The selected video did not match its saved storyboard receipt.");
-                if (!OriginallySelected()) return;
+                if (!OriginallySelected() || confirmRecordedPreview is null
+                    || !await confirmRecordedPreview() || !OriginallySelected()) return;
                 checkedSource.Position = 0;
                 recordedMarksKey = new(story.Scope, story.Activation, story.PreviousEdit, story.Receipt.Order,
                     story.Receipt.SceneId, story.Receipt.RevisionId, story.Receipt.JobId, story.AttachmentId,
