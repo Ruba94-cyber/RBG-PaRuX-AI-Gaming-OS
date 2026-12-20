@@ -1,3 +1,9 @@
+## 2026-12-20 — Require whole attested Corporate audit evidence
+
+Actual linked audit body parser, projection and view wiring passed 42/42 versus 32/42 on the exact original path. Corporate attested HTTP 200 audit reads require a whole JSON envelope without a Content-Range and reject an ambiguous or mismatched declared length before certifying evidence; latest, older and exact-entry use the same check. Existing audit access denials, same-Core/cursor fences and unbound legacy reads remain unchanged. Live Core attestation, actual audit records, WinUI and Windows remain NOT RUN.
+
+Base `1614f3e`.
+
 ## 2026-12-20 — Find saved storyboard scenes by partial title in normal Chat
 
 Actual linked bilingual text/storyboard parser, projection and dispatch source checks passed 164/164; on the exact original production baseline 152/157 comparable cases passed (five expected failures; seven additional cases require the new projection). Search is read-only and bound to the exact saved board in the current chat; titles preserve spelling and current positions. There is no new fixed control, media read, persistent search result or generation. Live history, native WinUI, inference and media remain NOT RUN.

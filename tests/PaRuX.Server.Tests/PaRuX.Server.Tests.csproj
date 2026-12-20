@@ -92,6 +92,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\PairedDeviceInventoryText.cs" Link="Linked\PairedDeviceInventoryText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalSourceViewRevision.cs" Link="Linked\LocalSourceViewRevision.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleAuditReviewText.cs" Link="Linked\RoleAuditReviewText.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ReviewedAuditHttpBody.cs" Link="Linked\ReviewedAuditHttpBody.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AuditReviewVisit.cs" Link="Linked\AuditReviewVisit.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AuditReadDeniedException.cs" Link="Linked\AuditReadDeniedException.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\TrainingGpuSelectionPresentation.cs" Link="Linked\TrainingGpuSelectionPresentation.cs" />

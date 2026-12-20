@@ -97,6 +97,21 @@ public sealed class CorporateAuditReadDenialWiringTests
         Assert.Contains("ShowRows();", update[remember..]);
     }
 
+    [Fact]
+    public void Attested_latest_older_and_exact_reads_check_one_bounded_body_before_publishing()
+    {
+        string client = Source("Services", "OwnerRecordsClient.cs");
+        int begin = client.IndexOf("private static async Task<T> ReadAuditAsync", StringComparison.Ordinal);
+        string read = client[begin..client.IndexOf("public Task<List<WebhookDto>>", begin, StringComparison.Ordinal)];
+        int denial = read.IndexOf("throw new AuditReadDeniedException()", StringComparison.Ordinal);
+        int parser = read.IndexOf("ReviewedAuditHttpBody.ReadAsync<T>(response", StringComparison.Ordinal);
+        int recheck = read.LastIndexOf("RequireAuditPeer(peer, readToken);", StringComparison.Ordinal);
+        Assert.True(denial >= 0 && parser > denial && recheck > parser);
+        Assert.Contains("512 * 1024, peer: peer", client);
+        Assert.Contains("64 * 1024, allowExplicitRetry: true, peer: peer", client);
+        Assert.Contains("=> ReviewEarlierAuditAtPeerAsync(peer, cursor, ct)", client);
+    }
+
     internal static string Source(string folder, string file)
     {
         string? dir = AppContext.BaseDirectory;

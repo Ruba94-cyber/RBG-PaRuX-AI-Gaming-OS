@@ -42,13 +42,6 @@ namespace PaRuX.Services
             AuditHistoryCursor cursor, CancellationToken ct) => ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post,
                 "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024, allowExplicitRetry: true, peer: peer);
 
-        private static readonly System.Text.Json.JsonSerializerOptions ReviewedAuditWire = new(System.Text.Json.JsonSerializerDefaults.Web)
-        {
-            AllowDuplicateProperties = false,
-            PropertyNameCaseInsensitive = false,
-            RespectRequiredConstructorParameters = true
-        };
-
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.
@@ -95,10 +88,15 @@ namespace PaRuX.Services
                     throw new AuditReadDeniedException();
                 if (response.StatusCode != HttpStatusCode.OK)
                     throw new LocalAiException("Local audit response unavailable.");
-                if (maxBytes is { } limit)
-                    await response.Content.LoadIntoBufferAsync(limit, readToken).ConfigureAwait(false);
-                T? result = await response.Content.ReadFromJsonAsync<T>(peer is null ? null : ReviewedAuditWire, readToken)
-                    .ConfigureAwait(false);
+                T? result;
+                if (peer is not null)
+                    result = await ReviewedAuditHttpBody.ReadAsync<T>(response, maxBytes ?? throw new InvalidOperationException(), readToken).ConfigureAwait(false);
+                else
+                {
+                    if (maxBytes is { } limit)
+                        await response.Content.LoadIntoBufferAsync(limit, readToken).ConfigureAwait(false);
+                    result = await response.Content.ReadFromJsonAsync<T>(cancellationToken: readToken).ConfigureAwait(false);
+                }
                 RequireAuditPeer(peer, readToken);
                 return result ?? throw new LocalAiException("Local audit response unavailable.");
             }
