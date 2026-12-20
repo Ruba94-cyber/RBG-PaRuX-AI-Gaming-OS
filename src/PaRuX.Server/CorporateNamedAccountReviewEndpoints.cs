@@ -19,6 +19,9 @@ internal static class CorporateNamedAccountReviewEndpoints
         app.MapPost(CorporateNamedAccountSetup.Route, (Func<HttpContext, Task<IResult>>)setup.RunAsync).RequireDesktopOwner();
         var enrollment = new CorporateNamedAccountEnrollmentActions(corporate, bootstrap, clock ?? TimeProvider.System);
         app.MapPost(CorporateNamedAccountEnrollment.Route, (Func<HttpContext, Task<IResult>>)enrollment.RunAsync).RequireDesktopOwner();
+        var access = new CorporateNamedAccountAccessActions(corporate, bootstrap, clock ?? TimeProvider.System);
+        app.MapGet(CorporateNamedAccountAccess.Route, (Func<HttpContext, IResult>)access.Read).RequireDesktopOwner();
+        app.MapPost(CorporateNamedAccountAccess.Route, (Func<HttpContext, Task<IResult>>)access.RunAsync).RequireDesktopOwner();
     }
 
     private static IResult Read(HttpContext context, Func<bool> corporate,

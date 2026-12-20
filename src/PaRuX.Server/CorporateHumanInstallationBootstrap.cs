@@ -250,42 +250,96 @@ internal sealed class CorporateHumanInstallationBootstrap
         internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
     }
 
+    private sealed record RegistryObservation(CorporateHumanAccountRegistry Registry, Func<HttpContext, bool> Matches);
+
+    private RegistryObservation? ObserveNamedRegistry(HttpContext owner)
+    {
+        string? identity = AuthorizedOwner(owner);
+        if (identity is null || !TryObserveRoots(out var package, out var server)
+            || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Ordinary
+            || ReadAnchor(_root, identity) is not string installation) return null;
+        string vault = Path.Combine(_root, VaultFolder);
+        string database = Path.Combine(vault, CorporateHumanAccountVault.FileName);
+        if (ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary || !ObserveFile(database))
+            return null;
+        DateTime rootCreation = WindowsCreation(_root), vaultCreation = WindowsCreation(vault),
+            databaseCreation = OperatingSystem.IsWindows() ? File.GetCreationTimeUtc(database) : default;
+        long reviewedAt = _clock.GetTimestamp();
+        bool Matches(HttpContext current)
+        {
+            long now = _clock.GetTimestamp();
+            return now >= reviewedAt && _clock.GetElapsedTime(reviewedAt, now) <= ReviewLifetime
+                && AuthorizedOwner(current) == identity && TryObserveRoots(out var currentPackage, out var currentServer)
+                && package == currentPackage && server == currentServer
+                && ObserveDirectory(_root, requiredPrivate: true) == DirectoryObservation.Ordinary
+                && WindowsCreation(_root) == rootCreation && ReadAnchor(_root, identity) == installation
+                && ObserveDirectory(vault, requiredPrivate: true) == DirectoryObservation.Ordinary
+                && WindowsCreation(vault) == vaultCreation && ObserveFile(database)
+                && (!OperatingSystem.IsWindows() || File.GetCreationTimeUtc(database) == databaseCreation);
+        }
+        var scoped = new CorporateHumanAccountVault(vault, installation, _protector, () => Matches(owner), _clock);
+        var registry = scoped.ReadReviewedAccounts(owner);
+        return registry is not null && Matches(owner) ? new(registry, Matches) : null;
+    }
+
     internal (EnrollmentReview? Review, bool Duplicate) ReviewEnrollment(HttpContext owner, string displayName, CorporateHumanRole role)
     {
         try
         {
-            string? identity = AuthorizedOwner(owner);
-            if (identity is null || !TryObserveRoots(out var package, out var server)
-                || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Ordinary
-                || ReadAnchor(_root, identity) is not string installation) return default;
-            string vault = Path.Combine(_root, VaultFolder);
-            string database = Path.Combine(vault, CorporateHumanAccountVault.FileName);
-            if (ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary || !ObserveFile(database))
-                return default;
-            DateTime rootCreation = WindowsCreation(_root), vaultCreation = WindowsCreation(vault),
-                databaseCreation = OperatingSystem.IsWindows() ? File.GetCreationTimeUtc(database) : default;
-            long reviewedAt = _clock.GetTimestamp();
-            bool Matches(HttpContext current)
-            {
-                long now = _clock.GetTimestamp();
-                return now >= reviewedAt && _clock.GetElapsedTime(reviewedAt, now) <= ReviewLifetime
-                    && AuthorizedOwner(current) == identity && TryObserveRoots(out var currentPackage, out var currentServer)
-                    && package == currentPackage && server == currentServer
-                    && ObserveDirectory(_root, requiredPrivate: true) == DirectoryObservation.Ordinary
-                    && WindowsCreation(_root) == rootCreation && ReadAnchor(_root, identity) == installation
-                    && ObserveDirectory(vault, requiredPrivate: true) == DirectoryObservation.Ordinary
-                    && WindowsCreation(vault) == vaultCreation && ObserveFile(database)
-                    && (!OperatingSystem.IsWindows() || File.GetCreationTimeUtc(database) == databaseCreation);
-            }
-            var scoped = new CorporateHumanAccountVault(vault, installation, _protector, () => Matches(owner), _clock);
-            var registry = scoped.ReadReviewedAccounts(owner);
-            if (registry is null || !Matches(owner)) return default;
+            if (ObserveNamedRegistry(owner) is not { Registry: var registry, Matches: var matches }) return default;
             if (registry.Accounts.Values.Any(row => string.Equals(displayName, row.DisplayName, StringComparison.OrdinalIgnoreCase)))
                 return (null, true);
             if (registry.Accounts.Count >= CorporateHumanAccountRegistry.MaximumAccounts) return default;
-            return (new(this, new(installation, registry.Revision), displayName, role, Matches), false);
+            return (new(this, new(registry.InstallationId, registry.Revision), displayName, role, matches), false);
         }
         catch (Exception ex) when (Unavailable(ex)) { return default; }
+    }
+
+    internal sealed class AccessReview(CorporateHumanInstallationBootstrap issuer, CorporateHumanReviewStamp stamp,
+        CorporateHumanAccount account, CorporateHumanRole? newRole, bool? newEnabled, Func<HttpContext, bool> matches)
+    {
+        private int _consumed;
+        internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
+        internal CorporateHumanReviewStamp Stamp { get; } = stamp;
+        internal CorporateHumanAccount Account { get; } = account;
+        internal CorporateHumanRole? NewRole { get; } = newRole;
+        internal bool? NewEnabled { get; } = newEnabled;
+        internal bool Matches(HttpContext owner) => matches(owner);
+        internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
+    }
+
+    internal AccessReview? ReviewNamedAccess(HttpContext owner, CorporateNamedAccessProposal proposal, CorporateHumanReviewStamp shown)
+    {
+        if (!proposal.IsValid()) return null;
+        try
+        {
+            if (ObserveNamedRegistry(owner) is not { Registry: var registry, Matches: var matches }) return null;
+            if (registry.InstallationId != shown.InstallationId || registry.Revision != shown.RegistryRevision) return null;
+            var account = registry.Accounts.Values.SingleOrDefault(row => string.Equals(row.DisplayName, proposal.Name, StringComparison.Ordinal));
+            static CorporateHumanRole Role(string value) =>
+                value == CorporateNamedAccountReview.Viewer ? CorporateHumanRole.Viewer : CorporateHumanRole.Operator;
+            if (account is null || account.Role != Role(proposal.CurrentRole) || account.Enabled != proposal.CurrentEnabled) return null;
+            return new(this, new(registry.InstallationId, registry.Revision), account,
+                proposal.NewRole is { } role ? Role(role) : null, proposal.NewEnabled, matches);
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal CorporateHumanVaultOutcome ConfirmNamedAccess(HttpContext owner, AccessReview review, Func<bool> stillConfigured)
+    {
+        try
+        {
+            if (AuthorizedOwner(owner) is null) return CorporateHumanVaultOutcome.Denied;
+            if (!ReferenceEquals(review.Issuer, this) || !review.TakeOnce()) return CorporateHumanVaultOutcome.ReviewChanged;
+            bool Matches() => stillConfigured() && review.Matches(owner);
+            if (!Matches()) return CorporateHumanVaultOutcome.ReviewChanged;
+            var scoped = new CorporateHumanAccountVault(Path.Combine(_root, VaultFolder), review.Stamp.InstallationId,
+                _protector, Matches, _clock);
+            return review.NewRole is { } role && review.NewEnabled is { } enabled
+                ? scoped.ChangeAccess(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, role, enabled).Outcome
+                : scoped.Revoke(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration).Outcome;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return CorporateHumanVaultOutcome.Unavailable; }
     }
 
     internal CorporateHumanVaultOutcome ConfirmEnrollment(HttpContext owner, EnrollmentReview review, string password,

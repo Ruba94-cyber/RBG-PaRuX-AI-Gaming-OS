@@ -97,6 +97,35 @@ namespace PaRuX.Services
             return valid ? result : throw new LocalAiException("Invalid local account enrollment response.");
         }
 
+        internal async Task<CorporateNamedAccountAccessSnapshot?> ReviewNamedCorporateAccessAtPeerAsync(
+            WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            var view = await ReadAuditAsync<CorporateNamedAccountAccessSnapshot>(HttpMethod.Get, CorporateNamedAccountAccess.Route,
+                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+            return view.IsDisplayable() ? view : null;
+        }
+
+        internal async Task<CorporateNamedAccountAccess> ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
+            WorkflowQueueIdentity peer, CorporateNamedAccessProposal? proposal, string? review, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            object request = proposal?.IsValid() == true && review is null ? proposal
+                : proposal is null && CorporateNamedAccountSetup.IsReview(review) ? new CorporateNamedAccessConfirmation(review!)
+                : throw new LocalAiException("Invalid local account access action.");
+            var reply = await ReadAuditAsync<CorporateNamedAccountAccess>(HttpMethod.Post, CorporateNamedAccountAccess.Route,
+                request, ct, CorporateNamedAccountAccess.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+            bool valid = reply.State switch
+            {
+                CorporateNamedAccountAccess.Ready => proposal is not null && CorporateNamedAccountSetup.IsReview(reply.Review),
+                CorporateNamedAccountAccess.Applied => review is not null && reply.Review is null,
+                CorporateNamedAccountSetup.Changed or CorporateNamedAccountSetup.Unavailable or CorporateNamedAccountAccess.Busy
+                    => reply.Review is null,
+                _ => false
+            };
+            return valid ? reply : throw new LocalAiException("Invalid local account access response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.

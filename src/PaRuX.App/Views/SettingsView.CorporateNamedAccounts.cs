@@ -66,16 +66,17 @@ public sealed partial class SettingsView
                 if (Owns()) status.Text = unavailable;
                 return;
             }
-            var review = await _namedAccountVisit.ReadIfCurrentAsync(visit, VisibleRoot,
-                async ct => await OwnerRecordsClient.Current.ReviewCorporateNamedAccountsAtPeerAsync(peer, ct)
+            var snapshot = await _namedAccountVisit.ReadIfCurrentAsync(visit, VisibleRoot,
+                async ct => await OwnerRecordsClient.Current.ReviewNamedCorporateAccessAtPeerAsync(peer, ct)
                              ?? throw new LocalAiException("Local account review unavailable."));
             if (!Owns()) return;
-            if (review is null || PaRuXServerController.TryReadReviewedCoreIdentity() != peer || !Owns())
+            if (snapshot is null || PaRuXServerController.TryReadReviewedCoreIdentity() != peer || !Owns())
             {
                 if (Owns()) status.Text = unavailable;
                 return;
             }
 
+            var review = snapshot.Review;
             status.Text = review.State switch
             {
                 CorporateNamedAccountReview.Unconfigured => T("Local account setup has not been configured.",
@@ -178,6 +179,19 @@ public sealed partial class SettingsView
                 string saved = account.Enabled ? T("Enabled in the store", "Abilitato nell’archivio")
                     : T("Disabled in the store", "Disabilitato nell’archivio");
                 list.Children.Add(Line($"{name} · {role} · {saved}"));
+                if (account.DisplayName is not null && snapshot.Selection is { } selection)
+                {
+                    var access = new Button { Content = T("Review saved access", "Verifica accesso salvato") };
+                    var revoke = new Button { Content = T("Review session revocation", "Verifica revoca sessioni") };
+                    AutomationProperties.SetName(access, $"{access.Content}: {name}");
+                    AutomationProperties.SetName(revoke, $"{revoke.Content}: {name}");
+                    access.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, access, list, status,
+                        VisibleRoot, Owns, peer, visit, account, selection, revokeOnly: false);
+                    revoke.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, revoke, list, status,
+                        VisibleRoot, Owns, peer, visit, account, selection, revokeOnly: true);
+                    list.Children.Add(access);
+                    list.Children.Add(revoke);
+                }
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -189,6 +203,112 @@ public sealed partial class SettingsView
             if (Owns()) button.IsEnabled = true;
         }
     }
+    private async Task ChangeNamedAccountAccessAsync(Button refresh, Button button, StackPanel list, TextBlock status,
+        Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit,
+        CorporateNamedAccountRow account, string selection, bool revokeOnly)
+    {
+        bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
+        if (!refresh.IsEnabled || !button.IsEnabled || account.DisplayName is not { } name
+            || visibleRoot() is not { } root || !Current()) return;
+        refresh.IsEnabled = button.IsEnabled = false;
+        string Role(string selected) => selected == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
+        string Saved(bool value) => value ? T("Enabled in the store", "Abilitato nell’archivio")
+            : T("Disabled in the store", "Disabilitato nell’archivio");
+        string? role = null;
+        bool? enabled = null;
+        try
+        {
+            if (!revokeOnly)
+            {
+                var roles = new ComboBox { Header = T("Saved role", "Ruolo salvato") };
+                roles.Items.Add(Role(CorporateNamedAccountReview.Viewer));
+                roles.Items.Add(Role(CorporateNamedAccountReview.Operator));
+                roles.SelectedIndex = account.Role == CorporateNamedAccountReview.Viewer ? 0 : 1;
+                var flags = new ComboBox { Header = T("Saved status", "Stato salvato") };
+                flags.Items.Add(Saved(false));
+                flags.Items.Add(Saved(true));
+                flags.SelectedIndex = account.Enabled ? 1 : 0;
+                var fields = new StackPanel();
+                fields.Children.Add(Line(name));
+                fields.Children.Add(roles);
+                fields.Children.Add(flags);
+                var select = new ContentDialog
+                {
+                    XamlRoot = root, Title = T("Review saved account access", "Verifica accesso salvato dell’account"),
+                    Content = fields, PrimaryButtonText = T("Review change", "Verifica modifica"),
+                    CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+                };
+                if (await select.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                if (roles.SelectedIndex is not (0 or 1) || flags.SelectedIndex is not (0 or 1)) return;
+                role = roles.SelectedIndex == 0 ? CorporateNamedAccountReview.Viewer : CorporateNamedAccountReview.Operator;
+                enabled = flags.SelectedIndex == 1;
+                if (role == account.Role && enabled == account.Enabled)
+                {
+                    status.Text = T("No change selected.", "Nessuna modifica selezionata.");
+                    return;
+                }
+            }
+
+            var request = new CorporateNamedAccessProposal(selection, name, account.Role, account.Enabled,
+                revokeOnly ? CorporateNamedAccountAccess.Revoke : CorporateNamedAccountAccess.Change, role, enabled);
+            if (!Current()) return;
+            var reviewed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
+                peer, request, null, visit.Token);
+            if (!Current()) return;
+            if (reviewed.State != CorporateNamedAccountAccess.Ready || reviewed.Review is not string nonce)
+            {
+                list.Children.Clear();
+                status.Text = reviewed.State == CorporateNamedAccountAccess.Busy
+                    ? T("One account operation is in progress. Review local accounts again later.",
+                        "È in corso un’operazione su un account. Verifica gli account locali più tardi.")
+                    : T("This account view is no longer current. Review local accounts again.",
+                        "Questa vista dell’account non è più attuale. Verifica di nuovo gli account locali.");
+                return;
+            }
+
+            string detail = revokeOnly
+                ? T("This invalidates prior session authorization. Saved role and status will not change. Sign-in remains unavailable.",
+                    "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’accesso resta indisponibile.")
+                : T("This saves the role and status and invalidates prior session authorization. It does not enable sign-in.",
+                    "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’accesso non verrà abilitato.");
+            string current = $"{Role(account.Role)} · {Saved(account.Enabled)}";
+            string changes = revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
+            var confirmation = new ContentDialog
+            {
+                XamlRoot = root,
+                Title = revokeOnly ? T("Revoke authorization for prior sessions?", "Revocare l’autorizzazione delle sessioni precedenti?")
+                    : T("Save this account access change?", "Salvare questa modifica di accesso?"),
+                Content = new TextBlock { Text = string.Join(Environment.NewLine, name, changes, string.Empty, detail), TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = revokeOnly ? T("Confirm revocation", "Conferma revoca") : T("Confirm change", "Conferma modifica"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            if (!Current() || await confirmation.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+            var confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
+                peer, null, nonce, visit.Token);
+            if (!Current()) return;
+            list.Children.Clear();
+            status.Text = confirmed.State == CorporateNamedAccountAccess.Applied
+                ? (revokeOnly
+                    ? T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali.")
+                    : T("Account access saved. Sign-in was not enabled. Review local accounts again.", "Accesso dell’account salvato. L’accesso non è stato abilitato. Verifica di nuovo gli account locali."))
+                : T("The action was not confirmed. Review local accounts again before another action.",
+                    "Azione non confermata. Verifica di nuovo gli account locali prima di procedere.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (owns())
+            {
+                list.Children.Clear();
+                status.Text = T("The result could not be confirmed. Review local accounts again; nothing was retried.",
+                    "Impossibile confermare l’esito. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
+            }
+        }
+        finally
+        {
+            if (owns()) refresh.IsEnabled = button.IsEnabled = true;
+        }
+    }
+
     private async Task EnrollDisabledCorporateAccountAsync(Button refresh, Button enroll, StackPanel list, TextBlock status,
         Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit)
     {

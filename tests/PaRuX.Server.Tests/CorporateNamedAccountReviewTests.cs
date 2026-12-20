@@ -171,6 +171,11 @@ public sealed class CorporateNamedAccountReviewTests
         Assert.Contains("HttpMethod.Post, CorporateNamedAccountSetup.Route", reader);
         Assert.Contains("CorporateNamedAccountSetup.MaximumBytes,", reader);
         Assert.DoesNotContain("allowExplicitRetry: true", reader);
+        Assert.Contains("HttpMethod.Get, CorporateNamedAccountAccess.Route", reader);
+        Assert.Contains("HttpMethod.Post, CorporateNamedAccountAccess.Route", reader);
+        Assert.Contains("ReviewNamedCorporateAccessAtPeerAsync(peer, ct)", named);
+        Assert.Contains("peer, null, nonce, visit.Token", named);
+
         Assert.Contains("await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()", named);
         Assert.Contains("peer, step, nonce, visit.Token", named);
         Assert.Contains("DefaultButton = ContentDialogButton.Close", named);
@@ -391,9 +396,10 @@ public sealed class CorporateNamedAccountReviewTests
         return JsonSerializer.Deserialize<CorporateNamedAccountSetup>(reply.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    private static RouteEndpoint Route(WebApplication app, string path) =>
+    private static RouteEndpoint Route(WebApplication app, string path, string method = "GET") =>
         Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>(),
-            endpoint => endpoint.RoutePattern.RawText == path);
+            endpoint => endpoint.RoutePattern.RawText == path
+                && endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains(method));
 
     private static Task<(int Status, string Body)> Setup(WebApplication app, string payload, HttpContext? context = null) =>
         Post(app, CorporateNamedAccountSetup.Route, payload, context);
@@ -402,7 +408,7 @@ public sealed class CorporateNamedAccountReviewTests
         Action<string, string, string>? audit = null)
     {
         context ??= Principal("desktop");
-        var route = Route(app, path);
+        var route = Route(app, path, "POST");
         Assert.Equal(new[] { "POST" }, route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
         Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
         await using var body = new MemoryStream();
@@ -645,6 +651,238 @@ public sealed class CorporateNamedAccountReviewTests
     private static string EnrollName(string displayName, string role = "viewer") => JsonSerializer.Serialize(new { displayName, role });
     private static string EnrollSecret(string review, string password = "synthetic enrollment passphrase") =>
         JsonSerializer.Serialize(new { review, password });
+
+    [Theory]
+    [InlineData("web:fixture", "127.0.0.1", true)]
+    [InlineData("device:fixture", "127.0.0.1", true)]
+    [InlineData("apikey:fixture", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Named_access_review_never_uses_paired_browser_provider_or_standard_authority(string? actor,
+        string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException());
+        Assert.Equal(403, (await AccessSnapshot(app, Principal(actor, remote))).Status);
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route,
+            AccessProposal(new string('F', 32)), Principal(actor, remote))).Status);
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route,
+            AccessConfirm(new string('F', 32)), Principal(actor, remote))).Status);
+    }
+
+    [Fact]
+    public async Task Exact_saved_access_and_separate_revocation_publish_one_generation_each_and_keep_other_accounts()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        var account = vault.Enroll(owner, new(installation, 0), "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        var other = vault.Enroll(owner, new(installation, 1), "Other Fixture", CorporateHumanRole.Viewer, "secondary fixture secret").Account!;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var displayed = await AccessSnapshot(app, owner);
+        Assert.Equal(200, displayed.Status);
+        Assert.Equal("no-store", displayed.Cache);
+        Assert.DoesNotContain(account.Id, displayed.Body);
+        Assert.DoesNotContain(other.Id, displayed.Body);
+        Assert.DoesNotContain(installation, displayed.Body);
+        Assert.DoesNotContain("generation", displayed.Body, StringComparison.OrdinalIgnoreCase);
+        var selections = JsonSerializer.Deserialize<CorporateNamedAccountAccessSnapshot>(displayed.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(selections.IsDisplayable());
+        string selection = selections.Selection!;
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(new string('A', 32)))).State);
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(selection, name: "exact fixture"))).State);
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(selection, currentRole: "operator"))).State);
+        var review = await Act(app, AccessProposal(selection));
+        Assert.Equal("ready", review.State);
+        Assert.False(vault.ReadReviewedAccounts(owner)!.Accounts[account.Id].Enabled);
+        Assert.Equal("applied", (await Act(app, AccessConfirm(review.Review!))).State);
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(review.Review!))).State);
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(selection))).State);
+        var changed = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(3, changed.Revision);
+        Assert.Equal(CorporateHumanRole.Operator, changed.Accounts[account.Id].Role);
+        Assert.True(changed.Accounts[account.Id].Enabled);
+        Assert.Equal(2, changed.Accounts[account.Id].SessionGeneration);
+        Assert.Equal(other, changed.Accounts[other.Id]);
+
+        string fresh = await AccessSelection(app);
+        var revoke = await Act(app, AccessProposal(fresh, currentRole: "operator", currentEnabled: true, revoke: true));
+        Assert.Equal("ready", revoke.State);
+        Assert.Equal("applied", (await Act(app, AccessConfirm(revoke.Review!))).State);
+        var revoked = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(4, revoked.Revision);
+        Assert.Equal(changed.Accounts[account.Id] with { SessionGeneration = 3 }, revoked.Accounts[account.Id]);
+        Assert.Equal(other, revoked.Accounts[other.Id]);
+        var events = vault.ReadOwnerAudit(owner, 10)!.Entries;
+        Assert.Equal(new[] { CorporateHumanAuditAction.RevokeSessions, CorporateHumanAuditAction.ChangeAccess },
+            events.Take(2).Select(entry => entry.Action));
+
+        var disable = await Act(app, AccessProposal(await AccessSelection(app), currentRole: "operator",
+            currentEnabled: true, newRole: "operator", newEnabled: false));
+        Assert.Equal("ready", disable.State);
+        Assert.Equal("applied", (await Act(app, AccessConfirm(disable.Review!))).State);
+        var disabled = vault.ReadReviewedAccounts(owner)!;
+        Assert.False(disabled.Accounts[account.Id].Enabled);
+        Assert.Equal(4, disabled.Accounts[account.Id].SessionGeneration);
+        Assert.Equal(other, disabled.Accounts[other.Id]);
+    }
+
+    [Fact]
+    public async Task Stale_visible_snapshot_matching_after_ABA_and_competing_review_cannot_write()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string install = sandbox.InstallationId();
+        var account = vault.Enroll(owner, new(install, 0), "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        string stale = await AccessSelection(app);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied,
+            vault.ChangeAccess(owner, new(install, 1), account.Id, 1, CorporateHumanRole.Operator, true).Outcome);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied,
+            vault.ChangeAccess(owner, new(install, 2), account.Id, 2, CorporateHumanRole.Viewer, false).Outcome);
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(stale))).State);
+        string fresh = await AccessSelection(app);
+        var proposal = await Act(app, AccessProposal(fresh));
+        Assert.Equal("ready", proposal.State);
+        var latest = await Act(app, AccessProposal(fresh, revoke: true));
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(proposal.Review!))).State);
+        Assert.Equal("ready", latest.State);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(install, 3), account.Id, 3).Outcome);
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(latest.Review!))).State);
+        Assert.Equal(4, vault.ReadReviewedAccounts(owner)!.Revision);
+    }
+
+    [Fact]
+    public async Task Expired_selection_and_consent_and_a_changed_Windows_owner_do_not_commit()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Enroll(owner, new(sandbox.InstallationId(), 0),
+            "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret").Outcome);
+        var clock = new SetupClock();
+        string ownerId = "fixture-owner";
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, sandbox.Protector, () => true, () => ownerId), clock);
+        string stale = await AccessSelection(app);
+        clock.Advance();
+        Assert.Equal("review-changed", (await Act(app, AccessProposal(stale))).State);
+        string? expired = (await Act(app, AccessProposal(await AccessSelection(app)))).Review;
+        Assert.True(CorporateNamedAccountSetup.IsReview(expired));
+        clock.Advance();
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(expired!))).State);
+        string? retired = (await Act(app, AccessProposal(await AccessSelection(app)))).Review;
+        Assert.True(CorporateNamedAccountSetup.IsReview(retired));
+        ownerId = "different-owner-fixture";
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(retired!))).State);
+        Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+        Assert.Equal(1, vault.ReadReviewedAccounts(owner)!.Revision);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task One_access_confirmation_stages_while_competitors_are_busy_and_retirement_rolls_back(
+        bool cancel, bool leaveProfile)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var account = vault.Enroll(owner, new(sandbox.InstallationId(), 0), "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var abort = new CancellationTokenSource();
+        bool corporate = true;
+        var protection = new PausedProtection(sandbox.Protector, () =>
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+        });
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () =>
+            new(sandbox.Package, sandbox.Server, protection, () => corporate, () => "fixture-owner"));
+        string selection = await AccessSelection(app);
+        var proposed = await Act(app, AccessProposal(selection));
+        var committing = Principal("desktop");
+        committing.RequestAborted = abort.Token;
+        var first = Task.Run(() => Post(app, CorporateNamedAccountAccess.Route, AccessConfirm(proposed.Review!), committing));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Equal("busy", (await Act(app, AccessConfirm(proposed.Review!))).State);
+            Assert.Equal("busy", (await Act(app, AccessProposal(selection))).State);
+            if (cancel) abort.Cancel();
+            if (leaveProfile)
+            {
+                corporate = false;
+                Assert.Equal(403, (await AccessSnapshot(app, owner)).Status);
+                corporate = true;
+            }
+        }
+        finally { release.Set(); }
+        var result = await first;
+        if (cancel) Assert.Equal(403, result.Status);
+        else Assert.Equal(leaveProfile ? "review-changed" : "applied", Parse(result).State);
+        var saved = vault.ReadReviewedAccounts(owner)!;
+        Assert.Equal(!(cancel || leaveProfile), saved.Accounts[account.Id].Enabled);
+        Assert.Equal(cancel || leaveProfile ? 1 : 2, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
+
+    [Fact]
+    public async Task Strict_access_shapes_cannot_supply_IDs_generations_or_change_during_confirmation()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException());
+        string nonce = new string('A', 32);
+        foreach (string command in new[]
+        {
+            JsonSerializer.Serialize(new { review = nonce, name = "Exact Fixture" }),
+            JsonSerializer.Serialize(new { review = nonce, id = nonce }),
+            JsonSerializer.Serialize(new { review = nonce, generation = 1 }),
+            """{"review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","review":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""",
+            "{}",
+            AccessConfirm(nonce).PadRight(CorporateNamedAccountAccess.MaximumRequestBytes + 1)
+        })
+            Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route, command, null)).Status);
+    }
+
+    private static async Task<(int Status, string Body, string Cache)> AccessSnapshot(WebApplication app, HttpContext? context = null)
+    {
+        context ??= Principal("desktop");
+        var route = Route(app, CorporateNamedAccountAccess.Route);
+        Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
+        await using var body = new MemoryStream();
+        context.Request.Path = CorporateNamedAccountAccess.Route;
+        context.Request.Method = HttpMethods.Get;
+        context.SetEndpoint(route);
+        context.RequestServices = app.Services;
+        context.Response.Body = body;
+        await route.RequestDelegate!(context);
+        return (context.Response.StatusCode, System.Text.Encoding.UTF8.GetString(body.ToArray()), context.Response.Headers.CacheControl.ToString());
+    }
+
+    private static async Task<string> AccessSelection(WebApplication app) =>
+        JsonSerializer.Deserialize<CorporateNamedAccountAccessSnapshot>((await AccessSnapshot(app)).Body,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!.Selection!;
+
+    private static string AccessProposal(string selection, string name = "Exact Fixture", string currentRole = "viewer",
+        bool currentEnabled = false, bool revoke = false, string newRole = "operator", bool newEnabled = true) => JsonSerializer.Serialize(new
+        {
+            selection, name, currentRole, currentEnabled,
+            action = revoke ? CorporateNamedAccountAccess.Revoke : CorporateNamedAccountAccess.Change,
+            newRole = revoke ? null : newRole, newEnabled = revoke ? (bool?)null : newEnabled
+        });
+
+    private static string AccessConfirm(string review) => JsonSerializer.Serialize(new { review });
+    private static async Task<CorporateNamedAccountSetup> Act(WebApplication app, string payload) =>
+        Parse(await Post(app, CorporateNamedAccountAccess.Route, payload, null));
 
     private static void AssertReview(string body, string expectedState)
     {

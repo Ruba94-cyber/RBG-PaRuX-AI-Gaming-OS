@@ -1,0 +1,182 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using PaRuX.Contracts;
+
+namespace PaRuX.Server;
+
+/// <summary>One desktop-owner-reviewed access change or generation invalidation. No sign-in.</summary>
+internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
+    Func<CorporateHumanInstallationBootstrap?> bootstrap, TimeProvider clock)
+{
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+    private readonly object _gate = new();
+    private Pending? _pending;
+    private Snapshot? _snapshot;
+    private sealed class Snapshot(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
+        CorporateHumanReviewStamp stamp)
+    {
+        internal string Nonce { get; } = nonce;
+        internal long ReviewedAt { get; } = reviewedAt;
+        internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
+        internal CorporateHumanReviewStamp Stamp { get; } = stamp;
+    }
+    private bool _committing;
+    private bool _retired;
+    private sealed record Pending(string Nonce, long ReviewedAt, CorporateHumanInstallationBootstrap.AccessReview Access)
+    {
+        public override string ToString() => nameof(Pending);
+    }
+
+    private bool Allowed(HttpContext context)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return false;
+        if (corporate()) return !context.RequestAborted.IsCancellationRequested;
+        lock (_gate)
+        {
+            _pending = null;
+            _snapshot = null;
+            _retired = true;
+        }
+        return false;
+    }
+
+    internal IResult Read(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Allowed(context)) return Denied();
+        lock (_gate)
+        {
+            if (_committing) return Results.Ok(new CorporateNamedAccountAccessSnapshot(
+                CorporateNamedAccountReviewEndpoints.Project(null), null));
+            if (!Allowed(context)) return Denied();
+            _snapshot = null;
+            _pending = null;
+            var issuer = bootstrap();
+            var view = issuer?.ReviewAccounts(context);
+            if (!Allowed(context) || view is { State: CorporateHumanInstallationState.Denied }) return Denied();
+            var projection = CorporateNamedAccountReviewEndpoints.Project(view);
+            string? selection = null;
+            if (issuer is not null && view is { State: CorporateHumanInstallationState.ReviewedAccounts, Accounts: { } registry })
+            {
+                selection = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                _snapshot = new(selection, clock.GetTimestamp(), issuer, new(registry.InstallationId, registry.Revision));
+            }
+            return Results.Ok(new CorporateNamedAccountAccessSnapshot(projection, selection));
+        }
+    }
+
+    internal async Task<IResult> RunAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Allowed(context)) return Denied();
+        object? request = await ReadExactAsync(context.Request, context.RequestAborted);
+        if (!Allowed(context)) return Denied();
+        if (request is CorporateNamedAccessProposal proposal)
+        {
+            lock (_gate)
+            {
+                if (!Allowed(context)) return Denied();
+                if (_committing) return Reply(CorporateNamedAccountAccess.Busy);
+                if (_snapshot is not { } shown || shown.Nonce != proposal.Selection || !Fresh(shown.ReviewedAt)
+                    || !shown.Issuer.SameConfiguredRoots(bootstrap())) return Reply(CorporateNamedAccountSetup.Changed);
+                _pending = null;
+                long now = clock.GetTimestamp();
+                var review = shown.Issuer.ReviewNamedAccess(context, proposal, shown.Stamp);
+                if (!Allowed(context)) return Denied();
+                if (review is null || !Fresh(now)) return Reply(CorporateNamedAccountSetup.Changed);
+                string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                _pending = new(nonce, now, review);
+                return Reply(CorporateNamedAccountAccess.Ready, nonce);
+            }
+        }
+        if (request is not CorporateNamedAccessConfirmation confirmation) return Results.BadRequest();
+
+        Pending pending;
+        lock (_gate)
+        {
+            if (!Allowed(context)) return Denied();
+            if (_committing) return Reply(CorporateNamedAccountAccess.Busy);
+            if (_pending is not { } latest || latest.Nonce != confirmation.Review || !Fresh(latest.ReviewedAt))
+                return Reply(CorporateNamedAccountSetup.Changed);
+            pending = latest;
+            _pending = null;
+            _snapshot = null;
+            _committing = true;
+            _retired = false;
+        }
+
+        bool Current()
+        {
+            if (!Fresh(pending.ReviewedAt) || !Allowed(context)
+                || !pending.Access.Issuer.SameConfiguredRoots(bootstrap()) || !Allowed(context))
+                return false;
+            lock (_gate) return !_retired;
+        }
+        try
+        {
+            var outcome = pending.Access.Issuer.ConfirmNamedAccess(context, pending.Access, Current);
+            if (!Allowed(context)) return Denied();
+            return Reply(outcome switch
+            {
+                CorporateHumanVaultOutcome.Applied => CorporateNamedAccountAccess.Applied,
+                CorporateHumanVaultOutcome.ReviewChanged or CorporateHumanVaultOutcome.Denied => CorporateNamedAccountSetup.Changed,
+                _ => CorporateNamedAccountSetup.Unavailable
+            });
+        }
+        finally
+        {
+            lock (_gate) _committing = false;
+        }
+    }
+
+    private bool Fresh(long reviewedAt)
+    {
+        long now = clock.GetTimestamp();
+        return now >= reviewedAt && clock.GetElapsedTime(reviewedAt, now) <= Lifetime;
+    }
+
+    private static IResult Denied() => Results.StatusCode(StatusCodes.Status403Forbidden);
+    private static IResult Reply(string state, string? review = null) =>
+        Results.Ok(new CorporateNamedAccountAccess(state, review));
+
+    private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true
+    };
+
+    private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken token)
+    {
+        if (!request.HasJsonContentType() || request.ContentLength is > CorporateNamedAccountAccess.MaximumRequestBytes)
+            return null;
+        byte[] data = new byte[CorporateNamedAccountAccess.MaximumRequestBytes + 1];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            int length = 0;
+            while (length < data.Length)
+            {
+                int read = await request.Body.ReadAsync(data.AsMemory(length), timeout.Token);
+                if (read == 0) break;
+                length += read;
+            }
+            if (length == data.Length) return null;
+            using var document = JsonDocument.Parse(data.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (document.RootElement.TryGetProperty("review", out _))
+            {
+                var confirm = document.RootElement.Deserialize<CorporateNamedAccessConfirmation>(Wire);
+                return CorporateNamedAccountSetup.IsReview(confirm?.Review) ? confirm : null;
+            }
+            var proposal = document.RootElement.Deserialize<CorporateNamedAccessProposal>(Wire);
+            return proposal is not null && proposal.IsValid() ? proposal : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or OperationCanceledException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally { CryptographicOperations.ZeroMemory(data); }
+    }
+}

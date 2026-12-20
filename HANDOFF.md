@@ -1,3 +1,9 @@
+## 2026-12-20 — Review and apply named Corporate account access
+
+Actual linked in-process owner route, sealed reopened SQLite and exact Settings callback replay passed 177/177. Role, enabled status and independent session-generation revocation use the exact account and registry snapshot; stale A-to-B-to-A list state, denied actors, cancellation, concurrent busy, changed owner/profile and duplicate or expired actions do not overwrite newer state. No account IDs or generations leave the reviewed transport; witnessed output names/roles stay restricted and no actions are offered for withheld names. This does not enable sign-in, alter paired-device roles or enforce actual human sessions. Native WinUI, Windows peer attestation, provisioning, DPAPI/ACL and real users/sessions remain NOT RUN.
+
+Integration range base `3afa3d8`.
+
 ## 2026-12-20 — Guide native storyboard recovery and verify decoded scene order
 
 The new Python guided Windows acceptance runner passed 11/11 offline cases, including real local Linux FFmpeg/ffprobe composite positives and wrong original-job, swapped decoded image/sound and missing-silence refusals. The existing independent range-edit checker passed a further 8/8. The owner command in the validation README hashes reviewed binaries, creates a new local synthetic fixture and instructs the operator to recover the exact preexisting job after closing and reopening Chat, without starting PaRuX or altering its journals. Its independent decoder verifies output order and narration; operator observations are not inferred from that test. Unsupported or noninteractive platforms report NOT RUN before I/O. Native WinUI, running Core close/reopen, managed encoder, GPU and actual character continuity remain NOT RUN.

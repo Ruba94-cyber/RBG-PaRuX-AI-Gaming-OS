@@ -1,0 +1,46 @@
+using System.Text.Json.Serialization;
+
+namespace PaRuX.Contracts;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CorporateNamedAccountAccess(string State, string? Review)
+{
+    internal const string Route = "/api/v2/corporate/named-accounts/reviewed-access";
+    internal const string Change = "change-saved-access";
+    internal const string Revoke = "revoke-prior-sessions";
+    internal const string Ready = "ready";
+    internal const string Applied = "applied";
+    internal const string Busy = "busy";
+    internal const int MaximumResponseBytes = 256;
+    internal const int MaximumRequestBytes = 768;
+
+    public override string ToString() => nameof(CorporateNamedAccountAccess);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CorporateNamedAccountAccessSnapshot(CorporateNamedAccountReview Review, string? Selection)
+{
+    internal bool IsDisplayable() => Review is not null && Review.IsDisplayable()
+        && (Review.State == CorporateNamedAccountReview.Reviewed
+            ? CorporateNamedAccountSetup.IsReview(Selection) : Selection is null);
+
+    public override string ToString() => nameof(CorporateNamedAccountAccessSnapshot);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record CorporateNamedAccessProposal(string Selection, string Name, string CurrentRole, bool CurrentEnabled,
+    string Action, string? NewRole, bool? NewEnabled)
+{
+    internal bool IsValid() => CorporateNamedAccountSetup.IsReview(Selection) && CorporateNamedAccountReview.IsDisplayNameSafe(Name)
+        && CorporateNamedAccountEnrollment.IsRole(CurrentRole)
+        && (Action == CorporateNamedAccountAccess.Revoke && NewRole is null && NewEnabled is null
+            || Action == CorporateNamedAccountAccess.Change && CorporateNamedAccountEnrollment.IsRole(NewRole)
+            && NewEnabled is not null && (CurrentRole != NewRole || CurrentEnabled != NewEnabled));
+    public override string ToString() => nameof(CorporateNamedAccessProposal);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record CorporateNamedAccessConfirmation(string Review)
+{
+    public override string ToString() => nameof(CorporateNamedAccessConfirmation);
+}
