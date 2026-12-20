@@ -13,6 +13,9 @@ internal sealed class TypeScriptSyntaxPack : IDisposable
     private const string WorkerHash = "e53f339fce6ca5c77f0dc0964465a6299213f50d760c4cd5260417d960d74062";
     private const string CompilerHash = "569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39";
 
+    // Bind reviewed syntax receipts to the pinned runtime, worker and compiler as one package.
+    internal const string ReceiptIdentity = TypeScriptSyntaxProtocol.ProviderIdentity + ":" + NodeHash + ":" + WorkerHash + ":" + CompilerHash;
+
     private readonly FileStream _node;
     private readonly FileStream _worker;
     private readonly FileStream _compiler;

@@ -114,7 +114,7 @@ internal sealed class TypeScriptSyntaxProcess : ITypeScriptDeclarationSource
         return start;
     }
 
-    public bool IsAvailable => !_failed && !_disposed;
+    public bool IsAvailable => !_failed && !_disposed && !_process.HasExited;
 
     public IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? TryRead(string extension, byte[] bytes, CancellationToken ct)
     {

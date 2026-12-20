@@ -8,6 +8,7 @@ namespace PaRuX.Server.ContextGraph;
 internal static class TypeScriptSyntaxProtocol
 {
     internal const int Version = 2;
+    internal const string ProviderIdentity = "typescript-6.0.3";
     internal const int MaximumSourceCharacters = 256 * 1024;
     internal const int MaximumFrameBytes = 2 * 1024 * 1024;
     private const int MaximumDeclarations = 1024;

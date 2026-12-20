@@ -102,7 +102,9 @@ public sealed class RepoIndexService
 
     // Build only the caller-supplied snapshot on a private store. No discovery, Git, embeddings or prune.
     internal static RepoIndexResult ProjectSnapshotForStage(ContextGraphStore stage, string root,
-        IReadOnlyList<RepoIndexStageEvidence.CapturedFile> files, CancellationToken ct, Action<int>? afterFile = null)
+        IReadOnlyList<RepoIndexStageEvidence.CapturedFile> files, CancellationToken ct, Action<int>? afterFile = null,
+        ITypeScriptDeclarationSource? certifiedTypeScript = null,
+        Action<string, IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>>? observeTypeScript = null)
     {
         stage.RequireIsolatedRepoStageScope(RepoScope(root));
         var projector = new RepoIndexService(stage);
@@ -115,7 +117,8 @@ public sealed class RepoIndexService
             FileHistoryEvidence? history = file.SuppliedHistory is { } supplied
                 ? new(supplied.CommitCount, supplied.LastCommitUnix) : null;
             var projection = projector.ProjectFileContent(root, file.Path, path, file.Bytes,
-                file.Lines, history, out int count, ct, RepoIndexStageEvidence.MaxSymbolsPerFile);
+                file.Lines, history, out int count, ct, RepoIndexStageEvidence.MaxSymbolsPerFile,
+                typeScript: certifiedTypeScript, observeCertifiedTypeScript: observeTypeScript);
             symbols += count;
             indexed.Add(file.Path, projection);
             afterFile?.Invoke(indexed.Count);
@@ -603,11 +606,15 @@ public sealed class RepoIndexService
     private static IOException SnapshotChanged() =>
         new("A repository file changed during indexing. Run synchronization again to refresh the snapshot.");
 
+    private static InvalidDataException MissingCertifiedTypeScript() =>
+        new("The reviewed repository stage requires a complete managed TypeScript syntax result.");
+
     private IndexedFile ProjectFileContent(string repoRoot, string relativePath, string fullPath, byte[] content,
         string[] lines, FileHistoryEvidence? history, out int symbolCount, CancellationToken ct = default,
         int maxSymbols = int.MaxValue, bool appendDeclarationsOnly = false,
         ITypeScriptDeclarationSource? typeScript = null, IPythonDeclarationSource? python = null,
-        string? verifiedContentHash = null)
+        string? verifiedContentHash = null,
+        Action<string, IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>>? observeCertifiedTypeScript = null)
     {
         ct.ThrowIfCancellationRequested();
         symbolCount = 0;
@@ -628,9 +635,21 @@ public sealed class RepoIndexService
         };
 
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
-        bool useTypeScript = typeScript != null && TypeScriptSyntaxProtocol.SupportsExtension(extension);
+        bool isTypeScript = TypeScriptSyntaxProtocol.SupportsExtension(extension);
+        bool requireCertifiedSyntax = isTypeScript && observeCertifiedTypeScript != null;
+        bool useTypeScript = typeScript != null && isTypeScript;
+        // Detached certification never lends the original captured array to the worker seam.
+        byte[] syntaxBytes = requireCertifiedSyntax ? (byte[])content.Clone() : content;
+        if (requireCertifiedSyntax && typeScript?.IsAvailable != true) throw MissingCertifiedTypeScript();
         IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>? syntax = useTypeScript
-            ? typeScript!.TryRead(extension, content, ct) : null;
+            ? typeScript!.TryRead(extension, syntaxBytes, ct) : null;
+        if (requireCertifiedSyntax)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (syntax == null || typeScript?.IsAvailable != true || !syntaxBytes.AsSpan().SequenceEqual(content))
+                throw MissingCertifiedTypeScript();
+            observeCertifiedTypeScript!(relativePath, syntax.ToArray());
+        }
         bool usePython = python != null && extension == ".py";
         var pythonSyntax = usePython ? python!.TryRead(content, ct) : null;
         if (appendDeclarationsOnly && ((useTypeScript && syntax is null) || (usePython && pythonSyntax is null)))
@@ -660,7 +679,7 @@ public sealed class RepoIndexService
             string metadata = "{\"relativePath\":" + JsonQuote(relativePath)
                 + ",\"signature\":" + JsonQuote(signature)
                 + ",\"line\":" + lineNumber
-                + (syntax != null ? ",\"syntaxProvider\":\"typescript-6.0.3\""
+                + (syntax != null ? ",\"syntaxProvider\":" + JsonQuote(TypeScriptSyntaxProtocol.ProviderIdentity)
                     : pythonSyntax != null ? ",\"syntaxProvider\":\"python-3.15.1\"" : string.Empty)
                 + (hasJvmAlias && qualifiedJvm!.QualifiedName == name
                     ? ",\"jvmQualifiedDeclarationVersion\":" + JvmQualifiedDeclarationIndex.Version

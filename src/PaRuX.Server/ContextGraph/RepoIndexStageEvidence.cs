@@ -22,11 +22,18 @@ internal static class RepoIndexStageEvidence
     internal readonly record struct HistoryObservation(int CommitCount, long LastCommitUnix);
     internal readonly record struct HistoryEntry(string RelativePath, HistoryObservation? Observation);
     internal sealed record SuppliedHistoryPlan(HistoryProvenance Provenance, IReadOnlyList<HistoryEntry> Entries);
+    // Existing stages remain lexical-only with their original fingerprint. An explicit
+    // certified intent cannot resume or finalize using that weaker mode for the same bytes.
+    internal enum SyntaxMode { LexicalOnly = 0, ManagedTypeScriptRequired = 1 }
+
     internal sealed record Result(string RepositoryRoot, string SnapshotSha256, int Files, int Symbols,
         int Containment, int TestRelations, int DependencyRelations, int CallRelations, int TopologyInputs)
     {
         public HistoryProvenance History { get; init; }
         public int FilesWithSuppliedHistory { get; init; }
+        public SyntaxMode Syntax { get; init; }
+        public int TypeScriptAstFiles { get; init; }
+        public string? ReviewedSourceSha256 { get; init; }
     }
 
     internal enum EntityKind { File, Symbol }
@@ -151,6 +158,23 @@ internal static class RepoIndexStageEvidence
             CancellationToken ct, Action<string, int> afterFileForTest) =>
             PrepareHistoryCore(canonicalLocalRoot, snapshot, history, expectedSnapshotSha256, ct, afterFileForTest);
 
+        internal static PreparedRepoProjection PrepareWithManagedTypeScript(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+            SuppliedHistoryPlan? history, Result reviewed, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(reviewed);
+            return RunProof(canonicalLocalRoot, snapshot, history, null, ct, null,
+                (verified, token) => new PreparedRepoProjection(verified, token), SyntaxMode.ManagedTypeScriptRequired, reviewed: reviewed);
+        }
+
+        internal static PreparedRepoProjection PrepareWithManagedTypeScriptForTests(string canonicalLocalRoot,
+            IReadOnlyList<InputFile> snapshot, Result reviewed, CancellationToken ct,
+            Func<CancellationToken, ITypeScriptDeclarationSource?> parser, Action<string, int>? afterFile = null)
+        {
+            ArgumentNullException.ThrowIfNull(reviewed);
+            return RunProof(canonicalLocalRoot, snapshot, null, null, ct, afterFile,
+                (verified, token) => new PreparedRepoProjection(verified, token), SyntaxMode.ManagedTypeScriptRequired, parser, reviewed);
+        }
+
         private static PreparedRepoProjection PrepareHistoryCore(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
             SuppliedHistoryPlan history, string expectedSnapshotSha256, CancellationToken ct,
             Action<string, int>? afterFileForTest)
@@ -180,9 +204,20 @@ internal static class RepoIndexStageEvidence
         return RunProof(canonicalLocalRoot, snapshot, history, null, ct, null, (verified, _) => verified.Counts);
     }
 
+    internal static Result BuildWithManagedTypeScript(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+        SuppliedHistoryPlan? history, CancellationToken ct) =>
+        RunProof(canonicalLocalRoot, snapshot, history, null, ct, null, (verified, _) => verified.Counts,
+            SyntaxMode.ManagedTypeScriptRequired);
+
+    internal static Result BuildWithManagedTypeScriptForTests(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
+        CancellationToken ct, Func<CancellationToken, ITypeScriptDeclarationSource?> parser) =>
+        RunProof(canonicalLocalRoot, snapshot, null, null, ct, null, (verified, _) => verified.Counts,
+            SyntaxMode.ManagedTypeScriptRequired, parser);
+
     private static T RunProof<T>(string canonicalLocalRoot, IReadOnlyList<InputFile> snapshot,
         SuppliedHistoryPlan? suppliedHistory, string? expectedDigest, CancellationToken ct, Action<string, int>? afterFileForTest,
-        Func<VerifiedStage, CancellationToken, T> finish)
+        Func<VerifiedStage, CancellationToken, T> finish, SyntaxMode syntaxMode = SyntaxMode.LexicalOnly,
+        Func<CancellationToken, ITypeScriptDeclarationSource?>? parserForTests = null, Result? reviewed = null)
     {
         ct.ThrowIfCancellationRequested();
         string root = ValidateRoot(canonicalLocalRoot);
@@ -192,7 +227,13 @@ internal static class RepoIndexStageEvidence
         var token = deadline.Token;
         var files = Capture(snapshot, token);
         HistoryProvenance history = CaptureHistory(files, suppliedHistory, token);
-        string digest = Fingerprint(root, files, history, token);
+        string digest = Fingerprint(root, files, history, token, syntaxMode);
+        if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired && !files.Any(file => IsTypeScript(file.Path)))
+            throw new InvalidDataException("A managed TypeScript stage requires at least one supported TypeScript source.");
+        if (reviewed != null && (reviewed.Syntax != SyntaxMode.ManagedTypeScriptRequired
+            || reviewed.RepositoryRoot != root || reviewed.History != history
+            || !string.Equals(digest, reviewed.ReviewedSourceSha256, StringComparison.Ordinal)))
+            throw new InvalidDataException("Repository syntax review does not match the admitted captured source.");
         if (expectedDigest != null && !string.Equals(digest, expectedDigest, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Repository projection snapshot does not match its admitted identity.");
         EnsureLocalTempRoot();
@@ -204,10 +245,25 @@ internal static class RepoIndexStageEvidence
             if (!LocalFileProtection.RestrictToCurrentUser(directory.FullName))
                 throw new IOException("The private repository stage could not be protected.");
             var stage = ContextGraphStore.CreateIsolatedRepoStage(directory, root);
+            using ITypeScriptDeclarationSource? parser = syntaxMode == SyntaxMode.ManagedTypeScriptRequired
+                ? parserForTests is { } testFactory ? testFactory(token) : TypeScriptSyntaxProcess.TryStart(token)
+                : null;
+            if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired && parser?.IsAvailable != true)
+                throw new InvalidDataException("The reviewed managed TypeScript syntax worker is unavailable.");
+            var ast = new Dictionary<string, IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>>(StringComparer.Ordinal);
             RepoIndexResult projection = RepoIndexService.ProjectSnapshotForStage(stage, root, files, token,
-                afterFileForTest == null ? null : count => afterFileForTest(directory.FullName, count));
+                afterFileForTest == null ? null : count => afterFileForTest(directory.FullName, count),
+                parser, syntaxMode == SyntaxMode.ManagedTypeScriptRequired ? (path, declarations) => ast.Add(path, declarations) : null);
             token.ThrowIfCancellationRequested();
-            evidence = finish(ReadEvidence(stage, root, digest, files, history, projection, token), token);
+            if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired && parser?.IsAvailable != true)
+                throw new InvalidDataException("The reviewed managed TypeScript syntax worker retired during staging.");
+            string receiptDigest = syntaxMode == SyntaxMode.ManagedTypeScriptRequired
+                ? FingerprintSyntaxReceipt(digest, ast, token) : digest;
+            if (reviewed != null && !string.Equals(receiptDigest, reviewed.SnapshotSha256, StringComparison.Ordinal))
+                throw new InvalidDataException("Repository TypeScript declarations changed after review.");
+            evidence = finish(ReadEvidence(stage, root, receiptDigest, digest, files, history, projection, syntaxMode, ast, token), token);
+            if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired && parser?.IsAvailable != true)
+                throw new InvalidDataException("The reviewed managed TypeScript syntax worker retired during evidence verification.");
         }
         finally
         {
@@ -344,10 +400,20 @@ internal static class RepoIndexStageEvidence
         return HistoryProvenance.Authored;
     }
 
-    private static string Fingerprint(string root, List<CapturedFile> files, HistoryProvenance history, CancellationToken ct)
+    private static bool IsTypeScript(string path) =>
+        TypeScriptSyntaxProtocol.SupportsExtension(Path.GetExtension(path).ToLowerInvariant());
+
+    private static string Fingerprint(string root, List<CapturedFile> files, HistoryProvenance history, CancellationToken ct,
+        SyntaxMode syntaxMode = SyntaxMode.LexicalOnly)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        if (history == HistoryProvenance.LegacyUnspecified)
+        if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired)
+        {
+            hash.AppendData("parux-repo-stage-managed-syntax-v1"u8);
+            Append(Utf8.GetBytes(TypeScriptSyntaxPack.ReceiptIdentity));
+            Append([(byte)history]);
+        }
+        else if (history == HistoryProvenance.LegacyUnspecified)
             hash.AppendData("parux-repo-stage-v1"u8);
         else
         {
@@ -389,6 +455,45 @@ internal static class RepoIndexStageEvidence
         }
     }
 
+    private static string FingerprintSyntaxReceipt(string sourceDigest,
+        IReadOnlyDictionary<string, IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>> ast, CancellationToken ct)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("parux-repo-stage-syntax-receipt-v1"u8);
+        hash.AppendData(Convert.FromHexString(sourceDigest));
+        WriteInt(ast.Count);
+        foreach (var (path, declarations) in ast.OrderBy(row => row.Key, StringComparer.Ordinal))
+        {
+            ct.ThrowIfCancellationRequested();
+            WriteText(path);
+            WriteInt(declarations.Count);
+            foreach (var declaration in declarations.OrderBy(row => row.LineNumber).ThenBy(row => row.Column)
+                .ThenBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.Signature, StringComparer.Ordinal))
+            {
+                ct.ThrowIfCancellationRequested();
+                WriteInt(declaration.LineNumber);
+                WriteInt(declaration.Column);
+                WriteText(declaration.Name);
+                WriteText(declaration.Signature);
+            }
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+
+        void WriteInt(int value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes, value);
+            hash.AppendData(bytes);
+        }
+
+        void WriteText(string value)
+        {
+            byte[] bytes = Utf8.GetBytes(value);
+            WriteInt(bytes.Length);
+            hash.AppendData(bytes);
+        }
+    }
+
     private static bool MatchesHistory(string? metadata, HistoryObservation? expected)
     {
         if (metadata is not { Length: > 0 and <= 4096 }) return false;
@@ -417,11 +522,17 @@ internal static class RepoIndexStageEvidence
         catch (JsonException) { return false; }
     }
 
-    private static VerifiedStage ReadEvidence(ContextGraphStore store, string root, string digest,
-        List<CapturedFile> files, HistoryProvenance history, RepoIndexResult projection, CancellationToken ct)
+    private static VerifiedStage ReadEvidence(ContextGraphStore store, string root, string digest, string sourceDigest,
+        List<CapturedFile> files, HistoryProvenance history, RepoIndexResult projection, SyntaxMode syntaxMode,
+        IReadOnlyDictionary<string, IReadOnlyList<TypeScriptSyntaxProtocol.Declaration>> ast, CancellationToken ct)
     {
         string scope = RepoIndexService.RepoScope(root);
         var sources = files.ToDictionary(file => scope + file.Path, StringComparer.Ordinal);
+        if (syntaxMode == SyntaxMode.ManagedTypeScriptRequired &&
+            !ast.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(files.Where(file => IsTypeScript(file.Path)).Select(file => file.Path)))
+            throw new InvalidDataException("The repository stage does not have a managed syntax result for every TypeScript source.");
+        var expectedAst = ast.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Select(row => (row.Name, row.Signature, row.LineNumber)).ToHashSet(), StringComparer.Ordinal);
         // This is the entire bounded, private stage, not the live graph. Its export omits the
         // topology inputs, which are inspected separately below and charged to the same stage.
         var graph = store.ExportSnapshot();
@@ -434,11 +545,18 @@ internal static class RepoIndexStageEvidence
             ct.ThrowIfCancellationRequested();
             if (entity.Source == null || !sources.TryGetValue(entity.Source, out var file))
                 throw new InvalidDataException("Repository stage contains an unowned entity.");
-            if (history != HistoryProvenance.LegacyUnspecified && !MatchesHistory(entity.MetadataJson, file.SuppliedHistory))
+            if ((history != HistoryProvenance.LegacyUnspecified || (syntaxMode == SyntaxMode.ManagedTypeScriptRequired
+                    && IsTypeScript(file.Path))) && !MatchesHistory(entity.MetadataJson, file.SuppliedHistory))
                 throw new InvalidDataException("Repository stage entity history disagrees with its admitted source.");
             expectedMembership.Add(new(entity.EntityType, entity.Id, entity.Source));
             if (entity.EntityType == "file" && seenFiles.Add(entity.Source)) continue;
-            if (entity.EntityType == "symbol") { symbols++; continue; }
+            if (entity.EntityType == "symbol")
+            {
+                if (IsTypeScript(file.Path))
+                    VerifyTypeScriptSymbol(entity, file.Path, expectedAst.GetValueOrDefault(file.Path));
+                symbols++;
+                continue;
+            }
             throw new InvalidDataException("Repository stage contains an unexpected entity.");
         }
 
@@ -490,7 +608,7 @@ internal static class RepoIndexStageEvidence
             if (!expectedMembership.Remove(member))
                 throw new InvalidDataException("Repository stage contains unexpected membership.");
         }
-        if (expectedMembership.Count != 0)
+        if (expectedMembership.Count != 0 || expectedAst.Values.Any(remaining => remaining.Count != 0))
             throw new InvalidDataException("Repository stage membership is incomplete.");
         if (!seenFiles.SetEquals(sources.Keys) || !inputSources.SetEquals(sources.Keys) ||
             projection.FilesIndexed != sources.Count || symbols != projection.SymbolsIndexed || contains != symbols ||
@@ -500,7 +618,42 @@ internal static class RepoIndexStageEvidence
         return new(new Result(root, digest, sources.Count, symbols, contains, tests, deps, calls, topology.Count)
         {
             History = history,
-            FilesWithSuppliedHistory = files.Count(file => file.SuppliedHistory != null)
+            FilesWithSuppliedHistory = files.Count(file => file.SuppliedHistory != null),
+            Syntax = syntaxMode, TypeScriptAstFiles = ast.Count,
+            ReviewedSourceSha256 = syntaxMode == SyntaxMode.ManagedTypeScriptRequired ? sourceDigest : null
         }, files, graph.Entities, graph.Relations, topology);
     }
+    private static void VerifyTypeScriptSymbol(ContextEntityDto row, string path,
+        HashSet<(string Name, string Signature, int LineNumber)>? expected)
+    {
+        if (row.MetadataJson is not { Length: > 0 and <= 4096 } metadata)
+            throw InvalidTypeScriptStage();
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(metadata,
+                new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw InvalidTypeScriptStage();
+            bool hasProvider = root.TryGetProperty("syntaxProvider", out var provider);
+            if (expected == null)
+            {
+                if (hasProvider) throw InvalidTypeScriptStage();
+                return;
+            }
+            if (root.EnumerateObject().Any(field => field.Name is not
+                ("relativePath" or "signature" or "line" or "syntaxProvider" or "gitCommitCount" or "gitLastCommitUnix"))
+                || !hasProvider || provider.ValueKind != JsonValueKind.String || provider.GetString() != TypeScriptSyntaxProtocol.ProviderIdentity
+                || !root.TryGetProperty("relativePath", out var relativePath) || relativePath.ValueKind != JsonValueKind.String
+                || relativePath.GetString() != path
+                || !root.TryGetProperty("signature", out var signature) || signature.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("line", out var ordinal) || ordinal.ValueKind != JsonValueKind.Number
+                || !ordinal.TryGetInt32(out int line) || !expected.Remove((row.Name, signature.GetString()!, line)))
+                throw InvalidTypeScriptStage();
+        }
+        catch (JsonException) { throw InvalidTypeScriptStage(); }
+
+        static InvalidDataException InvalidTypeScriptStage() =>
+            new("Repository stage TypeScript rows do not match the reviewed syntax evidence.");
+    }
+
 }

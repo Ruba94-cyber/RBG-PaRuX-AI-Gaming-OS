@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind certified TypeScript index stages to exact captured AST evidence
+
+Actual linked RepoIndex, ordinary V2, private SQLite staging and exact publication/manifest replays passed 76/76; 66 inherited original-path checks passed. The internal certified stage uses captured bytes only and checks the existing pinned compiler identity. Its separate receipt includes the actual normalized declarations, including verified empty results, and cannot be reserved, published or finalized from lexical evidence or an alternate worker/source/reply. Legacy lexical digest and schema are unchanged. No public endpoint, real compiler process installation/use, active project reads, native Windows, 50,000-file run or performance claim.
+
+Integration range base `1f84292`.
+
 ## 2026-12-20 — Check the admitted training batch against visible CUDA capacity
 
 Actual embedded Python worker replay passed 24/24 (14/14 inherited on the original code) and linked C# threshold and refusal-marker checks passed 20/20 (8/8 inherited). Exact configured CUDA devices are not reselected; process-visible total capacity is only a conservative tier input, not measured free VRAM. A single-process plan can only downshift while preserving effective batch; incompatible resume/KTO, invalid capacities or insufficient common DDP capacity refuse before model/dataset I/O. DDP never reshapes each rank; physical all-rank stop and topology are not attested. See [PyTorch CUDA device properties](https://docs.pytorch.org/docs/stable/generated/torch.cuda.get_device_properties.html). Actual Torch/Unsloth, model/data/checkpoint, Windows, hardware and DDP remain NOT RUN.
