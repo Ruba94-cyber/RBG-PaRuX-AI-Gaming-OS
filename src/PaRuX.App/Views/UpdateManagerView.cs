@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -249,7 +248,7 @@ namespace PaRuX.Views
             var confirmation = new StackPanel { Spacing = 8 };
             confirmation.Children.Add(new TextBlock
             {
-                Text = T("PaRuX ", "PaRuX ") + reviewed.Version + T(" will be downloaded from the exact signed GitHub Release asset. Its signed envelope and MSI hash are checked before elevation and independently checked again by the installed Update Helper after UAC.", " verrà scaricato dall'asset firmato esatto della GitHub Release. La busta firmata e l'hash dell'MSI vengono controllati prima dell'elevazione e controllati di nuovo in modo indipendente dall'Update Helper installato dopo l'UAC."),
+                Text = T("PaRuX ", "PaRuX ") + reviewed.Version + T(" will use the exact signed GitHub Release asset. A previously staged copy is reused only after fresh verification. Its signed envelope and MSI hash are checked before elevation and independently checked again by the installed Update Helper after UAC.", " userà l’asset firmato esatto della GitHub Release. Una copia già preparata viene riusata solo dopo una nuova verifica. La busta firmata e l'hash dell'MSI vengono controllati prima dell'elevazione e controllati di nuovo in modo indipendente dall'Update Helper installato dopo l'UAC."),
                 TextWrapping = TextWrapping.Wrap
             });
             confirmation.Children.Add(new TextBlock
@@ -274,7 +273,7 @@ namespace PaRuX.Views
             using var download = new CancellationTokenSource();
             _operation = _msiDownload = download;
             CancellationToken ct = download.Token;
-            SetBusy(true, "Downloading verified PaRuX MSI…");
+            SetBusy(true, T("Preparing the verified PaRuX MSI…", "Preparazione dell’MSI verificato di PaRuX…"));
 
             try
             {
@@ -298,7 +297,7 @@ namespace PaRuX.Views
                 string msiPath = await AppUpdateClient.Current.DownloadVerifiedMsiAsync(release, progress, ct);
                 ct.ThrowIfCancellationRequested();
                 if (!_session.IsCurrent(action)) return;
-                string envelopePath = await PersistVerifiedEnvelopeForHandoffAsync(release, msiPath, ct);
+                string envelopePath = await AppUpdateClient.Current.PersistVerifiedEnvelopeForHandoffAsync(release, msiPath, ct);
                 ct.ThrowIfCancellationRequested();
                 if (!_session.IsCurrent(action)) return;
 
@@ -356,49 +355,6 @@ namespace PaRuX.Views
             {
                 if (_operation == download) _operation = null;
                 if (_msiDownload == download) _msiDownload = null;
-            }
-        }
-
-        private static async Task<string> PersistVerifiedEnvelopeForHandoffAsync(
-            AppReleaseStatus release, string msiPath, CancellationToken ct)
-        {
-            if (release.SignedManifest == null || string.IsNullOrWhiteSpace(release.SignedEnvelopeJson))
-                throw new InvalidOperationException("Verified signed update envelope is unavailable.");
-
-            byte[] bytes = Encoding.UTF8.GetBytes(release.SignedEnvelopeJson);
-            if (bytes.Length <= 0 || bytes.Length > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
-                throw new InvalidDataException("Signed update envelope size is outside the allowed bound.");
-
-            SignedAppUpdateVerification verification = SignedAppUpdateVerifier.Verify(
-                release.SignedEnvelopeJson, ReleaseTrustAnchor.PublicKeyPem);
-            if (!verification.Valid || verification.Manifest == null
-                || !string.Equals(verification.Manifest.Version, release.SignedManifest.Version, StringComparison.Ordinal)
-                || !string.Equals(verification.Manifest.PackageSha256, release.SignedManifest.PackageSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Signed update envelope changed after release verification.");
-
-            string directory = Path.GetDirectoryName(Path.GetFullPath(msiPath))
-                ?? throw new InvalidDataException("Downloaded MSI directory is unavailable.");
-            string finalPath = Path.Combine(directory,
-                "PaRuX-" + release.SignedManifest.Version + "-win-x64.update.json");
-            string pendingPath = finalPath + ".pending";
-            try
-            {
-                if (File.Exists(pendingPath)) File.Delete(pendingPath);
-                await using (var stream = new FileStream(
-                    pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192,
-                    FileOptions.Asynchronous | FileOptions.SequentialScan))
-                {
-                    await stream.WriteAsync(bytes.AsMemory(0, bytes.Length), ct);
-                    await stream.FlushAsync(ct);
-                }
-                if (File.Exists(finalPath)) File.Delete(finalPath);
-                File.Move(pendingPath, finalPath);
-                return finalPath;
-            }
-            catch
-            {
-                try { if (File.Exists(pendingPath)) File.Delete(pendingPath); } catch { }
-                throw;
             }
         }
 

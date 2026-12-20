@@ -324,6 +324,8 @@ namespace PaRuX.Services
             if (release == null) throw new ArgumentNullException(nameof(release));
             if (!PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate)
                 throw new InvalidOperationException("In-app application updates are disabled in the Microsoft Store edition; the Store updates PaRuX.");
+            if (PaRuX.Contracts.CorporateMode.IsActive)
+                throw new InvalidOperationException("In-app application updates are disabled in Corporate Offline.");
             if (!release.SecureInstallerReady || release.SignedManifest == null
                 || string.IsNullOrWhiteSpace(release.SignedEnvelopeJson))
                 throw new InvalidOperationException("This release has not passed signed MSI verification.");
@@ -340,10 +342,9 @@ namespace PaRuX.Services
             string version = RequireNewerMsiVersion(CurrentVersion, manifest.Version);
             string fileName = "PaRuX-" + version + "-win-x64.msi";
             string browserUrl = CurrentBrowserDownloads + version + "/" + fileName;
-            string updateRoot = Path.Combine(
-                PaRuX.Contracts.PaRuXDataRoot.Path, "updates", "app");
-            Directory.CreateDirectory(updateRoot);
-            string finalPath = Path.Combine(updateRoot, fileName);
+            string installedDataRoot = PaRuX.Contracts.PaRuXDataRoot.Path;
+            string finalPath = ManagedMsiCachePath(installedDataRoot, manifest);
+            PrepareManagedMsiCacheDirectory(installedDataRoot, manifest.PackageSha256, ct);
             return await StageVerifiedMsiAsync(finalPath, WritePackageAsync,
                 (path, token) => MsiAppUpdatePackage.VerifyPackageAsync(path, manifest, token), ct).ConfigureAwait(false);
 
@@ -395,37 +396,169 @@ namespace PaRuX.Services
                 throw new InvalidDataException("GitHub MSI Content-Length does not match the signed manifest.");
         }
 
-        // Separate desktop processes can stage the same version. Never clear a
-        // previous caller's pending file, and do not delete the verified final
-        // copy before moving a newly verified sibling into place.
-        internal static async Task<string> StageVerifiedMsiAsync(string finalPath,
+        internal static string ManagedMsiCachePath(string dataRoot, SignedAppUpdateManifest manifest)
+        {
+            if (!SignedAppUpdateVerifier.TryNormalizeMsiVersion(manifest.Version, out string? version)
+                || version != manifest.Version || manifest.PackageSha256 is not { Length: 64 } digest
+                || !string.Equals(digest, digest.ToLowerInvariant(), StringComparison.Ordinal)
+                || !System.Linq.Enumerable.All(digest, char.IsAsciiHexDigit))
+                throw new InvalidDataException("A verified signed package does not identify a safe local cache slot.");
+            return Path.Combine(Path.GetFullPath(dataRoot), "updates", "app", "sha256-" + digest,
+                "PaRuX-" + version + "-win-x64.msi");
+        }
+
+        private static void PrepareManagedMsiCacheDirectory(string dataRoot, string digest, CancellationToken ct)
+        {
+            string directory = Path.GetFullPath(dataRoot);
+            if (OperatingSystem.IsWindows() && (PaRuX.Contracts.CorporateModelImportPolicy.GetApprovedLocalPath(directory) is null
+                || new DriveInfo(Path.GetPathRoot(directory)!).DriveType != DriveType.Fixed))
+                throw new InvalidDataException("The update cache requires an ordinary local installation data directory.");
+            foreach (string leaf in new[] { "updates", "app", "sha256-" + digest })
+            {
+                ct.ThrowIfCancellationRequested();
+                RequireOrdinaryCacheDirectory(directory);
+                directory = Path.Combine(directory, leaf);
+                var state = PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(directory);
+                if (state == PaRuX.Contracts.DirectoryObservation.Missing) Directory.CreateDirectory(directory);
+                RequireOrdinaryCacheDirectory(directory);
+            }
+        }
+
+        internal async Task<string> PersistVerifiedEnvelopeForHandoffAsync(AppReleaseStatus release, string downloadedMsi,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate || PaRuX.Contracts.CorporateMode.IsActive
+                || !release.SecureInstallerReady || release.SignedManifest is not { } reviewed
+                || string.IsNullOrWhiteSpace(release.SignedEnvelopeJson))
+                throw new InvalidDataException("The reviewed signed update is unavailable.");
+            string json = release.SignedEnvelopeJson;
+            if (Encoding.UTF8.GetByteCount(json) > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
+                throw new InvalidDataException("The reviewed signed envelope exceeds the allowed size.");
+            var manifest = SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, json, ReleaseTrustAnchor.PublicKeyPem);
+            RequireNewerMsiVersion(CurrentVersion, manifest.Version);
+
+            string expectedMsi = ManagedMsiCachePath(PaRuX.Contracts.PaRuXDataRoot.Path, manifest);
+            if (!string.Equals(expectedMsi, downloadedMsi,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                || !ObserveOrdinaryCacheLeaf(expectedMsi))
+                throw new InvalidDataException("The verified package is not in its exact local cache slot.");
+            return await StageExactEnvelopeBytesAsync(Path.GetDirectoryName(expectedMsi)!, Encoding.UTF8.GetBytes(json), ct)
+                .ConfigureAwait(false);
+        }
+
+        internal static async Task<string> StageExactEnvelopeBytesAsync(string expectedDirectory, byte[] verifiedBytes, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (verifiedBytes.Length is 0 or > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
+                throw new InvalidDataException("The reviewed signed envelope exceeds the allowed size.");
+
+            // Freeze the exact bytes that were just authenticated by the caller.
+            byte[] expected = verifiedBytes.AsSpan().ToArray();
+            string envelopeDigest = Convert.ToHexStringLower(SHA256.HashData(expected));
+            string finalPath = Path.Combine(expectedDirectory, "envelope-" + envelopeDigest + ".json");
+            return await ReuseOrStageVerifiedCacheFileAsync(finalPath,
+                (stream, token) => stream.WriteAsync(expected.AsMemory(), token).AsTask(), VerifyExactAsync, ct)
+                .ConfigureAwait(false);
+
+            async Task VerifyExactAsync(string path, CancellationToken token)
+            {
+                if (!ObserveOrdinaryCacheLeaf(path))
+                    throw new InvalidDataException("The exact signed envelope could not be verified in the cache.");
+                await using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                if (held.Length != expected.Length)
+                    throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
+                byte[] observed = new byte[expected.Length];
+                await held.ReadExactlyAsync(observed, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (held.ReadByte() != -1 || !observed.AsSpan().SequenceEqual(expected))
+                    throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
+            }
+        }
+
+        internal static Task<string> StageVerifiedMsiAsync(string finalPath,
+            Func<Stream, CancellationToken, Task> populate, Func<string, CancellationToken, Task> verify,
+            CancellationToken ct) => ReuseOrStageVerifiedCacheFileAsync(finalPath, populate, verify, ct);
+
+        // A cancelled or competing attempt owns only its pending leaf. Existing
+        // bytes are reusable only for the same verified content, never replaced.
+        private static async Task<string> ReuseOrStageVerifiedCacheFileAsync(string finalPath,
             Func<Stream, CancellationToken, Task> populate, Func<string, CancellationToken, Task> verify,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            string pendingPath = Path.Combine(Path.GetDirectoryName(finalPath)!,
-                ".pending-" + Guid.NewGuid().ToString("N") + "-" + Path.GetFileName(finalPath));
+            if (ObserveOrdinaryCacheLeaf(finalPath))
+            {
+                await verify(finalPath, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return finalPath;
+            }
+
+            string directory = Path.GetDirectoryName(finalPath)!;
+            string pendingPath = Path.Combine(directory, ".pending-" + Guid.NewGuid().ToString("N") + Path.GetExtension(finalPath));
             bool owned = false;
             try
             {
+                RequireOrdinaryCacheDirectory(directory);
+                ct.ThrowIfCancellationRequested();
                 await using (var target = new FileStream(
-                    pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024,
+                    pendingPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 8192,
                     FileOptions.Asynchronous | FileOptions.SequentialScan))
                 {
                     owned = true;
                     await populate(target, ct).ConfigureAwait(false);
                 }
+                if (!ObserveOrdinaryCacheLeaf(pendingPath))
+                    throw new InvalidDataException("The owned update staging file is missing.");
                 await verify(pendingPath, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                File.Move(pendingPath, finalPath, overwrite: true);
-                owned = false;
+                RequireOrdinaryCacheDirectory(directory);
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    File.Move(pendingPath, finalPath, overwrite: false);
+                    owned = false;
+                }
+                catch (IOException) when (!ct.IsCancellationRequested)
+                {
+                    if (!ObserveOrdinaryCacheLeaf(finalPath)) throw;
+                    // If someone finished first, never overwrite their bytes.
+                    await verify(finalPath, ct).ConfigureAwait(false);
+                }
+
+                ct.ThrowIfCancellationRequested();
                 return finalPath;
             }
             finally
             {
                 if (owned)
-                    try { File.Delete(pendingPath); } catch { }
+                {
+                    try
+                    {
+                        if (ObserveOrdinaryCacheLeaf(pendingPath)) File.Delete(pendingPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+                }
             }
+        }
+
+        private static void RequireOrdinaryCacheDirectory(string directory)
+        {
+            if (PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(directory)
+                != PaRuX.Contracts.DirectoryObservation.Ordinary)
+                throw new InvalidDataException("An update cache directory is unavailable or redirected.");
+        }
+
+        private static bool ObserveOrdinaryCacheLeaf(string path)
+        {
+            RequireOrdinaryCacheDirectory(Path.GetDirectoryName(path)!);
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return false; }
+            if ((attributes & (PaRuX.Contracts.CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) != 0)
+                throw new InvalidDataException("An existing update cache entry is not an ordinary local file.");
+            return true;
         }
 
         internal static string RequireNewerMsiVersion(string installedVersion, string signedVersion)

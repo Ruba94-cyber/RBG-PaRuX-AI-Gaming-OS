@@ -1,3 +1,4 @@
+using System.Buffers;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -275,15 +276,36 @@ namespace PaRuX.Services
             if (!string.Equals(Path.GetExtension(msiPath), ".msi", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The downloaded PaRuX update is not an MSI package.");
 
-            FileInfo info = new(msiPath);
-            if (info.Length != manifest.PackageSizeBytes)
-                throw new InvalidDataException("The downloaded MSI size does not match the signed manifest.");
+            long signedLength = manifest.PackageSizeBytes;
+            if (signedLength <= 0 || signedLength > SignedAppUpdateVerifier.MaximumPackageBytes)
+                throw new InvalidDataException("The signed MSI size is outside the allowed bound.");
 
             await using FileStream stream = new(msiPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            byte[] digest = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
-            string actual = Convert.ToHexString(digest).ToLowerInvariant();
-            if (!string.Equals(actual, manifest.PackageSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The downloaded MSI SHA-256 does not match the signed manifest.");
+            if (stream.Length != signedLength)
+                throw new InvalidDataException("The downloaded MSI size does not match the signed manifest.");
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] rented = ArrayPool<byte>.Shared.Rent(1024 * 1024);
+            try
+            {
+                long remaining = signedLength;
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int seen = await stream.ReadAsync(rented.AsMemory(0, (int)Math.Min(rented.Length, remaining)), ct)
+                        .ConfigureAwait(false);
+                    if (seen == 0) throw new InvalidDataException("The downloaded MSI ended before its signed size.");
+                    hash.AppendData(rented, 0, seen);
+                    remaining -= seen;
+                }
+                ct.ThrowIfCancellationRequested();
+                if (stream.ReadByte() != -1 || stream.Length != signedLength)
+                    throw new InvalidDataException("The downloaded MSI exceeds its signed size.");
+                string actual = Convert.ToHexStringLower(hash.GetHashAndReset());
+                if (!string.Equals(actual, manifest.PackageSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The downloaded MSI SHA-256 does not match the signed manifest.");
+            }
+            finally { ArrayPool<byte>.Shared.Return(rented); }
         }
 
         /// <summary>Arguments for an explicit interactive Windows Installer upgrade. No shell is used.</summary>

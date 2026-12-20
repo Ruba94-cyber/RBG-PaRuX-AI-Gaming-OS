@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve and reuse exact verified MSI update staging
+
+Actual linked discovery, version-acceptance and staging replays passed 82/82, using disposable files and a controlled transfer delegate. Equal versions with different payloads and different signed envelopes never share a final leaf. Reuse verifies exact existing signed size and digest through a held stream and requires EOF; an existing conflict is retained and refuses. A late successful competing placement is reused only after verification. Existing signed envelope and elevated helper trust remain unchanged; no real MSI, download, UAC, actual upgrade or Windows filesystem lifecycle was run.
+
+Integration range base `92261b7`.
+
 ## 2026-12-20 — Rank Windows integrated Vulkan fit by real shared aperture
 
 Actual linked normalized Core profile, first-model advice and desktop Onboarding fit replays passed 98/98 versus 95/98 on the original code. Reversed rows yield the same advice for the observed UMA cases; current RAM pressure caps usable shared memory. Unclassified inventory cannot outrank the admitted shared alternative, and incomplete or zero evidence cannot certify extra capacity. Recognized discrete and CUDA behavior are preserved, with no change to ordinal launch selection. Native Windows DXGI, GPU/eGPU, driver and real inference remain NOT RUN.

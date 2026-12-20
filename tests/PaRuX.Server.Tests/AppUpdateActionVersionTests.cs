@@ -38,7 +38,7 @@ public sealed class AppUpdateActionVersionTests
         string entry = view[method..];
         int verified = entry.IndexOf("RequireReviewedManifest(", StringComparison.Ordinal);
         int target = entry.IndexOf("RequireNewerMsiVersion(CurrentVersion, manifest.Version)", StringComparison.Ordinal);
-        int create = entry.IndexOf("Directory.CreateDirectory(updateRoot);", StringComparison.Ordinal);
+        int create = entry.IndexOf("PrepareManagedMsiCacheDirectory(installedDataRoot, manifest.PackageSha256, ct);", StringComparison.Ordinal);
         int transfer = entry.IndexOf("await DownloadHttp.SendAsync(", StringComparison.Ordinal);
         Assert.True(verified >= 0 && target > verified && create > target && transfer > create);
     }
