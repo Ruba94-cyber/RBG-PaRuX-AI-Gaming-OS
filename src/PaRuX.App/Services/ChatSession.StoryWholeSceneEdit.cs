@@ -12,6 +12,43 @@ public sealed partial class ChatSession
 
     internal event Action<WholeSceneEditRow>? WholeSceneEditRowAdded;
 
+    internal sealed record NumberedMotionEditRefusal(Conversation Owner, string OwnerId, long Revision, long Epoch, string Text);
+    internal event Action<NumberedMotionEditRefusal>? NumberedMotionEditRefused;
+    private long _numberedMotionFeedbackEpoch;
+
+    internal bool OwnsNumberedMotionEditRefusal(NumberedMotionEditRefusal refusal)
+    {
+        lock (_persistGate)
+        {
+            return ReferenceEquals(Conversation, refusal.Owner) && ConversationRevision == refusal.Revision
+                && refusal.Owner.Id == refusal.OwnerId && !refusal.Owner.IsIncognito
+                && refusal.Epoch == _numberedMotionFeedbackEpoch && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive;
+        }
+    }
+
+    private void RefuseNumberedMotionWithoutStoryboard(Conversation owner, long revision)
+    {
+        NumberedMotionEditRefusal refusal;
+        lock (_persistGate)
+        {
+            if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.IsIncognito
+                || IsBusy || _characterIntake || GamingManager.Current.IsActive || ReadStoryboard(owner) is not null) return;
+            refusal = new(owner, owner.Id, revision, ++_numberedMotionFeedbackEpoch,
+                T("Open a saved storyboard before changing a scene’s motion. Nothing was changed.",
+                    "Apri uno storyboard salvato prima di modificare il movimento di una scena. Nessuna modifica effettuata."));
+        }
+        PublishNumberedMotionEditRefusal(refusal);
+    }
+
+    private void PublishNumberedMotionEditRefusal(NumberedMotionEditRefusal refusal)
+    {
+        if (!OwnsNumberedMotionEditRefusal(refusal)) return;
+        // A refused numbered edit must not become a timeline row on a later
+        // unrelated save. Report it only to the same current visual visit.
+        try { NumberedMotionEditRefused?.Invoke(refusal); }
+        catch (Exception) { }
+    }
+
     internal bool OwnsWholeSceneEditRow(WholeSceneEditRow row)
     {
         lock (_persistGate)
@@ -217,10 +254,12 @@ public sealed partial class ChatSession
     {
         ChatMessage? edit = null, notice = null;
         string? text = null;
+        NumberedMotionEditRefusal? refusal = null;
         bool error = true;
         bool namedStillEdit = command.Operation == NamedSceneStillEdit;
         bool namedTitleEdit = command.Operation == NamedSceneTitleEdit;
         bool namedMotionEdit = command.Operation == NamedSceneMotionEdit;
+        bool numberedMotionEdit = command.Operation == "edit-motion";
         bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit || namedMotionEdit;
         bool titleOnly = command.Operation == "rename-scene" || namedTitleEdit, notifySharedSave = false;
         string? ownerId = null;
@@ -229,6 +268,7 @@ public sealed partial class ChatSession
             if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.IsIncognito
                 || IsBusy || _characterIntake || GamingManager.Current.IsActive) return;
             ownerId = owner.Id;
+            long feedbackEpoch = numberedMotionEdit ? ++_numberedMotionFeedbackEpoch : 0;
             HistoryStore.NamedStoryboardCheckpoint? checkpoint = null;
             if (namedEdit)
             {
@@ -284,6 +324,16 @@ public sealed partial class ChatSession
                     fields = titleFields ?? string.Empty;
                     proposed = titleFields is null ? null : board.Scenes[command.Number - 1] with { Title = command.Text };
                 }
+                else if (numberedMotionEdit)
+                {
+                    (admission, string? motionFields) = PrepareScenePromptChange(owner, board, command, pin, digest, resume);
+                    fields = motionFields ?? string.Empty;
+                    // A no-op keeps this exact scene; a motion edit may only copy
+                    // its literal title and still prompt into the existing checked commit.
+                    proposed = admission != SceneDuplicateAdmission.Allowed ? null : motionFields is null
+                        ? board.Scenes[command.Number - 1]
+                        : board.Scenes[command.Number - 1] with { Motion = command.Text.Trim() };
+                }
                 else
                     (admission, proposed) = PrepareWholeSceneEdit(owner, board, command, pin, digest, resume);
                 if (admission == SceneDuplicateAdmission.HasResume)
@@ -291,6 +341,9 @@ public sealed partial class ChatSession
                 else if (admission == SceneDuplicateAdmission.Busy && titleOnly)
                     text = T("Wait for the current storyboard job to finish before renaming a scene.",
                         "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena.");
+                else if (admission == SceneDuplicateAdmission.Busy && numberedMotionEdit)
+                    text = T("Wait for the current storyboard job to finish before changing the prompt.",
+                        "Attendi la fine del lavoro sullo storyboard prima di cambiare la descrizione.");
                 else if (admission == SceneDuplicateAdmission.MissingScene)
                     text = T("That scene number does not exist in this storyboard.",
                         "Quel numero di scena non esiste in questo storyboard.");
@@ -309,6 +362,7 @@ public sealed partial class ChatSession
                     {
                         text = titleOnly
                             ? T("This scene already has that title.", "Questa scena ha già questo titolo.")
+                            : numberedMotionEdit ? T("This scene already uses that prompt.", "Questa scena usa già quella descrizione.")
                             : T("The title and both prompts already match. Nothing was changed.",
                             "Il titolo e le due descrizioni coincidono già. Nessuna modifica effettuata.");
                         error = false;
@@ -341,7 +395,7 @@ public sealed partial class ChatSession
                             : namedStillEdit
                             ? T("Image description updated. The title and movement were kept. The new revision needs its own media; none was generated.",
                                 "Descrizione dell’immagine aggiornata. Titolo e movimento invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
-                            : namedMotionEdit
+                            : namedMotionEdit || numberedMotionEdit
                             ? T("Movement description updated. The title and image description were kept. The new revision needs its own media; none was generated.",
                                 "Descrizione del movimento aggiornata. Titolo e descrizione dell’immagine invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
                             : promptsChanged
@@ -392,9 +446,14 @@ public sealed partial class ChatSession
             }
             if (notice is null && text is not null)
             {
-                // Refusals and no-ops report locally without another save or a sync.
-                notice = MakeNotice(text, error);
-                owner.Messages.Add(notice);
+                if (numberedMotionEdit && error)
+                    refusal = new(owner, ownerId, revision, feedbackEpoch, text);
+                else
+                {
+                    // Existing non-numbered feedback and true no-ops retain their local notice.
+                    notice = MakeNotice(text, error);
+                    owner.Messages.Add(notice);
+                }
             }
         }
         ChatMessage MakeNotice(string content, bool isError) => new()
@@ -405,6 +464,7 @@ public sealed partial class ChatSession
         bool Current() => ReferenceEquals(owner, Conversation) && revision == ConversationRevision
             && owner.Id == ownerId && !owner.IsIncognito && !GamingManager.Current.IsActive;
         if (ownerId is null || !Current()) return;
+        if (refusal is not null) PublishNumberedMotionEditRefusal(refusal);
         if (edit is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, edit, null));
         if (notice is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, notice, edit));
         if (notifySharedSave && Current()) ConversationPersisted?.Invoke();

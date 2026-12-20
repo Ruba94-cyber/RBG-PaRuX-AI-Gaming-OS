@@ -171,6 +171,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) => StopReadAloud();
             Unloaded += (_, _) => StopChatAttachmentAudio();
             Unloaded += (_, _) => _storyClipKeptMarks.Retire();
+            Unloaded += (_, _) => ChatSession.Current.NumberedMotionEditRefused -= OnNumberedMotionEditRefused;
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) StopChatAttachmentAudio();
@@ -182,6 +183,8 @@ namespace PaRuX.Views
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            ChatSession.Current.NumberedMotionEditRefused -= OnNumberedMotionEditRefused;
+            ChatSession.Current.NumberedMotionEditRefused += OnNumberedMotionEditRefused;
             _ = ChatPortrait.RefreshAsync();
             // UserControl.OnApplyTemplate() is not reliably invoked for a plain UserControl that has
             // no Style/ControlTemplate of its own (ChatView has none) - confirmed live via a temporary

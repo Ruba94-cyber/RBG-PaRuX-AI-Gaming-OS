@@ -51,6 +51,31 @@ public sealed class ChatStoryboardWholeSceneEditTests
         Assert.Contains("if (ownerId is null || !Current()) return;", method);
     }
 
+    [Fact]
+    public void Numbered_motion_entry_uses_one_durable_commit_and_a_visit_bound_nonrow_refusal()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryWholeSceneEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        string entry = session[session.IndexOf("if (command.Operation == \"edit-motion\")", StringComparison.Ordinal)..];
+        Assert.Contains("CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);", entry[..entry.IndexOf("return;", StringComparison.Ordinal)]);
+        Assert.DoesNotContain("command.Operation is \"edit-still\" or \"edit-motion\"", session);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
+        int check = source.IndexOf("PrepareScenePromptChange(owner, board, command", commit, StringComparison.Ordinal);
+        int save = source.IndexOf("HistoryStore.SaveWholeStoryboardMotionEdit", check, StringComparison.Ordinal);
+        int rollback = source.IndexOf("owner.Messages.Remove(edit);", save, StringComparison.Ordinal);
+        int refusal = source.IndexOf("if (numberedMotionEdit && error)", rollback, StringComparison.Ordinal);
+        int publish = source.IndexOf("PublishNumberedMotionEditRefusal(refusal);", refusal, StringComparison.Ordinal);
+        Assert.True(commit >= 0 && check > commit && save > check && rollback > save && refusal > rollback && publish > refusal);
+        Assert.Contains("if (ownerId is null || !Current()) return;", source[refusal..publish]);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.StoryWholeSceneEdit.cs"));
+        Assert.Contains("ShowTransientStatus(refusal.Text", view);
+        Assert.Contains("OwnsComposerVisit(refusal.Owner, visit) && session.OwnsNumberedMotionEditRefusal(refusal)", view);
+    }
+
     [Theory]
     [InlineData("Edit storyboard scene 1: New porch | Morning | Pan")]
     [InlineData("Modifica la scena 1 dello storyboard: New porch | Morning | Pan")]

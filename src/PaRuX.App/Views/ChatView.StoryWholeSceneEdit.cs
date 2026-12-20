@@ -26,4 +26,15 @@ public sealed partial class ChatView
                 PaintMessageAdded(row.Message, OwnsPaint);
         });
     }
+    private void OnNumberedMotionEditRefused(ChatSession.NumberedMotionEditRefusal refusal)
+    {
+        var session = ChatSession.Current;
+        long visualRevision = Interlocked.Read(ref _dictationVisualRevision);
+        ComposerAttachmentVisit? visit = Volatile.Read(ref _observedAttachmentVisit);
+        if (visit is null || !ReferenceEquals(visit.Owner, refusal.Owner) || !session.OwnsNumberedMotionEditRefusal(refusal)) return;
+        ShowTransientStatus(refusal.Text, () => IsLoaded && Visibility == Microsoft.UI.Xaml.Visibility.Visible
+            && visualRevision == Interlocked.Read(ref _dictationVisualRevision)
+            && OwnsComposerVisit(refusal.Owner, visit) && session.OwnsNumberedMotionEditRefusal(refusal));
+    }
+
 }

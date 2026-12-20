@@ -1191,6 +1191,15 @@ namespace PaRuX.Services
                     CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
                 return;
             }
+            if (command.Operation == "edit-motion")
+            {
+                if (board is null)
+                    RefuseNumberedMotionWithoutStoryboard(boardOwner, boardVisit);
+                else
+                    CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
+                return;
+            }
+
             if (board is not null && command.Operation is ("edit" or "rename-scene"))
             {
                 CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
@@ -1720,7 +1729,7 @@ namespace PaRuX.Services
                         "Entrambe le scene tornano alle posizioni precedenti. I loro media non cambiano."));
                 return;
             }
-            if (command.Operation is "edit-still" or "edit-motion" or "motion-copy" or "still-copy")
+            if (command.Operation is "edit-still" or "motion-copy" or "still-copy")
             {
                 if (IsBusy || _characterIntake) return;
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
@@ -1759,7 +1768,7 @@ namespace PaRuX.Services
                     return;
                 }
                 var existing = board.Scenes[target - 1];
-                bool motionOnly = copyMotion || command.Operation == "edit-motion";
+                bool motionOnly = copyMotion;
                 StoryStillReuseReceipt? anchor = null;
                 if (motionOnly)
                 {

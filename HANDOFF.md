@@ -1,3 +1,9 @@
+## 2026-12-20 — Save numbered Storyboard motion edits before showing them
+
+An ordinary numbered edit now uses the existing checked Storyboard motion transaction; the same still is retained, and the previous render and narration remain available as history rather than becoming the new scene's output. A refused edit is visible only as a transient notice in the exact current visit. Source-linked recovery and real temporary SQLite probes: 55 passed; 50 inherited checks passed, and all four new behavior profiles failed against the original code (50/54). The exact callback checks observe the durable state when the success notifications arrive and an unrelated save after a refused transaction. Native WinUI, retained-history sync, media preview, rendering and Windows acceptance: NOT RUN.
+
+Integration range base `cbf964a`.
+
 ## 2026-12-20 — Estimate guided media fit only for the installed portable runtime vendor
 
 Simple image, edit, video and music offers no longer borrow capacity from other vendor adapters when a known managed portable runtime is installed. The pending offer binds the active package marker, and existing admission rechecks that marker and unambiguous dedicated capacity without promising an active device, measured free VRAM or runtime support. Old manual/Verify and clean CUDA bootstrap behavior is unchanged. Actual Server semantic compile (unrelated offline JS type-only stub) and root independently replayed 190 focused tests versus 180 inherited on exact unchanged source. Real Windows DXGI, GPU, ComfyUI, transfers and activation remain NOT RUN.
