@@ -242,19 +242,25 @@ public sealed class MediaGenerationService
             };
 
             progress?.Report(("Finalizing media", 92, 10));
-            byte[] bytes = await CompletedMediaArtifact.ReadFileAsync(result.Path, maxArtifactBytes,
+            StoryCoreOutput? streamed = type == "video" && request.StoryClip is not null && request.StoryClipPreferStreaming
+                ? await StoryClipProvenance.CaptureForStreamingAsync(result.Path, _comfy.MediaOutputRoot, maxArtifactBytes, runCt)
+                    .ConfigureAwait(false)
+                : null;
+            byte[]? bytes = streamed is null ? await CompletedMediaArtifact.ReadFileAsync(result.Path, maxArtifactBytes,
                 requireMp4: type == "video", runCt,
-                requirePng: type is "image" or "edit" or "img2img" or "inpaint" or "upscale").ConfigureAwait(false);
-            (int actualWidth, int actualHeight) = TryReadPngSize(bytes) ?? (0, 0);
+                requirePng: type is "image" or "edit" or "img2img" or "inpaint" or "upscale").ConfigureAwait(false) : null;
+            (int actualWidth, int actualHeight) = bytes is not null ? TryReadPngSize(bytes) ?? (0, 0) : (0, 0);
             var asset = new MediaAsset
             {
-                FileName = Path.GetFileName(result.Path), MediaType = MediaTypeFor(result.Path), Base64Data = Convert.ToBase64String(bytes),
+                FileName = Path.GetFileName(result.Path), MediaType = MediaTypeFor(result.Path), Base64Data = bytes is null ? string.Empty : Convert.ToBase64String(bytes),
                 Seed = result.Seed,
                 Width = result.Width > 0 ? result.Width : (actualWidth > 0 ? actualWidth : width),
                 Height = result.Height > 0 ? result.Height : (actualHeight > 0 ? actualHeight : height),
                 DurationSeconds = result.DurationSeconds, Fps = result.Fps, Steps = result.Steps
             };
-            if (request.StoryClip != null)
+            if (streamed is not null)
+                StoryClipProvenance.RecordStreamedOutput(asset, streamed);
+            else if (request.StoryClip != null && bytes is not null)
                 StoryClipProvenance.RecordOutput(asset, result.Path, bytes, _comfy.MediaOutputRoot);
             return (asset, result.SubmittedPrimaryModel, result.SubmittedSecondaryModel);
         }

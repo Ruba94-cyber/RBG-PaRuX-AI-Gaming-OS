@@ -80,7 +80,8 @@ internal static class StoryMediaClient
     }
 
     internal static async Task<bool> RecoverClipAsync(WorkflowQueueIdentity peer, StoryClipRecoveryRequest selection,
-        Func<ChatAttachment, string, bool> commit, Func<bool> ownsVisit, CancellationToken ct)
+        Func<ChatAttachment, string, bool> commit, Func<bool> ownsVisit, CancellationToken ct,
+        bool waitForNewReceipt = false)
     {
         bool OwnsPeer() => !ct.IsCancellationRequested && ownsVisit()
             && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
@@ -91,13 +92,29 @@ internal static class StoryMediaClient
                 ? new[] { new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath) }
                 : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
             allowUnattestedWhenPlatformUnsupported: false)) { Timeout = TimeSpan.FromMinutes(2) };
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, "/api/v1/media/story-clips/recover"))
+        using var response = await ReadExactAsync().ConfigureAwait(false);
+        if (response is null) return false;
+
+        async Task<HttpResponseMessage?> ReadExactAsync()
         {
-            Content = JsonContent.Create(selection)
-        };
-        request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
-        if (!OwnsPeer()) return false;
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            // A just-completed job can briefly precede its durable journal write.
+            // Poll only the exact existing receipt; do not retry an engine or another Core.
+            for (int attempt = 0; OwnsPeer(); attempt++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, "/api/v1/media/story-clips/recover"))
+                {
+                    Content = JsonContent.Create(selection)
+                };
+                request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+                if (!OwnsPeer()) return null;
+                var observed = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (!waitForNewReceipt || observed.StatusCode != System.Net.HttpStatusCode.NotFound || attempt >= 3)
+                    return observed;
+                observed.Dispose();
+                await Task.Delay((attempt + 1) * 80, ct).ConfigureAwait(false);
+            }
+            return null;
+        }
         if (StoryClipRecoveryBody.ReadReceipt(response, selection.JobId, OwnsPeer) is not { } receipt) return false;
         long length = receipt.Length;
         string digest = receipt.Digest;

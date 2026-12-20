@@ -13,7 +13,12 @@ internal static class StoryClipProvenance
 
     internal static StoryClipBinding? Admit(MediaJobRequest request, string owner, string type)
     {
-        if (request.StoryClip is not { } binding) return null;
+        if (request.StoryClip is not { } binding)
+        {
+            if (request.StoryClipPreferStreaming)
+                throw new InvalidDataException("A streamed storyboard result requires an exact desktop story clip binding.");
+            return null;
+        }
         if (owner != "desktop" || type != "video" || string.IsNullOrWhiteSpace(request.SourceImageBase64)
             || request.ConversationId != null || request.CreateMediaConversationAnchor || !IsId(binding.ScopeId) || !IsId(binding.RevisionId))
             throw new InvalidDataException("A story clip requires desktop ownership, an explicit video start image, and valid storyboard and revision IDs.");
@@ -26,6 +31,56 @@ internal static class StoryClipProvenance
             || !TryOwnedOutput(path, outputRoot, asset.MediaType, out string? fullPath))
             return;
         Outputs.Add(asset, new StoryCoreOutput(fullPath!, asset.MediaType, bytes.LongLength, Convert.ToHexString(SHA256.HashData(bytes))));
+    }
+
+    // Only the existing bounded MP4 transfer can consume this receipt. Clips
+    // above its cap keep the existing inline policy; never emit a local path.
+    internal static async Task<StoryCoreOutput?> CaptureForStreamingAsync(string path, string outputRoot,
+        long budget, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!TryOwnedOutput(path, outputRoot, "video/mp4", out string? exact))
+            throw new InvalidDataException("The storyboard output is not an owned MP4.");
+        await using var file = new FileStream(exact!, FileMode.Open, FileAccess.Read, FileShare.Read,
+            64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
+        long length = file.Length;
+        if (!CompletedMediaArtifact.FitsArtifactBudget(length, budget) || length < 24)
+            throw new InvalidDataException("The storyboard output exceeds its artifact budget or is incomplete.");
+        if (length > StoryClipRecoveryRequest.MaximumBytes) return null;
+        await CompleteMp4Envelope.RequireCompleteAsync(file, ct).ConfigureAwait(false);
+        file.Position = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = length;
+        while (remaining > 0)
+        {
+            int read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
+                .ConfigureAwait(false);
+            if (read == 0) throw new InvalidDataException("The storyboard output ended during finalization.");
+            hash.AppendData(buffer.AsSpan(0, read));
+            remaining -= read;
+        }
+        if (await file.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) != 0 || file.Length != length)
+            throw new InvalidDataException("The storyboard output changed during finalization.");
+        ct.ThrowIfCancellationRequested();
+        return new(exact!, "video/mp4", length, Convert.ToHexString(hash.GetHashAndReset()));
+    }
+
+    internal static void RecordStreamedOutput(MediaAsset asset, StoryCoreOutput witness)
+    {
+        if (asset.MediaType != witness.MediaType || !string.IsNullOrEmpty(asset.Base64Data)
+            || !string.IsNullOrEmpty(asset.FilePath))
+            throw new InvalidDataException("The streamed storyboard result must not carry a file path or inline bytes.");
+        Outputs.Add(asset, witness);
+    }
+
+    // Streaming lowers allocation, not the existing terminal job retention
+    // allowances. Charge the equivalent inline characters for completed clips.
+    internal static long LegacyTerminalCharge(MediaAsset? asset, StoryCoreClip? clip)
+    {
+        long inline = asset?.Base64Data?.Length ?? 0;
+        return inline == 0 && clip is { PreferStreaming: true, Output.SizeBytes: > 0 and <= StoryClipRecoveryRequest.MaximumBytes } completed
+            ? ((completed.Output!.SizeBytes + 2) / 3) * 4 : inline;
     }
 
     internal static StoryCoreOutput? TakeOutput(MediaAsset asset) =>
@@ -196,5 +251,7 @@ internal static class StoryClipProvenance
     }
 }
 
-internal sealed record StoryCoreClip(StoryClipBinding Binding, string StartImageSha256, StoryCoreOutput? Output);
+internal sealed record StoryCoreClip(StoryClipBinding Binding, string StartImageSha256, StoryCoreOutput? Output,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool PreferStreaming = false);
 internal sealed record StoryCoreOutput(string Path, string MediaType, long SizeBytes, string Sha256);

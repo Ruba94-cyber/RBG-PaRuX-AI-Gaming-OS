@@ -554,7 +554,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         internal static TrackedStoryboardClipCommit? SaveTrackedStoryboardClip(Conversation owner,
             NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.Storyboard board,
             string requestId, string replyId, string jobId, long imageLimit, ChatAttachment clip, string digest,
-            string description, Func<bool> ownsVisit, bool recovering = false)
+            string description, Func<bool> ownsVisit, bool recovering = false, bool streamed = false)
         {
             bool ExactTail(Conversation chat) => ChatCharacterReferencePolicy.IsOwnedStoryboardClipTail(
                 chat, board, requestId, replyId, jobId, imageLimit, recovering);
@@ -576,7 +576,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             finished.IsStreaming = false;
             ChatMediaJobReconciler.ApplyCompleted(finished, clip, jobId, description);
             bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
-                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false, confirmExactWrite: recovering ? ownsVisit : null);
+                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false, confirmExactWrite: recovering || streamed ? ownsVisit : null);
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 

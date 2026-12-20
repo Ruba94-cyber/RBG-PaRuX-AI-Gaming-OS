@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -3865,6 +3866,14 @@ namespace PaRuX.Services
                     RequireCurrentPinnedVideo();
                     var storyboardBinding = storyboardVideoDispatch?.Binding;
                     if (requiresStoryboardTail) RequireTrackedStoryboardDispatch();
+                    WorkflowQueueIdentity? storyDeliveryCore = requiresStoryboardTail && storyboardBinding is not null
+                        ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
+                    void RequireReviewedStoryDeliveryCore()
+                    {
+                        RequireTrackedStoryboardDispatch();
+                        if (storyDeliveryCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != storyDeliveryCore)
+                            throw new IOException("The reviewed Core changed before starting the storyboard clip.");
+                    }
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
@@ -3873,12 +3882,13 @@ namespace PaRuX.Services
                                 : request.Content,
                             SourceImageBase64 = videoSourceBase64,
                             StoryClip = storyboardBinding,
+                            StoryClipPreferStreaming = storyDeliveryCore is not null,
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
                         }, mediaProgress, cts.Token,
                         pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope
-                            : requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null,
+                            : requiresStoryboardTail ? RequireReviewedStoryDeliveryCore : null,
                         firstPinnedVideoAttempt: pinsVideo,
                         verifyBeforeTracking: requiresStoryboardTail ? RequireTrackedStoryboardDispatch : null).ConfigureAwait(false);
                     RequireCurrentPinnedVideo();
@@ -3911,27 +3921,64 @@ namespace PaRuX.Services
                                 throw new IOException("The tracked storyboard reply changed.");
                         }
 
-                        string note = T("Clip saved locally. Its storyboard receipt still needs verification.",
-                            "Clip salvata in locale. La ricevuta dello storyboard deve ancora essere verificata.");
+                        bool streamed = storyDeliveryCore is not null
+                            && string.IsNullOrEmpty(video.Base64Data) && string.IsNullOrEmpty(video.FilePath)
+                            && video.MediaType == "video/mp4";
+                        bool OwnsCommit() => OwnsVisit() && (!streamed ||
+                            PaRuXServerController.TryReadReviewedCoreIdentity() == storyDeliveryCore);
+                        string note = streamed
+                            ? T("The verified local clip was saved to this storyboard.", "La clip locale verificata è stata salvata nello storyboard.")
+                            : T("Clip saved locally. Its storyboard receipt still needs verification.",
+                                "Clip salvata in locale. La ricevuta dello storyboard deve ancora essere verificata.");
                         HistoryStore.TrackedStoryboardClipCommit? committed = null;
+                        bool CommitOwnedClip(ChatAttachment clip, string digest)
+                        {
+                            lock (_persistGate)
+                            {
+                                RequireTail();
+                                var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(turnConversation.Id, readOnly: true);
+                                if (checkpoint is null || !OwnsCommit()) return false;
+                                committed = HistoryStore.SaveTrackedStoryboardClip(turnConversation, checkpoint,
+                                    trackedStoryboard!, storyboardRequestId!, storyboardReplyId!, jobId, CharacterImageLimit,
+                                    clip, digest, note, OwnsCommit, streamed: streamed);
+                                return committed is not null;
+                            }
+                        }
                         try
                         {
                             RequireTail();
-                            SaveMediaAsset(video, true, verifySource: RequireTail, commitStoryboardClip: (clip, digest) =>
+                            if (streamed && storyboardVideoDispatch is { } exact && storyDeliveryCore is not null)
                             {
-                                lock (_persistGate)
+                                var still = exact.Source.CopyStill();
+                                if (!IsManagedCharacterImage(still)) throw new IOException("The exact scene still is unavailable.");
+                                await using var held = StoryNarrationWav.OpenOrdinaryWindowsStageRead(still.LocalPath);
+                                string digest = await ChatCharacterReferencePolicy.CaptureViewerPinDigestAsync(
+                                    held, still, CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                                RequireTail();
+                                if (!string.Equals(digest, exact.Source.Digest, StringComparison.OrdinalIgnoreCase)
+                                    || !await StoryMediaClient.RecoverClipAsync(storyDeliveryCore,
+                                        new PaRuX.Contracts.StoryClipRecoveryRequest(exact.Binding.ScopeId, jobId, exact.Binding.RevisionId, digest),
+                                        CommitOwnedClip, () => OwnsCommit()
+                                            && ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(turnConversation,
+                                                trackedStoryboard!, exact.RequestId, exact.ReplyId, jobId, CharacterImageLimit),
+                                        cts.Token, waitForNewReceipt: true).ConfigureAwait(false))
+                                    throw new IOException("The exact completed storyboard clip could not be transferred.");
+                            }
+                            else
+                            {
+                                // An older Core, or an artifact larger than the existing streaming lane,
+                                // can still return the original bounded inline representation.
+                                if (string.IsNullOrEmpty(video.Base64Data) || !string.IsNullOrEmpty(video.FilePath))
+                                    throw new IOException("The legacy storyboard result did not carry an inline clip.");
+                                SaveMediaAsset(video, true, verifySource: RequireTail, commitStoryboardClip: (clip, digest) =>
                                 {
-                                    RequireTail();
-                                    var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(turnConversation.Id, readOnly: true);
-                                    if (checkpoint is null || (committed = HistoryStore.SaveTrackedStoryboardClip(
-                                        turnConversation, checkpoint, trackedStoryboard!, storyboardRequestId!, storyboardReplyId!,
-                                        jobId, CharacterImageLimit, clip, digest, note, OwnsVisit)) is null)
+                                    if (!CommitOwnedClip(clip, digest))
                                         throw new IOException("The tracked storyboard clip could not be committed.");
-                                }
-                            });
+                                });
+                            }
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-                            or NotSupportedException or FormatException or LocalAiException)
+                            or NotSupportedException or FormatException or LocalAiException or HttpRequestException)
                         {
                             if (ReferenceEquals(turnConversation, Conversation) && ConversationRevision == computerUseTurnRevision)
                                 ChatCharacterReferencePolicy.TryMarkUnconfirmedStoryboardVideo(turnConversation, reply, T(
@@ -3950,6 +3997,7 @@ namespace PaRuX.Services
                                 if (ReferenceEquals(turnConversation, Conversation)
                                     && ConversationRevision == computerUseTurnRevision && trackedStoryboard is not null
                                     && storyboardVideoOrigin?.OwnerId == turnConversation.Id
+                                    && (!streamed || PaRuXServerController.TryReadReviewedCoreIdentity() == storyDeliveryCore)
                                     && storyboardVideoDispatch is { } dispatch
                                     && dispatch == ChatCharacterReferencePolicy.CaptureStoryboardVideoDispatch(
                                         turnConversation, trackedStoryboard, dispatch.Request, reply, CharacterImageLimit)

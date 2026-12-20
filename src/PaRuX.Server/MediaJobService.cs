@@ -288,7 +288,7 @@ public sealed class MediaJobService
             }
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
-                storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null);
+                storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null, request.StoryClipPreferStreaming);
         }
 
         // Resolve with the same prompt-aware routing as the generator. Check
@@ -621,7 +621,7 @@ public sealed class MediaJobService
                 terminal.Add((
                     id,
                     entry.Status.UpdatedUtc,
-                    entry.Status.Asset?.Base64Data?.Length ?? 0));
+                    StoryClipProvenance.LegacyTerminalCharge(entry.Status.Asset, entry.Intent.StoryClip)));
             }
         }
 
@@ -1463,6 +1463,16 @@ public sealed class MediaJobService
     private static async Task<MediaAsset> CollectVideoOutputAsync(Entry entry, string outputPath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (entry.Intent.StoryClip is { PreferStreaming: true }
+            && await StoryClipProvenance.CaptureForStreamingAsync(outputPath, LocalAiPaths.ComfyOutputRoot,
+                MaximumRecoveredArtifactBytes, ct).ConfigureAwait(false) is { } witness)
+        {
+            // Path-only is not an attested result and must not escape this lane.
+            MediaAsset streamed = OutputReference(outputPath, entry.Intent);
+            streamed.FilePath = null;
+            StoryClipProvenance.RecordStreamedOutput(streamed, witness);
+            return streamed;
+        }
         await using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
         byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct).ConfigureAwait(false);

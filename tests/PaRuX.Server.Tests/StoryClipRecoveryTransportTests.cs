@@ -14,6 +14,7 @@ public sealed class StoryClipRecoveryTransportTests
     [Theory]
     [InlineData("complete")]
     [InlineData("206")]
+    [InlineData("redirect")]
     [InlineData("201")]
     [InlineData("range")]
     [InlineData("encoding")]
@@ -38,6 +39,7 @@ public sealed class StoryClipRecoveryTransportTests
     [Theory]
     [InlineData("complete")]
     [InlineData("short")]
+    [InlineData("same-length-corruption")]
     [InlineData("retired-after-copy")]
     [InlineData("retired-before-copy")]
     public async Task Adoption_retains_the_exact_peer_across_the_streamed_copy(string mode)
@@ -45,10 +47,12 @@ public sealed class StoryClipRecoveryTransportTests
         byte[] bytes = Envelope();
         using var message = Build(bytes);
         var receipt = StoryClipRecoveryBody.ReadReceipt(message, Job, () => true)!;
-        if (mode == "short")
+        if (mode is "short" or "same-length-corruption")
         {
             message.Content.Dispose();
-            message.Content = new ByteArrayContent(bytes[..^1]);
+            byte[] replacement = mode == "short" ? bytes[..^1] : bytes.ToArray();
+            if (mode == "same-length-corruption") replacement[^1] ^= 0x7f;
+            message.Content = new ByteArrayContent(replacement);
         }
         int observations = 0;
         bool Peer() => ++observations < (mode == "retired-after-copy" ? 3 : mode == "retired-before-copy" ? 1 : 50);
@@ -59,12 +63,39 @@ public sealed class StoryClipRecoveryTransportTests
         if (mode == "retired-before-copy") Assert.Empty(staged.ToArray());
     }
 
+    [Fact]
+    public async Task Cancellation_after_the_first_chunk_of_exact_body_cannot_finish_the_stream()
+    {
+        byte[] bytes = Envelope();
+        using var message = Build(bytes);
+        var receipt = StoryClipRecoveryBody.ReadReceipt(message, Job, () => true)!;
+        using var stop = new CancellationTokenSource();
+        message.Content.Dispose();
+        message.Content = new StreamContent(new CancellingStream(bytes, stop));
+        using var staged = new MemoryStream();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            StoryClipRecoveryBody.CopyAsync(message, staged, receipt, () => true, stop.Token));
+        Assert.InRange(staged.Length, 1, bytes.Length - 1);
+    }
+
+    private sealed class CancellingStream(byte[] content, CancellationTokenSource stop) : MemoryStream(content, writable: false)
+    {
+        private bool _delivered;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_delivered) stop.Cancel();
+            _delivered = true;
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+    }
+
     private static HttpResponseMessage Build(byte[] bytes, string mode = "complete")
     {
         var message = new HttpResponseMessage(mode switch
         {
             "201" => HttpStatusCode.Created,
             "206" => HttpStatusCode.PartialContent,
+            "redirect" => HttpStatusCode.Found,
             _ => HttpStatusCode.OK
         }) { Content = new ByteArrayContent(bytes) };
         message.Content.Headers.TryAddWithoutValidation("Content-Type", "video/mp4");
@@ -77,6 +108,7 @@ public sealed class StoryClipRecoveryTransportTests
                 "bad-length" => ["+52"],
                 _ => ["52"]
             });
+        if (mode == "redirect") message.Headers.Location = new Uri("/api/v1/media/unreviewed", UriKind.Relative);
         if (mode == "range") message.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-51/52");
         if (mode == "encoding") message.Content.Headers.TryAddWithoutValidation("Content-Encoding", "identity");
         if (mode == "chunked") message.Headers.TryAddWithoutValidation("Transfer-Encoding", "chunked");

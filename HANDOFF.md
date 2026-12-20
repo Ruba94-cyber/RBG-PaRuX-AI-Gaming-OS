@@ -1,3 +1,9 @@
+## 2026-12-20 — Stream exact completed storyboard clips
+
+Product-linked framing, real file journal and owner endpoint replays passed 30/30, with a second 96/96 SQLite, history and FFmpeg fixture pack. The bounded owner transfer verifies the exact body, refuses a redirect, corrupt or partial result, canceled copy or changed peer, and cannot commit after a competing saved scene change. The normal route no longer buffers an eligible exact MP4 as Base64, while retention is charged as before. Existing legitimate inline results and ordinary, pinned and private routes retain their policy. Native Windows WinUI, sockets, live media rendering, CUDA, and resident Diffusers video remain NOT RUN.
+
+Integration range base `5901ff8`.
+
 ## 2026-12-20 — Sign in to a reviewed named Corporate account
 
 Actual linked owner-route, no-store middleware, protected SQLite and Settings callback replays passed 223/223. The card requests a no-secret typed capability on the same attested Core before showing the masked password. The stable review selection, installation and registry revision must match the exact enabled account through admission. A stale selection or unavailable Core cannot establish access. Per-card capabilities are ephemeral; status revalidates the exact current account generation, and sign-out cannot spend an unrelated or superseding handle. Ordinary owner operations and paired permissions remain unchanged. Actual Windows WinUI, loopback attestation, DPAPI/ACL, backup and named access at protected operation boundaries remain NOT RUN.
