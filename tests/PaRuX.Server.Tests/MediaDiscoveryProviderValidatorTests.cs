@@ -81,6 +81,41 @@ public sealed class MediaDiscoveryProviderValidatorTests
     }
 
     [Theory]
+    [InlineData(HttpStatusCode.PartialContent, null)]
+    [InlineData(HttpStatusCode.OK, "bytes 0-1/500")]
+    [InlineData(HttpStatusCode.OK, "malformed")]
+    [InlineData(HttpStatusCode.Accepted, null)]
+    [InlineData(HttpStatusCode.NotModified, "bytes 0-1/500")]
+    public async Task Search_cannot_publish_or_renew_a_partial_catalogue_page(HttpStatusCode status, string? range)
+    {
+        using var http = new HttpClient(new Stub(_ => CatalogPage(status, range)));
+        var error = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            Provider(http).SearchAsync(Query, "\"saved\"", default));
+        Assert.Equal(status == HttpStatusCode.NotModified ? "unverified_search_not_modified" : "incomplete_catalogue_page",
+            error.Code);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.PartialContent, null)]
+    [InlineData(HttpStatusCode.OK, "bytes 0-1/500")]
+    [InlineData(HttpStatusCode.OK, "malformed")]
+    public async Task Tree_cannot_treat_a_partial_file_listing_as_complete(HttpStatusCode status, string? range)
+    {
+        using var http = new HttpClient(new Stub(_ => CatalogPage(status, range)));
+        var error = await Assert.ThrowsAsync<MediaDiscoveryFetchException>(() =>
+            Provider(http).ListFilesAsync("fixture/image", new string('a', 40), default));
+        Assert.Equal("incomplete_catalogue_page", error.Code);
+    }
+
+    private static HttpResponseMessage CatalogPage(HttpStatusCode status, string? range)
+    {
+        var response = new HttpResponseMessage(status) { Content = new StringContent("[]") };
+        response.Headers.TryAddWithoutValidation("ETag", "\"saved\"");
+        if (range is not null) response.Content.Headers.TryAddWithoutValidation("Content-Range", range);
+        return response;
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Valid_publisher_cursor_keeps_the_exact_bounded_discovery_query(bool relative)

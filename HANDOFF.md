@@ -1,3 +1,9 @@
+## 2026-12-20 — Require whole metadata pages for guided media discovery
+
+Actual linked guided media provider HTTP tests passed 44/44 versus 36/44 on the exact original baseline. The eight differential cases cover partial success, malformed or explicit range metadata and an otherwise matching conditional receipt. Existing validators, cursor behavior and publisher identity tests remained green. Controlled HTTP only; no live publisher, download, Windows or ComfyUI was run.
+
+Base `b89dbea`.
+
 ## 2026-12-20 — Do not raise Playnite when the requested mode did not open
 
 Actual linked Playnite Launcher, locator, preferences and PlayniteLauncherTests passed 87/87 versus 85/87 on the exact original baseline. The owned and external wrong-mode refusals no longer call the foreground host. Exact same-mode focus, launch ownership, reviewed switching and automatic TV cases remained green. Fake process/environment boundaries and disposable fixture settings only; no native Windows, Playnite, controller, TV or game run.

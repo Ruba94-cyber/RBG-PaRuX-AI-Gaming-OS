@@ -116,11 +116,11 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
                 if (page != 0 || requestedTag is null
-                    || !MatchesPageValidator(response, requestedTag))
+                    || HasContentRange(response) || !MatchesPageValidator(response, requestedTag))
                     throw new MediaDiscoveryFetchException("unverified_search_not_modified");
                 return new MediaSearchPage(true, validator, Array.Empty<MediaRepoSummary>());
             }
-            EnsureSuccess(response);
+            EnsureWholePage(response);
             if (pageLimit == 1) etag = ReadPageValidator(response)?.ToString();
             string json = await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false);
             repos.AddRange(ParseSearch(json));
@@ -216,7 +216,7 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         for (int page = 0; page < MaxTreePages && url is not null; page++)
         {
             using HttpResponseMessage response = await GetAsync(url, null, null, ct, SameTree).ConfigureAwait(false);
-            EnsureSuccess(response);
+            EnsureWholePage(response);
             foreach (MediaRepoFile file in ParseTree(await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false)))
             {
                 if (IsCheckpointPath(file.Path) && files.TryGetValue(file.Path, out MediaRepoFile? prior) && prior != file)
@@ -341,6 +341,17 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         }
         // The (test-only) configured base host is always allowed, nothing else.
         return string.Equals(uri.Host, _base.Host, StringComparison.OrdinalIgnoreCase) && uri.Scheme == _base.Scheme && uri.Port == _base.Port;
+    }
+
+    private static bool HasContentRange(HttpResponseMessage response) =>
+        response.Content.Headers.NonValidated.Contains("Content-Range")
+        || response.Headers.NonValidated.Contains("Content-Range");
+
+    private static void EnsureWholePage(HttpResponseMessage response)
+    {
+        EnsureSuccess(response);
+        if (response.StatusCode != HttpStatusCode.OK || HasContentRange(response))
+            throw new MediaDiscoveryFetchException("incomplete_catalogue_page");
     }
 
     private static void EnsureSuccess(HttpResponseMessage response)
