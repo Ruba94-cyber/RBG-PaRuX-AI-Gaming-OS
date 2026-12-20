@@ -1,3 +1,9 @@
+## 2026-12-20 — Accept official Go zero-value selectors for Ollama Show
+
+Actual linked ASP.NET Show response, model-catalog, configured details and projector/capability replay passed 52/52 versus 46/52 on the exact original path. Both full official Go ShowRequest shapes resolve their single nonempty selector, while duplicate, whitespace-only, null and conflicting selectors remain invalid and unadvertised or ambiguous catalog matches remain 404. See the [official Go request schema](https://github.com/ollama/ollama/blob/main/api/types.go#L3635-L3655). Other Show controls and Generate are unchanged. SDK network, actual Ollama, inference and Windows remain NOT RUN.
+
+Integration range base `dba3716`.
+
 ## 2026-12-20 — Require whole framed llama tokenizer count replies
 
 Actual linked RuntimeTokenCounter, local port projection, rendered reuse and three focused xUnit suites passed 108/108 versus 95/108 on the exact original production baseline. Five previously accepted planning cases could create an exact cache entry and eight rendered cases could report an exact final prompt count despite contradictory framing. Both routes require whole bounded transport; verified unadvertised-length bodies and existing charset handling, estimates and cancellation remain supported. No live process, model, provider or Windows run.

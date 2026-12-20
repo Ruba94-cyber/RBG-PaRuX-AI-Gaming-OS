@@ -1607,8 +1607,8 @@ public static class OllamaCompatibilityEndpoints
             {
                 if (property.Name is not ("model" or "name")) continue;
                 if (property.Value.ValueKind != JsonValueKind.String
-                    || property.Value.GetString() is not { Length: > 0 and <= 256 } value
-                    || string.IsNullOrWhiteSpace(value)
+                    || property.Value.GetString() is not { Length: <= 256 } value
+                    || (value.Length > 0 && string.IsNullOrWhiteSpace(value))
                     || !string.Equals(value, value.Trim(), StringComparison.Ordinal)
                     || value.Any(char.IsControl))
                     return false;
@@ -1623,10 +1623,14 @@ public static class OllamaCompatibilityEndpoints
                     legacy = value;
                 }
             }
-            if (current == null && legacy == null
-                || current != null && legacy != null && !string.Equals(current, legacy, StringComparison.OrdinalIgnoreCase))
+            // The official Go ShowRequest emits both strings even when one
+            // selector is unset. Remember its occurrence above to reject duplicates.
+            bool hasCurrent = !string.IsNullOrEmpty(current);
+            bool hasLegacy = !string.IsNullOrEmpty(legacy);
+            if ((!hasCurrent && !hasLegacy)
+                || (hasCurrent && hasLegacy && !string.Equals(current, legacy, StringComparison.OrdinalIgnoreCase)))
                 return false;
-            model = (current ?? legacy)!;
+            model = (hasCurrent ? current : legacy)!;
             return true;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException) { return false; }
