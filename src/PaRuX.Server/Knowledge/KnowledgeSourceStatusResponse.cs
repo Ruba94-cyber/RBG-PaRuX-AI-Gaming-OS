@@ -8,7 +8,8 @@ internal static class KnowledgeSourceStatusResponse
     private static readonly CacheGuidance WorkbookRescanRequired = new("workbook_rescan_required");
     private static readonly CacheGuidance WordRescanRequired = new("word_rescan_required");
 
-    internal static IResult Create(HttpContext context, string sourceId, KnowledgeIndex index, KnowledgeJobStatus? job)
+    internal static IResult Create(HttpContext context, string sourceId, KnowledgeIndex index, KnowledgeJobStatus? job,
+        PaRuX.Contracts.ReviewedDocumentIndexProof? indexReview = null)
     {
         var (files, chunks) = index.Stats(sourceId);
         IReadOnlyList<IndexFileProblem> problems = index.Problems(sourceId);
@@ -21,11 +22,12 @@ internal static class KnowledgeSourceStatusResponse
         bool presentationRescan = index.HasWithheldPresentationRows(sourceId);
         bool wordRescan = index.HasWithheldWordRows(sourceId);
         bool workbookRescan = index.HasWithheldWorkbookRows(sourceId);
-        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan)
+        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan && indexReview is null)
             return Results.Ok(new { job, files, chunks, problems });
 
         context.Response.Headers.CacheControl = "no-store";
         var response = new Dictionary<string, object?> { ["job"] = job, ["files"] = files, ["chunks"] = chunks, ["problems"] = problems };
+        if (indexReview is not null) response["indexReview"] = indexReview;
         if (archiveRescan) response["archiveCacheGuidance"] = ArchiveRescanRequired;
         if (presentationRescan) response["presentationCacheGuidance"] = PresentationRescanRequired;
         if (wordRescan) response["wordCacheGuidance"] = WordRescanRequired;

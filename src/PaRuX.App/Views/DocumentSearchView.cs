@@ -75,6 +75,7 @@ namespace PaRuX.Views
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private List<RagSourceDto> _sources = new List<RagSourceDto>();
+        private WorkflowQueueIdentity? _reviewedFolderCore;
         private readonly Dictionary<string, FolderRowUi> _rows = new Dictionary<string, FolderRowUi>();
         private readonly Dictionary<string, (DocumentSearchSourceIdentity Identity, KnowledgeSourceStatus Status)> _statusCache = new();
         private readonly List<DocumentSearchSourceIdentity> _rowOrder = new();
@@ -106,6 +107,8 @@ namespace PaRuX.Views
             public Button Search = null!;
             public string ActionState = string.Empty;
             public Guid? ActionRevision;
+            public ReviewedDocumentIndexProof? IndexReview;
+            public WorkflowQueueIdentity? IndexReviewCore;
             public long ActionEpoch;
             public Guid? StopPendingRevision;
             public (Guid Revision, long Deadline)? ResumePending;
@@ -415,7 +418,7 @@ namespace PaRuX.Views
             _openFeedback.Resume();
             ApplyReturnedResultOrder();
             ApplyReturnedResultFilter();
-            await RefreshFoldersAsync(true);
+            await RefreshFoldersAsync(true, retryIfBusy: true);
         }
 
         /// <summary>Explicit lifecycle hook: Collapsed WinUI pages may stay loaded.</summary>
@@ -456,11 +459,29 @@ namespace PaRuX.Views
                 return;
             }
             _refreshingFolders = true;
+            long folderVisit = _folderVisit;
+            XamlRoot? root = XamlRoot;
+            bool IsCurrent() => !App.IsShuttingDown && _shown && _folderVisit == folderVisit
+                && (root is null || ReferenceEquals(root, XamlRoot));
             try
             {
                 if (reload)
                 {
-                    _sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
+                    WorkflowQueueIdentity? current = PaRuXServerController.TryReadReviewedCoreIdentity();
+                    List<RagSourceDto>? initial = null;
+                    if (current is null)
+                    {
+                        // Retain ordinary startup/display, but not a proof from the unattested list.
+                        initial = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
+                        current = PaRuXServerController.TryReadReviewedCoreIdentity();
+                    }
+                    if (!IsCurrent()) return;
+                    List<RagSourceDto> observed = current is null ? initial!
+                        : await KnowledgeClient.Current.ListReviewedFoldersAsync(current, CancellationToken.None);
+                    if (!IsCurrent() || (current is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != current)) return;
+                    if (_reviewedFolderCore != current) _statusCache.Clear();
+                    _reviewedFolderCore = current;
+                    _sources = observed;
                     _recheckFolderRemoval?.Invoke();
                     var valid = new HashSet<string>(_sources.Select(x => x.Id), StringComparer.Ordinal);
                     foreach (string obsolete in _statusCache.Keys.Where(x => !valid.Contains(x)).ToArray())
@@ -485,17 +506,19 @@ namespace PaRuX.Views
                     || !_statusCache.TryGetValue(source.Id, out var cached)
                     || cached.Identity != DocumentSearchSourceIdentity.Capture(source)
                     || cached.Status.State is "running" or "paused").ToArray();
+                WorkflowQueueIdentity? reviewedCore = _reviewedFolderCore;
                 using var limiter = new SemaphoreSlim(4);
                 var updated = await Task.WhenAll(pending.Select(async source =>
                 {
                     await limiter.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        KnowledgeSourceStatus status = await KnowledgeClient.Current.StatusAsync(source.Id, CancellationToken.None).ConfigureAwait(false);
+                        KnowledgeSourceStatus status = await KnowledgeClient.Current.StatusAsync(source.Id, reviewedCore, CancellationToken.None).ConfigureAwait(false);
                         return (Source: source, Status: status);
                     }
                     finally { limiter.Release(); }
                 }));
+                if (!IsCurrent() || (reviewedCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)) return;
                 foreach (var item in updated)
                     _statusCache[item.Source.Id] = (DocumentSearchSourceIdentity.Capture(item.Source), item.Status);
                 var states = page.Visible.Where(source => _statusCache.TryGetValue(source.Id, out var cached)
@@ -540,7 +563,7 @@ namespace PaRuX.Views
                     // expensive text layout even though those values did not
                     // change. Preserve those controls and their keyboard focus.
                     if (rowsChanged || reload || freshIds.Contains(item.Source.Id))
-                        UpdateFolderRow(_rows[item.Source.Id], item.Source, item.Status);
+                        UpdateFolderRow(_rows[item.Source.Id], item.Source, item.Status, reviewedCore);
                     FolderRowUi row = _rows[item.Source.Id];
                     running |= KnowledgeIndexRunControl.ShouldPoll(item.Status.State, item.Status.ControlRevision,
                         row.StopPendingRevision);
@@ -553,7 +576,8 @@ namespace PaRuX.Views
             }
             catch (Exception ex)
             {
-                _status.Text = T("Could not reach the PaRuX Core: ", "Impossibile raggiungere il Core PaRuX: ") + ex.Message;
+                if (IsCurrent())
+                    _status.Text = T("Could not reach the PaRuX Core: ", "Impossibile raggiungere il Core PaRuX: ") + ex.Message;
             }
             finally
             {
@@ -606,7 +630,7 @@ namespace PaRuX.Views
             return row;
         }
 
-        private void UpdateFolderRow(FolderRowUi row, RagSourceDto source, KnowledgeSourceStatus st)
+        private void UpdateFolderRow(FolderRowUi row, RagSourceDto source, KnowledgeSourceStatus st, WorkflowQueueIdentity? reviewedCore)
         {
             string state = st.State switch
             {
@@ -656,7 +680,10 @@ namespace PaRuX.Views
             }
 
             // Avoid destroying/recreating focused buttons on each polling tick.
-            if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision) return;
+            if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision
+                && row.IndexReview == st.IndexReview && row.IndexReviewCore == reviewedCore) return;
+            row.IndexReview = st.IndexReview;
+            row.IndexReviewCore = reviewedCore;
             row.ActionState = st.State;
             row.ActionEpoch++;
             if (row.ActionRevision != st.ControlRevision)
@@ -696,8 +723,52 @@ namespace PaRuX.Views
                 }
             }
             else
+            {
+                var identity = DocumentSearchSourceIdentity.Capture(source);
+                ReviewedDocumentIndexProof? review = st.IndexReview;
+                long actionEpoch = row.ActionEpoch;
                 row.Actions.Children.Add(B(st.Files == 0 ? T("Index now", "Indicizza ora") : T("Update", "Aggiorna"), "DocSearch_Index",
-                    () => KnowledgeClient.Current.StartAsync(id, CancellationToken.None)));
+                    async () =>
+                    {
+                        XamlRoot? root = XamlRoot;
+                        Func<bool> visit = CaptureFileImportVisit();
+                        bool VisibleReview() => !App.IsShuttingDown && visit() && root is not null && row.Container.IsLoaded
+                            && row.Container.Visibility == Visibility.Visible && ReferenceEquals(row.Container.XamlRoot, root)
+                            && _rows.TryGetValue(id, out FolderRowUi? currentRow) && ReferenceEquals(row, currentRow)
+                            && row.ActionEpoch == actionEpoch
+                            && _sources.Where(item => string.Equals(item.Id, id, StringComparison.Ordinal)).Take(2).ToArray()
+                                is [var match] && DocumentSearchSourceIdentity.Capture(match) == identity;
+                        bool SameCore() => reviewedCore is not null
+                            && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
+                            && _reviewedFolderCore == reviewedCore;
+                        if (!VisibleReview()) return;
+                        void ShowUnconfirmed()
+                        {
+                            row.ControlStatus.Text = T("Indexing could not be confirmed. Refresh this folder before trying again.",
+                                "Impossibile confermare l’indicizzazione. Aggiorna questa cartella prima di riprovare.");
+                            row.ControlStatus.Visibility = Visibility.Visible;
+                        }
+
+                        if (!SameCore() || review is null)
+                        {
+                            ShowUnconfirmed();
+                            return;
+                        }
+
+                        try
+                        {
+                            await KnowledgeClient.Current.StartReviewedFolderAsync(reviewedCore!, identity, review, CancellationToken.None);
+                            if (!VisibleReview() || !SameCore()) return;
+                            row.ControlStatus.Text = T("Index request accepted. Checking folder progress.",
+                                "Richiesta di indicizzazione accettata. Verifica dell’avanzamento.");
+                            row.ControlStatus.Visibility = Visibility.Visible;
+                        }
+                        catch (Exception)
+                        {
+                            if (VisibleReview()) ShowUnconfirmed();
+                        }
+                    }));
+            }
 
             async Task SetPauseAsync(Guid revision, bool pause)
             {

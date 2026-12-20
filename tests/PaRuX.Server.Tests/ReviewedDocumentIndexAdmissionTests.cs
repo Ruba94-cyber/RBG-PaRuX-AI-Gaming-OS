@@ -1,0 +1,175 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ReviewedDocumentIndexAdmissionTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-index-review-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task Only_one_claim_of_the_review_is_accepted_and_a_stopped_run_cannot_replay_it()
+    {
+        using Rig rig = CreateRig();
+        rig.Service.GamingActive = () => true;
+        var review = Review(rig);
+        ReviewedDocumentIndexReceipt?[] results = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() => rig.Service.StartReviewedFolderIndex(rig.Source.Id, review, default))));
+        var accepted = Assert.Single(results.OfType<ReviewedDocumentIndexReceipt>());
+        Assert.Equal(review.Registration, accepted.Registration);
+        Assert.NotEqual(Guid.Empty, accepted.Revision);
+        Assert.Null(rig.Service.ReviewFolderIndex(rig.Source.Id, rig.Service.Status(rig.Source.Id), default));
+        Assert.True(rig.Service.CancelRun(rig.Source.Id, accepted.Revision));
+        await WaitForStateAsync(rig, "cancelled");
+        Assert.Null(rig.Service.Status(rig.Source.Id)?.ControlRevision);
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, review, default));
+
+        rig.Service.GamingActive = () => false;
+        var retry = Assert.IsType<ReviewedDocumentIndexReceipt>(rig.Service.StartReviewedFolderIndex(rig.Source.Id, Review(rig), default));
+        Assert.NotEqual(accepted.Revision, retry.Revision);
+        await WaitForStateAsync(rig, "done");
+        Assert.Equal(1, rig.Index.Stats(rig.Source.Id).files);
+    }
+
+    [Fact]
+    public async Task Identical_registry_restore_and_rebound_id_both_retire_prior_reviews()
+    {
+        using Rig rig = CreateRig();
+        var original = Review(rig);
+        rig.Registry.ReplaceSources([rig.Source]);
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, original, default));
+        var afterReset = Review(rig);
+        Assert.Equal(original.Registration, afterReset.Registration);
+        Assert.NotEqual(original.StateStamp, afterReset.StateStamp);
+
+        string other = Directory.CreateDirectory(Path.Combine(_root, "replacement")).FullName;
+        File.WriteAllText(Path.Combine(other, "replacement.txt"), "A separate synthetic laboratory procedure.");
+        rig.Registry.ReplaceSources([new RagSourceDto
+        {
+            Id = rig.Source.Id, FolderPath = other, AddedUtc = rig.Source.AddedUtc, Enabled = false
+        }]);
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, afterReset, default));
+        Assert.Null(rig.Service.Status(rig.Source.Id));
+
+        var fresh = Review(rig);
+        Assert.NotEqual(afterReset.Registration, fresh.Registration);
+        Assert.NotNull(rig.Service.StartReviewedFolderIndex(rig.Source.Id, fresh, default));
+        await WaitForStateAsync(rig, "done");
+        // Disabled sources remain maintainable without enabling them for chat.
+        Assert.False(Assert.Single(rig.Registry.ListSources()).Enabled);
+        Assert.Equal(1, rig.Index.Stats(rig.Source.Id).files);
+    }
+
+    [Fact]
+    public void Cancelled_or_mismatched_review_does_not_create_an_index_job()
+    {
+        using Rig rig = CreateRig();
+        var reviewed = Review(rig);
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, reviewed with { StateStamp = new string('0', 64) }, default));
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, reviewed with { Registration = new string('a', 64) }, default));
+        Assert.Null(rig.Service.StartReviewedFolderIndex(rig.Source.Id, reviewed with { StateStamp = null }, default));
+        Assert.Null(rig.Service.StartReviewedFolderIndex("unknown", reviewed, default));
+        Assert.Throws<OperationCanceledException>(() => rig.Service.StartReviewedFolderIndex(rig.Source.Id, reviewed, new CancellationToken(true)));
+        Assert.Null(rig.Service.Status(rig.Source.Id));
+    }
+
+    [Theory]
+    [InlineData("browser", true)]
+    [InlineData("paired", true)]
+    [InlineData("desktop", false)]
+    [InlineData("desktop", true)]
+    public async Task Only_attested_local_owner_status_projects_review_and_accepts_it(string principal, bool loopback)
+    {
+        using Rig rig = CreateRig();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(rig.Service);
+        await using var app = builder.Build();
+        app.Use(async (http, next) =>
+        {
+            http.Items["PaRuXOwner"] = principal;
+            http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1");
+            await next();
+        });
+        KnowledgeReviewedDocumentIndexEndpoints.MapStart(app);
+        app.MapGet("/fixture/status/{id}", KnowledgeReviewedDocumentIndexEndpoints.Status);
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        using var reviewReply = await client.GetAsync("/fixture/status/" + rig.Source.Id);
+        Assert.Equal(HttpStatusCode.OK, reviewReply.StatusCode);
+        Assert.True(reviewReply.Headers.CacheControl?.NoStore == true);
+        string rawStatus = await reviewReply.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(rig.Source.FolderPath, rawStatus, StringComparison.Ordinal);
+        using var parsed = JsonDocument.Parse(rawStatus);
+        bool isLocalOwner = principal == "desktop" && loopback;
+        Assert.Equal(isLocalOwner, parsed.RootElement.TryGetProperty("indexReview", out var proof));
+
+        // Denied principals have the exact legitimate witness through this fixture,
+        // so rejection demonstrates the route authority, not a malformed request.
+        var request = Review(rig);
+        if (isLocalOwner)
+        {
+            Assert.Equal(request.Registration, proof.GetProperty("registration").GetString());
+            Assert.Equal(request.StateStamp, proof.GetProperty("stateStamp").GetString());
+        }
+
+        string path = "/api/v1/knowledge/sources/" + rig.Source.Id + "/index-reviewed";
+        using var start = await client.PostAsJsonAsync(path, request);
+        Assert.Equal(isLocalOwner ? HttpStatusCode.Accepted : HttpStatusCode.Forbidden, start.StatusCode);
+        if (!isLocalOwner)
+        {
+            Assert.Null(rig.Service.Status(rig.Source.Id));
+            return;
+        }
+        Assert.True(start.Headers.CacheControl?.NoStore == true);
+        var accepted = Assert.IsType<ReviewedDocumentIndexReceipt>(await start.Content.ReadFromJsonAsync<ReviewedDocumentIndexReceipt>());
+        Assert.Equal(request.Registration, accepted.Registration);
+        Assert.NotEqual(Guid.Empty, accepted.Revision);
+        await WaitForStateAsync(rig, "done");
+        using var replayed = await client.PostAsJsonAsync(path, request);
+        Assert.Equal(HttpStatusCode.Conflict, replayed.StatusCode);
+        Assert.True(replayed.Headers.CacheControl?.NoStore == true);
+    }
+
+    private static ReviewedDocumentIndexProof Review(Rig rig) => Assert.IsType<ReviewedDocumentIndexProof>(
+        rig.Service.ReviewFolderIndex(rig.Source.Id, rig.Service.Status(rig.Source.Id), default));
+
+    private Rig CreateRig()
+    {
+        string docs = Directory.CreateDirectory(Path.Combine(_root, "documents")).FullName;
+        File.WriteAllText(Path.Combine(docs, "fixture.txt"), "A synthetic laboratory procedure for the index review fixture.");
+        var registry = new RagStore(new EmbeddingService(Path.Combine(_root, "vectors")), Path.Combine(_root, "registry"));
+        RagSourceDto source = registry.AddSource(docs);
+        var index = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"), new KnowledgeIndexOptions { ThrottleMilliseconds = 0 });
+        var service = new KnowledgeJobService(registry, new KnowledgeSettingsStore(Path.Combine(_root, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture")) { GamingActive = () => false };
+        return new Rig(service, index, registry, source);
+    }
+
+    private static async Task WaitForStateAsync(Rig rig, string state)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (rig.Service.Status(rig.Source.Id)?.State != state)
+            await Task.Delay(TimeSpan.FromMilliseconds(20), limit.Token);
+    }
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed record Rig(KnowledgeJobService Service, KnowledgeIndex Index, RagStore Registry, RagSourceDto Source) : IDisposable
+    {
+        public void Dispose() => Service.Dispose();
+    }
+}

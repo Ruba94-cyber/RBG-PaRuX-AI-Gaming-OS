@@ -33,3 +33,6 @@ public static class ReviewedDocumentSearchScope
 }
 
 public sealed record ReviewedDocumentSearchRequest(string? SourceId, string? Registration, string? Query, string? Mode, int Limit);
+
+public sealed record ReviewedDocumentIndexProof(string? Registration, string? StateStamp);
+public sealed record ReviewedDocumentIndexReceipt(string? Registration, Guid Revision);

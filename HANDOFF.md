@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind Document Search indexing to its exact reviewed registration
+
+Actual linked ASP.NET, SQLite registry/index and owner admission passed 7/7. Exact Settings/Document Search callback and visit-scope replay passed 25/25 three successive times. A one-use current review binds the registered folder incarnation, restore generation and current job revision. Owner transport, current card and same Core are required, and older/replaced rows and scopes refuse; accepted work is not replayed. Explicit disabled-source maintenance does not enable Chat. No actual user files, native WinUI, loopback socket attestation, ONNX or Windows indexing was exercised.
+
+Integration range base `d0e7f2f`.
+
 ## 2026-12-20 — Expose exact resident context through Ollama model status
 
 Actual linked resident parser, scope and wire-row replays passed 42/42; the original regression pack passed 25/25, and the comparable new baseline passed 38/41. The single existing context observation requires exact current process, model path, matching reported alias when supplied, a valid bounded whole JSON response and consistent model-specific per-slot value. Incomplete optional proof leaves an otherwise admitted resident row without a number; contradictory model path retains the existing rejection. See [Ollama running models](https://docs.ollama.com/api/ps) and [llama.cpp server properties](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#get-props-get-server-global-properties). Real client, runtime and Windows remain NOT RUN.

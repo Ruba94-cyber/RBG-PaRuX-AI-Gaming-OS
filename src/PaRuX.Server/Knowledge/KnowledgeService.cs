@@ -7,6 +7,7 @@ public sealed record KnowledgeJobStatus(string SourceId, string State, IndexProg
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ControlRevision { get; init; }
+    internal Guid? IndexAdmissionRevision { get; init; }
 }
 
 /// <summary>Lets the context engine ask the knowledge index without a constructor change (set once at start-up).</summary>
@@ -328,6 +329,48 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     internal WatchedFolderStart TryStartWatchedFolder(string sourceId) => TryStartFolder(sourceId, isWatchedRefresh: true);
 
+    internal ReviewedDocumentIndexProof? ReviewFolderIndex(string id, KnowledgeJobStatus? displayed, CancellationToken ct)
+    {
+        if (!IsExplicitSearchSourceId(id)) return null;
+        return _sources.WithIndexFolderRegistration<ReviewedDocumentIndexProof>(id, (_, registration, resetGeneration) =>
+        {
+            lock (_folderJobGate)
+            {
+                if (_disposed || IsDeleting(id) || _jobs.ContainsKey(id) || !ReferenceEquals(Status(id), displayed)) return null;
+                return new(registration, IndexStateStamp(registration, resetGeneration, displayed));
+            }
+        }, ct);
+    }
+
+    private readonly Guid _reviewedIndexEpoch = Guid.NewGuid();
+
+    private string IndexStateStamp(string registration, long resetGeneration, KnowledgeJobStatus? status)
+    {
+        string payload = FormattableString.Invariant(
+            $"parux-reviewed-folder-index-v1/{_reviewedIndexEpoch:D}/{registration}/{resetGeneration}/{status?.IndexAdmissionRevision ?? Guid.Empty:D}");
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(payload)));
+    }
+
+    internal ReviewedDocumentIndexReceipt? StartReviewedFolderIndex(string id, ReviewedDocumentIndexProof review, CancellationToken ct)
+    {
+        if (!IsExplicitSearchSourceId(id) || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.Registration)
+            || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.StateStamp)) return null;
+        return _sources.WithIndexFolderRegistration<ReviewedDocumentIndexReceipt>(id, (folder, registration, resetGeneration) =>
+        {
+            if (!string.Equals(review.Registration, registration, StringComparison.Ordinal)
+                || SensitivePathPolicy.EvaluateFolder(folder).Verdict == SensitiveVerdict.Blocked) return null;
+            lock (_folderJobGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_disposed || IsDeleting(id) || _jobs.ContainsKey(id)
+                    || !string.Equals(review.StateStamp, IndexStateStamp(registration, resetGeneration, Status(id)), StringComparison.Ordinal))
+                    return null;
+                FolderJob job = QueueFolderUnderGate(id, folder, isWatchedRefresh: false);
+                return new(registration, job.Revision);
+            }
+        }, ct);
+    }
+
     private WatchedFolderStart TryStartFolder(string sourceId, bool isWatchedRefresh)
     {
         while (true)
@@ -351,13 +394,20 @@ public sealed partial class KnowledgeJobService : IDisposable
                     return WatchedFolderStart.Rejected;
                 }
 
-                var job = new FolderJob(() => GamingActive(), isWatchedRefresh);
-                _jobs[sourceId] = job;
-                _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow) { ControlRevision = job.Revision };
-                job.Task = Task.Run(() => RunFolderJobAsync(sourceId, source.FolderPath, job));
+                QueueFolderUnderGate(sourceId, source.FolderPath, isWatchedRefresh);
                 return WatchedFolderStart.Started;
             }
         }
+    }
+
+    private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh)
+    {
+        var job = new FolderJob(() => GamingActive(), isWatchedRefresh);
+        _jobs[sourceId] = job;
+        _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow)
+            { ControlRevision = job.Revision, IndexAdmissionRevision = job.Revision };
+        job.Task = Task.Run(() => RunFolderJobAsync(sourceId, folder, job));
+        return job;
     }
 
     private async Task RunFolderJobAsync(string sourceId, string folder, FolderJob job)
@@ -370,7 +420,7 @@ public sealed partial class KnowledgeJobService : IDisposable
             if (p.State is "done" or "cancelled") return;
             lock (_folderJobGate)
                 if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
-                    _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow) { ControlRevision = job.Revision };
+                    _status[sourceId] = new KnowledgeJobStatus(sourceId, p.State, p, null, DateTime.UtcNow) { ControlRevision = job.Revision, IndexAdmissionRevision = job.Revision };
         });
         KnowledgeJobStatus final;
         try
@@ -409,7 +459,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         {
             if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
             {
-                _status[sourceId] = final;
+                _status[sourceId] = final with { IndexAdmissionRevision = job.Revision };
                 _jobs.TryRemove(sourceId, out _);
             }
             job.Cts.Dispose();
@@ -842,6 +892,7 @@ public static class KnowledgeEndpoints
                 ? Results.Json(new { error = "This folder holds credentials, keys or private application data and is not indexed.", code = "sensitive_blocked" }, statusCode: 403)
                 : Results.NotFound(new { error = "RAG source not found" });
         }).RequireDesktopOwner();
+        KnowledgeReviewedDocumentIndexEndpoints.MapStart(app);
         app.MapGet("/api/v1/knowledge/settings", (bool? probe, KnowledgeJobService svc) =>
         {
             KnowledgeSettings s = svc.Settings.Get();
@@ -984,8 +1035,12 @@ public static class KnowledgeEndpoints
                 : Results.Conflict(new { error = "That indexing run changed or ended. Refresh before trying again." }))
             .RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/sources/{id}/status",
-            (string id, KnowledgeJobService svc, HttpContext http) =>
-                KnowledgeSourceStatusResponse.Create(http, id, svc.Index, svc.Status(id)));
+            (string id, bool? reviewIndex, KnowledgeJobService svc, HttpContext http, CancellationToken ct) =>
+            {
+                if (reviewIndex is not true)
+                    return KnowledgeSourceStatusResponse.Create(http, id, svc.Index, svc.Status(id));
+                return KnowledgeReviewedDocumentIndexEndpoints.Status(http, id, svc, ct);
+            });
         static IResult IndexBusy() => Results.Conflict(new { error = KnowledgeIndexBusyException.UserMessage, code = "knowledge_index_busy" });
         app.MapDelete("/api/v1/knowledge/sources/{id}", (string id, KnowledgeJobService svc) =>
         {

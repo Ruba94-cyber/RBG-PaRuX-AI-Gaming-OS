@@ -79,6 +79,35 @@ public sealed partial class RagStore
         return rows.ToArray();
     }
 
+    // Folder maintenance also applies to an explicitly disabled search source. Hold
+    // the registry gate across the short admission callback, not the indexing job.
+    internal T? WithIndexFolderRegistration<T>(string sourceId,
+        Func<string, string, long, T?> admit, CancellationToken ct) where T : class
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (Gate)
+        {
+            string folder;
+            string registration;
+            using (var connection = Open())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "SELECT folder_path, added_utc FROM rag_sources WHERE id = $id COLLATE BINARY;";
+                command.Parameters.AddWithValue("$id", sourceId);
+                using var reader = command.ExecuteReader();
+                if (!reader.Read() || reader.IsDBNull(0) || reader.IsDBNull(1)) return null;
+                folder = reader.GetString(0);
+                if (!Path.IsPathFullyQualified(folder) || !DateTime.TryParseExact(reader.GetString(1), "O", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out DateTime addedUtc)
+                    || ReviewedDocumentSearchScope.Fingerprint(sourceId, folder, addedUtc) is not { } exact
+                    || reader.Read()) return null;
+                registration = exact;
+            }
+            ct.ThrowIfCancellationRequested();
+            return admit(folder, registration, _indexSourceResetGeneration);
+        }
+    }
+
     /// <summary>
     /// Read one exact enabled registration without holding a SQLite transaction or the store gate
     /// during the search. Recheck on the same connection so even a disable/re-enable or
