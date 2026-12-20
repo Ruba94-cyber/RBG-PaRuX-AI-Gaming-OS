@@ -425,7 +425,6 @@ internal sealed class RtfExtractor : StreamExtractor
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Encoding ansi = Encoding.GetEncoding(1252);
         stream.Position = 0;
         var head = new byte[5];
@@ -434,7 +433,7 @@ internal sealed class RtfExtractor : StreamExtractor
         using var reader = new StreamReader(stream, ansi, false, 64 * 1024, leaveOpen: true);
 
         var cur = new StringBuilder();
-        var skipStack = new Stack<bool>();
+        var groups = new Stack<(bool Skipping, int UnicodeFallbackCount)>();
         bool skipping = false, first = false;
         int skipChars = 0, uc = 1, c, counter = 0;
 
@@ -450,8 +449,17 @@ internal sealed class RtfExtractor : StreamExtractor
             if ((++counter & 0x1FFF) == 0) sink.Ct.ThrowIfCancellationRequested();
             switch (c)
             {
-                case '{': skipStack.Push(skipping); first = true; continue;
-                case '}': if (skipStack.Count > 0) skipping = skipStack.Pop(); first = false; continue;
+                // RTF Unicode fallback never crosses a real group delimiter.
+                case '{':
+                    groups.Push((skipping, uc));
+                    skipChars = 0;
+                    first = true;
+                    continue;
+                case '}':
+                    if (groups.TryPop(out var parent)) (skipping, uc) = parent;
+                    skipChars = 0;
+                    first = false;
+                    continue;
                 case '\r': case '\n': continue;
                 case '\\': break;
                 default:
@@ -463,19 +471,28 @@ internal sealed class RtfExtractor : StreamExtractor
 
             int n = reader.Read();
             if (n < 0) break;
-            if (!char.IsLetter((char)n))
+            if (!char.IsAsciiLetter((char)n))
             {
+                // A hex escape or a control symbol occupies one fallback
+                // position, including escaped braces (not structural groups).
+                int hex = -1;
+                if (n == '\'')
+                {
+                    int h1 = reader.Read(), h2 = reader.Read();
+                    if (h1 < 0 || h2 < 0 || !char.IsAsciiHexDigit((char)h1) || !char.IsAsciiHexDigit((char)h2))
+                        throw new InvalidDataException("Invalid RTF hexadecimal escape.");
+                    hex = Convert.ToInt32(new string([(char)h1, (char)h2]), 16);
+                }
+                if (skipChars > 0)
+                {
+                    skipChars--;
+                    first = false;
+                    continue;
+                }
                 switch ((char)n)
                 {
                     case '*': if (first) skipping = true; break;
-                    case '\'':
-                        int h1 = reader.Read(), h2 = reader.Read();
-                        if (h1 >= 0 && h2 >= 0 && int.TryParse(new string(new[] { (char)h1, (char)h2 }), System.Globalization.NumberStyles.HexNumber, null, out int code))
-                        {
-                            if (skipChars > 0) skipChars--;
-                            else if (!skipping) cur.Append(ansi.GetString(new[] { (byte)code }));
-                        }
-                        break;
+                    case '\'': if (!skipping) cur.Append(ansi.GetString([(byte)hex])); break;
                     case '\\': case '{': case '}': if (!skipping) cur.Append((char)n); break;
                     case '~': if (!skipping) cur.Append(' '); break;
                     case '_': if (!skipping) cur.Append('-'); break;
@@ -485,13 +502,42 @@ internal sealed class RtfExtractor : StreamExtractor
             }
 
             var word = new StringBuilder().Append((char)n);
-            while (reader.Peek() >= 0 && char.IsLetter((char)reader.Peek()) && word.Length < 32) word.Append((char)reader.Read());
+            while (reader.Peek() >= 0 && char.IsAsciiLetter((char)reader.Peek()))
+            {
+                if (word.Length >= 32) throw new InvalidDataException("RTF control word is too long.");
+                word.Append((char)reader.Read());
+            }
             var number = new StringBuilder();
             if (reader.Peek() == '-') number.Append((char)reader.Read());
-            while (reader.Peek() >= 0 && char.IsDigit((char)reader.Peek()) && number.Length < 10) number.Append((char)reader.Read());
+            while (reader.Peek() >= 0 && char.IsAsciiDigit((char)reader.Peek()))
+            {
+                if (number.Length >= 11) throw new InvalidDataException("RTF control parameter is too long.");
+                number.Append((char)reader.Read());
+            }
             if (reader.Peek() == ' ') reader.Read();
             string w = word.ToString();
-            int.TryParse(number.ToString(), out int param);
+            bool hasParam = int.TryParse(number.ToString(), System.Globalization.NumberStyles.AllowLeadingSign,
+                System.Globalization.CultureInfo.InvariantCulture, out int param);
+
+            // The control plus its byte payload is one fallback token. Windows-1252 is
+            // single-byte, so this deliberately ignores even brace/backslash bytes.
+            if (w == "bin")
+            {
+                if (!hasParam || param < 0 || param > stream.Length)
+                    throw new InvalidDataException("Invalid RTF binary length.");
+                for (int i = 0; i < param; i++)
+                {
+                    if ((i & 0x1FFF) == 0) sink.Ct.ThrowIfCancellationRequested();
+                    if (reader.Read() < 0) throw new InvalidDataException("Incomplete RTF binary payload.");
+                }
+            }
+
+            if (skipChars > 0)
+            {
+                skipChars--;
+                first = false;
+                continue;
+            }
 
             if (first && SkipDestinations.Contains(w)) skipping = true;
             first = false;
@@ -507,9 +553,15 @@ internal sealed class RtfExtractor : StreamExtractor
                 case "rquote": cur.Append('\u2019'); break;
                 case "ldblquote": cur.Append('\u201C'); break;
                 case "rdblquote": cur.Append('\u201D'); break;
-                case "uc": uc = Math.Max(0, param); break;
+                case "uc":
+                    if (!hasParam || param < 0 || param > short.MaxValue)
+                        throw new InvalidDataException("Invalid RTF Unicode fallback count.");
+                    uc = param;
+                    break;
                 case "u":
-                    cur.Append((char)(short)param);
+                    if (!hasParam || param < short.MinValue || param > short.MaxValue)
+                        throw new InvalidDataException("Invalid RTF Unicode code unit.");
+                    cur.Append(unchecked((char)(short)param));
                     skipChars = uc;
                     break;
             }

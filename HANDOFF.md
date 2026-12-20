@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep Unicode fallback out of newly indexed RTF evidence
+
+Production-linked structured extractor and actual SQLite index: 81 passed versus 69 of 81 on exact base. The synthetic citation contains real visible Unicode and cannot cite discarded ANSI fallback; separate neighboring TXT remains searchable. Existing older rows are not changed by this patch. Native Windows and real office data: NOT RUN.
+
+Integration range base `972ab71`.
+
 ## 2026-12-20 — Verify one explicitly selected staged signed update offline
 
 Production-linked verifier and local cache/policy tests: 113 passed versus 94 inherited; exact Desktop callback stand-ins: 14 passed. No changes to the existing release signature verifier or trust anchor, no network/cache writes or installation. Native Windows picker and held handles, actual signed MSI and UAC: NOT RUN.
