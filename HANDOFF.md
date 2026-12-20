@@ -1,3 +1,9 @@
+## 2026-12-20 — Cover effective streaming Stop availability in the focus regression
+
+The previous source-only regression expected stream activity to stand in for effective Stop availability, which was already wrong on the untouched base. The updated assertion keeps focus-before-hide and lost-only rescue with no Invoke or Click, and adds eight typed truth-table tests. Exact baseline had one stale assertion; corrected baseline passed 23/23, and the same suite with the independently reviewed preference change passed 24/24. Six managed Render controls passed before and after the product change. No Windows, stop action or hardware exercised.
+
+Integration range base `493e543`.
+
 ## 2026-12-20 — Navigate a saved Git diff containing quoted Unicode filenames
 
 The saved native review can select, search and navigate bounded canonical quoted paths while preserving the original raw text, intact hunk records and whole-view fallback. Existing selective Apply and live Git paths are unchanged. Git's documented core.quotePath behavior is at https://git-scm.com/docs/git-config and its diff implementation at https://code.googlesource.com/git/%2B/HEAD/diff.c. Source-linked checks passed 166 versus 163 comparable baseline and 18 inert exact view callbacks versus 17. Real Git, Apply, Windows, WinUI and FlaUI remain NOT RUN.

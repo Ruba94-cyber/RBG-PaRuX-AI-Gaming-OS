@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -40,17 +41,42 @@ public sealed class PlayniteLauncherFocusRescueTests
         Assert.Contains("!desktopAvailable && IsInside(focused, _desktop)", view);
 
         int render = view.IndexOf("private void Render()", StringComparison.Ordinal);
+        Assert.True(render >= 0);
+        int stopAvailability = view.IndexOf("bool canStopStreaming = streaming?.CanStop == true;", render, StringComparison.Ordinal);
         int readsFocus = view.IndexOf("bool lostFocus = LosesHomeFocus(", render, StringComparison.Ordinal);
         int switchReview = view.IndexOf("bool canSwitch = PlayniteLauncherAvailability.ReviewSwitch(st) is not null;", render, StringComparison.Ordinal);
         int hidesSwitch = view.IndexOf("_switch.Visibility = canSwitch ?", render, StringComparison.Ordinal);
-        Assert.True(switchReview > render && readsFocus > switchReview && hidesSwitch > readsFocus);
-        Assert.Contains("available.DesktopDetected, canSwitch, streamOn", view[readsFocus..hidesSwitch]);
-        int hidesStop = view.IndexOf("_stopStreaming.Visibility = streamOn", render, StringComparison.Ordinal);
+        Assert.True(stopAvailability > render && switchReview > stopAvailability
+            && readsFocus > switchReview && hidesSwitch > readsFocus);
+        Assert.Contains("available.DesktopDetected, canSwitch, canStopStreaming", view[readsFocus..hidesSwitch]);
+        int hidesStop = view.IndexOf("_stopStreaming.Visibility = canStopStreaming ? Visibility.Visible : Visibility.Collapsed;",
+            render, StringComparison.Ordinal);
         int rescue = view.IndexOf("QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable, rescueOnly: true);", hidesStop,
             StringComparison.Ordinal);
         Assert.True(render >= 0 && readsFocus > render && hidesStop > readsFocus && rescue > hidesStop);
-        Assert.Contains("if (lostFocus)", view[hidesStop..rescue]);
+        int guard = view.IndexOf("if (lostFocus)", hidesStop, StringComparison.Ordinal);
+        Assert.True(guard > hidesStop && rescue > guard);
+        Assert.DoesNotContain("Click", view[guard..rescue]);
+        Assert.DoesNotContain("Invoke", view[guard..rescue]);
         Assert.Contains("IsUsableFocus(CurrentFocus())", view);
         Assert.Contains("ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)", view);
+    }
+
+    [Theory]
+    [InlineData("Active", false, false, false, true)]
+    [InlineData("Active", true, true, true, false)]
+    [InlineData("Idle", false, true, false, true)]
+    [InlineData("Failed", true, false, false, true)]
+    [InlineData("Idle", false, false, false, false)]
+    [InlineData("Stopping", false, false, true, false)]
+    [InlineData("Unconfirmed", true, true, false, false)]
+    [InlineData(null, false, false, false, false)]
+    public void Actual_stop_availability_distinguishes_stream_activity_from_actionability(
+        string? state, bool pendingDisplay, bool pendingOwned, bool recovering, bool expected)
+    {
+        StreamingRecoveryObservation? observation = state is null ? null
+            : new(Guid.NewGuid(), state, pendingDisplay, pendingOwned, recovering);
+
+        Assert.Equal(expected, observation?.CanStop == true);
     }
 }
