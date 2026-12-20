@@ -103,7 +103,7 @@ namespace PaRuX.Views
             public TextBlock UpdateEvidence = null!;
             public TextBlock ControlStatus = null!;
             public ProgressBar Progress = null!;
-            public StackPanel Actions = null!;
+            public Panel Actions = null!;
             public Button Search = null!;
             public string ActionState = string.Empty;
             public Guid? ActionRevision;
@@ -167,9 +167,12 @@ namespace PaRuX.Views
             };
             root.Children.Add(_folderFilter);
             root.Children.Add(_folders);
-            var pager = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            _previousFolderPage.Content = T("Previous", "Precedente");
-            _nextFolderPage.Content = T("Next", "Successiva");
+            // The folder list sits in a vertical viewport. Keep the original
+            // pager controls reachable when their measured DIPs no longer fit.
+            var pager = new MediaOutputActionPanel();
+            SetFolderActionLabel(_previousFolderPage, T("Previous", "Precedente"));
+            SetFolderActionLabel(_nextFolderPage, T("Next", "Successiva"));
+            _folderPageText.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(_previousFolderPage, "DocSearch_PrevFolderPage_Button");
             AutomationProperties.SetAutomationId(_nextFolderPage, "DocSearch_NextFolderPage_Button");
             AutomationProperties.SetAutomationId(_folderPageText, "DocSearch_FolderPage_Text");
@@ -590,6 +593,12 @@ namespace PaRuX.Views
             }
         }
 
+        private static void SetFolderActionLabel(Button button, string text)
+        {
+            button.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetName(button, text);
+        }
+
         private FolderRowUi FolderRow(RagSourceDto source)
         {
             var row = new FolderRowUi();
@@ -610,7 +619,9 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(row.ControlStatus, AutomationLiveSetting.Polite);
             row.Progress = new ProgressBar { Visibility = Visibility.Collapsed, Height = 4, Maximum = 1 };
             AutomationProperties.SetAutomationId(row.Progress, "DocSearch_FolderProgress_" + source.Id);
-            row.Actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            // The same reviewed action elements keep their order and retain
+            // focus; changing a constraint only remeasures and arranges them.
+            row.Actions = new MediaOutputActionPanel();
             panel.Children.Add(row.Status);
             panel.Children.Add(row.UpdateEvidence);
             panel.Children.Add(row.Progress);
@@ -698,7 +709,8 @@ namespace PaRuX.Views
             string id = source.Id;
             Button B(string text, string autoId, Func<Task> action)
             {
-                var button = new Button { Content = text, MinHeight = 40 };
+                var button = new Button { MinHeight = 40 };
+                SetFolderActionLabel(button, text);
                 AutomationProperties.SetAutomationId(button, autoId + "_" + id);
                 button.Click += async (_, _) =>
                 {

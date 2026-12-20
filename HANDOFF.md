@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep document folder actions and pagination reachable
+
+Linked synthetic layout and exact surface regressions: 26 passed versus 24 on the unchanged base, including nine exact panel arrange/measure cases. Native WinUI, screen readers and DPI 100/125/150 percent: NOT RUN.
+
+Integration range base `74ff22b`.
+
 ## 2026-12-20 — Review and replace ordered inputs of an existing draft step
 
 Linked production graph helper, DTO, preview, scoped history and exact callback stand-ins: 196 passed, including 173 inherited. The local review rejects replaced editor/card/state, malformed graphs and forward edges. Native WinUI, actual save/run, provider, network and model execution: NOT RUN.
