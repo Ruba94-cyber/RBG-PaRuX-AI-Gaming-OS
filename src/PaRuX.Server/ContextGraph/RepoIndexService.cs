@@ -1209,6 +1209,7 @@ public sealed class RepoIndexService
         var candidates = new HashSet<string>(GetTestCodeCandidatePaths(relativePath), StringComparer.OrdinalIgnoreCase);
         string fileName = Path.GetFileNameWithoutExtension(relativePath);
         string extension = Path.GetExtension(relativePath);
+        if (IsCppInlineImplementationExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(relativePath)?.Replace('\\', '/') ?? string.Empty;
         string[] directories = new[] { directory }.Concat(GetMirroredTestDirectories(directory)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string[] extensions = IsCppExtension(extension)
@@ -1246,6 +1247,7 @@ public sealed class RepoIndexService
     {
         string fileName = Path.GetFileNameWithoutExtension(testRelativePath);
         string extension = Path.GetExtension(testRelativePath);
+        if (IsCppInlineImplementationExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(testRelativePath)?.Replace('\\', '/') ?? string.Empty;
         string? candidateBaseName = null;
         foreach (string suffix in TestSuffixes.OrderByDescending(value => value.Length))
@@ -1286,6 +1288,20 @@ public sealed class RepoIndexService
     }
 
     internal static bool IsCppExtension(string extension) => extension is ".c" or ".cc" or ".cpp" or ".cxx" or ".h" or ".hh" or ".hpp" or ".hxx";
+
+    // Template and inline implementation files are commonly included textually.
+    // Keep them out of the extensionless-module and test-counterpart guesses.
+    internal static bool IsCppInlineImplementationExtension(string extension) =>
+        extension.Equals(".ipp", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".tpp", StringComparison.OrdinalIgnoreCase)
+        || extension.Equals(".inl", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool UsesCppImportSyntax(string extension) =>
+        IsCppExtension(extension) || IsCppInlineImplementationExtension(extension);
+
+    private static bool IsIndexableSourceExtension(string extension) =>
+        IndexableExtensions.Contains(extension) || IsCppInlineImplementationExtension(extension);
+
 
     private void AddImportResolutionCandidates(
         string root,
@@ -1356,7 +1372,7 @@ public sealed class RepoIndexService
                 }
             }
 
-            if (IsCppExtension(extension))
+            if (UsesCppImportSyntax(extension))
             {
                 string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
                 if (rootRelative != null) candidates.Add(rootRelative);
@@ -1544,7 +1560,7 @@ public sealed class RepoIndexService
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        CppIncludeLexicalState? cpp = IsCppExtension(extension) ? new() : null;
+        CppIncludeLexicalState? cpp = UsesCppImportSyntax(extension) ? new() : null;
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
         RustLexicalState? rust = extension == ".rs" ? new() : null;
         PythonImportLexicalState? python = extension == ".py" ? new() : null;
@@ -1765,7 +1781,7 @@ public sealed class RepoIndexService
         if (typedTarget != null) return typedTarget;
 
         // Quoted C/C++ includes are often repository-root relative rather than source-file relative.
-        if (sourceExtension is ".c" or ".h" or ".cc" or ".cpp" or ".cxx" or ".hh" or ".hpp" or ".hxx")
+        if (UsesCppImportSyntax(sourceExtension))
         {
             string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
             if (rootRelative != null && allPaths.Contains(rootRelative)) return rootRelative;
@@ -1917,6 +1933,7 @@ public sealed class RepoIndexService
     {
         string fileName = Path.GetFileNameWithoutExtension(testRelativePath);
         string extension = Path.GetExtension(testRelativePath);
+        if (IsCppInlineImplementationExtension(extension)) return null;
         string directory = Path.GetDirectoryName(testRelativePath)?.Replace('\\', '/') ?? string.Empty;
         string? candidateBaseName = null;
 
@@ -2049,7 +2066,7 @@ public sealed class RepoIndexService
             ".kt" => line => SafeMatch(KotlinDeclaration, line),
             ".go" => line => SafeMatch(GoDeclaration, line),
             ".rb" => line => SafeMatch(RubyDeclaration, line),
-            ".c" or ".h" or ".cc" or ".cpp" or ".cxx" or ".hh" or ".hpp" or ".hxx" => SafeMatchCpp,
+            _ when UsesCppImportSyntax(extension) => SafeMatchCpp,
             ".rs" => line => SafeMatch(RustDeclaration, line),
             _ => _ => Match.Empty
         };
@@ -2550,7 +2567,7 @@ public sealed class RepoIndexService
                 }
                 if (line.Length == 0 || currentTimestamp <= 0) continue;
                 string path = line.Replace('\\', '/');
-                if (!seenInCommit.Add(path) || !IndexableExtensions.Contains(Path.GetExtension(path))) continue;
+                if (!seenInCommit.Add(path) || !IsIndexableSourceExtension(Path.GetExtension(path))) continue;
                 if (result.TryGetValue(path, out FileHistoryEvidence? old))
                     result[path] = new FileHistoryEvidence(old.CommitCount + 1, Math.Max(old.LastCommitUnix, currentTimestamp));
                 else
@@ -2575,7 +2592,7 @@ public sealed class RepoIndexService
             }
 
             foreach (string file in Directory.EnumerateFiles(directory))
-                if (IndexableExtensions.Contains(Path.GetExtension(file))) yield return file;
+                if (IsIndexableSourceExtension(Path.GetExtension(file))) yield return file;
         }
     }
 }

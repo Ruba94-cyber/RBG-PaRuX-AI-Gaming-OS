@@ -513,7 +513,7 @@ ON CONFLICT(alias) DO UPDATE SET
         bool NeedsRustModuleTopologyRefresh(string path) => !rustModuleTopologyCurrent
             && string.Equals(Path.GetExtension(path), ".rs", StringComparison.OrdinalIgnoreCase);
         bool NeedsCppIncludeTopologyRefresh(string path) => !cppIncludeTopologyCurrent
-            && RepoIndexService.IsCppExtension(Path.GetExtension(path).ToLowerInvariant());
+            && RepoIndexService.UsesCppImportSyntax(Path.GetExtension(path).ToLowerInvariant());
         bool NeedsRubyImportTopologyRefresh(string path) => !rubyImportTopologyCurrent
             && string.Equals(Path.GetExtension(path), ".rb", StringComparison.OrdinalIgnoreCase);
         bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
@@ -1017,7 +1017,9 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
     {
         string name = Path.GetFileName(path);
         if (ExcludedFileNames.Contains(name)) return false;
-        return IndexableFileNames.Contains(name) || IndexableExtensions.Contains(Path.GetExtension(name));
+        string extension = Path.GetExtension(name);
+        return IndexableFileNames.Contains(name) || IndexableExtensions.Contains(extension)
+            || RepoIndexService.IsCppInlineImplementationExtension(extension);
     }
 
     private static IEnumerable<string> EnumerateIndexableFiles(string root, CancellationToken ct)

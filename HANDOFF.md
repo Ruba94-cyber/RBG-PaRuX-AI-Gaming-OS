@@ -1,3 +1,9 @@
+## 2026-12-20 — Index C++ inline implementation files
+
+Actual linked SQLite, full and incremental index replay passed 14/14 versus 10/14 on the original code. Exact template and inline file additions, same importer identity, nested-to-root includes, declaration line edits, fresh rebuild parity and deletions were verified for the three allowed suffixes. The legacy and current index otherwise preserve existing guarded topology behavior; no expanded extensionless guesses, automated test command discovery or generic .inc indexing. Native Windows, compiler/LSP and the 50,000-file performance campaign remain NOT RUN.
+
+Integration range base `8b619b2`.
+
 ## 2026-12-20 — Expose exact Ollama prompt and decode durations
 
 Actual linked managed runtime translator, chat/generate route and SSE pump replay passed 177/177 versus 164/177 on the original code. Buffered sole STOP or framed streamed STOP with same-turn final usage can report canonical nonnegative llama.cpp durations, distinguishing zero from missing. Late or detached timing, multiple post-STOP usage frames and wrong-turn or overflowing fields suppress durations without suppressing valid reply text. Model selection, runtime launch and counting policies are unchanged. See [Ollama Chat](https://docs.ollama.com/api/chat), [Ollama Generate](https://docs.ollama.com/api/generate) and [llama.cpp server timing](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-task.cpp#L2979-L3090). Stock clients, actual llama inference, native benchmark and Windows remain NOT RUN.
