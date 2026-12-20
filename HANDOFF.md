@@ -1,3 +1,9 @@
+## 2026-12-20 — Withhold legacy TV status on unbound active endpoints
+
+Actual linked Launcher TV observations passed 34/34 versus 32/34 on the exact original implementation. The prior Launcher reported connected or absent despite an unbound active endpoint. The revised path withholds the status and mode detail on that topology, while identifiable companions and inactive rows retain normal results. No native Windows, physical display, Playnite or automatic launch was exercised.
+
+Base `094dfee`.
+
 ## 2026-12-20 — Index package-level generic Go function declarations
 
 Actual linked Go declaration indexing, semantic projection and SQLite graph passed 21/21 versus 19/21 on the exact original production baseline. Supported generic function headers, including multiline constraints, now retain their physical declaration lines; malformed or opaque examples do not become locations. The Go-only projection backfills unchanged sources while preserving existing file and ordinary symbol rows. No native Go compiler, LSP, Windows or performance run.

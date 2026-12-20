@@ -200,6 +200,28 @@ public sealed class PlayniteLauncherTvObservationTests
     }
 
     [Theory]
+    [InlineData(true, true, "unknown")]
+    [InlineData(false, true, "unknown")]
+    [InlineData(true, false, "connected")]
+    [InlineData(false, false, "absent")]
+    public void Endpoint_only_status_requires_identifiable_active_rows(bool targetPresent, bool companionActive, string expected)
+    {
+        var observation = new PlayniteLauncherTvObservation();
+        var selection = PlayniteLauncherTvObservation.Capture([], false, "DISPLAY1", [new("DISPLAY1", "tv")]);
+        observation.UpdateSelection(selection);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(Display()));
+        Assert.Equal("connected", observation.ForSelection(selection));
+
+        var other = Display("DISPLAY2", "TST0001-000000000002");
+        var unbound = Display(string.Empty, "TST0001-000000000003") with { Width = companionActive ? 1920 : 0 };
+        var snapshot = targetPresent ? Snapshot(Display(), other, unbound) : Snapshot(other, unbound);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, snapshot);
+
+        Assert.Equal(expected, observation.ForSelection(selection));
+        Assert.Equal(expected == "connected", observation.ModeDetailForSelection(selection, (en, _) => en) is not null);
+    }
+
+    [Theory]
     [InlineData("single", "connected")]
     [InlineData("missing", "absent")]
     [InlineData("role", "unknown")]
