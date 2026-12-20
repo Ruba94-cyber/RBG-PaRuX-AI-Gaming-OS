@@ -222,6 +222,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             if (Review.Select(FileCount == 1 ? [0] : [0, 1]) is not { } readReview)
                 return null;
             bool timedOut = false;
+            bool requiresFreshRecovery = false;
             string? candidateKey = null;
             DateTimeOffset? verifiedUtc = null;
             string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
@@ -230,6 +231,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                     var response = await ports.Compare(Review.Peer, requests, token);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     verifiedUtc = response.VerifiedUtc;
+                    requiresFreshRecovery = response.ReasonCode == CandidateShortlistEvidenceGap.CohortReason;
                     return response;
                 }, italian, ct, key => candidateKey = key, requireAdmittedResult: true, utcNow: ports.NowUtc);
             if (timedOut || summary is null || !Current(ports, owns, ct)) return null;
@@ -240,7 +242,7 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
                 return null;
             // Keep the original result's window: observing the exact jobs again
             // cannot renew the time of the independently verified comparison.
-            if (candidateKey is not null)
+            if (candidateKey is not null || requiresFreshRecovery)
             {
                 DateTime now = ports.NowUtc();
                 if (now.Kind != DateTimeKind.Utc ||

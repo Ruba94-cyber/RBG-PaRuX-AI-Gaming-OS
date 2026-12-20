@@ -341,6 +341,50 @@ public sealed class SimpleTrendingEvaluationCohortTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verified_cohort_recovery_stays_fresh_across_exact_job_rereads_and_never_opens_manual_adoption(bool expires)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+
+        string first = new('a', 64), second = new('b', 64);
+        f.Comparison = new("NoWinner", CandidateShortlistEvidenceGap.CohortReason,
+            [], new DateTimeOffset(f.ObservedUtc), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, null)
+        {
+            EvidenceRecoveryItems =
+            [
+                new(first, new(first, 1024), "quality_insufficient_runs", new("challenger", "fresh_quality_runs")),
+                new(second, new(second, 1024), "performance_evidence_incomplete_or_incomparable", new("challenger", "completed_performance"))
+            ]
+        };
+        if (expires) f.ClockAfterComparison = f.ObservedUtc.AddMinutes(2).AddTicks(1);
+        string? report = await f.Compare();
+        if (expires)
+        {
+            Assert.Null(report);
+            Assert.True(f.Batch.CanCompare);
+            f.ClockAfterComparison = null;
+            f.Comparison = f.Comparison with { VerifiedUtc = new DateTimeOffset(f.ObservedUtc) };
+            report = await f.Compare();
+            Assert.Equal(2, f.CompareCount);
+        }
+        else Assert.Equal(1, f.CompareCount);
+        Assert.Contains("a.gguf still needs matching", report);
+        Assert.Contains("b.gguf has no complete", report);
+        Assert.False(f.Batch.CanCompare);
+        Assert.Null(f.Batch.RecommendationReview);
+        Assert.Equal(2, f.Starts.Count);
+        Assert.Equal(new[] { "a.gguf", "b.gguf" }, f.Compared!.Select(row => row.ManagedFileName));
+    }
+
+    [Theory]
     [InlineData("qualified")]
     [InlineData("expired positive")]
     [InlineData("expires during receipt replay")]

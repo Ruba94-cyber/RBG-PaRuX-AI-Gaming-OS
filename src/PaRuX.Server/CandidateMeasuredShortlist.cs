@@ -19,6 +19,9 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
     public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
     public string? EvidenceRecoveryChallengerKey { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CandidateShortlistEvidenceGap>? EvidenceRecoveryItems { get; init; }
+
     internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
 
     internal static CandidateMeasuredShortlistResult RefuseWithoutDecode(
@@ -174,12 +177,25 @@ internal sealed partial class CandidateEvidenceService
             }
 
             var rows = new List<CandidateMeasuredShortlistItem>(identities.Count);
+            var gaps = new List<CandidateShortlistEvidenceGap>(selection.Count);
+            CandidateMeasuredShortlistResult? deferredRecovery = null;
             foreach (CandidateUtilityComparisonSubject candidate in subjects.Skip(1))
             {
                 CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
                     candidate, subjects[0], new DateTimeOffset(observed));
                 if (comparison.DecodeSpeed is not { } speed)
-                    return CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, candidate.Identity.CandidateKey);
+                {
+                    var refusal = CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, candidate.Identity.CandidateKey);
+                    // A fixed refusal in either pair overrides provisional
+                    // recovery guidance. Retrying the other pair cannot repair
+                    // this whole reviewed cohort.
+                    if (selection.Count == 1 || refusal.EvidenceRecovery is not { } recovery)
+                        return refusal;
+                    deferredRecovery ??= refusal;
+                    gaps.Add(new(candidate.Identity.CandidateKey,
+                        new(candidate.Identity.LocalSha256, candidate.Identity.SizeBytes), refusal.ReasonCode, recovery));
+                    continue;
+                }
                 if (rows.Count == 0)
                     rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
@@ -194,7 +210,7 @@ internal sealed partial class CandidateEvidenceService
             // is unknown does not make the challengers comparable to each
             // other. Do not rank or publish a verified leader across a known
             // mismatch in a matched repetition of the same workload.
-            if (subjects.Count == 3 && CandidateUtilityComparisonEvaluator.CacheConditionsDiffer(
+            if (rows.Count == 3 && CandidateUtilityComparisonEvaluator.CacheConditionsDiffer(
                     subjects[1].Performance!, subjects[2].Performance!))
                 return CandidateMeasuredShortlistResult.Refuse("performance_cache_conditions_differ");
 
@@ -255,6 +271,19 @@ internal sealed partial class CandidateEvidenceService
                         || !IsExactActiveReferenceMapping(incumbent))
                         return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                     DateTimeOffset verified = verifiedUtc;
+                    if (deferredRecovery is not null)
+                    {
+                        // This remains a refusal. Report two independent gaps
+                        // only after the same held-file, launch, ledger and
+                        // Trending rechecks used by measured rows. A single
+                        // shared incumbent gap keeps the existing receipt.
+                        if (gaps.Count != 2 || gaps.All(item => item.Recovery.Side == "incumbent")
+                            && gaps[0].Recovery == gaps[1].Recovery)
+                            return deferredRecovery;
+                        return new CandidateMeasuredShortlistResult("NoWinner", CandidateShortlistEvidenceGap.CohortReason,
+                            [], verified, profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion)
+                        { EvidenceRecoveryItems = gaps.AsReadOnly() };
+                    }
                     CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
                         .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
                     var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();

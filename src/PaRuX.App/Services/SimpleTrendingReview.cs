@@ -152,7 +152,7 @@ internal sealed class SimpleTrendingReview
             // couldn't name a winner; contradictory rows must not be shown.
             return response is { Disposition: "NoWinner", Items.Count: 0, ReviewCandidateKey: null,
                 VerifiedUtc: null, WorkloadId: null, WorkloadVersion: null,
-                EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null }
+                EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null, EvidenceRecoveryItems: null }
                 ? ModelDiscoverPolicy.MeasuredShortlistText(response, requests, observed, italian)
                 : requireAdmittedResult ? null : Unconfirmed(italian);
         }

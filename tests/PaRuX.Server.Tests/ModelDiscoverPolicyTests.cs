@@ -10,6 +10,78 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("exact-en", true)]
+    [InlineData("exact-it", true)]
+    [InlineData("expired", false)]
+    [InlineData("future", false)]
+    [InlineData("workload", false)]
+    [InlineData("wrong-pin", false)]
+    [InlineData("foreign-key", false)]
+    [InlineData("reversed", false)]
+    [InlineData("single-entry", false)]
+    [InlineData("wrong-need", false)]
+    [InlineData("legacy-mixed", false)]
+    [InlineData("leader-mixed", false)]
+    [InlineData("duplicated-reference-only", false)]
+    public void Cohort_recovery_displays_both_reviewed_file_gaps_or_neither(string shape, bool admittedResult)
+    {
+        DateTimeOffset now = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+        string first = new('a', 64), second = new('b', 64);
+        var pin1 = new CandidateUtilityReviewedPublisherPin(new string('c', 64), 100);
+        var pin2 = new CandidateUtilityReviewedPublisherPin(new string('d', 64), 200);
+        CandidateUtilityComparisonRequest[] selection =
+        [
+            new(first, "one.gguf") { ReviewedPublisherSha256 = pin1.Sha256, ReviewedPublisherSizeBytes = pin1.SizeBytes },
+            new(second, "two.gguf") { ReviewedPublisherSha256 = pin2.Sha256, ReviewedPublisherSizeBytes = pin2.SizeBytes }
+        ];
+        CandidateShortlistEvidenceGap[] gaps =
+        [
+            new(first, pin1, "quality_insufficient_runs", new("challenger", "fresh_quality_runs")),
+            new(second, pin2, "performance_evidence_incomplete_or_incomparable", new("challenger", "completed_performance"))
+        ];
+        var response = new CandidateMeasuredShortlistRead("NoWinner", CandidateShortlistEvidenceGap.CohortReason,
+            [], now, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, null)
+        { EvidenceRecoveryItems = gaps };
+        switch (shape)
+        {
+            case "expired": response = response with { VerifiedUtc = now.AddDays(-1) }; break;
+            case "future": response = response with { VerifiedUtc = now.AddTicks(1) }; break;
+            case "workload": response = response with { WorkloadVersion = -1 }; break;
+            case "wrong-pin": gaps[1] = gaps[1] with { ReviewedPublisherPin = pin1 }; break;
+            case "foreign-key": gaps[1] = gaps[1] with { CandidateKey = new string('1', 64) }; break;
+            case "reversed": Array.Reverse(gaps); break;
+            case "single-entry": response = response with { EvidenceRecoveryItems = [gaps[0]] }; break;
+            case "wrong-need": gaps[1] = gaps[1] with { Recovery = new("challenger", "fresh_quality_runs") }; break;
+            case "legacy-mixed": response = response with { EvidenceRecovery = gaps[0].Recovery }; break;
+            case "leader-mixed": response = response with { ReviewCandidateKey = second }; break;
+            case "duplicated-reference-only":
+                var recovery = new CandidateComparisonEvidenceRecovery("incumbent", "fresh_quality_runs");
+                gaps[0] = gaps[0] with { Recovery = recovery };
+                gaps[1] = gaps[1] with { Recovery = recovery, ReasonCode = gaps[0].ReasonCode };
+                break;
+        }
+        bool italian = shape == "exact-it";
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(response, selection, now, italian, out var leader, out bool admitted);
+        Assert.Equal(admittedResult, admitted);
+        Assert.Null(leader);
+        Assert.DoesNotContain("tok/s", text);
+        if (admitted)
+        {
+            Assert.Contains(italian ? "one.gguf: servono altre prove" : "one.gguf still needs matching", text);
+            Assert.Contains(italian ? "two.gguf: manca un risultato" : "two.gguf has no complete", text);
+        }
+        else
+        {
+            Assert.DoesNotContain("one.gguf", text);
+            Assert.DoesNotContain("two.gguf", text);
+        }
+        if (shape is "expired" or "future")
+            Assert.Equal("measurement_time_inconsistent", ModelDiscoverPolicy.BindShortlistVerificationToRead(
+                response, now.AddSeconds(-1), now).ReasonCode);
+    }
+
+    [Theory]
     [InlineData("exact-request-boundary", true)]
     [InlineData("exact-receipt-boundary", true)]
     [InlineData("current", true)]

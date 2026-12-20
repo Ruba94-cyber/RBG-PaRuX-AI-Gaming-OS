@@ -978,6 +978,11 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("different-cache-fraction", "NoWinner", "performance_cache_conditions_differ")]
     [InlineData("same-cache-fraction", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("quality-and-performance-gaps", "NoWinner", CandidateShortlistEvidenceGap.CohortReason)]
+    [InlineData("gap-before-censored", "NoWinner", "completion_latency_censored")]
+    [InlineData("censored-before-gap", "NoWinner", "completion_latency_censored")]
+    [InlineData("gaps-scope-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("gaps-ledger-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("missing-row", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-challenger", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-incumbent", "NoWinner", "quality_insufficient_runs")]
@@ -1023,7 +1028,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
             activeCandidate.Key, "active.gguf", CancellationToken.None))!;
         CandidateEvidenceIdentity? second = null;
-        if (scenario is "complete-cohort" or "missing-row" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
+        bool repairCohort = scenario is "quality-and-performance-gaps" or "gap-before-censored"
+            or "censored-before-gap" or "gaps-scope-changed" or "gaps-ledger-changed";
+        if (repairCohort || scenario is "complete-cohort" or "missing-row" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
         {
             ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
             second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
@@ -1051,7 +1058,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             ModelDownloadProvenanceManifestStore.Upsert(_models, identity.ManagedFileName, provenance);
             if (identity == challenger && scenario is ("uncensored" or "custom-licence"))
                 ChangeChallengerAdmission(scenario);
-            if (identity == second && scenario == "missing-row") continue;
+            if (identity == second && scenario is ("missing-row" or "censored-before-gap")
+                || identity == challenger && repairCohort && scenario != "censored-before-gap") continue;
             int runs = scenario == "quality-both" ||
                 (scenario is "quality-challenger" or "quality-future") && identity == challenger ||
                 scenario == "quality-incumbent" && identity == incumbent ? 1 : 5;
@@ -1062,6 +1070,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 attempt.RecordedUtc = Now.AddSeconds(scenario == "quality-future" && identity == challenger ? run : -run);
                 _store.AddQuality(attempt);
             }
+            if (identity == second && scenario is ("quality-and-performance-gaps" or "gaps-scope-changed" or "gaps-ledger-changed"))
+                continue;
             CandidatePerformanceEvidence sample = identity == challenger
                 ? PerformanceWithDecode(identity, scenario == "tie" ? 100 : 105)
                 : Performance(identity);
@@ -1091,6 +1101,15 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 }
                 repetition.CachedPromptTokens = reuse;
                 repetition.WholePromptTokens = repetition.PromptTokens + reuse;
+            }
+            if (identity == second && scenario == "gap-before-censored"
+                || identity == challenger && scenario == "censored-before-gap")
+            {
+                sample.Samples[1].FinishReason = "length";
+                sample.Samples[1].GeneratedTokens = CandidateTextPerformanceWorkload.MaximumGeneratedTokens;
+                sample.TokenCount = sample.Samples.Sum(row => (long)row.GeneratedTokens);
+                sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
+                    1000d * sample.TokenCount / sample.Samples.Sum(row => row.DecodeMilliseconds);
             }
             sample.Environment = performance;
             sample.RecordedUtc = Now.AddSeconds(scenario == "future-speed" && identity == challenger ? 1 : -1);
@@ -1205,7 +1224,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             }, [new(challenger.CandidateKey, challenger.RepoId, challenger.Revision,
                 challenger.RepoFilePath, scenario == "trending-digest-changed"
                     ? new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) : challenger.LocalSha256,
-                challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT")])
+                challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT", null, null, "null", null)])
             : null;
         void RecordNewPerformanceAttempt()
         {
@@ -1231,19 +1250,43 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         bool ScopeStillCurrent()
         {
-            if (scenario == "final-scope-new-attempt") RecordNewPerformanceAttempt();
+            if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed") RecordNewPerformanceAttempt();
             if (scenario == "final-scope-launch-replaced") fence.ReplaceLaunch();
             if (scenario == "final-non-utc")
                 _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
             if (scenario == "final-profile-changed") _routingRevision++;
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
             if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
-            return scenario != "scope-changed";
+            return scenario is not ("scope-changed" or "gaps-scope-changed");
         }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
+        if (scenario == "quality-and-performance-gaps")
+        {
+            Assert.Null(result.ReviewCandidateKey);
+            Assert.Null(result.EvidenceRecovery);
+            Assert.Null(result.EvidenceRecoveryChallengerKey);
+            Assert.Empty(result.Items);
+            Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);
+            CandidateShortlistEvidenceGap[] gaps =
+            [
+                new(challenger.CandidateKey, CandidateUtilityReviewedPublisherPin.FromRequest(chosen)!,
+                    "quality_insufficient_runs", new("challenger", "fresh_quality_runs")),
+                new(second!.CandidateKey, CandidateUtilityReviewedPublisherPin.FromRequest(selection[1])!,
+                    "performance_evidence_incomplete_or_incomparable", new("challenger", "completed_performance"))
+            ];
+            Assert.Equal(gaps, result.EvidenceRecoveryItems);
+            var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var desktop = JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire)!;
+            string report = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, false);
+            Assert.Contains(challenger.ManagedFileName + " still needs matching fresh-process quality runs", report);
+            Assert.Contains(second.ManagedFileName + " has no complete comparable performance result", report);
+            Assert.DoesNotContain("tok/s", report);
+            return;
+        }
+        Assert.Null(result.EvidenceRecoveryItems);
         if (scenario is "winner" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter")
         {
             Assert.Equal(identities.Count, result.Items.Count);

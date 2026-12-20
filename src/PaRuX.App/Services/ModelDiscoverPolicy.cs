@@ -244,6 +244,7 @@ public sealed record CandidateMeasuredShortlistRead(string Disposition, string R
 {
     public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
     public string? EvidenceRecoveryChallengerKey { get; init; }
+    public IReadOnlyList<CandidateShortlistEvidenceGap>? EvidenceRecoveryItems { get; init; }
 }
 
 /// <summary>
@@ -602,7 +603,8 @@ public static class ModelDiscoverPolicy
 
     internal static CandidateMeasuredShortlistRead BindShortlistVerificationToRead(
         CandidateMeasuredShortlistRead response, DateTimeOffset requestedUtc, DateTimeOffset receivedUtc) =>
-        response.Items is { Count: > 0 } && !VerificationBelongsToRead(response.VerifiedUtc, requestedUtc, receivedUtc)
+        (response.Items is { Count: > 0 } || response.EvidenceRecoveryItems is not null)
+        && !VerificationBelongsToRead(response.VerifiedUtc, requestedUtc, receivedUtc)
             ? new("NoWinner", "measurement_time_inconsistent", [], null, null, null, null)
             : response;
 
@@ -695,6 +697,37 @@ public static class ModelDiscoverPolicy
             || challengers.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != challengers.Count
             || challengers.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != challengers.Count)
             return noWinner + unavailable + noChange;
+        if (response.ReasonCode == CandidateShortlistEvidenceGap.CohortReason || response.EvidenceRecoveryItems is not null)
+        {
+            if (response is not { Disposition: "NoWinner", ReasonCode: CandidateShortlistEvidenceGap.CohortReason,
+                    Items.Count: 0, ReviewCandidateKey: null, EvidenceRecovery: null, EvidenceRecoveryChallengerKey: null,
+                    EvidenceRecoveryItems: { Count: 2 } gaps }
+                || challengers.Count != 2
+                || response.WorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+                || response.WorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
+                || response.VerifiedUtc is not { } checkedAt
+                || !DiscoverMeasuredShortlistScope.IsManualReviewFresh(checkedAt, now))
+                return noWinner + unavailable + noChange;
+            var repairs = new string[2];
+            string? firstDigest = null;
+            for (int i = 0; i < challengers.Count; i++)
+            {
+                CandidateUtilityComparisonRequest chosen = challengers[i];
+                if (gaps[i] is not { } gap || gap.CandidateKey != chosen.CandidateKey
+                    || CandidateUtilityReviewedPublisherPin.FromRequest(chosen) is not { } pin
+                    || gap.ReviewedPublisherPin != pin || (i != 0 && firstDigest == pin.Sha256)
+                    || ComparisonEvidenceRecoveryText(gap.ReasonCode, gap.Recovery, chosen.ManagedFileName, italian) is not { } repair)
+                    return noWinner + unavailable + noChange;
+                firstDigest ??= pin.Sha256;
+                repairs[i] = repair;
+            }
+            if (gaps.All(gap => gap.Recovery.Side == "incumbent") && gaps[0].Recovery == gaps[1].Recovery)
+                return noWinner + unavailable + noChange;
+            admitted = true;
+            return noWinner + Text(" Both comparisons need evidence. Verified at ", " Entrambi i confronti richiedono prove. Verifica del ")
+                + checkedAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ":\n"
+                + string.Join("\n", repairs) + "\n" + noChange.TrimStart();
+        }
         if (response.Disposition == "NoWinner" && response.Items is { Count: 0 } && response.ReviewCandidateKey is null)
         {
             if (response.VerifiedUtc is not null || response.WorkloadId is not null || response.WorkloadVersion is not null)

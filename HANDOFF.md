@@ -1,3 +1,9 @@
+## 2026-12-20 — Report evidence gaps for both reviewed shortlist challengers
+
+Actual Core shortlist and extracted evidence service methods with persisted ledger, catalogue and provenance plus managed-file reads passed 49/49 versus 45/49 on the exact original path and inert launch fixture. The linked Simple Trending cohort and report passed 432/432. Both exact reviewed pairs must support recovery before showing combined guidance; a fixed refusal wins over missing evidence. Results bind the exact current workload, pins, scope and receipt age. One explicit reread cannot start an evaluation or adopt a model, and legacy single-pair guidance remains supported. Native Windows, live publishers, model startup and inference remain NOT RUN.
+
+Integration range base `60df6cd`.
+
 ## 2026-12-20 — Expose settled image selections in the crop review
 
 Exact crop selection/status callbacks with inert UI, actual linked crop geometry and wiring checks passed 77/77 versus 66/77 on the exact original path. Existing copy/cover explanations remain visible; a separate localized status reports the settled bounds or outline and requests a polite UI Automation update only while current. No extra event is requested for routine drag samples or repeated status, and a lasso limit notice remains through release. See [Microsoft live-change accessibility guidance](https://learn.microsoft.com/en-us/accessibility-tools-docs/items/uwpxaml/text_livesetting). Native WinUI, screen readers/DPI and actual image saves remain NOT RUN.
