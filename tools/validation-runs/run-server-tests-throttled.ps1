@@ -4,6 +4,7 @@
 # was running. Only a clean checkout may reuse successful batch markers at the same full commit.
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 [-Cores 4] [-Threads 2] [-PauseSeconds 20]
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -SemanticIndex50k JavaScript
+#   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -CorporateNamedSynthetic
 # A 50k run is opt-in, measures synthetic indexing only, and runs one cohort on the shared throttled slot.
 # TypeScript and MixedAst use the existing pinned local parser prerequisites; nothing is downloaded by the benchmark.
 # Every fresh receipt stays under .ai/artifacts/semantic-index-50k and is not a release gate.
@@ -16,6 +17,7 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [switch]$Restart,
     [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k,
+    [switch]$CorporateNamedSynthetic,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$InvocationId
 )
 $ErrorActionPreference = 'Stop'
@@ -24,10 +26,13 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'throttled-batch-proof.ps1')
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 . (Join-Path $PSScriptRoot 'semantic-index-benchmark-proof.ps1')
+. (Join-Path $PSScriptRoot 'corporate-named-synthetic-proof.ps1')
 Assert-PaRuXNativeWindowsAmd64
+if ($CorporateNamedSynthetic -and $SemanticIndex50k) { throw 'Select only one opt-in throttled lane.' }
 # All configurations and checkouts in this Windows instance share one slot.
 $runGate = Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'
 $previousBenchmarkEnvironment = @{}
+$previousCorporateEnvironment = @{}
 try {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
@@ -44,10 +49,29 @@ if ($null -ne $benchmark) {
         [Environment]::SetEnvironmentVariable($variable, $value)
     }
     $out = Join-Path $repo (".ai/artifacts/semantic-index-50k/$($benchmark.Name)-" + [Guid]::NewGuid().ToString('N'))
+} elseif ($CorporateNamedSynthetic) {
+    if (-not $source.Clean) { throw 'Run Corporate synthetic acceptance from a clean checkout.' }
+    if ($Configuration -cne 'Release') { throw 'Corporate synthetic acceptance requires Release configuration.' }
+    $Cores = [Math]::Min(2, $Cores)
+    $Threads = 1
+    $out = Join-Path $repo (".ai/artifacts/corporate-named-synthetic/" + [Guid]::NewGuid().ToString('N'))
 } else {
     $out = Join-Path $repo (Get-PaRuXThrottleOutputPath -Source $source -Configuration $Configuration)
 }
+$corporateVariables = @('PARUX_CORPORATE_NAMED_SYNTHETIC', 'PARUX_CORPORATE_NAMED_OFFLINE_FIXTURE', 'PARUX_CORPORATE_NAMED_REPARSE_FIXTURE')
+foreach ($variable in $corporateVariables) {
+    $previousCorporateEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
+    [Environment]::SetEnvironmentVariable($variable, $null)
+}
 $platformProperties = if ($Configuration -eq 'Release') { @('-p:Platform=x64') } else { @() }
+$restoreArgs = if ($CorporateNamedSynthetic) { @('--no-restore') } else { @() }
+if ($CorporateNamedSynthetic) {
+    foreach ($variable in @('DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE')) {
+        $previousCorporateEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
+    }
+    [Environment]::SetEnvironmentVariable('DOTNET_CLI_TELEMETRY_OPTOUT', '1')
+    [Environment]::SetEnvironmentVariable('DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE', 'true')
+}
 New-Item -ItemType Directory -Force $out | Out-Null
 $log = Join-Path $out 'progress.log'
 $summaryPath = Join-Path $out 'throttled-summary.json'
@@ -64,9 +88,14 @@ if ($null -ne $benchmark) {
     $runSummary.kind = 'semantic-index-50k-diagnostic'
     $runSummary.benchmark = [ordered]@{ cohort = $benchmark.Name; method = $benchmark.Method; evidenceDiagnostic = 'NOT_RUN'; reportSha256 = $null; metrics = $null }
 }
+if ($CorporateNamedSynthetic) {
+    $runSummary.kind = 'corporate-named-synthetic-acceptance'
+    $runSummary.corporateNamedSynthetic = [ordered]@{ status = 'NOT RUN'; offlineFixture = $null; reparseFixture = $null }
+}
 function Save-RunSummary([string]$Status, [string]$Stage) {
     $now = [DateTime]::UtcNow.ToString('o')
     $runSummary.status = $Status
+    if ($CorporateNamedSynthetic) { $runSummary.corporateNamedSynthetic.status = $Status }
     $runSummary.stage = $Stage
     $runSummary.updatedUtc = $now
     $runSummary.completedUtc = if ($Status -ne 'IN_PROGRESS') { $now } else { $null }
@@ -130,9 +159,24 @@ if ($null -ne $benchmark) {
         throw
     }
 }
+if ($CorporateNamedSynthetic) {
+    Save-RunSummary 'IN_PROGRESS' 'corporate-synthetic-preflight'
+    try {
+        $corporateFeatures = Get-PaRuXCorporateNamedSyntheticFeatures
+    } catch {
+        Save-RunSummary 'BLOCKED' 'corporate-synthetic-preflight'
+        Write-Host 'BLOCKED: a non-elevated native Windows x64 process and ordinary local NTFS temp are required.'
+        exit 3
+    }
+    $runSummary.corporateNamedSynthetic.offlineFixture = [bool]$corporateFeatures.Offline
+    $runSummary.corporateNamedSynthetic.reparseFixture = [bool]$corporateFeatures.Reparse
+    [Environment]::SetEnvironmentVariable($corporateVariables[0], '1')
+    if ($corporateFeatures.Offline) { [Environment]::SetEnvironmentVariable($corporateVariables[1], '1') }
+    if ($corporateFeatures.Reparse) { [Environment]::SetEnvironmentVariable($corporateVariables[2], '1') }
+}
 Save-RunSummary 'IN_PROGRESS' 'build'
 
-dotnet build $project -c $Configuration @platformProperties --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
+dotnet build $project -c $Configuration @platformProperties @restoreArgs --nologo -v q "-m:$buildNodes" /p:UseSharedCompilation=false | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Progressline 'BUILD FAILED'; Save-RunSummary 'FAIL' 'build'; exit 1 }
 Assert-RunSource $runSummary.stage
 
@@ -151,6 +195,8 @@ try {
     $names = [IO.File]::ReadAllLines($inventory)
     $batches = @(if ($null -ne $benchmark) {
         Get-PaRuXSemanticBenchmarkBatch -Spec $benchmark -Discovered $names
+    } elseif ($CorporateNamedSynthetic) {
+        Get-PaRuXCorporateNamedSyntheticBatches -Names $names -Features $corporateFeatures
     } else { Get-PaRuXThrottledBatches -Names $names })
     $distinct = ($batches | Measure-Object Expected -Sum).Sum
     Write-Progressline "DISCOVERED distinctMethods=$distinct nonEmptyBatches=$($batches.Count)"
@@ -158,6 +204,7 @@ try {
     $runSummary.batches = @(foreach ($batch in $batches) {
         $row = [ordered]@{ name = $batch.Name; expectedMethods = $batch.Expected; status = 'NOT RUN'
             reused = $false; passed = $null; skipped = $null; total = $null }
+        if ($CorporateNamedSynthetic) { $row.trxSha256 = $null }
         $rows[$batch.Name] = $row
         $row
     })
@@ -189,7 +236,13 @@ try {
         $row = $rows[$batch.Name]
         $reusedProof = $null
         Assert-RunSource $runSummary.stage
-        if ($null -eq $benchmark -and $source.Clean -and -not $Restart -and
+        if ($CorporateNamedSynthetic -and $batch.Blocked) {
+            $row.status = 'BLOCKED'
+            Write-Progressline "BATCH $($batch.Name) BLOCKED: existing $($batch.Feature) fixture policy or filesystem support unavailable."
+            Save-RunSummary 'IN_PROGRESS' 'results'
+            continue
+        }
+        if ($null -eq $benchmark -and -not $CorporateNamedSynthetic -and $source.Clean -and -not $Restart -and
             (Test-PaRuXThrottledCheckpoint -Marker $done -Report $report -Commit $source.Commit -Batch $batch -Proof ([ref]$reusedProof))) {
             Write-Progressline "BATCH $($batch.Name) reuse verified TRX"
             Set-BatchResult $row $reusedProof $true
@@ -207,7 +260,7 @@ try {
         $result = Join-Path $out "$($batch.Name).log"
         $hangTimeout = if ($null -ne $benchmark) { '45m' } else { '8m' }
         $invocationStart = [DateTimeOffset]::UtcNow
-        dotnet test $project -c $Configuration @platformProperties --no-build --nologo --filter $batch.Filter --blame-hang-timeout $hangTimeout --results-directory $out `
+        dotnet test $project -c $Configuration @platformProperties @restoreArgs --no-build --nologo --filter $batch.Filter --blame-hang-timeout $hangTimeout --results-directory $out `
             --logger "trx;LogFileName=$($batch.Name).trx" -- "xUnit.MaxParallelThreads=$threadsUsed" *> $result
         $code = $LASTEXITCODE
         $invocationFinish = [DateTimeOffset]::UtcNow
@@ -220,6 +273,7 @@ try {
                 Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark -InvocationStart $invocationStart `
                     -InvocationFinish $invocationFinish -Diagnostic ([ref]$benchmarkDiagnostic)
             }
+            elseif ($CorporateNamedSynthetic) { Read-PaRuXCorporateNamedSyntheticProof -Path $report -Batch $batch }
             else { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
         }
         if ($null -ne $benchmark) {
@@ -232,11 +286,12 @@ try {
             Write-Progressline "BATCH $($batch.Name) no passing TRX evidence"
         } else {
             Set-BatchResult $row $proof $false
+            if ($CorporateNamedSynthetic) { $row.trxSha256 = $proof.Digest }
             Write-Progressline "BATCH $($batch.Name) verified passed=$($proof.Passed) skipped=$($proof.Skipped) total=$($proof.Total)"
             if ($null -ne $benchmark) {
                 $runSummary.benchmark.reportSha256 = $proof.Digest
                 $runSummary.benchmark.metrics = $proof.Metrics
-            } elseif ($source.Clean) {
+            } elseif ($source.Clean -and -not $CorporateNamedSynthetic) {
                 Write-PaRuXThrottledCheckpoint -Marker $done -Commit $source.Commit -Batch $batch -Proof $proof
             }
         }
@@ -255,10 +310,17 @@ finally {
 }
 Write-Progressline "END failedBatches=$($failed -join ',')"
 if ($failed.Count) { Save-RunSummary 'FAIL' 'results'; exit 1 }
+if ($CorporateNamedSynthetic -and @($runSummary.batches | Where-Object { $_.status -eq 'BLOCKED' }).Count -gt 0) {
+    Save-RunSummary 'BLOCKED' 'results'
+    exit 3
+}
 $finalStatus = if (@($runSummary.batches | Where-Object { $_.status -eq 'PASS_WITH_SKIPS' }).Count -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
 Save-RunSummary $finalStatus 'results'
 } finally {
     try {
+        foreach ($variable in $previousCorporateEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($variable, $previousCorporateEnvironment[$variable])
+        }
         foreach ($variable in $previousBenchmarkEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($variable, $previousBenchmarkEnvironment[$variable])
         }

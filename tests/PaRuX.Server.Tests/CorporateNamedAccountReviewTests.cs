@@ -10,7 +10,7 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
-public sealed class CorporateNamedAccountReviewTests
+public sealed partial class CorporateNamedAccountReviewTests
 {
     [Theory]
     [InlineData("browser", "127.0.0.1", true)]
@@ -1838,19 +1838,22 @@ public sealed class CorporateNamedAccountReviewTests
         public ISecretProtector Protector => OperatingSystem.IsWindows()
             ? new DpapiSecretProtector() : new FileKeySecretProtector(Server);
 
-        public Sandbox()
+        private readonly string _ownerLabel;
+
+        public Sandbox(string ownerLabel = "fixture-owner")
         {
+            _ownerLabel = ownerLabel;
             Directory.CreateDirectory(Server);
             Assert.True(LocalFileProtection.RestrictToCurrentUser(Server));
         }
 
         public CorporateHumanInstallationBootstrap Open() =>
-            new(Package, Server, Protector, () => true, () => "fixture-owner");
+            new(Package, Server, Protector, () => true, () => _ownerLabel);
 
         public string InstallationId()
         {
             static string Bound(string path) => OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
-            string purpose = "parux.corporate-human-installation.v1\0fixture-owner\0" + Bound(Package) + "\0" + Bound(Server);
+            string purpose = "parux.corporate-human-installation.v1\0" + _ownerLabel + "\0" + Bound(Package) + "\0" + Bound(Server);
             return Assert.IsType<string>(Protector.Unprotect(purpose,
                 File.ReadAllText(Path.Combine(Root, CorporateHumanInstallationBootstrap.AnchorFile))));
         }

@@ -60,3 +60,36 @@ pwsh -NoProfile -File tools/validation-runs/test-corporate-package-local.ps1
 ```
 
 The low-memory stage PASS uses the Core runtime status API for notice evidence. It does not verify that the native application displayed either notice; native notice UI acceptance is separate (NOT RUN by this harness).
+
+## Named Corporate synthetic acceptance (native Windows)
+
+Run from a clean checkout in a **non-elevated native Windows AMD64** PowerShell 7.4+ process
+with the repository's .NET SDK, locally restored build dependencies and an ordinary, local fixed NTFS temporary
+directory. The existing diagnostic runner still applies its shared machine-wide throttling gate,
+free-memory threshold and below-normal priority.
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -CorporateNamedSynthetic
+```
+
+This opt-in lane runs only four exact synthetic tests, serially, at no more than two CPU cores and
+one test thread. The build uses `--no-restore` and will fail if the required dependencies are not
+already restored. It does not open the installed application, use any real named account, access
+actual Corporate documents, start a model, download assets, request elevation, change policy,
+or modify production storage. The test data is a temporary package-shaped fixture.
+
+The tests cover actual Windows DPAPI and owner-only ACL refusal, the shipped named Operator
+confirmation/held-file observer through the in-process server route, and refusal of synthetic
+NTFS Offline-flagged files and symbolic links in both the leaf and its ancestor. The last two
+cases require the existing filesystem/policy to permit those disposable fixtures. If a probe
+doesn't confirm support, that exact case is **BLOCKED** and other available cases still run;
+no UAC/Developer Mode/MDM change is offered and no skip earns a pass. The Offline attribute
+fixture is not a real cloud provider or an actual recall.
+
+The named-synthetic summary and logs/TRX stay local under
+`.ai/artifacts/corporate-named-synthetic/`; do not commit or share the raw files. Diagnostics
+are bound to the exact clean commit and only fresh exact-name pass rows count; successful case
+TRX files are identified by their SHA-256 digest. A pass is evidence
+for the scoped fixtures on that machine, not a clean installed package, WinUI, connected-socket
+attestation, live corporate accounts, managed-device policy, real cloud placeholder, or general
+native release acceptance. Without this Windows run those checks remain **NOT RUN**.

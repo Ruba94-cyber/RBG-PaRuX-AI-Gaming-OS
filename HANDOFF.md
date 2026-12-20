@@ -1,3 +1,9 @@
+## 2026-12-20 — Add throttled native Corporate synthetic acceptance
+
+The linked managed regression replay passed 271/271 and the portable exact no-skip TRX proof replay passed 8/8; existing throttle tests passed. Four native test cases compile in the linked harness but are deliberately excluded there, so they remain NOT RUN. The new opt-in lane runs only the exact methods in fresh buckets using the shared throttle with at most two CPUs and one test thread, and requires pre-restored dependencies, a clean Release checkout, native Windows AMD64, non-elevated PowerShell and non-redirected fixed local NTFS temp. Missing optional offline or reparse support is explicitly BLOCKED (exit 3); available cases continue. The synthetic authority and file fixtures do not certify actual Windows package, WinUI, sockets, real accounts or full release acceptance.
+
+Integration range base `b3f9173`.
+
 ## 2026-12-20 — Prepare a reviewed single challenger evaluation from the exact cohort
 
 Actual linked desktop batch, scope and callback source replays passed 454/454. The software rechecks current exact file pins, workload, eligible evidence gap and prior accepted receipts before preparing one follow-up; the existing separate Run confirmation batches no other evaluation. The receipt is rechecked both before and after capability and an expired or stale result does not request a run. Reopening the saved result cannot replay preparation; duplicate job or quality invocation IDs are refused. An older advanced Chat source-contract test now uses the existing WithIntent handler anchor while preserving the original pre-dispatch expiry assertions. These are point-in-time same-Core checks, not a physical ledger lock. Native WinUI, actual evaluation, Windows hardware and AUTO promotion remain NOT RUN.
