@@ -442,6 +442,27 @@ try {
     try { $null = & $checker $a $tooLarge $c } catch { $refused = $true }
     if (-not $refused) { throw 'Oversized evidence was not rejected.' }
     $checked++
+    foreach ($case in @(@('100', $a, 96), @('125', $b, 120), @('150', $c, 144))) {
+        $single = (& $checker -SingleScale $case[0] -ScaleTrx $case[1]) | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $single.status -cne 'SINGLE_SCALE_EVIDENCE_REVIEWED' -or
+            $single.matrix -cne 'NOT RUN' -or $single.nativeExecutionIndependentlyAttested -or
+            $single.artifactSourceIndependentlyAttested -or $single.scale.observedDpi -ne $case[2] -or
+            $single.scale.historySearchFocusCases -ne 2 -or $single.scale.cases -ne 8 -or
+            $single.scale.PSObject.Properties['declaredHost']) { throw 'Incorrect single-scale evidence classification.' }
+        $checked++
+    }
+    foreach ($incomplete in @($undated125, $noBuild[1], $legacyFocus)) {
+        $single = (& $checker -SingleScale 125 -ScaleTrx $incomplete) | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 2 -or $single.status -cne 'INCOMPLETE_SINGLE_SCALE_EVIDENCE' -or
+            $single.matrix -cne 'NOT RUN') { throw 'Incomplete single-scale evidence appeared complete.' }
+        $checked++
+    }
+    $refused = $false
+    try { $null = & $checker -SingleScale 125 -ScaleTrx $a }
+    catch { $refused = $_.Exception.Message -like '*no scale result was issued*' }
+    if (!$refused) { throw 'Wrong scale supplied evidence to a different scale.' }
+    $checked++
+
     if ($failures.Count -gt 0) { throw ('Synthetic defects not rejected: ' + ($failures -join ', ')) }
-    Write-Host "$checked synthetic DPI matrix evidence tests passed; all native execution NOT RUN."
+    Write-Host "$checked synthetic DPI evidence tests passed; all native execution NOT RUN."
 } finally { [IO.Directory]::Delete($temp, $true) }

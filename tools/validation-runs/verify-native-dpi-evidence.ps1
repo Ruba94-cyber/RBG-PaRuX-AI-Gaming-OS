@@ -1,9 +1,12 @@
-# Review three owner-recorded native FlaUI runs. Never changes the monitor or runs the app.
-[CmdletBinding()]
+# Review owner-recorded native FlaUI evidence without changing the monitor or running the app.
+[CmdletBinding(DefaultParameterSetName = 'Matrix')]
 param(
-    [Parameter(Mandatory)][string]$Scale100Trx,
-    [Parameter(Mandatory)][string]$Scale125Trx,
-    [Parameter(Mandatory)][string]$Scale150Trx
+    [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 0)][string]$Scale100Trx,
+    [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 1)][string]$Scale125Trx,
+    [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 2)][string]$Scale150Trx,
+    [Parameter(Mandatory, ParameterSetName = 'SingleScale')]
+    [ValidateSet('100', '125', '150')][string]$SingleScale,
+    [Parameter(Mandatory, ParameterSetName = 'SingleScale')][string]$ScaleTrx
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -409,6 +412,25 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
 try {
     $seenRuns = [Collections.Generic.HashSet[Guid]]::new()
     $seenExecutions = [Collections.Generic.HashSet[Guid]]::new()
+    if ($PSCmdlet.ParameterSetName -ceq 'SingleScale') {
+        $dpi = switch -CaseSensitive ($SingleScale) { '100' { 96 } '125' { 120 } '150' { 144 } }
+        $record = Read-ScaleDpiEvidence -Path $ScaleTrx -Scale ([int]$SingleScale) -ExpectedDpi $dpi `
+            -SeenRuns $seenRuns -SeenExecutions $seenExecutions
+        $complete = $null -ne $record.runStartedUtc -and $null -ne $record.runFinishedUtc -and
+            $null -ne $record.observedDesktopFiles -and $null -ne $record.declaredHost -and $record.historySearchFocusCases -eq 2
+        $record.PSObject.Properties.Remove('declaredHost')
+        [ordered]@{
+            schemaVersion = 1
+            status = if ($complete) { 'SINGLE_SCALE_EVIDENCE_REVIEWED' } else { 'INCOMPLETE_SINGLE_SCALE_EVIDENCE' }
+            scope = 'BIC-06 diagnostic evidence for one independently configured scale'
+            matrix = 'NOT RUN'
+            nativeExecutionIndependentlyAttested = $false
+            artifactSourceIndependentlyAttested = $false
+            scale = $record
+        } | ConvertTo-Json -Depth 4
+        if (!$complete) { exit 2 }
+        exit 0
+    }
     $records = @(
         Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
         Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
@@ -472,5 +494,8 @@ try {
     if ($dated.Count -eq 0 -or $bound.Count -eq 0 -or !$focusComplete -or $hosts.Count -eq 0) { exit 2 }
     exit 0
 } catch {
+    if ($PSCmdlet.ParameterSetName -ceq 'SingleScale') {
+        throw 'The single-scale BIC-06 evidence is incomplete or inconsistent; no scale result was issued.'
+    }
     throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'
 }

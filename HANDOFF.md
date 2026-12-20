@@ -1,3 +1,9 @@
+## 2026-12-20 — Capture one native DPI scale without changing the owner display settings
+
+Inert capture-boundary checks: 12 passed; offline DPI parser: 122 passed (115 inherited). Owner command from a clean checkout after preparing the local unpackaged x64 Release Desktop/Core/FlaUI build and manually selecting the scale: `pwsh -NoProfile -File tools/validation-runs/run-native-dpi-scale.ps1 -Run -Scale 125 -ExactSourceCommit <full-sha>`. Keep the fresh TRX private; use the existing three-report verifier for the full matrix. Native Windows, FlaUI and DPI layout on hardware: NOT RUN.
+
+Integration range base `caaf584`.
+
 ## 2026-12-20 — Preview exact numbered pinned references from ordinary Chat
 
 Linked pure production guard, held synthetic image and saved-model JSON checks: 65 passed (53 inherited); no new persistence or sync/backup authority. Actual Windows, WinUI, native decoder, real HistoryStore SQLite route and GPU/ComfyUI: NOT RUN. Standalone historical MP4 digest recovery remains open.
