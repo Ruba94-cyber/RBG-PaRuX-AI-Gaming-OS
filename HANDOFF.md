@@ -1,3 +1,9 @@
+## 2026-12-20 — Expose exact Ollama prompt and decode durations
+
+Actual linked managed runtime translator, chat/generate route and SSE pump replay passed 177/177 versus 164/177 on the original code. Buffered sole STOP or framed streamed STOP with same-turn final usage can report canonical nonnegative llama.cpp durations, distinguishing zero from missing. Late or detached timing, multiple post-STOP usage frames and wrong-turn or overflowing fields suppress durations without suppressing valid reply text. Model selection, runtime launch and counting policies are unchanged. See [Ollama Chat](https://docs.ollama.com/api/chat), [Ollama Generate](https://docs.ollama.com/api/generate) and [llama.cpp server timing](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-task.cpp#L2979-L3090). Stock clients, actual llama inference, native benchmark and Windows remain NOT RUN.
+
+Integration range base `8b619b2`.
+
 ## 2026-12-20 — Refuse incompatible Wan 14B conditioning modes
 
 Actual linked media family detector and registry replays passed 19/19 versus 8/19 on the original code, including real synthetic GGUF headers. Long-form input modes and already-recognized abbreviations cannot silently dispatch as the existing Wan text-to-video family. Explicit publisher pipeline metadata can narrow admission, not enable unsupported execution. Existing Wan 5B TI2V, Wan 14B T2V and LTX positive controls pass. No model or runtime download, Windows WinUI, native media, GPU or resident release qualification was run.

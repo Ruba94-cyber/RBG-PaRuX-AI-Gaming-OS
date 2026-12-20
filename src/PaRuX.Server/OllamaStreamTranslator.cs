@@ -9,8 +9,8 @@ namespace PaRuX.Server;
 /// Turns PaRuX's OpenAI-style SSE stream into Ollama NDJSON without buffering the completion.
 /// Visible content is forwarded as soon as its SSE message is dispatched. Reasoning is forwarded only when the Ollama caller
 /// explicitly requested think=true; otherwise it remains hidden. Terminal finish reason and real
-/// OpenAI usage counts are retained when the provider supplied them. Durations are deliberately not
-/// fabricated because the OpenAI compatibility response does not guarantee equivalent telemetry.
+/// OpenAI usage counts and a qualified terminal provider timing pair are retained.
+/// Total and load durations are never inferred from provider or transport timing.
 /// Opted-in token probabilities are limited to bounded OpenAI chat content evidence, not
 /// reasoning, refusal, tool tokens, or other provider-specific log-probability shapes.
 /// </summary>
@@ -38,6 +38,12 @@ internal sealed class OllamaStreamTranslator : Stream
     private string? _usageProviderModel;
     private bool _missingUsageId;
     private bool _usageIdentityConflict;
+    private bool _timingChoiceConflict;
+    private bool _terminalTimingReported;
+    private bool _postStopUsageObserved;
+    private string? _timingStopId;
+    private string? _timingStopModel;
+    private OllamaProviderDurations? _terminalDurations;
     internal const int MaximumEventDataCharacters = BoundedSseLineReader.MaximumLineCharacters;
     internal const int MaximumEventDataFields = 256;
     private const string ProviderStreamError = "the model reported a streaming error";
@@ -201,9 +207,16 @@ internal sealed class OllamaStreamTranslator : Stream
         StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs,
             allowToolProposals: _toolProposals is not null, validateRequestedThinking: _includeThinking,
             requireSingleChoice: HasManagedReplayWitness);
-        ObserveReplayEvent(parsed);
+        // Preserve the existing replay/accounting policy for a frame that
+        // contains nothing but optional timing metadata.
+        ObserveReplayEvent(parsed is { TimingOnly: true } ? null : parsed);
         _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
+        if (parsed.TimingOnly)
+        {
+            ObserveTerminalDurations(parsed);
+            return SseSignal.None;
+        }
         ObserveDispatchedMessage(parsed);
         if (parsed.Content is { Length: > 0 } content && _structuredOutput?.Append(content) == false)
             throw new IOException(OllamaStructuredCompletion.InvalidResult);
@@ -321,6 +334,7 @@ internal sealed class OllamaStreamTranslator : Stream
                     _usageIdentityConflict = true;
             }
         }
+        ObserveTerminalDurations(piece);
         if (piece.Usage.ReportedCachedPrompt.HasValue && !PermitsExactCache(_doneReason)
             && !PermitsExactCache(piece.DoneReason))
             _cachedUsagePredatesFinish = true;
@@ -331,6 +345,40 @@ internal sealed class OllamaStreamTranslator : Stream
             if (_doneReason is null) _doneReason = reported;
             else if (!string.Equals(_doneReason, reported, StringComparison.Ordinal))
                 _doneReasonConflict = true;
+        }
+    }
+
+    private void ObserveTerminalDurations(StreamEvent piece)
+    {
+        if (_timingStopId is not null && piece.ChoiceObserved)
+            _timingChoiceConflict = true;
+        if (piece.ChoiceObserved && (piece.Usage.Conflict || piece.Id is null || piece.ProviderModel is null))
+            _timingChoiceConflict = true;
+
+        if (piece.DoneReason == "stop" && !piece.DoneReasonInvalid && !_timingChoiceConflict
+            && piece.Id is not null && piece.ProviderModel is not null)
+        {
+            _timingStopId = piece.Id;
+            _timingStopModel = piece.ProviderModel;
+            _terminalTimingReported = piece.TimingMentioned;
+            _terminalDurations = piece.Durations;
+        }
+        else if (_timingStopId is not null
+            && (piece.TimingMentioned || piece.Usage.HasEvidence || piece.Usage.HasCacheEvidence))
+        {
+            // llama.cpp may put timings on its final usage chunk. A second usage
+            // chunk, or detached timing without its own matching usage, makes
+            // the claimed completion timing ambiguous.
+            if (_postStopUsageObserved || !piece.EmptyChoices || !piece.Usage.HasReportedCount
+                || piece.Id != _timingStopId || piece.ProviderModel != _timingStopModel || piece.Usage.Conflict)
+                _timingChoiceConflict = true;
+            _postStopUsageObserved = true;
+            if (piece.TimingMentioned)
+            {
+                if (_terminalTimingReported) _timingChoiceConflict = true;
+                _terminalTimingReported = true;
+                _terminalDurations = piece.Durations;
+            }
         }
     }
 
@@ -393,6 +441,9 @@ internal sealed class OllamaStreamTranslator : Stream
         if (done)
         {
             if (!_doneReasonConflict && _doneReason is not null) payload["done_reason"] = _doneReason;
+            if (_dispatchedDone && !_doneReasonConflict && _doneReason == "stop"
+                && !_timingChoiceConflict && !_usage.Conflict && !_usageIdentityConflict && !_missingUsageId)
+                _terminalDurations?.Write(payload);
             if (!_usagePredatesContent && !_usage.Conflict && !_usageIdentityConflict
                 && !(_missingUsageId && _usageCompletionId is not null))
             {
@@ -510,14 +561,18 @@ internal sealed class OllamaStreamTranslator : Stream
                 }
             }
 
-            if (content == null && thinking == null && doneReason == null
-                && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && !usage.HasCacheEvidence && logprobs is not { Count: > 0 })
-                return null;
+            bool timingMentioned = root.EnumerateObject().Any(field =>
+                string.Equals(field.Name, "timings", StringComparison.OrdinalIgnoreCase));
+            bool noOrdinaryEvent = content == null && thinking == null && doneReason == null
+                && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && !usage.HasCacheEvidence && logprobs is not { Count: > 0 };
+            if (noOrdinaryEvent && !timingMentioned) return null;
 
             var (id, idInvalid) = ReadOptionalResponseIdentity(root, "id");
             var (providerModel, providerModelInvalid) = ReadOptionalResponseIdentity(root, "model");
             return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid,
-                choiceObserved, id, idInvalid, providerModel, providerModelInvalid);
+                choiceObserved, id, idInvalid, providerModel, providerModelInvalid,
+                choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() == 0,
+                timingMentioned, noOrdinaryEvent, timingMentioned ? OllamaProviderDurations.Read(root) : null);
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
@@ -587,7 +642,7 @@ internal sealed class OllamaStreamTranslator : Stream
             string name = property.Name;
             if (allowAmbiguousReason && string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (allowAmbiguousUsage && name == "usage") continue;
+            if (allowAmbiguousUsage && (name is "usage" or "timings")) continue;
             if (!seen.Add(name)) throw new IOException(ProviderStreamError);
         }
     }
@@ -640,7 +695,71 @@ internal sealed class OllamaStreamTranslator : Stream
 
     internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage,
         JsonArray? Logprobs, bool DoneReasonInvalid = false, bool ChoiceObserved = false, string? Id = null, bool IdInvalid = false,
-        string? ProviderModel = null, bool ProviderModelInvalid = false);
+        string? ProviderModel = null, bool ProviderModelInvalid = false,
+        bool EmptyChoices = false, bool TimingMentioned = false, bool TimingOnly = false,
+        OllamaProviderDurations? Durations = null);
+}
+
+/// <summary>Canonical provider-reported llama.cpp prefill/decode measurements only.</summary>
+internal readonly record struct OllamaProviderDurations(long Prompt, long Decode)
+{
+    internal static OllamaProviderDurations? Read(JsonElement root)
+    {
+        try { return ReadPair(root); }
+        catch (InvalidOperationException)
+        {
+            // Invalid escaped property names in optional telemetry must not
+            // turn otherwise usable assistant output into an error.
+            return null;
+        }
+    }
+
+    private static OllamaProviderDurations? ReadPair(JsonElement root)
+    {
+        JsonElement timings = default;
+        foreach (var field in root.EnumerateObject())
+        {
+            if (!string.Equals(field.Name, "timings", StringComparison.OrdinalIgnoreCase)) continue;
+            if (timings.ValueKind != JsonValueKind.Undefined || !field.NameEquals("timings")
+                || field.Value.ValueKind != JsonValueKind.Object)
+                return null;
+            timings = field.Value;
+        }
+
+        if (timings.ValueKind != JsonValueKind.Object) return null;
+        long? prompt = null, decode = null;
+        foreach (var field in timings.EnumerateObject())
+        {
+            bool isPrompt = string.Equals(field.Name, "prompt_ms", StringComparison.OrdinalIgnoreCase);
+            if (!isPrompt && !string.Equals(field.Name, "predicted_ms", StringComparison.OrdinalIgnoreCase))
+                continue;
+            ref long? target = ref (isPrompt ? ref prompt : ref decode);
+            if (target is not null || !field.NameEquals(isPrompt ? "prompt_ms" : "predicted_ms")
+                || !TryReadNanoseconds(field.Value, out long ns))
+                return null;
+            target = ns;
+        }
+        return prompt is long p && decode is long d ? new(p, d) : null;
+    }
+
+    private static bool TryReadNanoseconds(JsonElement value, out long ns)
+    {
+        ns = 0;
+        const decimal nanosecondsPerMillisecond = 1_000_000;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out decimal ms)
+            || ms < 0 || ms > long.MaxValue / nanosecondsPerMillisecond
+            // Sub-decimal exponents may round a negative JSON number to zero.
+            || value.GetRawText()[0] == '-')
+            return false;
+        ns = (long)decimal.Round(ms * nanosecondsPerMillisecond, 0, MidpointRounding.ToEven);
+        return true;
+    }
+
+    internal void Write(JsonObject destination)
+    {
+        destination["prompt_eval_duration"] = Prompt;
+        destination["eval_duration"] = Decode;
+    }
 }
 
 /// <summary>Validated OpenAI chat content token probabilities, never inferred from answer text.</summary>

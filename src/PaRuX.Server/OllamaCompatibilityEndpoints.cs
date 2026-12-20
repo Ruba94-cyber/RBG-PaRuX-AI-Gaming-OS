@@ -1380,7 +1380,11 @@ public static class OllamaCompatibilityEndpoints
         }
 
         if (!OllamaReportedTokenUsage.HasAmbiguousChoice(choices))
+        {
             CopyUsage(root, payload, message, content.Length > 0 || hasToolCalls || includeLogprobs);
+            if (doneReason == "stop" && !hasToolCalls)
+                OllamaProviderDurations.Read(root)?.Write(payload);
+        }
         return payload.ToJsonString();
     }
 
