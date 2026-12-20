@@ -50,7 +50,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Equal(new[] { foreign }, projected);
         projected.Clear();
 
-        Write(competitor, "package other;\nclass Target {}\n");
+        Write(competitor, "package demo;\nclass Target {}\n");
         SemanticRepositorySyncResult changed = Sync();
         Assert.False(changed.FullRebuild);
         Assert.Equal(0, changed.ChangedFiles);
@@ -75,7 +75,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         string importer = "Caller" + extension, target = "a/Target" + extension, competitor = "b/Target" + extension;
         Write(importer, "import demo.Target;\nclass Caller {}\n");
         Write(target, "package demo;\nclass Target {}\n");
-        Write(competitor, "package other;\nclass Target {}\n");
+        Write(competitor, "package demo;\nclass Target {}\n");
         _service.Sync(_request);
         Assert.Empty(Imports(importer));
 
@@ -108,7 +108,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(7L, sql.ExecuteScalar());
+        Assert.Equal(8L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
     }
@@ -173,7 +173,7 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(7L, sql.ExecuteScalar());
+        Assert.Equal(8L, sql.ExecuteScalar());
     }
 
     [Theory]

@@ -39,7 +39,8 @@ public sealed class RepoIndexService
     };
 
     private sealed record FileHistoryEvidence(int CommitCount, long LastCommitUnix);
-    private sealed record IndexedFile(string RelativePath, string FullPath, string EntityId);
+    private sealed record IndexedFile(string RelativePath, string FullPath, string EntityId,
+        string? ContentHash = null, JvmDirectImportEvidence.Observation? CapturedJvm = null);
 
     /// <summary>Files above this size are never projected (data dumps, bundles): bounded read cost per file.</summary>
     internal const long MaximumIndexedFileBytes = 4L * 1024 * 1024;
@@ -306,6 +307,7 @@ public sealed class RepoIndexService
     {
         string root = Path.GetFullPath(repoRoot);
         string scope = RepoScope(repoRoot);
+        var observations = new JvmObservationPass(_graph, repoRoot, ct);
         foreach (string relative in relativePaths)
         {
             ct.ThrowIfCancellationRequested();
@@ -315,14 +317,23 @@ public sealed class RepoIndexService
             if (file == null || !string.Equals(ParseContentHash(file.MetadataJson), sha256, StringComparison.OrdinalIgnoreCase))
                 throw SnapshotChanged();
             string fullPath = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(relative).ToLowerInvariant())
+                && !IsOrdinaryRepositoryPath(root, relative, ct))
+                throw new IOException("Verified JVM import refresh requires an ordinary local source file.");
             byte[] content = ReadIndexableContent(fullPath, relative, ct, sha256) ?? throw SnapshotChanged();
             string[] lines = DecodeLines(content);
-            ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(relative, lines, ct);
+            ContextGraphStore.TopologyInputs inputs = BuildTopologyInputsForSnapshot(relative, lines, content.Length, ct, out var witness);
             string[] specs = ParseStringArray(inputs.ImportsJson);
             var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddImportResolutionCandidates(root, relative, specs, scope, candidates);
-            var files = LoadIndexedFiles(repoRoot, root, candidates);
-            var targets = ResolveImportSpecs(root, relative, specs, files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase))
+            var direct = witness?.Imports;
+            if (witness is not null) observations.Remember(file.Id, witness);
+            var limitedJvm = new HashSet<(string, string)>();
+            AddImportResolutionCandidates(root, relative, specs, scope, candidates, direct, limitedJvm);
+            var files = LoadIndexedFiles(repoRoot, root, candidates, expectedHash);
+            JvmDirectImportEvidence.TargetLookup? jvmTargets = null;
+            var targets = ResolveImportSpecs(root, relative, specs, files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase),
+                    jvmDirectImports: direct,
+                    scopedJvmExactLookup: (extension, spec) => (jvmTargets ??= ReadJvmTargets(files, observations, ct, limitedJvm)).Find(extension, spec))
                 .Where(path => !string.Equals(path, relative, StringComparison.OrdinalIgnoreCase))
                 .Select(path => files[path].EntityId).ToHashSet(StringComparer.Ordinal);
 
@@ -542,24 +553,24 @@ public sealed class RepoIndexService
     }
 
     private static byte[]? ReadIndexableContent(string fullPath, string relativePath,
-        CancellationToken ct, string? expectedHash)
+        CancellationToken ct, string? expectedHash, long maximumBytes = MaximumIndexedFileBytes)
     {
         byte[] content;
         try
         {
             if (expectedHash == null)
             {
-                if (new FileInfo(fullPath).Length > MaximumIndexedFileBytes) return null;
+                if (new FileInfo(fullPath).Length > maximumBytes) return null;
                 content = File.ReadAllBytes(fullPath);
                 ct.ThrowIfCancellationRequested();
-                if (content.LongLength > MaximumIndexedFileBytes) return null;
+                if (content.LongLength > maximumBytes) return null;
             }
             else
             {
                 using FileStream stream = new(fullPath, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
                 long length = stream.Length;
-                if (length > MaximumIndexedFileBytes) return null;
+                if (length > maximumBytes) return null;
                 content = new byte[(int)length];
                 int offset = 0;
                 while (offset < content.Length)
@@ -635,10 +646,10 @@ public sealed class RepoIndexService
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? ProjectPythonDeclarations(pythonSyntax, lines, maxSymbols, ct)
             : ExtractSymbols(relativePath, lines, ct, jsSyntax);
-        JvmQualifiedDeclarationIndex.Declaration? qualifiedJvm = declarations.Count < maxSymbols
-            ? JvmQualifiedDeclarationIndex.TryRead(relativePath, extension, lines, ct) : null;
-        if (qualifiedJvm is not null)
-            declarations.Add((qualifiedJvm.QualifiedName, qualifiedJvm.Signature, qualifiedJvm.PhysicalLine));
+        JvmQualifiedDeclarationIndex.Declaration? qualifiedJvm = JvmQualifiedDeclarationIndex.TryRead(relativePath, extension, lines, ct);
+        bool hasJvmAlias = qualifiedJvm is not null && declarations.Count < maxSymbols;
+        if (hasJvmAlias)
+            declarations.Add((qualifiedJvm!.QualifiedName, qualifiedJvm.Signature, qualifiedJvm.PhysicalLine));
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
@@ -651,7 +662,7 @@ public sealed class RepoIndexService
                 + ",\"line\":" + lineNumber
                 + (syntax != null ? ",\"syntaxProvider\":\"typescript-6.0.3\""
                     : pythonSyntax != null ? ",\"syntaxProvider\":\"python-3.15.1\"" : string.Empty)
-                + (qualifiedJvm?.QualifiedName == name
+                + (hasJvmAlias && qualifiedJvm!.QualifiedName == name
                     ? ",\"jvmQualifiedDeclarationVersion\":" + JvmQualifiedDeclarationIndex.Version
                     : string.Empty)
                 + historyMetadata
@@ -677,7 +688,8 @@ public sealed class RepoIndexService
             return new IndexedFile(relativePath, fullPath, fileId);
         }
 
-        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputs(relativePath, lines, ct, jsSyntax);
+        ContextGraphStore.TopologyInputs topologyInputs = BuildTopologyInputsForSnapshot(relativePath, lines, content.Length, ct,
+            out var jvmWitness, jsSyntax, qualifiedJvm, declarationAlreadyObserved: true);
         ct.ThrowIfCancellationRequested();
         if (!_graph.IsIsolatedRepoStage)
             PhaseObserver?.Invoke("parse", System.Diagnostics.Stopwatch.GetElapsedTime(parseStart));
@@ -685,7 +697,7 @@ public sealed class RepoIndexService
             FileSource(repoRoot, relativePath), requests, topologyInputs, ct);
         IReadOnlyList<ContextEntityDto> entities = _graph.IsIsolatedRepoStage ? Replace() : Timed("graph-write", Replace);
         ContextEntityDto fileEntity = entities[0];
-        return new IndexedFile(relativePath, fullPath, fileEntity.Id);
+        return new IndexedFile(relativePath, fullPath, fileEntity.Id, contentHash, jvmWitness);
     }
 
     internal static List<(string Name, string Signature, int LineNumber)> ProjectPythonDeclarations(
@@ -834,8 +846,15 @@ public sealed class RepoIndexService
             {
                 // A verified pass uses membership in its captured manifest.
                 // A later missing file must not silently remove pending topology input.
-                if (expectedHash is null ? File.Exists(full) : expectedHash(relative) is not null)
-                    result[relative] = new IndexedFile(relative, full, entity.Id);
+                string? expected = expectedHash?.Invoke(relative);
+                if (expectedHash is null ? File.Exists(full) : expected is not null)
+                {
+                    string? contentHash = JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(relative).ToLowerInvariant())
+                        && entity.Source == FileSource(repoRoot, relative) ? ParseJvmFileHash(entity.MetadataJson, relative) : null;
+                    if (expected is not null && !string.Equals(expected, contentHash, StringComparison.OrdinalIgnoreCase))
+                        contentHash = null;
+                    result[relative] = new IndexedFile(relative, full, entity.Id, contentHash);
+                }
             }
             catch { }
         }
@@ -854,7 +873,8 @@ public sealed class RepoIndexService
     /// an add/remove elsewhere can create or invalidate edges of files whose own content is unchanged;
     /// recomputing against the whole universe keeps incremental state identical to a full rebuild. Only
     /// files with no valid stored inputs (pre-existing graphs, or an entity id that no longer matches) are
-    /// re-read from disk, and their inputs are backfilled. Rows are streamed; nothing is kept per file.
+    /// re-read for general topology backfill. JVM direct imports also reconstruct bounded,
+    /// exact-byte evidence for relevant sources and candidate targets in the current pass only.
     /// </summary>
     private (int Tests, int Dependencies, int Calls) LinkTopology(
         string repoRoot,
@@ -896,10 +916,18 @@ public sealed class RepoIndexService
         string? ResolveJvmLeaf(string extension, string leaf) =>
             (jvmModules ??= new JvmModuleLeafLookup(allPaths, cancellationToken)).Find(extension, leaf);
 
-        void Process(string sourcePath, IndexedFile source, IEnumerable<string> specs, IReadOnlyList<string> callNames)
+        var observations = new JvmObservationPass(_graph, repoRoot, cancellationToken);
+        JvmDirectImportEvidence.TargetLookup? jvmTargets = null;
+        string? ResolveJvmExact(string extension, string spec) =>
+            (jvmTargets ??= ReadJvmTargets(files, observations, cancellationToken)).Find(extension, spec);
+
+        void Process(string sourcePath, IndexedFile source, IReadOnlyList<string> specs, IReadOnlyList<string> callNames)
         {
             int dependencyBudget = MaximumDependencyRelationsPerFile;
-            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, specs, allPaths, ResolveJvmLeaf))
+            JvmDirectImportEvidence.Source? direct = specs.Count > 0
+                && JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(sourcePath).ToLowerInvariant())
+                ? observations.Observe(source).Imports : null;
+            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, specs, allPaths, ResolveJvmLeaf, direct, ResolveJvmExact))
             {
                 if (dependencyBudget-- <= 0) break;
                 if (string.Equals(targetPath, sourcePath, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1004,10 +1032,16 @@ public sealed class RepoIndexService
             inputsByPath[row.Source[scope.Length..]] = new ContextGraphStore.TopologyInputs(row.ImportsJson, row.CallsJson);
         }
 
+        var limitedJvm = new HashSet<(string, string)>();
+        var observations = new JvmObservationPass(_graph, repoRoot, cancellationToken);
+        var jvmSources = LoadIndexedFiles(repoRoot, root, inputsByPath.Keys.Where(path =>
+            JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant())
+            && ParseStringArray(inputsByPath[path].ImportsJson).Length > 0), expectedHash);
         foreach ((string sourcePath, ContextGraphStore.TopologyInputs inputs) in inputsByPath)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            AddImportResolutionCandidates(root, sourcePath, ParseStringArray(inputs.ImportsJson), scope, candidatePaths);
+            var direct = jvmSources.TryGetValue(sourcePath, out var source) ? observations.Observe(source).Imports : null;
+            AddImportResolutionCandidates(root, sourcePath, ParseStringArray(inputs.ImportsJson), scope, candidatePaths, direct, limitedJvm);
             candidatePaths.UnionWith(GetTestCodeCandidatePaths(sourcePath));
         }
 
@@ -1042,6 +1076,9 @@ public sealed class RepoIndexService
         int tests = 0, dependencies = 0, calls = 0;
         var desired = new Dictionary<(string From, string Type, string To), string>();
         var uniqueSymbolCache = new Dictionary<string, ContextEntityDto?>(StringComparer.OrdinalIgnoreCase);
+        JvmDirectImportEvidence.TargetLookup? jvmTargets = null;
+        string? ResolveJvmExact(string extension, string spec) =>
+            (jvmTargets ??= ReadJvmTargets(files, observations, cancellationToken, limitedJvm)).Find(extension, spec);
         foreach ((string sourcePath, IndexedFile source) in sourceFiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1054,7 +1091,12 @@ public sealed class RepoIndexService
                 tests++;
 
             int dependencyBudget = MaximumDependencyRelationsPerFile;
-            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, ParseStringArray(inputs.ImportsJson), allPaths))
+            string[] specs = ParseStringArray(inputs.ImportsJson);
+            JvmDirectImportEvidence.Source? direct = specs.Length > 0
+                && JvmQualifiedDeclarationIndex.SupportsExtension(Path.GetExtension(sourcePath).ToLowerInvariant())
+                ? observations.Observe(source).Imports : null;
+            foreach (string targetPath in ResolveImportSpecs(root, sourcePath, specs, allPaths,
+                jvmDirectImports: direct, scopedJvmExactLookup: ResolveJvmExact))
             {
                 if (dependencyBudget-- <= 0) break;
                 if (string.Equals(targetPath, sourcePath, StringComparison.OrdinalIgnoreCase)) continue;
@@ -1315,7 +1357,8 @@ public sealed class RepoIndexService
         string sourcePath,
         IEnumerable<string> specs,
         string scope,
-        HashSet<string> candidates)
+        HashSet<string> candidates, JvmDirectImportEvidence.Source? jvmImports = null,
+        HashSet<(string Extension, string Leaf)>? limitedJvm = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         bool moduleName = extension is ".rs" or ".java" or ".kt";
@@ -1333,11 +1376,20 @@ public sealed class RepoIndexService
             }
             if (moduleName)
             {
+                if (jvmImports?.UnconfirmedImports.Contains(spec) == true) continue;
                 string simpleName = spec.Split('.').LastOrDefault() ?? string.Empty;
                 string expectedExtension = extension == ".kt" ? ".kt" : ".java";
                 if (simpleName.Length > 0 && simpleName != "*")
                 {
-                    List<string> namedPaths = _graph.ListFilePathsByName(scope, simpleName + expectedExtension);
+                    bool direct = jvmImports?.DirectImports.Contains(spec) == true;
+                    List<string> namedPaths = direct
+                        ? _graph.ListJvmFilePathsByLeaf(scope, simpleName, expectedExtension)
+                        : _graph.ListFilePathsByName(scope, simpleName + expectedExtension);
+                    if (direct && namedPaths.Count > JvmDirectImportEvidence.MaximumLeafCandidates)
+                    {
+                        limitedJvm?.Add((expectedExtension, simpleName));
+                        continue;
+                    }
                     foreach (string path in namedPaths) RecordIndexedFilePathLoadedForTest(path);
                     candidates.UnionWith(namedPaths);
                 }
@@ -1410,6 +1462,8 @@ public sealed class RepoIndexService
     private static readonly Regex JavaExplicitStaticImportOwner = new(
         @"^\s*import\s+static\s+([A-Za-z_]\w*(?:[ \t]*\.[ \t]*[A-Za-z_]\w*)+)[ \t]*\.[ \t]*(?:[A-Za-z_]\w*|\*)\s*;\s*(?://.*)?$",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
+    private static readonly Regex KotlinDirectImport = new(
+        JvmExplicitImportPrefix + @"\s*;?\s*(?://.*)?$", RegexOptions.Compiled | RegexOptions.NonBacktracking);
     private static readonly Regex KotlinExplicitImport = new(
         JvmExplicitImportPrefix + @"(?:\s+as\s+[A-Za-z_]\w*)?\s*;?\s*(?://.*)?$",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
@@ -1562,7 +1616,8 @@ public sealed class RepoIndexService
 
     /// <summary>Raw local-import specifiers, retaining the existing heuristic order and appending syntax-only imports.</summary>
     internal static IReadOnlyList<string> ExtractImportSpecs(string sourcePath, string[] lines,
-        CancellationToken cancellationToken = default, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null)
+        CancellationToken cancellationToken = default, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null,
+        HashSet<string>? directJvm = null, HashSet<string>? refusedJvm = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         var specs = new List<string>();
@@ -1571,6 +1626,7 @@ public sealed class RepoIndexService
         JvmImportLexicalState? jvm = extension is ".java" or ".kt" ? new(extension == ".kt") : null;
         RustLexicalState? rust = extension == ".rs" ? new() : null;
         PythonImportLexicalState? python = extension == ".py" ? new() : null;
+        bool directJvmHeader = directJvm is not null;
         foreach (string line in lines.Take(20_000))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1578,8 +1634,20 @@ public sealed class RepoIndexService
             if (jvm is not null)
             {
                 bool canReadImport = jvm.CanReadImport;
+                if (directJvmHeader && extension == ".java" && line.Contains(@"\u", StringComparison.Ordinal))
+                {
+                    refusedJvm!.UnionWith(directJvm!);
+                    directJvm!.Clear();
+                    directJvmHeader = false;
+                }
                 jvm.Observe(line);
-                if (!canReadImport) continue;
+                if (!canReadImport)
+                {
+                    if (directJvmHeader && jvm.CanReadImport && !JvmCommentClosesAtEnd(line))
+                        directJvmHeader = false;
+                    continue;
+                }
+                if (directJvmHeader && !IsJvmHeaderLine(line)) directJvmHeader = false;
             }
             if (rust is not null)
             {
@@ -1619,6 +1687,11 @@ public sealed class RepoIndexService
             string spec = (extension == ".rb" ? match.Groups["path"] : match.Groups[1]).Value.Trim();
             if ((extension is ".java" or ".kt") && spec.AsSpan().IndexOfAny(' ', '\t') >= 0)
                 spec = spec.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("\t", string.Empty, StringComparison.Ordinal);
+            if (directJvm is not null && (extension == ".kt" ? KotlinDirectImport : JavaExplicitImport).IsMatch(line))
+            {
+                if (directJvmHeader && JvmDirectImportEvidence.IsQualifiedName(spec)) directJvm.Add(spec);
+                else refusedJvm!.Add(spec);
+            }
             if (seen.Add(spec)) specs.Add(spec);
             if (specs.Count >= MaximumImportSpecsPerFile) break;
         }
@@ -1631,21 +1704,44 @@ public sealed class RepoIndexService
         return specs;
     }
 
+    private static bool JvmCommentClosesAtEnd(string line)
+    {
+        int end = line.LastIndexOf("*/", StringComparison.Ordinal);
+        return end >= 0 && line.AsSpan(end + 2).Trim().IsEmpty;
+    }
+
+    private static bool IsJvmHeaderLine(string line)
+    {
+        ReadOnlySpan<char> text = line.AsSpan().TrimStart();
+        if (text.IsEmpty || text.StartsWith("//", StringComparison.Ordinal)) return true;
+        if (text.StartsWith("/*", StringComparison.Ordinal))
+        {
+            int end = text.IndexOf("*/", StringComparison.Ordinal);
+            return end < 0 || text[(end + 2)..].Trim().IsEmpty;
+        }
+        return text.StartsWith("package ", StringComparison.Ordinal) || text.StartsWith("package\t", StringComparison.Ordinal)
+            || text.StartsWith("import ", StringComparison.Ordinal) || text.StartsWith("import\t", StringComparison.Ordinal);
+    }
+
     /// <summary>Resolves stored specifiers against the current path universe (the part that depends on other files).</summary>
     internal static IReadOnlyList<string> ResolveImportSpecs(
         string root,
         string sourcePath,
         IEnumerable<string> specs,
         IReadOnlySet<string> allPaths,
-        Func<string, string, string?>? scopedJvmLeafLookup = null)
+        Func<string, string, string?>? scopedJvmLeafLookup = null,
+        JvmDirectImportEvidence.Source? jvmDirectImports = null, Func<string, string, string?>? scopedJvmExactLookup = null)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (jvmDirectImports?.Invalid == true) return Array.Empty<string>();
         bool moduleName = extension is ".rs" or ".java" or ".kt";
         var resolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string spec in specs)
         {
-            string? target = moduleName
-                ? ResolveModuleName(sourcePath, spec, extension, allPaths, scopedJvmLeafLookup)
+            if (jvmDirectImports?.UnconfirmedImports.Contains(spec) == true) continue;
+            string? target = scopedJvmExactLookup is not null && jvmDirectImports?.DirectImports.Contains(spec) == true
+                ? scopedJvmExactLookup(extension, spec)
+                : moduleName ? ResolveModuleName(sourcePath, spec, extension, allPaths, scopedJvmLeafLookup)
                 : ResolvePathImport(root, sourcePath, spec, extension, allPaths);
             if (target != null) resolved.Add(target);
             if (resolved.Count >= MaximumDependencyRelationsPerFile) break;
@@ -1660,9 +1756,133 @@ public sealed class RepoIndexService
         IReadOnlySet<string> allPaths) =>
         ResolveImportSpecs(root, sourcePath, ExtractImportSpecs(sourcePath, lines), allPaths);
 
+    private static ContextGraphStore.TopologyInputs BuildTopologyInputsForSnapshot(string relative, string[] lines,
+        int contentBytes, CancellationToken ct, out JvmDirectImportEvidence.Observation? jvm,
+        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, JvmQualifiedDeclarationIndex.Declaration? declared = null,
+        bool declarationAlreadyObserved = false)
+    {
+        jvm = null;
+        string extension = Path.GetExtension(relative).ToLowerInvariant();
+        if (!JvmQualifiedDeclarationIndex.SupportsExtension(extension)) return BuildTopologyInputs(relative, lines, ct, jsSyntax);
+        if (contentBytes > JvmDirectImportEvidence.MaximumWitnessBytes)
+        {
+            jvm = JvmDirectImportEvidence.UnconfirmedFile;
+            return BuildTopologyInputs(relative, lines, ct);
+        }
+        var direct = new HashSet<string>(StringComparer.Ordinal);
+        var refused = new HashSet<string>(StringComparer.Ordinal);
+        ContextGraphStore.TopologyInputs inputs = BuildTopologyInputs(relative, lines, ct, directJvm: direct, refusedJvm: refused);
+        if (!declarationAlreadyObserved) declared = JvmQualifiedDeclarationIndex.TryRead(relative, extension, lines, ct);
+        jvm = new(declared?.QualifiedName, JvmDirectImportEvidence.PrepareSource(direct, refused));
+        return inputs;
+    }
+
+    private static JvmDirectImportEvidence.TargetLookup ReadJvmTargets(IReadOnlyDictionary<string, IndexedFile> files,
+        JvmObservationPass observations, CancellationToken ct, IReadOnlySet<(string Extension, string Leaf)>? limited = null)
+    {
+        var byId = files.Values.Where(file => JvmQualifiedDeclarationIndex.SupportsExtension(
+            Path.GetExtension(file.RelativePath).ToLowerInvariant())).ToDictionary(file => file.EntityId, StringComparer.Ordinal);
+        return new(byId.Values.Select(file => (file.RelativePath, file.EntityId)), id => observations.Observe(byId[id]), ct, limited);
+    }
+
+    private sealed class JvmObservationPass(ContextGraphStore graph, string repoRoot, CancellationToken ct)
+    {
+        private readonly Dictionary<string, JvmDirectImportEvidence.Observation> _observed = new(StringComparer.Ordinal);
+
+        internal JvmDirectImportEvidence.Observation Observe(IndexedFile file)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.CapturedJvm is { } captured) return captured; // Immutable private stage bytes; never re-open the workspace.
+            if (!_observed.TryGetValue(file.EntityId, out var value)) _observed.Add(file.EntityId, value = Read(file));
+            return value;
+        }
+
+        internal void Remember(string fileId, JvmDirectImportEvidence.Observation proof) => _observed.TryAdd(fileId, proof);
+
+        private JvmDirectImportEvidence.Observation Read(IndexedFile file)
+        {
+            if (file.ContentHash is null || !graph.IsCurrentTopologyFile(FileSource(repoRoot, file.RelativePath), file.EntityId)
+                || !IsOrdinaryRepositoryPath(repoRoot, file.RelativePath, ct))
+                return JvmDirectImportEvidence.UnconfirmedFile;
+            byte[]? bytes = ReadIndexableContent(file.FullPath, file.RelativePath, ct, file.ContentHash,
+                JvmDirectImportEvidence.MaximumWitnessBytes);
+            if (bytes is null) return JvmDirectImportEvidence.UnconfirmedFile;
+            BuildTopologyInputsForSnapshot(file.RelativePath, DecodeLines(bytes), bytes.Length, ct, out var observation);
+            return observation ?? JvmDirectImportEvidence.UnconfirmedFile;
+        }
+    }
+
+    internal static bool IsOrdinaryRepositoryPath(string root, string relative, CancellationToken ct,
+        Func<string, FileAttributes>? readAttributes = null)
+    {
+        if (!SavedRepoSymbolSearchPolicy.IsSafeRelativePath(relative)) return false;
+        readAttributes ??= File.GetAttributes;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            string fullRoot = Path.GetFullPath(root);
+            if (OperatingSystem.IsWindows())
+            {
+                string? volume = Path.GetPathRoot(fullRoot);
+                if (volume is not { Length: 3 } || !char.IsAsciiLetter(volume[0])
+                    || volume[1] != ':' || volume[2] != Path.DirectorySeparatorChar
+                    || new DriveInfo(volume).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                    return false;
+            }
+
+            string path = Path.Combine(fullRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string? parent = Path.GetDirectoryName(path);
+            if (parent is null || CorporatePackagePathObservation.InspectDirectoryChain(parent, Read)
+                != DirectoryObservation.Ordinary)
+                return false;
+            const FileAttributes blocked = FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath;
+            return (Read(path) & blocked) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+            or ArgumentException or NotSupportedException)
+        { return false; }
+
+        // Ancestors are observed before their descendants, and before content is
+        // opened. This is a point-in-time observation, not an atomic path lease.
+        FileAttributes Read(string path)
+        {
+            ct.ThrowIfCancellationRequested();
+            return readAttributes(path);
+        }
+    }
+
+    private static string? ParseJvmFileHash(string? metadata, string path)
+    {
+        if (metadata is not { Length: > 0 and <= 4096 }) return null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(metadata);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            string? hash = null;
+            bool matchedPath = false;
+            foreach (JsonProperty property in doc.RootElement.EnumerateObject())
+            {
+                if (property.NameEquals("relativePath"))
+                {
+                    if (matchedPath || property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() != path) return null;
+                    matchedPath = true;
+                }
+                else if (property.NameEquals("contentHash"))
+                {
+                    if (hash is not null || property.Value.ValueKind != JsonValueKind.String
+                        || property.Value.GetString() is not { Length: 64 } exact || !exact.All(Uri.IsHexDigit)) return null;
+                    hash = exact;
+                }
+            }
+            return matchedPath ? hash : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines,
-        CancellationToken ct, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null) =>
-        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax)),
+        CancellationToken ct, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, HashSet<string>? directJvm = null,
+        HashSet<string>? refusedJvm = null) =>
+        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax, directJvm, refusedJvm)),
             JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
 
     private static string[] ParseStringArray(string json)

@@ -900,6 +900,44 @@ LIMIT $limit;";
         }
     }
 
+    internal List<string> ListJvmFilePathsByLeaf(string scope, string leaf, string extension)
+    {
+        lock (_gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = @"SELECT name FROM context_entities
+WHERE +entity_type='file' AND " + ScopeRangeSql + @"
+AND length(name) >= $length
+AND substr(name,length(name)-$length+1,length($leaf)) = $leaf COLLATE BINARY
+AND lower(substr(name,-length($extension))) = $extension
+AND (length(name)=$length OR substr(name,length(name)-$length,1)='/')
+LIMIT $limit;";
+            AddScopeRange(command, scope);
+            command.Parameters.AddWithValue("$leaf", leaf);
+            command.Parameters.AddWithValue("$extension", extension);
+            command.Parameters.AddWithValue("$length", leaf.Length + extension.Length);
+            command.Parameters.AddWithValue("$limit", JvmDirectImportEvidence.MaximumLeafCandidates + 1);
+            using SqliteDataReader reader = command.ExecuteReader();
+            var result = new List<string>();
+            while (reader.Read()) result.Add(reader.GetString(0));
+            return result;
+        }
+    }
+
+    internal bool IsCurrentTopologyFile(string source, string entityId)
+    {
+        lock (_gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = @"SELECT 1 FROM repo_topology_inputs WHERE source=$source AND entity_id=$id;";
+            command.Parameters.AddWithValue("$source", source);
+            command.Parameters.AddWithValue("$id", entityId);
+            return command.ExecuteScalar() is not null;
+        }
+    }
+
     internal List<ContextEntityDto> ListSymbolCandidatesByName(string sourcePrefix, string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
