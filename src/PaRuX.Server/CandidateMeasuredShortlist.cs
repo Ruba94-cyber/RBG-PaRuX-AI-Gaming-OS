@@ -186,10 +186,11 @@ internal sealed partial class CandidateEvidenceService
                 if (comparison.DecodeSpeed is not { } speed)
                 {
                     var refusal = CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, candidate.Identity.CandidateKey);
-                    // A fixed refusal in either pair overrides provisional
-                    // recovery guidance. Retrying the other pair cannot repair
-                    // this whole reviewed cohort.
-                    if (selection.Count == 1 || refusal.EvidenceRecovery is not { } recovery)
+                    // An actionable rerun hint names evidence for the current
+                    // host and exact reviewed files. Even a single challenger
+                    // must finish attestation before exposing that hint. A fixed
+                    // refusal still overrides provisional guidance in either pair.
+                    if (refusal.EvidenceRecovery is not { } recovery)
                         return refusal;
                     deferredRecovery ??= refusal;
                     gaps.Add(new(candidate.Identity.CandidateKey,
@@ -275,8 +276,8 @@ internal sealed partial class CandidateEvidenceService
                     {
                         // This remains a refusal. Report two independent gaps
                         // only after the same held-file, launch, ledger and
-                        // Trending rechecks used by measured rows. A single
-                        // shared incumbent gap keeps the existing receipt.
+                        // Trending rechecks used by measured rows. One gap or
+                        // one shared incumbent gap keeps the existing receipt.
                         if (gaps.Count != 2 || gaps.All(item => item.Recovery.Side == "incumbent")
                             && gaps[0].Recovery == gaps[1].Recovery)
                             return deferredRecovery;

@@ -986,7 +986,14 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("missing-row", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-challenger", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-incumbent", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("shared-incumbent-gap", "NoWinner", "quality_insufficient_runs")]
     [InlineData("quality-both", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("single-gap-stale-host", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("single-gap-stale-file", "NoWinner", "installed_candidate_unavailable")]
+    [InlineData("single-gap-replaced-launch", "NoWinner", "comparison_scope_changed")]
+    [InlineData("single-gap-stale-adapter", "NoWinner", "comparison_scope_changed")]
+    [InlineData("single-gap-stale-ledger", "NoWinner", "comparison_scope_changed")]
+    [InlineData("single-gap-stale-review", "NoWinner", "comparison_scope_changed")]
     [InlineData("quality-future", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
@@ -1028,9 +1035,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         CandidateEvidenceIdentity incumbent = (await _service.TryCaptureSnapshotAsync(
             activeCandidate.Key, "active.gguf", CancellationToken.None))!;
         CandidateEvidenceIdentity? second = null;
+        bool singleGap = scenario.StartsWith("single-gap-", StringComparison.Ordinal);
         bool repairCohort = scenario is "quality-and-performance-gaps" or "gap-before-censored"
             or "censored-before-gap" or "gaps-scope-changed" or "gaps-ledger-changed";
-        if (repairCohort || scenario is "complete-cohort" or "missing-row" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
+        if (repairCohort || scenario is "complete-cohort" or "missing-row" or "shared-incumbent-gap" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
         {
             ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
             second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
@@ -1061,8 +1069,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             if (identity == second && scenario is ("missing-row" or "censored-before-gap")
                 || identity == challenger && repairCohort && scenario != "censored-before-gap") continue;
             int runs = scenario == "quality-both" ||
-                (scenario is "quality-challenger" or "quality-future") && identity == challenger ||
-                scenario == "quality-incumbent" && identity == incumbent ? 1 : 5;
+                (scenario is "quality-challenger" or "quality-future" || singleGap) && identity == challenger ||
+                (scenario is "quality-incumbent" or "shared-incumbent-gap") && identity == incumbent ? 1 : 5;
             for (int run = 1; run <= runs; run++)
             {
                 CandidateQualityEvidence attempt = GeneralChatQuality(identity);
@@ -1154,13 +1162,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         var fence = new FakeLaunchFence(Path.Combine(_models, incumbent.ManagedFileName))
         {
-            Host = new("text-cuda", scenario == "mixed-host" ? "other-gpu" : quality.HardwareFingerprint,
+            Host = new("text-cuda", scenario is "mixed-host" or "single-gap-stale-host" ? "other-gpu" : quality.HardwareFingerprint,
                 quality.RuntimeFingerprint, quality.BinaryFingerprint)
         };
-        if (scenario is "final-adapter-replaced" or "stable-adapter")
+        if (scenario is "final-adapter-replaced" or "stable-adapter" or "single-gap-stale-adapter")
         {
             fence.Host = fence.Host! with { AdapterObservation = "observed-adapter-1" };
-            if (scenario == "final-adapter-replaced")
+            if (scenario is "final-adapter-replaced" or "single-gap-stale-adapter")
                 fence.OnHost = read =>
                 {
                     if (read == 2) fence.Host = fence.Host! with { AdapterObservation = "observed-adapter-2" };
@@ -1170,8 +1178,22 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             fence.OnRead = read => { if (read == 2) ChangeChallengerAdmission("uncensored"); };
         if (scenario == "planning-profile-changed")
             fence.OnPlan = () => _routingRevision += 2;  // Switch profiles and restore: same launch shape, new epoch.
-        if (scenario == "planning-launch-replaced")
+        if (scenario is "planning-launch-replaced" or "single-gap-replaced-launch")
             fence.OnPlan = fence.ReplaceLaunch;
+        if (scenario == "single-gap-stale-file")
+        {
+            // Keep path, length and metadata; bytes no longer match the reviewed pin.
+            fence.OnHost = read =>
+            {
+                if (read != 1) return;
+                string path = Path.Combine(_models, challenger.ManagedFileName);
+                DateTime stamp = File.GetLastWriteTimeUtc(path);
+                byte[] bytes = File.ReadAllBytes(path);
+                bytes[^1] ^= 1;
+                File.WriteAllBytes(path, bytes);
+                File.SetLastWriteTimeUtc(path, stamp);
+            };
+        }
         if (scenario is "first-host-launch-replaced" or "final-host-launch-replaced")
             fence.OnHost = read =>
             {
@@ -1250,14 +1272,15 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         bool ScopeStillCurrent()
         {
-            if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed") RecordNewPerformanceAttempt();
+            if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed" or "single-gap-stale-ledger")
+                RecordNewPerformanceAttempt();
             if (scenario == "final-scope-launch-replaced") fence.ReplaceLaunch();
             if (scenario == "final-non-utc")
                 _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
             if (scenario == "final-profile-changed") _routingRevision++;
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
             if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
-            return scenario is not ("scope-changed" or "gaps-scope-changed");
+            return scenario is not ("scope-changed" or "gaps-scope-changed" or "single-gap-stale-review");
         }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
@@ -1317,7 +1340,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             string? affected = scenario switch
             {
                 "missing-row" or "quality-challenger" => "challenger",
-                "quality-incumbent" => "incumbent",
+                "quality-incumbent" or "shared-incumbent-gap" => "incumbent",
                 "quality-both" => "both",
                 _ => null
             };
