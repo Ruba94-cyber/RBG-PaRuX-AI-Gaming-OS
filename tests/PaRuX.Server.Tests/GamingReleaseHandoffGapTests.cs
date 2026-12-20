@@ -35,13 +35,15 @@ public sealed class GamingReleaseHandoffGapTests : IDisposable
         try { Directory.Delete(_work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private static Func<CancellationToken, Task<int?>> Sequence(params int?[] values)
+    private static Func<CancellationToken, Task<GamingVramSample?>> Sequence(params int?[] values)
     {
         int i = 0;
-        return _ => Task.FromResult(values[Math.Min(Interlocked.Increment(ref i) - 1, values.Length - 1)]);
+        return _ => Task.FromResult<GamingVramSample?>(
+            values[Math.Min(Interlocked.Increment(ref i) - 1, values.Length - 1)] is int used
+                ? new GamingVramSample(new Guid("947881b1-0526-4d15-b0f2-f90cb1d2b11d"), used) : null);
     }
 
-    private static GamingGuardService NewGuard(Func<CancellationToken, Task<int?>> sampler, Func<IReadOnlyList<int>> owned)
+    private static GamingGuardService NewGuard(Func<CancellationToken, Task<GamingVramSample?>> sampler, Func<IReadOnlyList<int>> owned)
     {
         var process = new LocalAiProcessManager(0);
         var runtime = new LocalRuntimeService(new Env(), process, new ExternalTextProviderService());
@@ -62,7 +64,7 @@ public sealed class GamingReleaseHandoffGapTests : IDisposable
 
         Assert.False(guard.ShutdownPending);
         Assert.Equal("verified", guard.LastReleaseVerification);
-        Assert.Equal(11_210, guard.LastVramReleasedMib);
+        Assert.Equal(-11_210, guard.LastVramUsedChangeMib);
     }
 
     [Fact]
@@ -74,7 +76,7 @@ public sealed class GamingReleaseHandoffGapTests : IDisposable
 
         Assert.False(guard.ShutdownPending);
         Assert.Equal("unverified", guard.LastReleaseVerification);
-        Assert.Null(guard.LastVramReleasedMib);
+        Assert.Null(guard.LastVramUsedChangeMib);
     }
 
     [Fact]

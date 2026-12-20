@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using PaRuX.Server.Orchestration.Gaming;
 
 namespace PaRuX.Server;
 
@@ -92,6 +93,19 @@ internal static class GpuMemoryReleaseWaiter
     internal static Task<int?> SampleFreeMibAsync(CancellationToken ct) => SampleAsync(NvidiaSmiProbe.FreeMemoryArguments, ct);
 
     internal static Task<int?> SampleUsedMibAsync(CancellationToken ct) => SampleAsync(NvidiaSmiProbe.UsedMemoryArguments, ct);
+
+    internal static async Task<GamingVramSample?> SampleGamingAdapterAsync(CancellationToken ct)
+    {
+        NvidiaSmiProbe.NvidiaSmiQuery observed = await NvidiaSmiProbe.QueryAsync(
+            NvidiaSmiProbe.RunProcessAsync, NvidiaSmiProbe.Candidates,
+            ComfyCalibrationVramObservation.QueryArguments, NvidiaSmiProbe.Timeout, ct).ConfigureAwait(false);
+        return ReadGamingAdapter(observed.Stdout);
+    }
+
+    internal static GamingVramSample? ReadGamingAdapter(string? stdout) =>
+        ComfyCalibrationVramObservation.TryReadSingleAdapter(stdout, out Guid adapter, out long bytes)
+        && bytes / (1024L * 1024) <= int.MaxValue
+            ? new GamingVramSample(adapter, (int)(bytes / (1024L * 1024))) : null;
 
     // A number alone has no adapter identity. Do not compare maximum values
     // selected independently from different cards, or trust a partial list.

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -26,8 +25,10 @@ internal sealed record GamingVramReleaseReport(
     TimeSpan Waited,
     string Message)
 {
-    /// <summary>MiB freed on the card between the baseline and the final sample; null when either is unknown.</summary>
-    public long? ReleasedMib => BeforeUsedMib is { } b && AfterUsedMib is { } a ? Math.Max(0, (long)b - a) : null;
+    /// <summary>Signed change in used MiB on the same adapter; never attributed to any process.</summary>
+    public long? ObservedUsedChangeMib =>
+        Outcome == GamingVramReleaseOutcome.Verified && BeforeUsedMib is { } before && AfterUsedMib is { } after
+            ? (long)after - before : null;
 }
 
 /// <summary>
@@ -41,9 +42,28 @@ internal static class GamingVramReleaseVerifier
     internal static readonly TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(250);
     internal const int DefaultToleranceMib = 96;
 
+    internal static async Task<GamingVramSample?> ReadBaselineAsync(
+        Func<CancellationToken, Task<GamingVramSample?>> sample, CancellationToken ct, TimeSpan? limit = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        TimeSpan maximum = limit ?? NvidiaSmiProbe.Timeout;
+        if (maximum <= TimeSpan.Zero) return null;
+        var clock = Stopwatch.StartNew();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(maximum);
+        try
+        {
+            var observation = await SafeSampleAsync(sample, budget.Token).WaitAsync(budget.Token).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return !budget.IsCancellationRequested && clock.Elapsed < maximum
+                && observation is { IsValid: true } ? observation : null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+    }
+
     internal static async Task<GamingVramReleaseReport> VerifyAsync(
-        int? beforeUsedMib,
-        Func<CancellationToken, Task<int?>> sampleUsedMib,
+        GamingVramSample? baseline,
+        Func<CancellationToken, Task<GamingVramSample?>> sampleAdapter,
         Func<IReadOnlyList<int>> ownedProcessesAlive,
         CancellationToken ct,
         TimeSpan? maxWait = null,
@@ -56,6 +76,9 @@ internal static class GamingVramReleaseVerifier
         using var sampleBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         sampleBudget.CancelAfter(limit > TimeSpan.Zero ? limit : TimeSpan.Zero);
 
+        Guid? adapter = baseline is { IsValid: true } initial ? initial.Adapter : null;
+        int? beforeUsedMib = adapter.HasValue ? baseline?.UsedMib : null;
+        bool lostAdapter = false;
         int? previous = null;
         int? last = null;
         bool settled = false;
@@ -68,14 +91,19 @@ internal static class GamingVramReleaseVerifier
             if (alive.Count == 0)
             {
                 int? current = null;
-                if (!finalObservation && !sampleBudget.IsCancellationRequested && watch.Elapsed < limit)
+                if (!finalObservation && adapter.HasValue && !lostAdapter
+                    && !sampleBudget.IsCancellationRequested && watch.Elapsed < limit)
                 {
                     try
                     {
                         // The telemetry provider might overlook cancellation.
                         // Never let its awaited work hold up the Gaming transition.
-                        current = await SafeSampleAsync(sampleUsedMib, sampleBudget.Token)
+                        var observation = await SafeSampleAsync(sampleAdapter, sampleBudget.Token)
                             .WaitAsync(sampleBudget.Token).ConfigureAwait(false);
+                        if (observation is { IsValid: true } reading && reading.Adapter == adapter)
+                            current = reading.UsedMib;
+                        else
+                            lostAdapter = true; // An interrupted cohort cannot adopt a new adapter or resume measurements.
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested
                         && sampleBudget.IsCancellationRequested)
@@ -123,18 +151,15 @@ internal static class GamingVramReleaseVerifier
         if (!settled)
             return new GamingVramReleaseReport(GamingVramReleaseOutcome.Unverified, beforeUsedMib, last, alive, watch.Elapsed,
                 "PaRuX-owned inference processes exited, but GPU memory was still changing when the bounded wait ended.");
-        long? freed = beforeUsedMib is { } b ? Math.Max(0, (long)b - last.Value) : null;
         return new GamingVramReleaseReport(GamingVramReleaseOutcome.Verified, beforeUsedMib, last, alive, watch.Elapsed,
-            freed is { } f
-                ? $"PaRuX-owned inference exited and GPU memory settled; about {f} MiB was released."
-                : "PaRuX-owned inference exited and GPU memory settled.");
+            "PaRuX-owned inference exited and measured used memory settled on the same NVIDIA adapter. The change is whole-card telemetry, not process attribution.");
     }
 
-    private static async Task<int?> SafeSampleAsync(Func<CancellationToken, Task<int?>> sample, CancellationToken ct)
+    private static async Task<GamingVramSample?> SafeSampleAsync(Func<CancellationToken, Task<GamingVramSample?>> sample, CancellationToken ct)
     {
         try { return await sample(ct).ConfigureAwait(false); }
         // Distinguish cancellation of our measurement from a provider-local abort.
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { return null; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
     }
 }

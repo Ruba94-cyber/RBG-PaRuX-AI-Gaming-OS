@@ -105,7 +105,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
     internal Func<CancellationToken, Task<bool>>? EndGamingForTests { get; init; }
     private const string RestoreErrorPrefix = "Failed to restore AI: ";
 
-    private readonly Func<CancellationToken, Task<int?>> _gpuUsedMibSampler;
+    private readonly Func<CancellationToken, Task<GamingVramSample?>> _gpuUsedMibSampler;
     private readonly Func<IReadOnlyList<int>> _ownedInferenceProbe;
     private readonly Func<CancellationToken, Task<bool>>? _stopEvaluationsForGaming;
     private readonly Func<CancellationToken, Task<bool>>? _stopQuantizationForGaming;
@@ -128,10 +128,10 @@ public sealed class WorkloadOrchestrator : BackgroundService
         IReadOnlyCollection<IGamingTriggerProvider>? triggerProviders = null,
         IReadOnlyCollection<IGameSuspendProvider>? suspendProviders = null,
         Func<CancellationToken, Task<bool>>? stopQuantizationForGaming = null,
-        Func<CancellationToken, Task<int?>>? gpuUsedMibSampler = null,
+        Func<CancellationToken, Task<GamingVramSample?>>? gpuUsedMibSampler = null,
         Func<IReadOnlyList<int>>? ownedInferenceProbe = null)
     {
-        _gpuUsedMibSampler = gpuUsedMibSampler ?? GpuMemoryReleaseWaiter.SampleUsedMibAsync;
+        _gpuUsedMibSampler = gpuUsedMibSampler ?? GpuMemoryReleaseWaiter.SampleGamingAdapterAsync;
         _ownedInferenceProbe = ownedInferenceProbe ?? (() => DefaultOwnedInferenceProbe(processManager));
         _resumables = resumables?.ToList() ?? new List<IGamingResumable>();
         _runtime = runtime;
@@ -209,7 +209,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 LastVerifiedOwnedGameExitUtc = _lastVerifiedOwnedExitUtc,
                 LastVerifiedOwnedGameExitRestoredAi = _lastVerifiedOwnedExitRestoredAi,
                 AiReleaseVerification = _aiReleaseVerification,
-                AiVramReleasedMib = _aiVramReleasedMib
+                AiVramUsedChangeMib = _aiVramUsedChangeMib
             };
         }
     }
@@ -809,14 +809,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
         lock (_stateGate)
         {
             _aiReleaseVerification = null;
-            _aiVramReleasedMib = null;
+            _aiVramUsedChangeMib = null;
         }
 
-        // Baseline BEFORE anything stops, so the verification below can report how much was really released.
-        int? usedBeforeMib = null;
-        try { usedBeforeMib = await _gpuUsedMibSampler(ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { throw; }
-        catch { /* telemetry is optional: an unreadable baseline only makes the report less precise */ }
+        // A pre-stop sample is optional and cannot hold the transition beyond one probe budget.
+        // This is a whole-card delta, not the amount freed by PaRuX.
+        GamingVramSample? baseline = await GamingVramBinding.ReadBaselineAsync(_gpuUsedMibSampler, ct).ConfigureAwait(false);
 
         _runtime.SetGamingState(true);
         // Signal immediately after the new epoch closes AI admission. The bounded
@@ -851,7 +849,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
             lock (_stateGate)
             {
                 _aiReleaseVerification = "not_released";
-                _aiVramReleasedMib = null;
+                _aiVramUsedChangeMib = null;
             }
             throw new InvalidOperationException(
                 !candidateStopped
@@ -882,7 +880,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
 
         // A stop that was merely sent is not a release: confirm PaRuX-owned inference is gone and measure the card.
         GamingVramReleaseReport report = await GamingVramReleaseVerifier.VerifyAsync(
-            usedBeforeMib, _gpuUsedMibSampler, _ownedInferenceProbe, ct, VramVerifyMaxWait, VramVerifyInterval).ConfigureAwait(false);
+            baseline, _gpuUsedMibSampler, _ownedInferenceProbe, ct, VramVerifyMaxWait, VramVerifyInterval).ConfigureAwait(false);
         lock (_stateGate)
         {
             _aiReleaseVerification = report.Outcome switch
@@ -891,7 +889,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 GamingVramReleaseOutcome.Unverified => "unverified",
                 _ => "not_released"
             };
-            _aiVramReleasedMib = report.ReleasedMib;
+            _aiVramUsedChangeMib = report.ObservedUsedChangeMib;
             _suspendedAiWorkloads.Add("GPU release: " + report.Message);
         }
         if (report.Outcome == GamingVramReleaseOutcome.NotReleased)
@@ -910,7 +908,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
     internal TimeSpan VramVerifyMaxWait { get; set; } = GamingVramReleaseVerifier.DefaultMaxWait;
     internal TimeSpan VramVerifyInterval { get; set; } = GamingVramReleaseVerifier.DefaultInterval;
     private string? _aiReleaseVerification;
-    private long? _aiVramReleasedMib;
+    private long? _aiVramUsedChangeMib;
 
     /// <summary>
     /// The runtime persists Gaming Mode across restarts (PaRuX must not reload AI mid-game), but
@@ -976,7 +974,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
         {
             _suspendedAiWorkloads.Clear();
             _aiReleaseVerification = null;
-            _aiVramReleasedMib = null;
+            _aiVramUsedChangeMib = null;
         }
         // Downloads paused for Gaming resume automatically only under the explicit policy;
         // otherwise they stay paused for a manual resume. A resume failure never fails the exit.

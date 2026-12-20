@@ -1,3 +1,9 @@
+## 2026-12-20 — Separate Gaming whole-card telemetry from PaRuX process release
+
+Linked adapter parser, UUID coherence, cancellation, ownership, measurement and presentation: 55 passed versus 28 inherited; exact entry and Guard callbacks with inert adapters: 8 passed. No actual GPU/driver, Playnite, process stop, Windows/eGPU or FPS data: NOT RUN.
+
+Integration range base `2064bf6`.
+
 ## 2026-12-20 — Verify privacy and exact identity before paired desktop history import
 
 Production-linked exact download/admission and inert history callback tests: 69 passed (44 inherited); ordinary Android and Desktop payloads retain the positive path. No new requests, pairing authority, Android change or deletion. Actual Windows/Android pairing, transport, restart, native history and portable backup: NOT RUN.

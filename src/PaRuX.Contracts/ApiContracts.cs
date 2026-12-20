@@ -1132,8 +1132,10 @@ public sealed class GamingStatusDto
     /// <summary>Result of the post-release GPU check for the current session: "verified", "unverified"
     /// (degraded: telemetry missing or memory still moving) or "not_released". Null when no check ran.</summary>
     public string? AiReleaseVerification { get; set; }
-    /// <summary>MiB freed on the GPU by the hard-off when both samples were readable; null means unknown.</summary>
+    /// <summary>Legacy unbound figure; current Core does not publish it as release evidence.</summary>
     public long? AiVramReleasedMib { get; set; }
+    /// <summary>Signed after-minus-before used MiB on the same observed adapter; not per-process attribution.</summary>
+    public long? AiVramUsedChangeMib { get; set; }
 }
 
 public sealed class GamingProviderStatusDto

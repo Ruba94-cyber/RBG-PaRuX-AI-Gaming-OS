@@ -77,7 +77,7 @@ internal sealed class ComfyCalibrationVramObservation
         !_invalid && _baselineInventoryVerified && _finalInventoryVerified && _idleSamples == 2 && _activeSample
             ? Math.Max(0, _peak - _idleBase) : null;
 
-    private static bool TryReadSingleAdapter(string? output, out Guid adapter, out long bytes)
+    internal static bool TryReadSingleAdapter(string? output, out Guid adapter, out long bytes)
     {
         adapter = default;
         bytes = 0;
@@ -89,12 +89,19 @@ internal sealed class ComfyCalibrationVramObservation
         int comma = line.IndexOf(',');
         if (comma < 0) return false;
         ReadOnlySpan<char> id = line[..comma].Trim();
-        if (id.Length != 40 || !id.StartsWith("GPU-", StringComparison.Ordinal)
-            || !Guid.TryParseExact(id[4..], "D", out adapter) || adapter == Guid.Empty
+        if (!TryReadNvidiaUuid(id, out adapter)
             || !long.TryParse(line[(comma + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long mib)
             || mib > long.MaxValue / BytesPerMiB)
             return false;
         bytes = mib * BytesPerMiB;
         return true;
     }
+
+    internal static bool TryReadNvidiaUuid(ReadOnlySpan<char> id, out Guid adapter)
+    {
+        adapter = default;
+        return id.Length == 40 && id.StartsWith("GPU-", StringComparison.Ordinal)
+            && Guid.TryParseExact(id[4..], "D", out adapter) && adapter != Guid.Empty;
+    }
+
 }

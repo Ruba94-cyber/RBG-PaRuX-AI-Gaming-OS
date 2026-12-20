@@ -16,29 +16,35 @@ public sealed class GamingVramReleaseVerificationTests
 {
     private static readonly TimeSpan Fast = TimeSpan.FromMilliseconds(5);
 
-    private static Func<CancellationToken, Task<int?>> Sequence(params int?[] values)
+    private static readonly Guid Gpu = new("947881b1-0526-4d15-b0f2-f90cb1d2b11d");
+    private static readonly Guid ReplacementGpu = new("a57899d3-bc92-4528-9d51-46464dee9be1");
+    private static GamingVramSample Sample(int mib) => new(Gpu, mib);
+    private static Task<GamingVramSample?> Used(int? mib) => Task.FromResult<GamingVramSample?>(
+        mib is int value ? Sample(value) : null);
+
+    private static Func<CancellationToken, Task<GamingVramSample?>> Sequence(params int?[] values)
     {
         int i = 0;
-        return _ => Task.FromResult(values[Math.Min(Interlocked.Increment(ref i) - 1, values.Length - 1)]);
+        return _ => Used(values[Math.Min(Interlocked.Increment(ref i) - 1, values.Length - 1)]);
     }
 
     [Fact]
     public async Task Verifier_Verified_WhenOwnedProcessesGoneAndMemorySettles()
     {
         var report = await GamingVramReleaseVerifier.VerifyAsync(
-            14_000, Sequence(9_000, 2_000, 1_000, 990), () => Array.Empty<int>(), CancellationToken.None,
+            Sample(14_000), Sequence(9_000, 2_000, 1_000, 990), () => Array.Empty<int>(), CancellationToken.None,
             TimeSpan.FromSeconds(2), Fast);
 
         Assert.Equal(GamingVramReleaseOutcome.Verified, report.Outcome);
         Assert.Equal(990, report.AfterUsedMib);
-        Assert.Equal(13_010, report.ReleasedMib);
+        Assert.Equal(-13_010, report.ObservedUsedChangeMib);
     }
 
     [Fact]
     public async Task Verifier_NotReleased_WhenOwnedProcessSurvivesBoundedWait()
     {
         var report = await GamingVramReleaseVerifier.VerifyAsync(
-            14_000, Sequence(14_000), () => new[] { 4242 }, CancellationToken.None, TimeSpan.FromMilliseconds(60), Fast);
+            Sample(14_000), Sequence(14_000), () => new[] { 4242 }, CancellationToken.None, TimeSpan.FromMilliseconds(60), Fast);
 
         Assert.Equal(GamingVramReleaseOutcome.NotReleased, report.Outcome);
         Assert.Contains(4242, report.OwnedProcessesStillAlive);
@@ -52,10 +58,10 @@ public sealed class GamingVramReleaseVerificationTests
     {
         using var provider = new CancellationTokenSource();
         provider.Cancel();
-        var report = await GamingVramReleaseVerifier.VerifyAsync(100,
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(100),
             _ => synchronous
                 ? throw new OperationCanceledException(provider.Token)
-                : Task.FromCanceled<int?>(provider.Token),
+                : Task.FromCanceled<GamingVramSample?>(provider.Token),
             () => Array.Empty<int>(), CancellationToken.None);
 
         Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
@@ -70,7 +76,7 @@ public sealed class GamingVramReleaseVerificationTests
             null, Sequence((int?)null), () => Array.Empty<int>(), CancellationToken.None, TimeSpan.FromSeconds(1), Fast);
 
         Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
-        Assert.Null(report.ReleasedMib);
+        Assert.Null(report.ObservedUsedChangeMib);
     }
 
     [Fact]
@@ -78,7 +84,7 @@ public sealed class GamingVramReleaseVerificationTests
     {
         int value = 20_000;
         var report = await GamingVramReleaseVerifier.VerifyAsync(
-            20_000, _ => Task.FromResult<int?>(value -= 1_000), () => Array.Empty<int>(), CancellationToken.None,
+            Sample(20_000), _ => Used(value -= 1_000), () => Array.Empty<int>(), CancellationToken.None,
             TimeSpan.FromMilliseconds(60), Fast);
 
         Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
@@ -88,7 +94,7 @@ public sealed class GamingVramReleaseVerificationTests
     public async Task Verifier_SamplerFault_IsTreatedAsUnknown_NotAsFailure()
     {
         var report = await GamingVramReleaseVerifier.VerifyAsync(
-            1_000, _ => throw new InvalidOperationException("nvml"), () => Array.Empty<int>(), CancellationToken.None,
+            Sample(1_000), _ => throw new InvalidOperationException("nvml"), () => Array.Empty<int>(), CancellationToken.None,
             TimeSpan.FromMilliseconds(40), Fast);
 
         Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
@@ -100,15 +106,15 @@ public sealed class GamingVramReleaseVerificationTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => GamingVramReleaseVerifier.VerifyAsync(
-            1, Sequence(1), () => new[] { 1 }, cts.Token, TimeSpan.FromSeconds(5), Fast));
+            Sample(1), Sequence(1), () => new[] { 1 }, cts.Token, TimeSpan.FromSeconds(5), Fast));
     }
 
     [Fact]
     public async Task Verifier_never_probes_gpu_when_the_first_owned_check_has_already_exhausted_the_budget()
     {
         int ownedReads = 0, telemetryReads = 0;
-        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
-            _ => { telemetryReads++; return Task.FromResult<int?>(1); },
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
+            _ => { telemetryReads++; return Used(1); },
             () => { ownedReads++; return new[] { 404 }; },
             CancellationToken.None, TimeSpan.Zero);
 
@@ -116,22 +122,22 @@ public sealed class GamingVramReleaseVerificationTests
         Assert.Equal(0, telemetryReads);
         Assert.Equal(GamingVramReleaseOutcome.NotReleased, report.Outcome);
         Assert.Null(report.AfterUsedMib);
-        Assert.Null(report.ReleasedMib);
+        Assert.Null(report.ObservedUsedChangeMib);
     }
 
     [Fact]
     public async Task Verifier_defers_two_gpu_samples_until_owned_processes_exit()
     {
         int ownedReads = 0, telemetryReads = 0;
-        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
-            _ => { Assert.True(ownedReads >= 2); telemetryReads++; return Task.FromResult<int?>(200); },
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
+            _ => { Assert.True(ownedReads >= 2); telemetryReads++; return Used(200); },
             () => ++ownedReads == 1 ? new[] { 404 } : Array.Empty<int>(),
             CancellationToken.None, TimeSpan.FromSeconds(2), TimeSpan.Zero);
 
         Assert.Equal(4, ownedReads); // survivor, before each GPU read, and one final check
         Assert.Equal(2, telemetryReads);
         Assert.Equal(GamingVramReleaseOutcome.Verified, report.Outcome);
-        Assert.Equal(800, report.ReleasedMib);
+        Assert.Equal(-800, report.ObservedUsedChangeMib);
     }
 
     [Fact]
@@ -139,8 +145,8 @@ public sealed class GamingVramReleaseVerificationTests
     {
         int telemetryReads = 0;
         bool reappeared = false;
-        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
-            _ => Task.FromResult<int?>(++telemetryReads <= 2 ? 200 : 205),
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
+            _ => Used(++telemetryReads <= 2 ? 200 : 205),
             () =>
             {
                 if (telemetryReads != 2 || reappeared) return Array.Empty<int>();
@@ -159,14 +165,14 @@ public sealed class GamingVramReleaseVerificationTests
     public async Task Verifier_rechecks_ownership_after_even_an_unavailable_final_gpu_sample()
     {
         int ownedReads = 0;
-        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
-            _ => Task.FromResult<int?>(null),
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
+            _ => Used(null),
             () => ++ownedReads == 1 ? Array.Empty<int>() : new[] { 404 },
             CancellationToken.None, TimeSpan.Zero);
 
         Assert.Equal(2, ownedReads);
         Assert.Equal(GamingVramReleaseOutcome.NotReleased, report.Outcome);
-        Assert.Null(report.ReleasedMib);
+        Assert.Null(report.ObservedUsedChangeMib);
     }
 
     [Theory]
@@ -174,10 +180,10 @@ public sealed class GamingVramReleaseVerificationTests
     [InlineData(true)]
     public async Task Verifier_deadline_bounds_unresponsive_telemetry_and_confirms_ownership(bool survivor)
     {
-        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource<GamingVramSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int ownedReads = 0;
-        var verify = GamingVramReleaseVerifier.VerifyAsync(1000,
+        var verify = GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
             _ => { started.TrySetResult(); return pending.Task; },
             () => ++ownedReads == 1 || !survivor ? Array.Empty<int>() : new[] { 404 },
             CancellationToken.None, TimeSpan.FromMilliseconds(100), Fast);
@@ -189,32 +195,32 @@ public sealed class GamingVramReleaseVerificationTests
                 report.Outcome);
             Assert.Equal(2, ownedReads);
             Assert.Null(report.AfterUsedMib);
-            Assert.Null(report.ReleasedMib);
+            Assert.Null(report.ObservedUsedChangeMib);
         }
-        finally { pending.TrySetResult(500); }
+        finally { pending.TrySetResult(Sample(500)); }
     }
 
     [Fact]
     public async Task Verifier_step_cannot_outlive_deadline_or_start_another_probe_after_it()
     {
         int probes = 0;
-        var report = await GamingVramReleaseVerifier.VerifyAsync(1000,
-            _ => { probes++; return Task.FromResult<int?>(200); }, () => Array.Empty<int>(),
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
+            _ => { probes++; return Used(200); }, () => Array.Empty<int>(),
             CancellationToken.None, TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(5))
             .WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal(1, probes);
         Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
-        Assert.Null(report.ReleasedMib);
+        Assert.Null(report.ObservedUsedChangeMib);
     }
 
     [Fact]
     public async Task Verifier_outer_cancellation_can_leave_an_unresponsive_telemetry_wait()
     {
-        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource<GamingVramSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var owner = new CancellationTokenSource();
-        var verify = GamingVramReleaseVerifier.VerifyAsync(1000,
+        var verify = GamingVramReleaseVerifier.VerifyAsync(Sample(1000),
             _ => { started.TrySetResult(); return pending.Task; }, () => Array.Empty<int>(),
             owner.Token, TimeSpan.FromSeconds(20), Fast);
         try
@@ -224,7 +230,111 @@ public sealed class GamingVramReleaseVerificationTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => verify.WaitAsync(TimeSpan.FromSeconds(2)));
         }
-        finally { pending.TrySetResult(500); }
+        finally { pending.TrySetResult(Sample(500)); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replaced_adapter_cannot_reuse_the_same_reading_or_a_prior_stable_sample(bool replacedAfterOne)
+    {
+        int samples = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1_000), _ =>
+        {
+            Guid observed = ++samples == 1 && replacedAfterOne ? Gpu : ReplacementGpu;
+            return Task.FromResult<GamingVramSample?>(new(observed, 100));
+        }, () => Array.Empty<int>(), default, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+
+        Assert.Equal(replacedAfterOne ? 2 : 1, samples);
+        Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
+        Assert.Null(report.AfterUsedMib);
+        Assert.Null(report.ObservedUsedChangeMib);
+    }
+
+    [Fact]
+    public async Task Observed_whole_card_increase_is_not_rewritten_as_zero_freed()
+    {
+        var report = await GamingVramReleaseVerifier.VerifyAsync(Sample(1_000), Sequence(1_500, 1_500),
+            () => Array.Empty<int>(), default, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        Assert.Equal(GamingVramReleaseOutcome.Verified, report.Outcome);
+        Assert.Equal(500, report.ObservedUsedChangeMib);
+    }
+
+    [Fact]
+    public async Task Missing_baseline_never_starts_another_optional_probe_but_still_checks_owned_exit()
+    {
+        int post = 0, owned = 0;
+        var report = await GamingVramReleaseVerifier.VerifyAsync(null, _ =>
+        {
+            post++;
+            return Used(100);
+        }, () =>
+        {
+            owned++;
+            return Array.Empty<int>();
+        }, default, TimeSpan.FromSeconds(2), TimeSpan.Zero);
+        Assert.Equal(0, post);
+        Assert.Equal(2, owned);
+        Assert.Equal(GamingVramReleaseOutcome.Unverified, report.Outcome);
+        Assert.Null(report.ObservedUsedChangeMib);
+    }
+
+    [Fact]
+    public async Task Optional_baseline_deadline_returns_unknown_even_if_telemetry_does_not_cancel()
+    {
+        var pending = new TaskCompletionSource<GamingVramSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken observed = default;
+        var timed = GamingVramReleaseVerifier.ReadBaselineAsync(ct => { observed = ct; return pending.Task; },
+            default, TimeSpan.FromMilliseconds(50));
+        Assert.Null(await timed.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(observed.IsCancellationRequested);
+        pending.TrySetResult(Sample(1_000));
+        Assert.Null(await timed);
+    }
+
+    [Fact]
+    public async Task Baseline_deadline_does_not_swallow_owner_cancellation()
+    {
+        using var owner = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<GamingVramSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timed = GamingVramReleaseVerifier.ReadBaselineAsync(_ => pending.Task, owner.Token);
+        owner.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => timed);
+        pending.TrySetResult(Sample(800));
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d", "--device=CUDA0", true)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d", "--main-gpu=0", true)]
+    [InlineData("GPU-a57899d3-bc92-4528-9d51-46464dee9be1", "--device=CUDA0", false)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d", "--main-gpu=1", false)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d", "--tensor-split=1,1", false)]
+    [InlineData(null, "--device=CUDA0", false)]
+    [InlineData("0", null, false)]
+    [InlineData("GPU-947881b1", null, false)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d,1", null, false)]
+    [InlineData("", null, false)]
+    public void Numeric_evidence_cannot_guess_an_explicit_cuda_device_binding(string? visible, string? argument, bool allowed)
+    {
+        var scope = GamingVramBinding.FromSelection("text-cuda", argument is string arg ? [arg] : [],
+            visible is string selector ? ["CUDA_VISIBLE_DEVICES=" + selector] : []);
+        Assert.Equal(allowed, scope.Admits(Sample(0)));
+    }
+
+    [Theory]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 0", 0)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 100\r\n", 100)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, -1", null)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 2147483648", null)]
+    [InlineData("100", null)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 1\nGPU-a57899d3-bc92-4528-9d51-46464dee9be1, 1", null)]
+    [InlineData("GPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 1\nGPU-947881b1-0526-4d15-b0f2-f90cb1d2b11d, 1", null)]
+    public void Exact_snapshot_requires_a_single_valid_adapter_row(string csv, int? used)
+    {
+        var sample = GpuMemoryReleaseWaiter.ReadGamingAdapter(csv);
+        Assert.Equal(used, sample?.UsedMib);
+        Assert.Equal(used.HasValue ? Gpu : (Guid?)null, sample?.Adapter);
     }
 
     private sealed class OkInput : IInputProvider
@@ -238,7 +348,7 @@ public sealed class GamingVramReleaseVerificationTests
     }
 
     private static async Task<(WorkloadOrchestrator Orchestrator, bool Entered)> EnterAsync(
-        Func<CancellationToken, Task<int?>> sampler, Func<IReadOnlyList<int>> owned,
+        Func<CancellationToken, Task<GamingVramSample?>> sampler, Func<IReadOnlyList<int>> owned,
         Func<CancellationToken, Task<bool>>? evaluations = null,
         Func<CancellationToken, Task<bool>>? quantization = null)
     {
@@ -280,7 +390,7 @@ public sealed class GamingVramReleaseVerificationTests
         Assert.True(entered);
         var status = o.GetStatus();
         Assert.Equal("verified", status.AiReleaseVerification);
-        Assert.Equal(11_210, status.AiVramReleasedMib);
+        Assert.Equal(-11_210, status.AiVramUsedChangeMib);
         Assert.Contains(status.SuspendedAiWorkloads, w => w.StartsWith("GPU release:", StringComparison.Ordinal));
     }
 
@@ -292,7 +402,7 @@ public sealed class GamingVramReleaseVerificationTests
         Assert.True(entered);
         var status = o.GetStatus();
         Assert.Equal("unverified", status.AiReleaseVerification);
-        Assert.Null(status.AiVramReleasedMib);
+        Assert.Null(status.AiVramUsedChangeMib);
     }
 
     [Fact]
@@ -302,7 +412,7 @@ public sealed class GamingVramReleaseVerificationTests
         var candidateDrained = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         int telemetrySamples = 0, ownedProbes = 0;
         var entry = EnterAsync(
-            _ => { Interlocked.Increment(ref telemetrySamples); return Task.FromResult<int?>(700); },
+            _ => { Interlocked.Increment(ref telemetrySamples); return Used(700); },
             () => { Interlocked.Increment(ref ownedProbes); return Array.Empty<int>(); },
             _ => candidateDrained.Task,
             _ => { quantizerEntered.TrySetResult(); return Task.FromResult(true); });

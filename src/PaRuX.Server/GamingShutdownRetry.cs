@@ -25,14 +25,14 @@ internal sealed class GamingShutdownRetry
     /// <summary>Outcome of the latest post-release GPU check on the Guard retry path: verified / unverified / not_released, or null before any check.</summary>
     public string? LastVerification { get; private set; }
 
-    /// <summary>MiB freed according to the latest check; null when unknown.</summary>
-    public long? LastVramReleasedMib { get; private set; }
+    /// <summary>Signed whole-adapter change in used MiB according to the latest check; null when unknown.</summary>
+    public long? LastVramUsedChangeMib { get; private set; }
 
     /// <summary>Records what the verifier proved about the latest release attempt.</summary>
-    public void RecordVerification(string outcome, long? releasedMib)
+    public void RecordVerification(string outcome, long? observedUsedChangeMib)
     {
         LastVerification = outcome;
-        LastVramReleasedMib = releasedMib;
+        LastVramUsedChangeMib = observedUsedChangeMib;
     }
 
     /// <summary>Gaming Mode started: the first attempt is due now.</summary>
@@ -42,7 +42,7 @@ internal sealed class GamingShutdownRetry
         _failures = 0;
         LastFailure = null;
         LastVerification = null;
-        LastVramReleasedMib = null;
+        LastVramUsedChangeMib = null;
         _nextAttemptUtc = nowUtc;
     }
 
@@ -71,6 +71,6 @@ internal sealed class GamingShutdownRetry
         _failures = 0;
         LastFailure = null;
         LastVerification = null;
-        LastVramReleasedMib = null;
+        LastVramUsedChangeMib = null;
     }
 }
