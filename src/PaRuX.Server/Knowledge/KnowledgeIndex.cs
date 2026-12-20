@@ -664,6 +664,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                             continue;
                         }
                     }
+                    else if (t is { extractor: "text", textProjection: true }
+                        && string.Equals(Path.GetExtension(file), ".txt", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(Path.GetFileName(t.path), Path.GetFileName(file), StringComparison.Ordinal))
+                    {
+                        if (!await RebindMovedPlainTextFilenameAsync(sourceId, t.id, t.path, file, info.Length, ticks, hash,
+                            Checkpoint, ct).ConfigureAwait(false))
+                        {
+                            onDisk.Add(t.path);
+                            MarkPreviousIndexedVersion(t.id, sourceId, t.path, hash);
+                            failed++;
+                            AddProblem(Rel(root, file), "changed", "Could not verify the renamed text citation. Retry this source.");
+                            continue;
+                        }
+                    }
                     else Rename(t.id, file, info.Length, ticks);
                     if (!t.previousIndexedVersion) RecordProjectionProblems(file, t.diagnostic);
                     renamed++;
@@ -1071,6 +1085,98 @@ COALESCE((SELECT SUBSTR(k.text,1,6)='File: ' AND k.text<>'File: ' || $name FROM 
             using SqliteConnection c = Open();
             Exec(c, "UPDATE kn_files SET path=$p, name=$n, size=$z, mtime_ticks=$m, pdf_ocr_last_unimproved_ticks=NULL WHERE id=$i;",
                 ("$p", newPath), ("$n", Path.GetFileName(newPath)), ("$z", size), ("$m", ticks), ("$i", id));
+        }
+    }
+
+    private async Task<bool> RebindMovedPlainTextFilenameAsync(string sourceId, long id, string oldPath, string path,
+        long size, long ticks, string expectedHash, Func<Task> checkpoint, CancellationToken ct)
+    {
+        if (!string.Equals(Path.GetExtension(oldPath), ".txt", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase)) return false;
+        string oldName = Path.GetFileName(oldPath), name = Path.GetFileName(path);
+        if (oldName == name) return false;
+        var observed = new FileInfo(path);
+        const FileAttributes RecallOnOpen = (FileAttributes)0x40000;
+        const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
+        const FileAttributes unsafeAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline
+            | FileAttributes.Device | RecallOnOpen | RecallOnDataAccess;
+        bool OrdinaryPath()
+        {
+            for (string? item = path; item != null; item = Path.GetDirectoryName(item))
+            {
+                ct.ThrowIfCancellationRequested();
+                if ((File.GetAttributes(item) & unsafeAttributes) != 0) return false;
+            }
+            return true;
+        }
+
+        try
+        {
+            if (!OrdinaryPath()) return false;
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+            bool StillObserved()
+            {
+                observed.Refresh();
+                return observed.Exists && observed.Length == size && observed.LastWriteTimeUtc.Ticks == ticks
+                    && OrdinaryPath()
+                    && file.Length == size && File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks == ticks
+                    && IsConfirmedAbsent(oldPath);
+            }
+
+            if (!StillObserved()) return false;
+            string digest = await HashStreamAsync(file, ct, checkpoint, null).ConfigureAwait(false);
+            if (!string.Equals(digest, expectedHash, StringComparison.Ordinal) || !StillObserved()) return false;
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                using SqliteConnection c = Open();
+                using SqliteTransaction tx = c.BeginTransaction(deferred: false);
+                using SqliteCommand cmd = c.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.Parameters.AddWithValue("$i", id);
+                cmd.Parameters.AddWithValue("$s", sourceId);
+                cmd.Parameters.AddWithValue("$oldPath", oldPath);
+                cmd.Parameters.AddWithValue("$newPath", path);
+                cmd.Parameters.AddWithValue("$oldName", oldName);
+                cmd.Parameters.AddWithValue("$newName", name);
+                cmd.Parameters.AddWithValue("$digest", digest);
+                cmd.Parameters.AddWithValue("$size", size);
+                cmd.Parameters.AddWithValue("$ticks", ticks);
+                cmd.Parameters.AddWithValue("$oldLabel", "File: " + oldName);
+                cmd.Parameters.AddWithValue("$newLabel", "File: " + name);
+                cmd.CommandText = @"SELECT k.id FROM kn_files f JOIN kn_chunks k ON k.file_id=f.id
+WHERE f.id=$i AND f.source_id=$s AND f.path=$oldPath AND f.name=$oldName AND f.hash=$digest AND f.size=$size
+ AND f.extractor='text' AND f.tier='Text'
+ AND NOT EXISTS(SELECT 1 FROM kn_files dst WHERE dst.source_id=$s AND dst.path=$newPath)
+ AND k.ord=0 AND k.text=$oldLabel AND k.heading='file name' AND k.char_offset=0
+ AND k.page IS NULL AND k.sheet IS NULL AND k.cell_range IS NULL AND k.slide IS NULL
+ AND k.archive_member_path IS NULL AND k.embedding IS NULL AND k.embed_key IS NULL
+ AND (SELECT COUNT(*) FROM kn_chunks WHERE file_id=f.id AND ord=0)=1;";
+                if (cmd.ExecuteScalar() is not long header) return false;
+                cmd.Parameters.AddWithValue("$header", header);
+                if (_hasFts5)
+                {
+                    cmd.CommandText = @"INSERT INTO kn_fts(kn_fts,rowid,text,heading) VALUES('delete',$header,$oldLabel,'file name');
+INSERT INTO kn_tri(kn_tri,rowid,text) VALUES('delete',$header,$oldLabel);
+INSERT INTO kn_fts(rowid,text,heading) VALUES($header,$newLabel,'file name');
+INSERT INTO kn_tri(rowid,text) VALUES($header,$newLabel);";
+                    cmd.ExecuteNonQuery();
+                }
+
+                cmd.CommandText = "UPDATE kn_chunks SET text=$newLabel WHERE id=$header AND file_id=$i;";
+                if (cmd.ExecuteNonQuery() != 1) return false;
+                cmd.CommandText = @"UPDATE kn_files SET path=$newPath,name=$newName,size=$size,mtime_ticks=$ticks,
+    pdf_ocr_last_unimproved_ticks=NULL WHERE id=$i AND source_id=$s AND path=$oldPath AND hash=$digest;";
+                if (cmd.ExecuteNonQuery() != 1) return false;
+                ct.ThrowIfCancellationRequested();
+                if (!StillObserved()) return false;
+                tx.Commit();
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException && !IsIndexDiskFull(ex))
+        {
+            return false;
         }
     }
 

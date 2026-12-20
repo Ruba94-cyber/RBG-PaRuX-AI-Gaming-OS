@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep exact text filename citations current after a verified move
+
+Linked actual KnowledgeIndex and SQLite: 95 passed versus 90 unchanged baseline, with five expected new failures. The same bytes must be reobserved, user body text and independent sources stay unchanged, and a late failure rolls back FTS, trigram, header and file changes. Native Windows path custody and filesystem acceptance: NOT RUN.
+
+Integration range base `aecbfdc`.
+
 ## 2026-12-20 — Distinguish text and Vision file footprints in the GGUF review
 
 Source-linked fit and presentation checks: 368 passed. The renamed fixture combines 15,686,273,440-byte main weights with a 1,664,293,760-byte matched projector, exceeding a reported 16 GiB before caches and buffers. Discover labels browse estimates text-only. No authority, download, runtime or rank change. Native WinUI, actual GPU/multimodal model, and runtime/offload: NOT RUN.
