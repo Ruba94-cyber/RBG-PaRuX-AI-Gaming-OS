@@ -214,10 +214,11 @@ public sealed class LocalAiProcessManager
     /// identity with another launch's arguments.
     /// </summary>
     internal static TextLaunchBinding? RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
-        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null)
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null,
+        int contextProbePort = 0, object? contextProbeWitness = null)
     {
         TextLaunchBinding? started = ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-            ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal) : null;
+            ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal, contextProbePort, contextProbeWitness) : null;
         lock (TextLaunchProofGate)
         {
             Volatile.Write(ref _verifiedTextModelProof, null);
@@ -3567,8 +3568,13 @@ public sealed class LocalAiProcessManager
 
         // SEC-F01: a fresh per-launch key, in the child's environment only. Added after the descriptor was derived;
         // the descriptor drops credential variables by design, so identity is the same with any key.
+        int contextProbePort = 0;
+        object? contextProbeWitness = null;
         if (pidFile == LocalAiPaths.TextPidFile)
-            ManagedRuntimeCredentials.BeginTextLaunch(psi, LaunchPort(args));
+        {
+            contextProbePort = LaunchPort(args);
+            contextProbeWitness = ManagedRuntimeCredentials.BeginTextLaunch(psi, contextProbePort);
+        }
 
         var process = new Process { StartInfo = psi, EnableRaisingEvents = false };
         Task? stderrDrain = null;
@@ -3603,7 +3609,8 @@ public sealed class LocalAiProcessManager
             onMediaProcessRecorded(mediaRecord);
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
         TextLaunchBinding? ownedTextLaunch = pidFile == LocalAiPaths.TextPidFile
-            ? RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal) : null;
+            ? RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal,
+                contextProbePort, contextProbeWitness) : null;
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }

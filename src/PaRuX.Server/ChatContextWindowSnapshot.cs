@@ -18,7 +18,8 @@ internal static class ChatContextWindowSnapshot
         HttpClient http,
         string providerEndpoint,
         RouteDecisionDto? route,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string, object?>? readVerifiedLaunch = null)
     {
         // ActiveContextWindow is intentionally cached because /props sits on the chat hot path. A
         // successful router swap is the exception: the old resident's n_ctx is no longer evidence
@@ -27,7 +28,9 @@ internal static class ChatContextWindowSnapshot
 
         try
         {
-            int live = await ActiveContextWindow.GetAsync(http, providerEndpoint, cancellationToken)
+            int live = await (readVerifiedLaunch is null
+                ? ActiveContextWindow.GetManagedAsync(providerEndpoint, cancellationToken)
+                : ActiveContextWindow.GetAsync(http, providerEndpoint, cancellationToken, readVerifiedLaunch))
                 .ConfigureAwait(false);
             if (live > 0) return live;
         }

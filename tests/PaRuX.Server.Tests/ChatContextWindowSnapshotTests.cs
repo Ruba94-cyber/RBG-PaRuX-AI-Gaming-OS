@@ -6,6 +6,7 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
+[Collection("OverheadBenchmarkSerial")]
 public sealed class ChatContextWindowSnapshotTests
 {
     private sealed class PropsHandler : HttpMessageHandler
@@ -35,13 +36,14 @@ public sealed class ChatContextWindowSnapshotTests
         using var http = new HttpClient(handler);
         const string endpoint = "http://127.0.0.1:47891";
 
+        object launch = new();
         int first = await ChatContextWindowSnapshot.CaptureAsync(
-            http, endpoint, Route(swapped: false), CancellationToken.None);
+            http, endpoint, Route(swapped: false), CancellationToken.None, _ => launch);
         handler.ContextTokens = 16_384;
         int cached = await ChatContextWindowSnapshot.CaptureAsync(
-            http, endpoint, Route(swapped: false), CancellationToken.None);
+            http, endpoint, Route(swapped: false), CancellationToken.None, _ => launch);
         int refreshed = await ChatContextWindowSnapshot.CaptureAsync(
-            http, endpoint, Route(swapped: true), CancellationToken.None);
+            http, endpoint, Route(swapped: true), CancellationToken.None, _ => launch);
 
         Assert.Equal(8_192, first);
         Assert.Equal(8_192, cached);

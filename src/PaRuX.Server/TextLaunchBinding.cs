@@ -2,7 +2,8 @@ namespace PaRuX.Server;
 
 /// <summary>One publication of a managed text process and its exact launch descriptor outcome.</summary>
 internal sealed class TextLaunchBinding(ExpectedPeerIdentity identity, TextLaunchDescriptor? descriptor,
-    IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null)
+    IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null,
+    int contextProbePort = 0, object? contextProbeWitness = null)
 {
     internal ExpectedPeerIdentity Identity { get; } = identity;
     internal TextLaunchDescriptor? Descriptor { get; } = descriptor;
@@ -19,6 +20,15 @@ internal sealed class TextLaunchBinding(ExpectedPeerIdentity identity, TextLaunc
     // Router identity must come from the exact launch, not from a missing descriptor or a cached pool.
     internal IReadOnlyList<HotModelPoolCatalog.Entry> LaunchedPoolEntries { get; } =
         Array.AsReadOnly(launchedPoolEntries?.ToArray() ?? []);
+
+    // No raw key is stored on the launch binding. Its opaque in-process witness
+    // can authorize only the credential issued for that child and port.
+    internal bool OwnsContextProbeCredential(int port) => port == contextProbePort && contextProbeWitness is not null
+        && ManagedRuntimeCredentials.IsCurrentContextProbeCredential(port, contextProbeWitness);
+
+    internal bool AuthorizeContextProbe(HttpClient client, int port) =>
+        port == contextProbePort && contextProbeWitness is not null
+        && ManagedRuntimeCredentials.TryAuthorizeContextProbe(client, port, contextProbeWitness);
 
     /// <summary>
     /// Query the OS for the captured process, then verify that the same launch is still published.

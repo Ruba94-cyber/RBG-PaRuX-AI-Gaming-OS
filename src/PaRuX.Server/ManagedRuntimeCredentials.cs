@@ -39,6 +39,7 @@ internal static class ManagedRuntimeCredentials
     private static readonly Queue<string> RetiredKeys = new();
     private static string? _textKey;
     private static int _textPort;
+    private static object? _textLaunchWitness;
 
     /// <summary>A fresh 256-bit key, base64url without padding. It contains no comma, which llama-server would split on.</summary>
     internal static string NewKey()
@@ -66,9 +67,10 @@ internal static class ManagedRuntimeCredentials
     /// Keys the managed text runtime of this Core session: applies a fresh key to the child and publishes it for the
     /// loopback <paramref name="port"/> so every internal client reaches it. A previous text key is retired first.
     /// </summary>
-    internal static void BeginTextLaunch(ProcessStartInfo start, int port)
+    internal static object BeginTextLaunch(ProcessStartInfo start, int port)
     {
         string key = ApplyTo(start);
+        object witness = new();
         lock (Gate)
         {
             if (_textKey is not null) RetireUnsafe(_textKey);
@@ -76,6 +78,26 @@ internal static class ManagedRuntimeCredentials
             _textPort = port;
             _textKey = key;
             KeysByPort[port] = key;
+            _textLaunchWitness = witness;
+        }
+        return witness;
+    }
+
+    // Only the context-window probe uses the opaque witness to avoid
+    // substituting a later launch's key on the same port.
+    internal static bool IsCurrentContextProbeCredential(int port, object witness)
+    {
+        lock (Gate) return port > 0 && _textPort == port && ReferenceEquals(witness, _textLaunchWitness);
+    }
+
+    internal static bool TryAuthorizeContextProbe(HttpClient client, int port, object witness)
+    {
+        lock (Gate)
+        {
+            if (port <= 0 || _textPort != port || !ReferenceEquals(witness, _textLaunchWitness)
+                || _textKey is not { } exactKey) return false;
+            Authorize(client, exactKey);
+            return true;
         }
     }
 
@@ -88,6 +110,7 @@ internal static class ManagedRuntimeCredentials
             _textPort = 0;
             if (_textKey is not null) RetireUnsafe(_textKey);
             _textKey = null;
+            _textLaunchWitness = null;
         }
     }
 
@@ -140,6 +163,7 @@ internal static class ManagedRuntimeCredentials
             LiveKeys.Clear();
             RetiredKeys.Clear();
             _textKey = null;
+            _textLaunchWitness = null;
             _textPort = 0;
         }
     }

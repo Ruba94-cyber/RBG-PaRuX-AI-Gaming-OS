@@ -9,19 +9,20 @@ namespace PaRuX.Server;
 /// </summary>
 internal static class RuntimeContextWindowProbe
 {
-    private static readonly HttpClient KeyedHttp =
-        new(ManagedRuntimePeers.CreateHandler()) { Timeout = TimeSpan.FromSeconds(3) };
-
     internal static Task<RuntimeContextWindow> ReadAsync(bool refresh, CancellationToken ct) =>
-        ReadAsync(KeyedHttp, LocalRuntimeService.CurrentManagedProviderEndpoint, refresh, ct);
+        ReadAsync(token => ActiveContextWindow.GetManagedAsync(LocalRuntimeService.CurrentManagedProviderEndpoint, token), refresh, ct);
 
-    internal static async Task<RuntimeContextWindow> ReadAsync(
-        HttpClient http, string providerEndpoint, bool refresh, CancellationToken ct)
+    internal static Task<RuntimeContextWindow> ReadAsync(
+        HttpClient http, string providerEndpoint, bool refresh, CancellationToken ct) =>
+        ReadAsync(token => ActiveContextWindow.GetAsync(http, providerEndpoint, token), refresh, ct);
+
+    private static async Task<RuntimeContextWindow> ReadAsync(
+        Func<CancellationToken, Task<int>> read, bool refresh, CancellationToken ct)
     {
         if (refresh) ActiveContextWindow.Invalidate();
         try
         {
-            int tokens = await ActiveContextWindow.GetAsync(http, providerEndpoint, ct).ConfigureAwait(false);
+            int tokens = await read(ct).ConfigureAwait(false);
             return tokens > 0
                 ? new RuntimeContextWindow { ContextTokens = tokens, Observed = true }
                 : new RuntimeContextWindow

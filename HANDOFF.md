@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind the managed context cache to the exact live launch
+
+Actual linked production-entry, controlled credential/transport and response replay passed 29/29, versus 7/28 on the exact original path (28 comparable and one additional production-entry check). Same-port replacements or old in-flight responses cannot publish into a later refresh. Valid exact lookups reuse the cache with no second socket; misses independently attest their captured listener with its opaque credential witness. Range or malformed/mismatched lengths, model identity, duplicate fields and contradictory context values are unavailable. Existing Anthropic and Ollama paths remain unchanged. Actual Windows sockets, process ACLs, OS confinement and live inference remain NOT RUN.
+
+Integration range base `2a06899`.
+
 ## 2026-12-20 — Review exact historical cold diagnostics after reopening
 
 Actual linked private terminal store, held synthetic file, owner route and response replay passed 131/131: 89 inherited cases also pass on the original code and 42 are new. A retained terminal result requires a current exact publisher pin and bounded SHA/held-file revalidation, same reviewed Core and present scope. Tombstoned or purged, changed bytes/digest, corrupt, future or tied records cannot reappear. Only minimal historical data is projected; no timings, file paths, job controls, runtime proof, promotion or native performance. Actual Windows WinUI, sockets, real auth/runtime and physical acceptance remain NOT RUN.
