@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +13,71 @@ namespace PaRuX.Server.Tests;
 
 public sealed class StoryExportBodyTests
 {
+    [Theory]
+    [InlineData("whole", true)]
+    [InlineData("partial", false)]
+    [InlineData("redirect", false)]
+    [InlineData("range", false)]
+    [InlineData("encoding", false)]
+    [InlineData("chunked", false)]
+    [InlineData("double-length", false)]
+    [InlineData("combined-length", false)]
+    [InlineData("double-digest", false)]
+    [InlineData("missing-length", false)]
+    [InlineData("too-large", false)]
+    public void Montage_requires_one_whole_bounded_unencoded_response(string variant, bool expected)
+    {
+        byte[] bytes = Envelope(false);
+        using var response = new HttpResponseMessage(variant == "partial" ? HttpStatusCode.PartialContent
+            : variant == "redirect" ? HttpStatusCode.TemporaryRedirect : HttpStatusCode.OK)
+        { Content = new StreamContent(new MemoryStream(bytes)) };
+        response.Content.Headers.TryAddWithoutValidation("Content-Type", "video/mp4");
+        if (variant != "missing-length")
+            response.Content.Headers.TryAddWithoutValidation("Content-Length", variant == "double-length"
+                ? ["52", "52"] : [variant == "combined-length" ? "52, 52"
+                    : variant == "too-large" ? "134217729" : bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        response.Headers.TryAddWithoutValidation("X-PaRuX-Story-SHA256",
+            variant == "double-digest" ? [digest, digest] : [digest]);
+        if (variant == "range") response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-51/52");
+        if (variant == "encoding") response.Content.Headers.TryAddWithoutValidation("Content-Encoding", "identity");
+        if (variant == "chunked") response.Headers.TransferEncodingChunked = true;
+        var receipt = StoryExportBody.ReadReceipt(response);
+        Assert.Equal(expected, receipt is not null);
+        if (receipt is not null) Assert.Equal((bytes.LongLength, digest), (receipt.Length, receipt.Digest));
+    }
+
+    [Theory]
+    [InlineData("exact", 1)]
+    [InlineData("changed", 0)]
+    [InlineData("retired-during-read", 0)]
+    [InlineData("retired-before-open", 0)]
+    public async Task Ordinary_history_share_requires_exact_reopened_bytes_and_current_visit(string variant, int expected)
+    {
+        byte[] bytes = Envelope(false);
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        using var root = new TemporaryFolder();
+        string path = Path.Combine(root.FullName, "montage.mp4");
+        // Close attempt staging before allowing the separate read-only share lease.
+        using (var stage = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            stage.Write(bytes);
+        if (variant == "changed")
+        {
+            bytes[^1] ^= 1;
+            File.WriteAllBytes(path, bytes);
+        }
+        int opened = 0, shared = 0;
+        await StoryExportBody.ShareCommittedAsync(() =>
+        {
+            opened++;
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }, bytes.Length, digest, () => variant != "retired-before-open"
+              && (variant != "retired-during-read" || opened == 0),
+            () => { shared++; return Task.CompletedTask; });
+        Assert.Equal(expected, shared);
+        Assert.Equal(variant == "retired-before-open" ? 0 : 1, opened);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

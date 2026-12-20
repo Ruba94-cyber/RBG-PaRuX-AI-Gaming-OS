@@ -295,23 +295,24 @@ internal static class DocumentFileIntake
         finally { handle?.Dispose(); }
     }
 
-    private static FileStream OpenWindowsStage(string path)
+    internal static FileStream OpenWindowsStage(string path, bool needRead = false)
     {
         const uint genericWrite = 0x40000000, delete = 0x00010000, readAttributes = 0x80, createNew = 1;
         const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, sequentialScan = 0x08000000;
-        SafeFileHandle handle = CreateFileW(path, genericWrite | delete | readAttributes, 0, IntPtr.Zero, createNew,
+        const uint genericRead = 0x80000000;
+        SafeFileHandle handle = CreateFileW(path, genericWrite | delete | readAttributes | (needRead ? genericRead : 0), 0, IntPtr.Zero, createNew,
             openReparsePoint | openNoRecall | sequentialScan, IntPtr.Zero);
         try
         {
             if (handle.IsInvalid) throw new IOException("Could not create a new staging file.");
-            var stream = new FileStream(handle, FileAccess.Write, CopyBufferSize, isAsync: false);
+            var stream = new FileStream(handle, needRead ? FileAccess.ReadWrite : FileAccess.Write, CopyBufferSize, isAsync: false);
             handle = null!;
             return stream;
         }
         finally { handle?.Dispose(); }
     }
 
-    private static bool RenameWindowsStage(SafeFileHandle handle, string target)
+    internal static bool RenameWindowsStage(SafeFileHandle handle, string target)
     {
         // FILE_RENAME_INFO: ReplaceIfExists=false and RootDirectory=NULL.
         byte[] name = Encoding.Unicode.GetBytes(target);
@@ -323,7 +324,10 @@ internal static class DocumentFileIntake
         return SetFileInformationByHandle(handle, 3 /* FileRenameInfo */, record, (uint)record.Length);
     }
 
-    private static void VerifyWindowsHandle(SafeFileHandle handle, string path)
+    internal static void DiscardWindowsStage(SafeFileHandle handle) =>
+        _ = SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, [1], 1);
+
+    internal static void VerifyWindowsHandle(SafeFileHandle handle, string path)
     {
         if (handle.IsInvalid || GetFileType(handle) != 1 /* FILE_TYPE_DISK */
             || !GetFileInformationByHandleEx(handle, 9 /* FileAttributeTagInfo */, out FileAttributeTagInfo info, 8)

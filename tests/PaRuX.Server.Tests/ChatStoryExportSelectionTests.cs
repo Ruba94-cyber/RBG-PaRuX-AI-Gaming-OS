@@ -237,7 +237,7 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.Contains("cts.Token, reviewedScene?.RevisionId, exportRange", verify);
         Assert.Contains("owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true", verify);
         Assert.Contains("cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble", verify);
-        Assert.Contains("movie = await StoryMediaClient.AssembleAsync(selection, cts.Token)", verify);
+        Assert.Contains("await StoryMediaClient.AssembleAsync(exportPeer, selection, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token)", verify);
         Assert.DoesNotContain("StoryMediaClient.ProvisionRuntimeAsync", verify);
         Assert.DoesNotContain("SendCharacterTurnAsync", verify);
         Assert.DoesNotContain("File.Delete(movie.LocalPath)", verify);
@@ -256,13 +256,14 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         int start = view.IndexOf("var reviewedBoard = ", begin, StringComparison.Ordinal);
         int manifest = view.IndexOf("BuildClipManifestAsync", begin, StringComparison.Ordinal);
         int guard = view.IndexOf("MatchesStoryExportSelection(", begin, StringComparison.Ordinal);
-        int narrated = view.IndexOf("movie = await StoryMediaClient.AssembleNarratedAsync(", begin, StringComparison.Ordinal);
-        int silent = view.IndexOf("movie = await StoryMediaClient.AssembleAsync(", begin, StringComparison.Ordinal);
-        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", silent, StringComparison.Ordinal);
-        Assert.True(start > begin && manifest > start && guard > manifest && narrated > guard && silent > narrated && attach > silent);
+        int narrated = view.IndexOf("await StoryMediaClient.AssembleNarratedAsync(", begin, StringComparison.Ordinal);
+        int silent = view.IndexOf("await StoryMediaClient.AssembleAsync(", begin, StringComparison.Ordinal);
+        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", guard, StringComparison.Ordinal);
+        Assert.True(start > begin && manifest > start && guard > manifest && attach > guard && narrated > attach && silent > narrated);
         Assert.True(view.LastIndexOf("CheckExportSelection();", narrated, StringComparison.Ordinal) > guard);
         Assert.True(view.LastIndexOf("CheckExportSelection();", silent, StringComparison.Ordinal) > narrated);
-        Assert.Contains("CheckExportSelection();", view[silent..attach]);
+        Assert.Contains("CheckExportSelection();", view[guard..attach]);
+        Assert.DoesNotContain("EnsureRunningAsync", view[guard..silent]);
         Assert.DoesNotContain("File.Delete(movie.LocalPath)", view[begin..attach]);
     }
 
@@ -284,13 +285,44 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         int send = method.IndexOf("await StoryMediaClient.AssembleAsync", StringComparison.Ordinal);
         int commit = method.IndexOf("HistoryStore.SaveStoryboardExport(", StringComparison.Ordinal);
         int publication = method.IndexOf("owner.Messages.Add(result);", commit, StringComparison.Ordinal);
-        int confirmation = method.IndexOf("MessageAdded?.Invoke(result);", StringComparison.Ordinal);
-        Assert.True(checkpoint >= 0 && send > checkpoint && commit > send && publication > commit && confirmation > publication);
+        int confirmation = method.IndexOf("MessageAdded?.Invoke(result!);", StringComparison.Ordinal);
+        Assert.True(checkpoint >= 0 && commit > checkpoint && send > commit && publication > send && confirmation > publication);
         Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exportCheckpoint)", method[checkpoint..send]);
         Assert.Contains("CanCommitExport", method[commit..publication]);
-        Assert.Contains("if (!committed.HasValue) throw", method[commit..publication]);
+        Assert.Contains("if (!committed.HasValue) return false", method[commit..publication]);
         Assert.Contains("if (attached && !localCheckpoint && OwnsStoryVisit())", method[confirmation..]);
-        Assert.DoesNotContain("HistoryStore.Save(owner, localCheckpoint)", method[send..confirmation]);
+        Assert.DoesNotContain("HistoryStore.Save(owner, localCheckpoint)", method[commit..confirmation]);
+    }
+
+    [Fact]
+    public void Montage_client_only_publishes_and_rolls_back_the_held_attempt_on_its_reviewed_core()
+    {
+        const string relative = "src/PaRuX.App/Services/StoryMediaClient.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        int begin = view.IndexOf("private static async Task AssembleCoreAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("internal static async Task ShareCommittedMovieAsync", begin, StringComparison.Ordinal);
+        string method = view[begin..end];
+        int sender = method.IndexOf("client.SendAsync", StringComparison.Ordinal);
+        int receipt = method.IndexOf("StoryExportBody.ReadReceipt", StringComparison.Ordinal);
+        int stage = method.IndexOf("OpenWindowsStage(staging, needRead: true)", StringComparison.Ordinal);
+        int verify = method.IndexOf("StoryExportBody.TryCopyAsync(input, output", StringComparison.Ordinal);
+        int rename = method.IndexOf("RenameWindowsStage(output.SafeFileHandle, final)", StringComparison.Ordinal);
+        int commit = method.IndexOf("commit(movie, receipt.Digest, OwnsPeer)", StringComparison.Ordinal);
+        int discard = method.IndexOf("if (!committed) DocumentFileIntake.DiscardWindowsStage(output.SafeFileHandle)", StringComparison.Ordinal);
+        Assert.True(sender >= 0 && receipt > sender && stage > receipt && verify > stage
+            && rename > verify && commit > rename && discard > commit);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", method[..sender]);
+        Assert.Contains("peer.OwnerToken", method[..sender]);
+        Assert.Contains("TryReadReviewedCoreIdentity() == peer", method[..sender]);
+        Assert.Contains("if (!IsCurrent() || !commit", method);
+        Assert.DoesNotContain("GetCurrentBootstrap", method);
+        Assert.DoesNotContain("EnsureRunningAsync", method);
+        Assert.DoesNotContain("File.Move", method);
+        Assert.DoesNotContain("File.Delete", method);
     }
 
     [Fact]
@@ -309,7 +341,7 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.Contains("candidate.Messages.Add(result);", store);
         Assert.Contains("SaveCore(candidate, localCheckpoint, checkpoint,", store);
         Assert.Contains("ownsSelection() && MatchesStoryboardEditableHistory(staged, durable, stagedSuffix: 1)", store);
-        Assert.Contains("retainSupersededPath: false, confirmExactWrite: ownsSelection", store);
+        Assert.Contains("retainSupersededPath: false, confirmExactWrite: () => ownsSelection()", store);
         Assert.DoesNotContain("owner.Messages.Add(result);", store);
     }
 

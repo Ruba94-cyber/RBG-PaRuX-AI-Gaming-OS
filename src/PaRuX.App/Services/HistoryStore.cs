@@ -529,8 +529,23 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(rows.AsReadOnly(), staged.UpdatedUtc) : null;
         }
 
+        internal sealed class DeferredConversationSync
+        {
+            internal Conversation? Saved { get; set; }
+        }
+
+        internal static bool MatchesDeferredStoryboardExport(Conversation saved)
+        {
+            // The async file recheck may overlap another local edit or history restore.
+            // Never queue this older immutable snapshot over a different durable document.
+            return CaptureNamedStoryboardCheckpoint(saved.Id, readOnly: true) is { } current
+                && current.Identity == new NamedStoryboardRowIdentity(
+                    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(saved, JsonOpts)))),
+                    saved.Title ?? "New chat", saved.CreatedUtc.ToString("O"), saved.UpdatedUtc.ToString("O"));
+        }
+
         internal static DateTime? SaveStoryboardExport(Conversation owner, NamedStoryboardCheckpoint checkpoint,
-            ChatMessage result, bool localCheckpoint, Func<bool> ownsSelection)
+            ChatMessage result, bool localCheckpoint, Func<bool> ownsSelection, DeferredConversationSync? deferSync = null)
         {
             if (!ownsSelection() || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
                 || result.Role != "assistant" || result.CharacterReferenceAction != ChatCharacterReferencePolicy.StorySummary
@@ -542,7 +557,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             // branch, changed narration, or later scene attempt in another copy.
             return SaveCore(candidate, localCheckpoint, checkpoint,
                 (staged, durable) => ownsSelection() && MatchesStoryboardEditableHistory(staged, durable, stagedSuffix: 1),
-                retainSupersededPath: false, confirmExactWrite: ownsSelection)
+                retainSupersededPath: false, confirmExactWrite: () => ownsSelection()
+                    && MatchesNamedStoryboardEditableHistory(owner, checkpoint), deferSync: deferSync)
                 ? candidate.UpdatedUtc : null;
         }
 
@@ -829,7 +845,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false,
-            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true, Func<bool>? confirmExactWrite = null)
+            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true, Func<bool>? confirmExactWrite = null, DeferredConversationSync? deferSync = null)
         {
             if ((requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null)
                 && (checkpoint is null || requireMissingConversation)) return false;
@@ -961,7 +977,11 @@ ON CONFLICT(id) DO UPDATE SET
             // Best-effort push so a paired Android device converges on the exact durable document.
             // Never awaited: the local SQLite write above is already durable, and a temporarily
             // unreachable server must never slow down or fail a local save.
-            if (!localCheckpoint) _ = ConversationSyncClient.Current.PushAsync(candidate);
+            if (!localCheckpoint)
+            {
+                if (deferSync is null) _ = ConversationSyncClient.Current.PushAsync(candidate);
+                else deferSync.Saved = candidate;
+            }
             return true;
         }
 

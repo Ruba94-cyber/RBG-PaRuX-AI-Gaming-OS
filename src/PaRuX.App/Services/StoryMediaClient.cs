@@ -163,63 +163,94 @@ internal static class StoryMediaClient
 
     }
 
-    internal static Task<ChatAttachment> AssembleAsync(StoryClipCheckRequest selection, CancellationToken ct) =>
-        AssembleCoreAsync("assemble", selection, requireNarration: false, ct);
+    internal static Task AssembleAsync(WorkflowQueueIdentity peer, StoryClipCheckRequest selection,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
+        AssembleCoreAsync(peer, "assemble", selection, requireNarration: false, ownsVisit, ownsSelection, commit, ct);
 
-    internal static Task<ChatAttachment> AssembleNarratedAsync(StoryNarratedExportRequest request, CancellationToken ct) =>
-        AssembleCoreAsync("assemble-narrated", request, requireNarration: true, ct);
+    internal static Task AssembleNarratedAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
+        AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct);
 
-    private static async Task<ChatAttachment> AssembleCoreAsync<T>(string route, T payload, bool requireNarration, CancellationToken ct)
+    private static async Task AssembleCoreAsync<T>(WorkflowQueueIdentity peer, string route, T payload, bool requireNarration,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct)
     {
-        using var request = Post(route);
-        if (requireNarration && (request.RequestUri is not { IsAbsoluteUri: true, UserInfo.Length: 0 } endpoint
-            || endpoint.Scheme is not ("http" or "https")
-            || !System.Net.IPAddress.TryParse(endpoint.Host.Trim('[', ']'), out var address)
-            || !System.Net.IPAddress.IsLoopback(address)))
-            throw new StoryMediaException("invalid_story_narration");
-        request.Content = JsonContent.Create(payload);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(6));
+        CancellationToken token = limit.Token;
+        bool OwnsPeer() => !token.IsCancellationRequested && ownsVisit()
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+        bool IsCurrent() => OwnsPeer() && ownsSelection();
+        if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+        string folder = AppPaths.GeneratedVideosDir;
+        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+        using var client = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+            endpoint => endpoint.Port == peer.Endpoint.Port && OwnsPeer()
+                ? new[] { new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath) }
+                : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false)) { Timeout = Timeout.InfiniteTimeSpan };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, "/api/v1/media/story-clips/" + route))
         {
-            string? code = await ReadSmallStringAsync(response.Content, "code", ct).ConfigureAwait(false);
+            Content = JsonContent.Create(payload)
+        };
+        request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+        if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+        if ((int)response.StatusCode is >= 400 and <= 599)
+        {
+            string? code = await ReadSmallStringAsync(response.Content, "code", token);
             throw new StoryMediaException(code ?? "story_assembly_failed");
         }
 
-        long length = response.Content.Headers.ContentLength ?? 0;
-        if (length is < StoryExportBody.MinimumBytes or > StoryExportBody.MaximumBytes || response.Content.Headers.ContentType?.MediaType != "video/mp4"
-            || !response.Headers.TryGetValues("X-PaRuX-Story-SHA256", out var digests))
-            throw new StoryMediaException("invalid_story_output");
-        string[] hashes = digests.Take(2).ToArray();
-        string? digest = hashes.Length == 1 ? hashes[0] : null;
-        if (!ChatCharacterReferencePolicy.IsDigest(digest)) throw new StoryMediaException("invalid_story_output");
-
-        StorageQuotaService.EnsureCapacity(length);
-        string folder = AppPaths.GeneratedVideosDir;
-        if (!Directory.Exists(folder) || !IsUnredirected(folder, isDirectory: true)) throw new StoryMediaException("managed_storage_unavailable");
+        if (StoryExportBody.ReadReceipt(response) is not { } receipt) throw new StoryMediaException("invalid_story_output");
+        StorageQuotaService.EnsureCapacity(receipt.Length);
+        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
         string id = Guid.NewGuid().ToString("N");
         string staging = Path.Combine(folder, id + ".story.partial");
         string final = Path.Combine(folder, id + ".mp4");
-        bool created = false;
+        if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+        using var output = DocumentFileIntake.OpenWindowsStage(staging, needRead: true);
+        bool committed = false;
         try
         {
-            await using Stream input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
-                64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess))
+            // Validate, publish, and roll back using only the file this attempt exclusively opened.
+            DocumentFileIntake.VerifyWindowsHandle(output.SafeFileHandle, staging);
+            await using (Stream input = await response.Content.ReadAsStreamAsync(token))
             {
-                created = true;
-                if (!await StoryExportBody.TryCopyAsync(input, output, length, Convert.FromHexString(digest!), ct, requireNarration).ConfigureAwait(false))
-                    throw new StoryMediaException("invalid_story_output");
-                output.Flush(flushToDisk: true);
+                if (!await StoryExportBody.TryCopyAsync(input, output, receipt.Length,
+                    Convert.FromHexString(receipt.Digest), token, requireNarration))
+                    throw new StoryMediaException(IsCurrent() ? "invalid_story_output" : "story_export_selection_changed");
             }
-            ct.ThrowIfCancellationRequested();
-            File.Move(staging, final); // complete bytes only; never replace another file
-            created = false;
-            return new ChatAttachment { LocalPath = final, FileName = "story.mp4", MediaType = "video/mp4", SizeBytes = length };
+            await Task.Run(() => output.Flush(flushToDisk: true), token);
+            if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+            StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+            if (!DocumentFileIntake.RenameWindowsStage(output.SafeFileHandle, final))
+                throw new StoryMediaException("story_assembly_failed");
+            DocumentFileIntake.VerifyWindowsHandle(output.SafeFileHandle, final);
+            var movie = new ChatAttachment { Id = id, LocalPath = final, FileName = "story.mp4",
+                MediaType = "video/mp4", SizeBytes = receipt.Length };
+            if (!IsCurrent() || !commit(movie, receipt.Digest, OwnsPeer)) throw new StoryMediaException("story_export_history_unavailable");
+            committed = true;
         }
         finally
         {
-            if (created) { try { File.Delete(staging); } catch { } }
+            if (!committed) DocumentFileIntake.DiscardWindowsStage(output.SafeFileHandle);
         }
+    }
+
+    internal static async Task ShareCommittedMovieAsync(ChatAttachment movie, string digest,
+        Func<bool> ownsPublication, Func<Task> share)
+    {
+        if (!ownsPublication()) return;
+        try
+        {
+            // The stage has closed. Protect the exact verified file again while ordinary opt-in
+            // history sync and artifact capture inspect it. A changed or unavailable file is not sent.
+            await StoryExportBody.ShareCommittedAsync(() => StoryNarrationWav.OpenOrdinaryWindowsStageRead(movie.LocalPath),
+                movie.SizeBytes, digest, ownsPublication, share).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException
+            or UnauthorizedAccessException or InvalidDataException or HttpRequestException) { }
     }
 
     private static async Task<string?> ReadSmallStringAsync(HttpContent content, string key, CancellationToken ct)

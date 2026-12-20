@@ -2256,12 +2256,14 @@ namespace PaRuX.Services
                     if (reviewedBoard is null) throw new ChatCharacterReferencePolicy.StoryClipCheckException("empty", 0);
                     CheckReportLifetime();
                 }
+                var exportPeer = assemble ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
+                if (assemble && exportPeer is null) throw new StoryMediaException("story_export_core_unavailable");
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
                     AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble);
                 RequireStoryOperation();
                 if (assemble)
                 {
-                    if (reviewedBoard is null || !Guid.TryParseExact(reviewedBoard.ScopeId, "N", out _))
+                    if (exportPeer is null || reviewedBoard is null || !Guid.TryParseExact(reviewedBoard.ScopeId, "N", out _))
                         throw new StoryMediaException("missing_clip_receipt");
                     var exportCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
                     if (exportCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exportCheckpoint))
@@ -2272,11 +2274,14 @@ namespace PaRuX.Services
                     bool MatchesNarration() => reviewedNarration is null
                         || ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange);
                     bool CanCommitExport() => !cts.IsCancellationRequested && OwnsStoryVisit() && !gaming.IsActive
+                        && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer
                         && MatchesClips() && MatchesNarration();
 
                     void CheckExportSelection()
                     {
                         RequireStoryOperation();
+                        if (PaRuXServerController.TryReadReviewedCoreIdentity() != exportPeer)
+                            throw new StoryMediaException("story_export_core_unavailable");
                         if (!MatchesClips()) throw new StoryMediaException("story_export_selection_changed");
                         if (!MatchesNarration()) throw new StoryMediaException("story_export_narration_changed");
                     }
@@ -2284,22 +2289,6 @@ namespace PaRuX.Services
                     CheckExportSelection();
                     var selection = new PaRuX.Contracts.StoryClipCheckRequest(reviewedBoard.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
-                    await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
-                    ChatAttachment movie;
-                    if (narrated)
-                    {
-                        CheckExportSelection();
-                        var input = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted, exportRange);
-                        CheckExportSelection();
-                        movie = await StoryMediaClient.AssembleNarratedAsync(input, cts.Token);
-                    }
-                    else
-                    {
-                        CheckExportSelection();
-                        movie = await StoryMediaClient.AssembleAsync(selection, cts.Token);
-                    }
-                    // A retired result is not attached. Do not unlink by path after losing the reviewed scope.
-                    CheckExportSelection();
                     string text = exportRange is { } exported && narrated
                             ? T($"Exported storyboard scenes {exported.First} to {exported.Last} locally with their attached narration. Scenes without narration are silent.",
                                 $"Esportate in locale le scene dalla {exported.First} alla {exported.Last} dello storyboard con la narrazione allegata. Le scene senza narrazione sono mute.")
@@ -2314,21 +2303,50 @@ namespace PaRuX.Services
                                 "Storia montata in locale con la narrazione allegata. Le scene senza narrazione sono mute.")
                             : T("Story assembled locally in storyboard order, without audio. No files were uploaded to the internet.",
                                 "Storia montata in locale nell’ordine dello storyboard, senza audio. Nessun file è stato caricato su Internet.");
-                    var result = new ChatMessage
-                    {
-                        Role = "assistant", Content = text,
-                        CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
-                        CharacterReferenceOwnerId = ownerId, Attachments = [movie]
-                    };
                     bool localCheckpoint = owner.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
+                    ChatMessage? result = null;
+                    var pendingSync = new HistoryStore.DeferredConversationSync();
+                    ChatAttachment? savedMovie = null;
+                    string? savedDigest = null;
+                    DateTime? committed = null;
+                    bool CommitResult(ChatAttachment movie, string digest, Func<bool> ownsTransport)
+                    {
+                        lock (_persistGate)
+                        {
+                            CheckExportSelection();
+                            var candidate = new ChatMessage
+                            {
+                                Role = "assistant", Content = text,
+                                CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
+                                CharacterReferenceOwnerId = ownerId, Attachments = [movie]
+                            };
+                            committed = HistoryStore.SaveStoryboardExport(
+                                owner, exportCheckpoint, candidate, localCheckpoint,
+                                () => ownsTransport() && CanCommitExport(), pendingSync);
+                            if (!committed.HasValue) return false;
+                            result = candidate;
+                            savedMovie = movie;
+                            savedDigest = digest;
+                            return true;
+                        }
+                    }
+
+                    if (narrated)
+                    {
+                        CheckExportSelection();
+                        var input = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token, omitted, exportRange);
+                        CheckExportSelection();
+                        await StoryMediaClient.AssembleNarratedAsync(exportPeer, input, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
+                    }
+                    else
+                    {
+                        CheckExportSelection();
+                        await StoryMediaClient.AssembleAsync(exportPeer, selection, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
+                    }
                     bool attached = false;
                     lock (_persistGate)
                     {
-                        CheckExportSelection();
-                        DateTime? committed = HistoryStore.SaveStoryboardExport(
-                            owner, exportCheckpoint, result, localCheckpoint, CanCommitExport);
-                        if (!committed.HasValue) throw new StoryMediaException("story_export_history_unavailable");
-                        if (OwnsStoryVisit())
+                        if (result is not null && committed.HasValue && OwnsStoryVisit())
                         {
                             owner.Messages.Add(result);
                             owner.UpdatedUtc = committed.Value;
@@ -2337,11 +2355,23 @@ namespace PaRuX.Services
                     }
                     if (attached && OwnsStoryVisit())
                     {
-                        try { MessageAdded?.Invoke(result); }
+                        try { MessageAdded?.Invoke(result!); }
                         catch (Exception) { } // The exact movie was already checkpointed.
                     }
                     if (attached && !localCheckpoint && OwnsStoryVisit())
+                    {
+                        // Ordinary history sync and artifact capture may read the finished file.
+                        // Keep them outside the exclusive stage lifetime and never resave the movie.
+                        if (pendingSync.Saved is { } saved && savedMovie is { } movie && savedDigest is { } digest)
+                            _ = StoryMediaClient.ShareCommittedMovieAsync(movie, digest,
+                                () => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && !owner.IsIncognito
+                                    && ConversationRevision == ownerVisit && !gaming.IsActive
+                                    && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer,
+                                () => HistoryStore.MatchesDeferredStoryboardExport(saved)
+                                    && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer
+                                    ? ConversationSyncClient.Current.PushAsync(saved) : Task.CompletedTask);
                         ConversationPersisted?.Invoke();
+                    }
                     return;
                 }
                 void CheckReportSelection()
@@ -2446,13 +2476,15 @@ namespace PaRuX.Services
                 {
                     // Report the refused attachment in memory; do not immediately
                     // retry the failed checkpoint or restage the prior title/project.
-                    RecordStoryNotice(T("The montage file was created locally, but the chat could not save its attachment. The local file was kept.",
-                        "Il file del montaggio è stato creato in locale, ma la chat non ha potuto salvare l’allegato. Il file locale è stato conservato."),
+                    RecordStoryNotice(T("The chat could not save the reviewed montage. No movie was attached.",
+                        "La chat non ha potuto salvare il montaggio verificato. Nessun filmato allegato."),
                         error: true, persist: false);
                     return;
                 }
                 RecordStoryNotice(ex.Code switch
                 {
+                    "story_export_core_unavailable" => T("The reviewed local Core is no longer available. Start it explicitly and review the current storyboard before exporting.",
+                        "Il Core locale verificato non è più disponibile. Avvialo esplicitamente e rivedi lo storyboard prima di esportare."),
                     "invalid_story_scene_range" => T("Choose two or more consecutive scenes from the current storyboard, in increasing order.",
                         "Scegli due o più scene consecutive dello storyboard corrente, in ordine crescente."),
                     "story_runtime_unavailable" => T("Set up the offline story encoder with /character story runtime in the main desktop chat.",

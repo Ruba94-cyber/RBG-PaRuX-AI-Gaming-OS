@@ -164,14 +164,14 @@ public sealed class ChatNarratedExportSelectionTests
         int guard = view.IndexOf("MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange)", begin, StringComparison.Ordinal);
         int read = view.IndexOf("await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!", begin, StringComparison.Ordinal);
         int encoder = view.IndexOf("await StoryMediaClient.AssembleNarratedAsync", begin, StringComparison.Ordinal);
-        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", encoder, StringComparison.Ordinal);
-        Assert.True(freeze > begin && preflight > freeze && guard > preflight && read > guard && encoder > read && attach > encoder);
+        int attach = view.IndexOf("HistoryStore.SaveStoryboardExport(", guard, StringComparison.Ordinal);
+        Assert.True(freeze > begin && preflight > freeze && guard > preflight && attach > guard && read > attach && encoder > read);
         Assert.Contains("narrated: true,\n                    exportRange:",
             view.Replace("\r\n", "\n"));
         Assert.Contains("reviewedNarration!, cts.Token, omitted, exportRange", view[read..encoder]);
         Assert.Contains("CheckExportSelection();", view[read..encoder]);
-        Assert.Contains("CheckExportSelection();", view[encoder..attach]);
-        Assert.DoesNotContain("File.Delete", view[encoder..attach]);
+        Assert.Contains("CheckExportSelection();", view[guard..attach]);
+        Assert.DoesNotContain("File.Delete", view[guard..attach]);
     }
     [Theory]
     [InlineData("Export the storyboard with narration except scene 2.")]

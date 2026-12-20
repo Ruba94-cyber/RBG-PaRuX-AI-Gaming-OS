@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind storyboard montage to the same reviewed Core and durable scene
+
+Actual linked transport/header/body/optional-sync replays passed 55/55; actual linked SQLite selection and durability replays passed 61/61 versus 56/56 inherited on the original code. Silent and narrated requests use the same attested local Core. Exact whole response length, MP4 framing/tracks and digest are required. The Windows path stages a unique held file, no-clobber renames it, and on ordinary refused CAS attempts cleanup using only its owned handle. One durable local save occurs; existing opt-in sync waits for the handle to close, then rechecks bytes, current durable row, visit and peer. No general publication, rerender, or crash/distributed atomicity assertion. Native Windows handles, sockets, WinUI, FFmpeg execution, GPU rendering and actual sync remain NOT RUN.
+
+Integration range base `0123285`.
+
 ## 2026-12-20 — Verify the exact private snapshot before automatic backup rollback
 
 Actual linked BackupService and SQLite recovery replays passed 8/8 versus 7/8 on the original code. Publication, held verification and Settings reporting passed 49/49 on three consecutive runs. The exact compressed size and digest are captured during staging, then verified on the same open stream passed to rollback. Same-size switched or structurally valid alternate copies cannot be used. The existing no-overwrite publication is additionally serialized inside this Core only. This is not a cross-process or Windows atomicity claim. Native Windows sharing, ACLs and real user backups or restores remain NOT RUN.
