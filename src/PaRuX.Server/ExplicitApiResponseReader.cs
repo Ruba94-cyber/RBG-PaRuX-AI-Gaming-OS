@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -29,6 +31,18 @@ public static class ExplicitApiResponseReader
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("Remote API response was unsuccessful.");
 
+        bool wholeResponse = response.StatusCode == HttpStatusCode.OK
+            && !response.Headers.NonValidated.Contains("Content-Range")
+            && !response.Content.Headers.NonValidated.Contains("Content-Range");
+        long? expectedLength = null;
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Length", out var rawLengths))
+        {
+            if (rawLengths.Count == 1
+                && long.TryParse(rawLengths.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long declaredLength))
+                expectedLength = declaredLength;
+            else
+                wholeResponse = false;
+        }
         if (response.Content.Headers.ContentLength is long length && length > MaxResponseBytes)
             throw new InvalidDataException("Remote API response exceeds the allowed size.");
 
@@ -79,9 +93,12 @@ public static class ExplicitApiResponseReader
                 // The paid path dispatched a nonempty role-bearing chat prompt.
                 // Zero prompt tokens cannot establish its actual cost. Likewise, a
                 // delivered completion cannot be represented by zero output tokens.
+                // Partial or contradictory HTTP framing also cannot certify its exact cost.
                 // Keep the text independently of contradictory accounting.
                 if (TryReadUsage(root, expectedModel, out long promptTokens, out long completionTokens)
-                    && (expectedModel is null || (promptTokens > 0 && IsSinglePrimaryChoice(root, choices, message)))
+                    && (expectedModel is null || (wholeResponse
+                        && (expectedLength is null || expectedLength == buffer.Length)
+                        && promptTokens > 0 && IsSinglePrimaryChoice(root, choices, message)))
                     && (completionTokens > 0 || text.Length == 0))
                     usage = new Usage(promptTokens, completionTokens);
             }

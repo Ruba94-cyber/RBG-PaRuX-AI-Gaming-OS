@@ -17,15 +17,18 @@ public sealed class ExplicitApiUsageCostTests
     private sealed class CannedResponseHandler(string responseJson) : HttpMessageHandler
     {
         public int Calls { get; private set; }
+        public Action<HttpResponseMessage>? ConfigureResponse { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
-            });
+            };
+            ConfigureResponse?.Invoke(response);
+            return Task.FromResult(response);
         }
     }
 
@@ -175,6 +178,50 @@ public sealed class ExplicitApiUsageCostTests
         Assert.Equal(expectedUsage ? 0.20m : null, result.AuditRecord.ActualCost);
         Assert.Equal(expectedUsage ? "usage_reported" : "usage_unreported", result.AuditRecord.UsageStatus);
         Assert.True(result.AuditRecord.WorstCaseEstimate > 0m);
+        Assert.Equal(1, fixture.Handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("accepted", false)]
+    [InlineData("partial", false)]
+    [InlineData("range", false)]
+    [InlineData("malformed-range", false)]
+    [InlineData("short-declaration", false)]
+    [InlineData("long-declaration", false)]
+    [InlineData("malformed-declaration", false)]
+    [InlineData("duplicate-declaration", false)]
+    [InlineData("matching-declaration", true)]
+    public async Task Paid_usage_requires_whole_http_response(string framing, bool exact)
+    {
+        string payload = CompletionJson(""" "model":"fixture-model", """, """{"prompt_tokens":12,"completion_tokens":8}""");
+        var fixture = CreateTask(payload, pricePerToken: 0.01m, maxOutputTokens: 128);
+        using var client = fixture.Client;
+        int bytes = Encoding.UTF8.GetByteCount(payload);
+        fixture.Handler.ConfigureResponse = response =>
+        {
+            switch (framing)
+            {
+                case "accepted": response.StatusCode = HttpStatusCode.Accepted; break;
+                case "partial": response.StatusCode = HttpStatusCode.PartialContent; break;
+                case "range": response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-127/128"); break;
+                case "malformed-range": response.Content.Headers.TryAddWithoutValidation("Content-Range", "invalid"); break;
+                case "short-declaration": response.Content.Headers.ContentLength = bytes - 1; break;
+                case "long-declaration": response.Content.Headers.ContentLength = bytes + 1; break;
+                case "malformed-declaration": response.Content.Headers.TryAddWithoutValidation("Content-Length", "invalid"); break;
+                case "duplicate-declaration": response.Content.Headers.TryAddWithoutValidation("Content-Length", new[] { bytes.ToString(), bytes.ToString() }); break;
+                case "matching-declaration": response.Content.Headers.ContentLength = bytes; break;
+            }
+        };
+
+        ExplicitApiTaskResult result = await CompleteAsync(fixture);
+
+        Assert.Equal("done", result.Text);
+        Assert.Equal(exact ? 0.20m : null, result.AuditRecord.ActualCost);
+        Assert.Equal(exact ? 12L : null, result.AuditRecord.PromptTokens);
+        Assert.Equal(exact ? 8L : null, result.AuditRecord.CompletionTokens);
+        Assert.Equal(exact ? "usage_reported" : "usage_unreported", result.AuditRecord.UsageStatus);
+        Assert.Equal((Encoding.UTF8.GetByteCount(fixture.Messages.GetRawText()) + 128) * 0.01m,
+            result.AuditRecord.WorstCaseEstimate);
         Assert.Equal(1, fixture.Handler.Calls);
     }
 

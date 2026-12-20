@@ -1,3 +1,9 @@
+## 2026-12-20 — Require a whole reply before reporting paid API usage
+
+Actual linked task runner, transport, response reader and focused xUnit passed 79/79 versus 71/79 on the exact original baseline. The paid audit refused 202, 206, ranged replies and contradictory length declarations, without dropping valid text, changing the worst-case estimate or retrying. Complete replies retained exact usage. Inert HTTP handler only; no real provider, charge or Windows run.
+
+Base `6444500`.
+
 ## 2026-12-20 — Require whole metadata pages for guided media discovery
 
 Actual linked guided media provider HTTP tests passed 44/44 versus 36/44 on the exact original baseline. The eight differential cases cover partial success, malformed or explicit range metadata and an otherwise matching conditional receipt. Existing validators, cursor behavior and publisher identity tests remained green. Controlled HTTP only; no live publisher, download, Windows or ComfyUI was run.
