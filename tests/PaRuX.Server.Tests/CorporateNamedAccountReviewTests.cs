@@ -473,6 +473,111 @@ public sealed partial class CorporateNamedAccountReviewTests
     }
 
     [Fact]
+    public async Task Disabled_enrollment_receipt_confirms_one_durable_commit_after_lost_response_and_is_consumed_once()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var builder = WebApplication.CreateBuilder();
+        using var logs = new EnrollmentLogCapture();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(logs);
+        builder.Logging.SetMinimumLevel(LogLevel.Trace);
+        await using var core = builder.Build();
+        core.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var selectionContext = Principal("desktop");
+        Assert.Equal(200, (await AccessSnapshot(core, selectionContext)).Status);
+        Assert.Equal("1", selectionContext.Response.Headers["X-PaRuX-Named-Enrollment-Receipt"].ToString());
+        string nonce = Assert.IsType<string>(Parse(await Enrollment(core, EnrollName("Receipt Fixture"))).Review);
+        string check = JsonSerializer.Serialize(new { checkReceipt = nonce });
+        Assert.Equal("unavailable", Parse(await Enrollment(core, check)).State);
+        Assert.Equal(0, vault.ReadReviewedAccounts(owner)!.Revision);
+
+        const string password = "synthetic enrollment receipt fixture";
+        await Assert.ThrowsAsync<IOException>(() => Post(core, CorporateNamedAccountEnrollment.Route,
+            EnrollSecret(nonce, password), Principal("desktop"), dropReply: true));
+
+        var view = vault.ReadReviewedAccounts(owner)!;
+        Assert.Equal(1, view.Revision);
+        var account = Assert.Single(view.Accounts).Value;
+        Assert.False(account.Enabled);
+        Assert.Equal("review-changed", Parse(await Enrollment(core, EnrollSecret(nonce))).State);
+        Assert.Equal("unavailable", Parse(await Enrollment(core,
+            JsonSerializer.Serialize(new { checkReceipt = new string('B', 32) }))).State);
+        Assert.Equal(400, (await Enrollment(core, JsonSerializer.Serialize(new { checkReceipt = nonce, password }))).Status);
+        Assert.Equal(400, (await Enrollment(core, "{\"checkReceipt\":\"" + nonce + "\",\"checkReceipt\":\"" + nonce + "\"}")).Status);
+
+        foreach (var actor in new[] { "paired", "browser", "connector", "api-key" })
+            Assert.Equal(403, (await Enrollment(core, check, Principal(actor))).Status);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        var cancelled = Principal("desktop");
+        cancelled.RequestAborted = stop.Token;
+        Assert.Equal(403, (await Enrollment(core, check, cancelled)).Status);
+
+        var firstContext = Principal("desktop");
+        var secondContext = Principal("desktop");
+        var pending = await Task.WhenAll(Task.Run(() => Enrollment(core, check, firstContext)),
+            Task.Run(() => Enrollment(core, check, secondContext)));
+        Assert.Equal(new[] { "created-disabled", "unavailable" }, pending.Select(x => Parse(x).State).Order());
+        Assert.All(pending, row => Assert.Null(Parse(row).Review));
+        Assert.Equal("no-store", firstContext.Response.Headers.CacheControl.ToString());
+        Assert.Equal("no-store", secondContext.Response.Headers.CacheControl.ToString());
+        foreach (string secret in new[] { "Receipt Fixture", password, account.Id, sandbox.InstallationId(), nonce, ReadSyntheticVerifier(sandbox, account.Id) })
+        {
+            Assert.DoesNotContain(pending, row => row.Body.Contains(secret, StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Messages, message => message.Contains(secret, StringComparison.Ordinal));
+        }
+        Assert.Equal("unavailable", Parse(await Enrollment(core, check)).State);
+        Assert.Single(vault.ReadOwnerAudit(owner, 10)!.Entries);
+        Assert.Equal(view.Revision, vault.ReadReviewedAccounts(owner)!.Revision);
+    }
+
+    [Fact]
+    public async Task Enrollment_receipt_retires_on_superseding_confirmation_profile_root_expiry_or_core_restart()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        using var replacement = new Sandbox();
+        _ = InitEnrollmentVault(replacement);
+        Sandbox configured = sandbox;
+        bool corporate = true;
+        var clock = new SetupClock();
+        await using var core = WebApplication.CreateBuilder().Build();
+        core.MapCorporateNamedAccountReview(() => corporate, () => configured.Open(), clock);
+
+        async Task<string> EnrollFixture(string name)
+        {
+            string nonce = Assert.IsType<string>(Parse(await Enrollment(core, EnrollName(name))).Review);
+            Assert.Equal("created-disabled", Parse(await Enrollment(core, EnrollSecret(nonce))).State);
+            return JsonSerializer.Serialize(new { checkReceipt = nonce });
+        }
+
+        string first = await EnrollFixture("First Fixture");
+        string second = await EnrollFixture("Second Fixture");
+        Assert.Equal("unavailable", Parse(await Enrollment(core, first)).State);
+        await using var restarted = WebApplication.CreateBuilder().Build();
+        restarted.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        Assert.Equal("unavailable", Parse(await Enrollment(restarted, second)).State);
+
+        corporate = false;
+        Assert.Equal(403, (await Enrollment(core, second)).Status);
+        corporate = true;
+        Assert.Equal("unavailable", Parse(await Enrollment(core, second)).State);
+
+        string redirected = await EnrollFixture("Third Fixture");
+        configured = replacement;
+        Assert.Equal("unavailable", Parse(await Enrollment(core, redirected)).State);
+        configured = sandbox;
+        Assert.Equal("unavailable", Parse(await Enrollment(core, redirected)).State);
+
+        string expired = await EnrollFixture("Fourth Fixture");
+        clock.Advance();
+        Assert.Equal("unavailable", Parse(await Enrollment(core, expired)).State);
+        Assert.Equal(4, vault.ReadOwnerAudit(Principal("desktop"), 10)!.Entries.Count);
+    }
+
+    [Fact]
     public async Task Reviewed_enrollment_persists_one_disabled_account_and_one_sealed_audit_event_without_exposing_credentials()
     {
         using var sandbox = new Sandbox();

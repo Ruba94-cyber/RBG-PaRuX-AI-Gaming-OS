@@ -240,7 +240,7 @@ public sealed partial class SettingsView
                 var enroll = new Button { Content = T("Review a new disabled account", "Verifica un nuovo account disabilitato") };
                 AutomationProperties.SetAutomationId(enroll, "Settings_CorporateNamedAccounts_Enroll");
                 enroll.Click += async (_, _) => await EnrollDisabledCorporateAccountAsync(button, enroll, list, status,
-                    VisibleRoot, Owns, peer, visit);
+                    VisibleRoot, Owns, peer, visit, snapshot.EnrollmentReceiptSupported);
                 list.Children.Add(enroll);
             }
             void RefreshNamedSessionControls()
@@ -1026,11 +1026,49 @@ public sealed partial class SettingsView
     }
 
     private async Task EnrollDisabledCorporateAccountAsync(Button refresh, Button enroll, StackPanel list, TextBlock status,
-        Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit)
+        Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, bool receiptSupported)
     {
         bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
         if (!refresh.IsEnabled || !enroll.IsEnabled || visibleRoot() is not { } root || !Current()) return;
         refresh.IsEnabled = enroll.IsEnabled = false;
+        string? submittedReview = null;
+        string CreatedMessage() => T("Disabled account created. Review local accounts to see it.",
+            "Account disabilitato creato. Verifica gli account locali per vederlo.");
+        string Unconfirmed() => T("Enrollment could not be confirmed. Review local accounts again; nothing was retried.",
+            "Impossibile confermare la creazione. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
+
+        void OfferReceiptCheck()
+        {
+            list.Children.Clear();
+            status.Text = Unconfirmed();
+            if (!receiptSupported || submittedReview is not { } exact || !Current()) return;
+            var check = new Button { Content = T("Check enrollment result (read only)", "Verifica esito creazione (sola lettura)") };
+            AutomationProperties.SetAutomationId(check, "Settings_CorporateNamedAccounts_CheckEnrollment");
+            list.Children.Add(check);
+            check.Click += async (_, _) =>
+            {
+                if (!check.IsEnabled || !refresh.IsEnabled || !Current()) return;
+                check.IsEnabled = refresh.IsEnabled = false;
+                try
+                {
+                    bool created = await OwnerRecordsClient.Current.ReadDisabledCorporateEnrollmentReceiptAtPeerAsync(peer, exact, visit.Token);
+                    if (Current()) status.Text = created ? CreatedMessage() : Unconfirmed();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (Current()) status.Text = Unconfirmed();
+                }
+                finally
+                {
+                    if (owns())
+                    {
+                        list.Children.Remove(check);
+                        refresh.IsEnabled = true;
+                    }
+                }
+            };
+        }
+
         try
         {
             var name = new TextBox { Header = T("Display name", "Nome visualizzato"), MaxLength = 80 };
@@ -1107,6 +1145,7 @@ public sealed partial class SettingsView
                     return;
                 }
                 if (!Current()) return;
+                submittedReview = nonce;
                 result = await OwnerRecordsClient.Current.ConfirmDisabledCorporateEnrollmentAtPeerAsync(
                     peer, nonce, secret, visit.Token);
             }
@@ -1116,11 +1155,15 @@ public sealed partial class SettingsView
             }
 
             if (!Current()) return;
+            if (result.State == CorporateNamedAccountSetup.Unavailable)
+            {
+                OfferReceiptCheck();
+                return;
+            }
             list.Children.Clear();
             status.Text = result.State switch
             {
-                CorporateNamedAccountEnrollment.Created => T("Disabled account created. Review local accounts to see it.",
-                    "Account disabilitato creato. Verifica gli account locali per vederlo."),
+                CorporateNamedAccountEnrollment.Created => CreatedMessage(),
                 CorporateNamedAccountEnrollment.InvalidPassword => T("The password was not accepted. Review local accounts again.",
                     "La password non è stata accettata. Verifica di nuovo gli account locali."),
                 _ => T("Enrollment was not confirmed. Review local accounts again before another action.",
@@ -1129,12 +1172,7 @@ public sealed partial class SettingsView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (owns())
-            {
-                list.Children.Clear();
-                status.Text = T("Enrollment could not be confirmed. Review local accounts again; nothing was retried.",
-                    "Impossibile confermare la creazione. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
-            }
+            if (Current()) OfferReceiptCheck();
         }
         finally
         {

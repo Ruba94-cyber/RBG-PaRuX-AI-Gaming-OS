@@ -246,6 +246,7 @@ internal sealed class CorporateHumanInstallationBootstrap
         internal CorporateHumanReviewStamp Stamp { get; } = stamp;
         internal string DisplayName { get; } = displayName;
         internal CorporateHumanRole Role { get; } = role;
+        internal Func<HttpContext, bool> Binding => matches;
         internal bool Matches(HttpContext owner) => matches(owner);
         internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
     }

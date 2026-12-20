@@ -1,3 +1,9 @@
+## 2026-12-20 — Confirm only an already committed disabled Corporate enrollment
+
+A short-lived one-use local readback is offered only for the exact submitted enrollment on its original attested Core and installation. It contains no named account or credential data and performs no additional store write, retry, enable or sign-in. Older Core and absent receipts remain honestly unconfirmed. Actual scoped mapped ASP.NET and SQLite passed 72 versus 70 on the exact baseline, with 14 exact view callbacks and 12 transport checks. Real names, passwords, production store, Windows DPAPI/ACL and WinUI remain NOT RUN.
+
+Integration range base `b155757`.
+
 ## 2026-12-20 — Keep the exact current-visit source and prevent duplicate image-video retries
 
 A same-visit transient receipt is issued only after acknowledged durable ordinary image save. The exact existing source, request and one attested running Core remain bound through a bounded canonical create receipt, compact poll and same-job complete inline binary response. Unknown results disable re-launch rather than resending. One exact separate short Stop request may acknowledge receipt, not terminal arrest. Reopened, synced or imported chats have no retry authority, and legacy first behavior does not grant it. Actual extracted tracking, SQLite, strict transport and synthetic cold socket tests passed 80/80, with 22 inherited controls and a legacy negative same-size replacement case. Native Windows, real Core, ComfyUI, codecs, actual GPU media and post-reopen recovery remain NOT RUN.

@@ -7,6 +7,7 @@ namespace PaRuX.Contracts;
 public sealed record CorporateNamedAccountEnrollment(string State, string? Review)
 {
     internal const string Route = "/api/v2/corporate/named-accounts/enroll-disabled";
+    internal const string ReceiptCapabilityHeader = "X-PaRuX-Named-Enrollment-Receipt";
     internal const string Ready = "ready";
     internal const string Duplicate = "duplicate-name";
     internal const string Created = "created-disabled";
@@ -36,4 +37,9 @@ internal sealed record CorporateEnrollmentProposal(string DisplayName, string Ro
 internal sealed record CorporateEnrollmentConfirmation(string Review, string Password)
 {
     public override string ToString() => nameof(CorporateEnrollmentConfirmation);
+}
+
+internal sealed record CorporateEnrollmentReceiptRequest(string CheckReceipt)
+{
+    public override string ToString() => nameof(CorporateEnrollmentReceiptRequest);
 }

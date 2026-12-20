@@ -11,11 +11,21 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
     private readonly object _gate = new();
     private Pending? _pending;
+    private CreatedReceipt? _receipt;
     private bool _committing;
     private bool _retired;
     private sealed record Pending(string Nonce, long ReviewedAt, CorporateHumanInstallationBootstrap.EnrollmentReview Enrollment)
     {
         public override string ToString() => nameof(Pending);
+    }
+
+    private sealed class CreatedReceipt(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
+        Func<HttpContext, bool> binding)
+    {
+        internal string Nonce { get; } = nonce;
+        internal long ReviewedAt { get; } = reviewedAt;
+        internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
+        internal Func<HttpContext, bool> Binding { get; } = binding;
     }
 
     private bool Allowed(HttpContext context)
@@ -25,6 +35,7 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
         lock (_gate)
         {
             _pending = null;
+            _receipt = null;
             _retired = true;
         }
         return false;
@@ -36,6 +47,7 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
         if (!Allowed(context)) return Denied();
         object? request = await ReadExactAsync(context.Request, context.RequestAborted);
         if (!Allowed(context)) return Denied();
+        if (request is CorporateEnrollmentReceiptRequest check) return ReadCreatedReceipt(context, check.CheckReceipt);
         if (request is CorporateEnrollmentProposal proposal)
         {
             lock (_gate)
@@ -66,6 +78,7 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
                 return Reply(CorporateNamedAccountSetup.Changed);
             pending = latest;
             _pending = null;
+            _receipt = null;
             _committing = true;
             _retired = false;
         }
@@ -80,6 +93,12 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
         try
         {
             var outcome = pending.Enrollment.Issuer.ConfirmEnrollment(context, pending.Enrollment, confirmation.Password, Current);
+            // Capture only the durable commit, not the enrollment row or any
+            // credential. A disconnected confirmation can still have committed.
+            if (outcome == CorporateHumanVaultOutcome.Applied)
+                lock (_gate)
+                    if (!_retired && Fresh(pending.ReviewedAt))
+                        _receipt = new(pending.Nonce, pending.ReviewedAt, pending.Enrollment.Issuer, pending.Enrollment.Binding);
             if (!Allowed(context)) return Denied();
             return Reply(outcome switch
             {
@@ -92,6 +111,39 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
         finally
         {
             lock (_gate) _committing = false;
+        }
+    }
+
+    private IResult ReadCreatedReceipt(HttpContext context, string nonce)
+    {
+        CreatedReceipt receipt;
+        lock (_gate)
+        {
+            if (_receipt is { } elapsed && !Fresh(elapsed.ReviewedAt)) _receipt = null;
+            if (!Allowed(context)) return Denied();
+            if (_committing || _receipt is not { } latest || latest.Nonce != nonce)
+                return Reply(CorporateNamedAccountSetup.Unavailable);
+            receipt = latest;
+        }
+
+        bool sameInstallation = receipt.Issuer.SameConfiguredRoots(bootstrap())
+            && receipt.Issuer.IsCurrentAccessReceiptBinding(context, receipt.Binding);
+        lock (_gate)
+        {
+            if (!Allowed(context)) return Denied();
+            if (_committing || !ReferenceEquals(_receipt, receipt))
+                return Reply(CorporateNamedAccountSetup.Unavailable);
+            if (!sameInstallation || !Fresh(receipt.ReviewedAt) || !receipt.Issuer.SameConfiguredRoots(bootstrap()))
+            {
+                _receipt = null;
+                return Reply(CorporateNamedAccountSetup.Unavailable);
+            }
+
+            // Only one positively bound read consumes the receipt. An absent
+            // receipt never says whether the enrollment happened.
+            if (!Allowed(context)) return Denied();
+            _receipt = null;
+            return Reply(CorporateNamedAccountEnrollment.Created);
         }
     }
 
@@ -124,7 +176,7 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
             if (length == data.Length) return null;
             using var document = JsonDocument.Parse(data.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            string? name = null, role = null, review = null;
+            string? name = null, role = null, review = null, receipt = null;
             JsonElement password = default;
             foreach (var field in document.RootElement.EnumerateObject())
             {
@@ -132,9 +184,13 @@ internal sealed class CorporateNamedAccountEnrollmentActions(Func<bool> corporat
                 if (field.NameEquals("displayName") && name is null) name = field.Value.GetString();
                 else if (field.NameEquals("role") && role is null) role = field.Value.GetString();
                 else if (field.NameEquals("review") && review is null) review = field.Value.GetString();
+                else if (field.NameEquals("checkReceipt") && receipt is null) receipt = field.Value.GetString();
                 else if (field.NameEquals("password") && password.ValueKind == JsonValueKind.Undefined) password = field.Value;
                 else return null;
             }
+            if (receipt is not null)
+                return name is null && role is null && review is null && password.ValueKind == JsonValueKind.Undefined
+                    && CorporateNamedAccountSetup.IsReview(receipt) ? new CorporateEnrollmentReceiptRequest(receipt) : null;
             if (review is null && password.ValueKind == JsonValueKind.Undefined && name is not null
                 && CorporateNamedAccountEnrollment.NormalizeDisplayName(name) is string normalized
                 && string.Equals(name, normalized, StringComparison.Ordinal) && CorporateNamedAccountEnrollment.IsRole(role))

@@ -98,16 +98,38 @@ namespace PaRuX.Services
             return valid ? result : throw new LocalAiException("Invalid local account enrollment response.");
         }
 
+        internal async Task<bool> ReadDisabledCorporateEnrollmentReceiptAtPeerAsync(
+            WorkflowQueueIdentity peer, string review, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedAccountSetup.IsReview(review))
+                throw new LocalAiException("Invalid local enrollment receipt request.");
+            var reply = await ReadAuditAsync<CorporateNamedAccountEnrollment>(HttpMethod.Post, CorporateNamedAccountEnrollment.Route,
+                new CorporateEnrollmentReceiptRequest(review), ct, CorporateNamedAccountEnrollment.MaximumResponseBytes,
+                peer: peer, requireNoStore: true).ConfigureAwait(false);
+            if (reply.Review is not null || reply.State is not (CorporateNamedAccountEnrollment.Created or CorporateNamedAccountSetup.Unavailable))
+                throw new LocalAiException("Invalid local enrollment receipt response.");
+            return reply.State == CorporateNamedAccountEnrollment.Created;
+        }
+
         internal async Task<CorporateNamedAccountAccessSnapshot?> ReviewNamedCorporateAccessAtPeerAsync(
             WorkflowQueueIdentity peer, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(peer);
-            bool canRename = false;
+            bool canRename = false, canCheckEnrollment = false;
             var view = await ReadAuditAsync<CorporateNamedAccountAccessSnapshot>(HttpMethod.Get, CorporateNamedAccountAccess.Route,
                 null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer, observeHeaders: response =>
-                    canRename = HasNamedAccountRenameCapability(response)).ConfigureAwait(false);
-            return view.IsDisplayable()
-                ? view with { RenameSupported = canRename && view.Selection is not null } : null;
+                {
+                    canRename = HasNamedAccountRenameCapability(response);
+                    canCheckEnrollment = response.Headers.CacheControl?.NoStore == true
+                        && response.Headers.TryGetValues(CorporateNamedAccountEnrollment.ReceiptCapabilityHeader, out var values)
+                        && values.SequenceEqual(new[] { "1" }, StringComparer.Ordinal);
+                }).ConfigureAwait(false);
+            return view.IsDisplayable() ? view with
+            {
+                RenameSupported = canRename && view.Selection is not null,
+                EnrollmentReceiptSupported = canCheckEnrollment && view.Selection is not null
+            } : null;
         }
 
         private static bool HasNamedAccountRenameCapability(HttpResponseMessage response) =>

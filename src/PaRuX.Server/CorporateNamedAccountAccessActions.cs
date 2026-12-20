@@ -71,6 +71,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
                 selection = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 _snapshot = new(selection, clock.GetTimestamp(), issuer, new(registry.InstallationId, registry.Revision));
                 context.Response.Headers[CorporateNamedAccountAccess.RenameCapabilityHeader] = "1";
+                context.Response.Headers[CorporateNamedAccountEnrollment.ReceiptCapabilityHeader] = "1";
             }
             return Results.Ok(new CorporateNamedAccountAccessSnapshot(projection, selection));
         }
