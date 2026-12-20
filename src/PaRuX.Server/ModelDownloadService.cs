@@ -46,6 +46,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         public bool PauseRequested;
         public readonly ModelDownloadSpeedMeter Speed = new();
         public bool PausedForGaming;
+        public OrdinaryGamingResume? PendingGamingResume;
+        public HashSet<OrdinaryGamingResume>? PendingManualGamingResumes;
         /// <summary>True for the narrow LoRA lane (CivitAI source, exact-host redirects, optional CivitAI token).</summary>
         public bool LoraLane;
         public bool DeferGuidedMediaPlacement;
@@ -93,13 +95,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private const int MaxRedirects = 5;
     private const string FreeSpaceUnknownMessage = "Free space could not be verified. Choose a writable folder, then retry.";
 
+    private sealed class OrdinaryGamingResume(Entry source, bool manual = false)
+    {
+        public Entry Source { get; } = source;
+        public bool Manual { get; } = manual;
+    }
+
     /// <summary>Largest slice the shared bandwidth schedule charges at once.</summary>
     private const int BandwidthSliceBytes = 16 * 1024;
 
     /// <summary>
-    /// Resumes the downloads this service itself paused for Gaming (cancelled + "Paused for
-    /// Gaming"), continuing from their .partial files. Called only under an explicit resume policy
-    /// (profile RestoreAiOnExit); otherwise the user resumes manually from the Model Hub.
+    /// Resumes the downloads this service itself paused for Gaming, continuing from their .partial files.
+    /// Called only under an explicit resume policy (profile RestoreAiOnExit); otherwise the user resumes manually.
     /// </summary>
     public async Task<int> ResumeGamingPausedAsync(CancellationToken ct)
     {
@@ -120,20 +127,56 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 { /* Retired or superseded reviews cannot auto-resume. */ }
                 continue;
             }
-            lock (e.Gate) { if (!e.PausedForGaming) continue; e.PausedForGaming = false; }
+            ct.ThrowIfCancellationRequested();
+            OrdinaryGamingResume review;
+            lock (e.Gate)
+            {
+                if (!IsCurrentOrdinaryGamingPause(e) || e.PendingGamingResume is not null
+                    || e.PendingManualGamingResumes is { Count: > 0 } || GamingActive()) continue;
+                e.PendingGamingResume = review = new(e);
+            }
             try
             {
-                ModelDownloadRequest request = CloneRequest(e.Request);
-                request.ResumeFromDownloadId = id;
-                await CreateDownloadAsync(request, ct).ConfigureAwait(false);
+                await CreateDownloadAsync(new() { ResumeFromDownloadId = id }, ct, review).ConfigureAwait(false);
                 resumed++;
             }
             catch (Exception) when (!ct.IsCancellationRequested)
+            { /* An abandoned review keeps its original pause unless the owner superseded it. */ }
+            finally
             {
-                lock (e.Gate) e.PausedForGaming = true; // still paused: the user can resume manually
+                lock (e.Gate)
+                    if (ReferenceEquals(e.PendingGamingResume, review)) e.PendingGamingResume = null;
             }
         }
         return resumed;
+    }
+
+    // The source gate protects the pause claim; the final transfer still uses the
+    // normal destination lock and reservation checks. No model file or network I/O runs in this gate.
+    private bool IsCurrentOrdinaryGamingPause(Entry entry) =>
+        entry.PlanInternet is null && entry.PairedContinue is null && entry.PairedPermit is null
+        && entry.PausedForGaming && entry.Status.Status == "paused"
+        && _jobs.TryGetValue(entry.Status.Id, out Entry? live) && ReferenceEquals(live, entry);
+
+    private void UseOrdinaryGamingResume(OrdinaryGamingResume review, CancellationToken ct, Action? publish = null,
+        bool consume = true)
+    {
+        Entry source = review.Source;
+        lock (source.Gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!IsCurrentOrdinaryGamingPause(source)
+                || (review.Manual
+                    ? source.PendingManualGamingResumes?.Contains(review) != true
+                    : !ReferenceEquals(source.PendingGamingResume, review) || GamingActive()))
+                throw new InvalidOperationException("The exact Gaming-paused model download is no longer available for this resume.");
+            if (publish is null) return;
+            ct.ThrowIfCancellationRequested();
+            publish();
+            if (!consume) return;
+            source.PausedForGaming = false;
+            source.PendingGamingResume = null;
+        }
     }
 
     private readonly HttpClient _http;
@@ -1603,7 +1646,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     internal bool IsPublisherPinnedPlanDownload(string? id) => !string.IsNullOrEmpty(id)
         && _jobs.TryGetValue(id, out Entry? entry) && entry.PlanInternet is not null;
 
-    public async Task<ModelDownloadStatus> CreateDownloadAsync(ModelDownloadRequest request, CancellationToken ct)
+    public Task<ModelDownloadStatus> CreateDownloadAsync(ModelDownloadRequest request, CancellationToken ct) =>
+        CreateDownloadAsync(request, ct, gamingResume: null);
+
+    private async Task<ModelDownloadStatus> CreateDownloadAsync(ModelDownloadRequest request, CancellationToken ct,
+        OrdinaryGamingResume? gamingResume)
     {
         Entry? resumedEntry;
         request = ResolveDownloadRequest(request, out resumedEntry);
@@ -1616,16 +1663,53 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         if (resumedEntry?.PairedPermit is not null)
             throw new InvalidOperationException("This paired transfer requires a new verified offer; the old job cannot resume.");
-        return await CreateDownloadCoreAsync(request, ct,
-            resumedEntry?.TriggerCompletionHandler ?? true,
-            resumedEntry?.CandidateKey,
-            resumedEntry?.ExactSizeBytes,
-            requireAuthoritativeSize: resumedEntry?.CandidateKey is not null,
-            splitSet: resumedEntry?.SplitSet,
-            allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false,
-            requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
-            deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false,
-            createOnlyPublication: resumedEntry?.CreateOnlyPublication ?? false);
+        if (gamingResume is not null && !ReferenceEquals(resumedEntry, gamingResume.Source))
+            throw new InvalidOperationException("The exact Gaming-paused model download was not found.");
+
+        OrdinaryGamingResume? manualReview = null;
+        if (gamingResume is null && resumedEntry is not null)
+        {
+            lock (resumedEntry.Gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (IsCurrentOrdinaryGamingPause(resumedEntry))
+                {
+                    // New explicit intent retires only the pending automatic attempt, not the
+                    // pause itself. A future Gaming-return event may review a failed manual attempt.
+                    resumedEntry.PendingGamingResume = null;
+                    manualReview = new(resumedEntry, manual: true);
+                    (resumedEntry.PendingManualGamingResumes ??= new()).Add(manualReview);
+                }
+            }
+        }
+
+        try
+        {
+            OrdinaryGamingResume? review = gamingResume ?? manualReview;
+            if (review is not null) UseOrdinaryGamingResume(review, ct);
+            return await CreateDownloadCoreAsync(request, ct,
+                resumedEntry?.TriggerCompletionHandler ?? true,
+                resumedEntry?.CandidateKey,
+                resumedEntry?.ExactSizeBytes,
+                requireAuthoritativeSize: resumedEntry?.CandidateKey is not null,
+                splitSet: resumedEntry?.SplitSet,
+                allowUnclassifiedSafetensors: resumedEntry?.AllowUnclassifiedSafetensors ?? false,
+                requiredSha256: resumedEntry?.DeferGuidedMediaPlacement == true ? resumedEntry.Status.Sha256 : null,
+                deferGuidedMediaPlacement: resumedEntry?.DeferGuidedMediaPlacement ?? false,
+                createOnlyPublication: resumedEntry?.CreateOnlyPublication ?? false, gamingResume: review);
+        }
+        finally
+        {
+            if (manualReview is not null)
+            {
+                Entry source = manualReview.Source;
+                lock (source.Gate)
+                {
+                    source.PendingManualGamingResumes?.Remove(manualReview);
+                    if (source.PendingManualGamingResumes?.Count == 0) source.PendingManualGamingResumes = null;
+                }
+            }
+        }
     }
 
     // Continue the exact original entry; cloning it into CreateDownloadCoreAsync would lose
@@ -1866,7 +1950,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         CancellationToken? discoveredCandidateAdmissionEpoch = null,
         RuntimeDependencyInternetAdmission? planInternet = null, string? scopedPlanKey = null, ManualReview? manualReview = null,
         OfficialGgufAdmission? officialAdmission = null, Func<Func<bool>, bool>? admitFreshDiscoveredTransfer = null,
-        bool guidedAnonymousText = false)
+        bool guidedAnonymousText = false, OrdinaryGamingResume? gamingResume = null)
     {
         CheckPlanInternet(planInternet, ct);
         discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
@@ -1892,8 +1976,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             // A paired request that fails before its restricted entry exists cannot create
             // an untagged rejected job on the old generic model surfaces.
-            if (pairedPermit is not null || planInternet is not null)
+            if (pairedPermit is not null || planInternet is not null || gamingResume is { Manual: false })
                 throw new InvalidOperationException("The selected model destination is occupied and was left unchanged.");
+            if (gamingResume is not null)
+            {
+                ModelDownloadStatus? rejected = null;
+                UseOrdinaryGamingResume(gamingResume, ct, () => rejected = RecordRejectedDownload(request,
+                    replacementFailure, triggerCompletionHandler, candidateKey, exactSizeBytes), consume: false);
+                return rejected!;
+            }
             return RecordRejectedDownload(request, replacementFailure, triggerCompletionHandler, candidateKey, exactSizeBytes);
         }
 
@@ -1983,7 +2074,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         // A manual request for a file already in place is answered without a transfer when its provenance still describes
         // those bytes. Candidate jobs keep their own currency check (IsCurrentCandidateArtifactAsync).
         if (!requireAuthoritativeSize && candidateKey is null && exactSizeBytes is null
-            && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize) is { } inPlace)
+            && TryAnswerFromVerifiedFile(request, sha256, probedDeclaredSize, gamingResume, ct) is { } inPlace)
             return inPlace;
 
         long alreadyOnDisk = GetReusablePartialLength(request, createOnlyPublication, candidateKey, pairedPermit is not null, sha256, guidedAnonymousText);
@@ -2070,6 +2161,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 if (admitFreshDiscoveredTransfer(Enqueue))
                     _ = Task.Run(() => DispatchDownloadAsync(entry, request));
             }
+            else if (gamingResume is not null)
+                UseOrdinaryGamingResume(gamingResume, ct, () => Enqueue());
             else _ = officialAdmission is null ? Enqueue() : officialAdmission.Start(Enqueue);
         }
         return Snapshot(entry);
@@ -3451,7 +3544,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// re-hashing the file, which is the cheap check the record exists for. Anything weaker returns null, and the normal
     /// transfer path decides. Nothing is claimed as verified beyond that stored digest.
     /// </summary>
-    private ModelDownloadStatus? TryAnswerFromVerifiedFile(ModelDownloadRequest request, string? hubSha256, long declaredSize)
+    private ModelDownloadStatus? TryAnswerFromVerifiedFile(ModelDownloadRequest request, string? hubSha256, long declaredSize,
+        OrdinaryGamingResume? gamingResume, CancellationToken ct)
     {
         if (request.Revision is null || !ModelDownloadProvenanceManifestStore.IsSafeFileName(request.FileName)) return null;
         // A job that is still queued, running or paused for this file owns the outcome; the normal path keeps its ordering.
@@ -3495,7 +3589,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         };
         var entry = new Entry(status, request, triggerCompletionHandler: false, candidateKey: null, exactSizeBytes: null,
             allowUnclassifiedSafetensors: false);
-        _jobs[status.Id] = entry;
+        if (gamingResume is not null)
+            UseOrdinaryGamingResume(gamingResume, ct, () => _jobs[status.Id] = entry);
+        else _jobs[status.Id] = entry;
         return Snapshot(entry);
     }
 

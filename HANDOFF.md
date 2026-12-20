@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep an ordinary Gaming pause until a resume is actually admitted
+
+The exact ordinary source entry holds the existing pause during validation and consumes it only with accepted worker admission or verified completion publication. Interrupted manual or automatic review never restarts by itself; manual supersession, Gaming reentry, overlapping attempts and owner Cancel or Remove remain scoped. Whole Server semantic verification used an unrelated offline JS signature stub. The in-process actual managed service passed 14 inert cases versus 3 comparable baseline cases; native Windows, live downloads, Playnite and GPU remain NOT RUN.
+
+Integration range base `5dd42e2`.
+
 ## 2026-12-20 — Report unsupported Ollama model-details modes explicitly
 
 The compatibility endpoint handles default optional Show fields without changing the existing catalog projection. Explicit unavailable verbose, manifest, runner and override modes fail before model catalog access; fixed errors include only recognized option names. Verified 70 exact managed handler, bounded request body and TestServer cases versus 55 on the exact baseline. Reviewed the upstream Show description (https://docs.ollama.com/api-reference/show-model-details) and Go ShowRequest (https://github.com/ollama/ollama/blob/main/api/types.go). Native SDK, complete host, Windows and actual runtime remain NOT RUN.
