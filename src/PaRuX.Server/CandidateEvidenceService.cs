@@ -97,18 +97,21 @@ internal sealed partial class CandidateEvidenceService
     /// <summary>Captures a Candidate's exact bytes and keeps the non-sharing read lease alive
     /// while callers consume evidence tied to that identity.</summary>
     internal async Task<CandidateEvidenceIdentityReadLease?> TryCaptureSnapshotReadLeaseAsync(
-        string candidateKey, string managedFileName, CancellationToken cancellationToken)
+        string candidateKey, string managedFileName, CancellationToken cancellationToken,
+        bool requireOrdinaryReviewedPath = false)
     {
         CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
         if (identity is null) return null;
-        FileStream? stream = TryOpenManagedFileReadLease(managedFileName, identity.SizeBytes);
+        FileStream? stream = TryOpenManagedFileReadLease(managedFileName, identity.SizeBytes, requireOrdinaryReviewedPath);
         if (stream is null) return null;
         try
         {
             string digest = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)
                 .ConfigureAwait(false)).ToLowerInvariant();
             if (digest != identity.LocalSha256 || stream.Length != identity.SizeBytes
-                || !IsManagedFilePathCurrent(managedFileName, identity.SizeBytes)
+                || !(requireOrdinaryReviewedPath
+                    ? IsOrdinaryReviewedManagedFilePath(managedFileName, identity.SizeBytes)
+                    : IsManagedFilePathCurrent(managedFileName, identity.SizeBytes))
                 || !IsProvenanceSnapshotCurrent(identity))
                 return null;
             var snapshot = new CandidateEvidenceIdentityReadLease(identity, stream);
@@ -159,8 +162,9 @@ internal sealed partial class CandidateEvidenceService
                 || !available.Performance.Any(IsCurrentWorkload)) return null;
 
             using CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
-                candidateKey, managedFileName, ct).ConfigureAwait(false);
-            if (lease is null || !SameIdentity(lease.Identity, expected)) return null;
+                candidateKey, managedFileName, ct, requireOrdinaryReviewedPath: true).ConfigureAwait(false);
+            if (lease is null || !SameIdentity(lease.Identity, expected)
+                || !IsOrdinaryReviewedManagedFilePath(managedFileName, expected.SizeBytes)) return null;
 
             string modelPath = Path.GetFullPath(Path.Combine(_modelsDirectory, managedFileName));
             long routingRevision = _readRoutingRevision();
@@ -185,7 +189,7 @@ internal sealed partial class CandidateEvidenceService
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!IsManagedFilePathCurrent(managedFileName, expected.SizeBytes)
+                if (!IsOrdinaryReviewedManagedFilePath(managedFileName, expected.SizeBytes)
                     || !IsProvenanceSnapshotCurrent(expected, requireGeneralChatPipeline: true)
                     || !HasVerifiedPublisherPin(expected))
                     return null;
@@ -203,6 +207,7 @@ internal sealed partial class CandidateEvidenceService
                     // A saved speed is only advisory for the launch configuration observed
                     // in this request, not for a newer local execution-profile revision.
                     return routingRevision == _readRoutingRevision()
+                        && IsOrdinaryReviewedManagedFilePath(managedFileName, expected.SizeBytes)
                         ? ProjectVerifiedDecodeSpeed(exactScope, lease.Identity, observed, ledger)
                         : null;
                 });
@@ -1528,7 +1533,8 @@ internal sealed partial class CandidateEvidenceService
     /// <summary>Opens a model only when the managed root, every ancestor, and the file itself are
     /// non-reparse paths. The returned read lease denies write/delete sharing on Windows and keeps
     /// the exact checked file open for callers that load a verified Candidate.</summary>
-    internal FileStream? TryOpenManagedFileReadLease(string fileName, long expectedSize)
+    internal FileStream? TryOpenManagedFileReadLease(string fileName, long expectedSize,
+        bool requireOrdinaryReviewedPath = false)
     {
         FileStream? stream = null;
         try
@@ -1536,11 +1542,14 @@ internal sealed partial class CandidateEvidenceService
             if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(fileName) || expectedSize < 0) return null;
             string directory = Path.GetFullPath(_modelsDirectory);
             string path = Path.GetFullPath(Path.Combine(directory, fileName));
+            bool CurrentPath() => requireOrdinaryReviewedPath
+                ? IsOrdinaryReviewedManagedFilePath(fileName, expectedSize)
+                : IsManagedPathCurrent(directory, path, expectedSize);
             if (!PaRuXPathSafety.IsWithin(directory, path) || PaRuXPathSafety.SamePath(directory, path)
-                || !IsManagedPathCurrent(directory, path, expectedSize)) return null;
+                || !CurrentPath()) return null;
             stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (stream.Length != expectedSize || !IsManagedPathCurrent(directory, path, expectedSize))
+            if (stream.Length != expectedSize || !CurrentPath())
             {
                 stream.Dispose();
                 return null;

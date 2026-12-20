@@ -1,4 +1,8 @@
+using Microsoft.AspNetCore.Http;
+using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text;
 using PaRuX.Contracts;
 using PaRuX.Server;
@@ -426,6 +430,113 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         _runtime.DuringPlan = cts.Cancel;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Read(cts.Token));
     }
+
+    public static IEnumerable<object[]> VerifiedSpeedNameCases()
+    {
+        yield return ["wrong_spelling"];
+        // Only Linux supplies the distinct case alias during a held read.
+        // The ordinary Windows directory is case-insensitive, so that situation
+        // is not claimed to have been exercised there.
+        if (OperatingSystem.IsLinux())
+        {
+            yield return ["before_read"];
+            yield return ["during_planning"];
+            yield return ["during_final_observation"];
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(VerifiedSpeedNameCases))]
+    public async Task Verified_speed_refuses_ambiguous_case_alias_without_changing_the_exact_control(string when)
+    {
+        string alias = Path.Combine(Models, "MODEL.GGUF");
+        AddEvidence(Now);
+        void AddAlias() => File.Copy(ModelPath, alias);
+        switch (when)
+        {
+            case "wrong_spelling": RewriteSpelling(ModelPath, alias); break;
+            case "before_read": AddAlias(); break;
+            case "during_planning": _runtime.DuringPlan = AddAlias; break;
+            case "during_final_observation": _atObservation = AddAlias; break;
+        }
+
+        Assert.Null(await Read());
+        if (when is "before_read" or "wrong_spelling") Assert.Null(_runtime.ResolvedPath);
+        else Assert.Equal(ModelPath, _runtime.ResolvedPath);
+        _runtime.DuringPlan = null;
+        _atObservation = null;
+        if (when == "wrong_spelling") RewriteSpelling(alias, ModelPath);
+        else File.Delete(alias);
+
+        CandidateDecodeSpeedObservation? accepted = await Read();
+        Assert.NotNull(accepted);
+        Assert.Equal(FileName, accepted.ManagedFileName);
+        Assert.Equal(_provenance.ComputedSha256, accepted.ReviewedPublisherPin?.Sha256);
+    }
+
+    private static void RewriteSpelling(string from, string to)
+    {
+        string intermediate = from + ".fixture";
+        File.Move(from, intermediate);
+        File.Move(intermediate, to);
+    }
+
+    [Fact]
+    public async Task Verified_speed_endpoint_withholds_evidence_for_an_ambiguous_installed_name_before_planning()
+    {
+        AddEvidence(Now);
+        var endpoint = typeof(CandidateUtilityEndpoints).GetMethod("ReadVerifiedSpeedAsync", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(endpoint);
+        string alias = Path.Combine(Models, "MODEL.GGUF");
+        bool canCreateDistinctAlias = !File.Exists(alias);
+        if (canCreateDistinctAlias) File.Copy(ModelPath, alias);
+        else RewriteSpelling(ModelPath, alias);
+        Assert.Equal("unavailable", await ReadEndpoint());
+        Assert.Null(_runtime.ResolvedPath);
+        if (canCreateDistinctAlias) File.Delete(alias);
+        else RewriteSpelling(alias, ModelPath);
+
+        Assert.Equal("measured", await ReadEndpoint());
+        Assert.Equal(ModelPath, _runtime.ResolvedPath);
+
+        async Task<string?> ReadEndpoint()
+        {
+            using var gate = new SemaphoreSlim(1);
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Items["PaRuXOwner"] = "desktop";
+            context.Request.ContentType = "application/json";
+            byte[] body = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                candidateKey = _candidate.Key,
+                managedFileName = FileName,
+                reviewedPublisherSha256 = _provenance.ComputedSha256,
+                reviewedPublisherSizeBytes = _provenance.SizeBytes
+            });
+            using var stream = new MemoryStream(body);
+            context.Request.Body = stream;
+            context.Request.ContentLength = body.Length;
+            var result = await Assert.IsAssignableFrom<Task<IResult>>(endpoint.Invoke(null,
+                [context, gate, _service, _runtime, (Func<bool>)(() => false), CancellationToken.None]));
+            Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+            Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
+            return JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<IValueHttpResult>(result).Value)
+                .GetProperty("status").GetString();
+        }
+    }
+
+    [Theory]
+    [InlineData(FileAttributes.Normal, true)]
+    [InlineData(FileAttributes.Archive, true)]
+    [InlineData(FileAttributes.Offline, false)]
+    [InlineData(FileAttributes.Device, false)]
+    [InlineData(FileAttributes.Directory, false)]
+    [InlineData(FileAttributes.ReparsePoint, false)]
+    [InlineData((FileAttributes)0x00040000, false)] // RecallOnOpen
+    [InlineData((FileAttributes)0x00400000, false)] // RecallOnDataAccess
+    public void Verified_speed_reuses_the_same_ordinary_file_attribute_rule_without_opening_a_placeholder(
+        FileAttributes flags, bool ordinary) =>
+        Assert.Equal(ordinary, CandidateEvidenceService.IsOrdinaryReviewedManagedFileAttributes(flags));
 
     private Task<CandidateDecodeSpeedObservation?> Read(CancellationToken ct = default) =>
         _service.TryReadVerifiedDecodeSpeedAsync(_candidate.Key, FileName, _provenance.ComputedSha256!, _provenance.SizeBytes, _runtime, ct);

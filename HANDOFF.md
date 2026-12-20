@@ -1,3 +1,9 @@
+## 2026-12-20 — Require an exact ordinary managed file for verified speed evidence
+
+Source-linked owner-gated handler, file lease/hash/projection, ledger and installed-file route: 56 passed. The exact base passed 44 of 48 comparable checks and failed four ambiguous-file regressions; eight new pure metadata cases require the shared helper. No load or promotion occurs. Actual Windows file attributes, RTX speed and full suite: NOT RUN.
+
+Integration range base `3060969`.
+
 ## 2026-12-20 — Check the fixed Corporate CPU dependencies before launch
 
 Production-linked Corporate observations: 64 passed versus 53 inherited. Four extracted, inert launch-boundary checks passed for the exact existing pre-stop and prelaunch calls. Windows reads only metadata from the held package set; this does not authenticate DLL contents or prove loading. Real clean Windows handles, app-local loading, package installation and upgrade: NOT RUN.
