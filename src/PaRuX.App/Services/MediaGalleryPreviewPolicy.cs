@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
@@ -55,7 +56,9 @@ namespace PaRuX.Services
             }
         }
 
-        public static MediaGalleryPreviewKind KindFor(MediaGalleryItem? item)
+        public static MediaGalleryPreviewKind KindFor(MediaGalleryItem? item) => KindFor(item, File.GetAttributes);
+
+        internal static MediaGalleryPreviewKind KindFor(MediaGalleryItem? item, Func<string, FileAttributes> readAttributes)
         {
             if (!TryGetLocalMediaPath(item, out string full))
                 return MediaGalleryPreviewKind.Unavailable;
@@ -68,12 +71,11 @@ namespace PaRuX.Services
             {
                 // Only user-visible card/actions do disk admission. Never
                 // trust MIME labels, empty output placeholders or link-files.
-                FileAttributes attributes = File.GetAttributes(full);
-                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0
-                    || new FileInfo(full).Length == 0)
+                string extension = Path.GetExtension(full).ToLowerInvariant();
+                if (!HasOrdinaryMediaMetadata(full, readAttributes) || new FileInfo(full).Length == 0)
                     return MediaGalleryPreviewKind.Unavailable;
 
-                return Path.GetExtension(full).ToLowerInvariant() switch
+                return extension switch
                 {
                     ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => MediaGalleryPreviewKind.Image,
                     ".mp4" or ".webm" or ".mov" or ".mkv" => MediaGalleryPreviewKind.Video,
@@ -85,6 +87,24 @@ namespace PaRuX.Services
             {
                 return MediaGalleryPreviewKind.Unavailable;
             }
+        }
+
+        internal static bool HasOrdinaryMediaMetadata(string full, Func<string, FileAttributes>? readAttributes = null)
+        {
+            readAttributes ??= File.GetAttributes;
+            bool video = Path.GetExtension(full).ToLowerInvariant() is ".mp4" or ".webm" or ".mov" or ".mkv";
+            string? parent = video ? Path.GetDirectoryName(full) : null;
+            if (video)
+            {
+                if (parent is null) return false;
+                var directory = CorporatePackagePathObservation.InspectDirectoryChain(parent, readAttributes);
+                if (directory == DirectoryObservation.Missing) throw new DirectoryNotFoundException();
+                if (directory != DirectoryObservation.Ordinary) return false;
+            }
+
+            FileAttributes unavailable = FileAttributes.Directory | (video
+                ? CorporatePackagePathObservation.UnavailableLocalPath : FileAttributes.ReparsePoint);
+            return (readAttributes(full) & unavailable) == 0;
         }
 
     }

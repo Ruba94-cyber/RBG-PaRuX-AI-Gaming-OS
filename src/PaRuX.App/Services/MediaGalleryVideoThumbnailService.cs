@@ -33,8 +33,7 @@ namespace PaRuX.Services
         public async Task<string?> GetOrCreateAsync(
             MediaGalleryItem item, Func<bool> gamingActive, CancellationToken cancellationToken)
         {
-            if (item == null || gamingActive == null || gamingActive()
-                || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video)
+            if (item == null || gamingActive == null || gamingActive())
                 return null;
 
             await _decoderGate.WaitAsync(cancellationToken);
@@ -42,7 +41,8 @@ namespace PaRuX.Services
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (gamingActive() || !MediaGalleryPreviewPolicy.TryGetLocalMediaPath(item, out string source))
+                if (gamingActive() || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video
+                    || !MediaGalleryPreviewPolicy.TryGetLocalMediaPath(item, out string source))
                     return null;
 
                 var fileInfo = new FileInfo(source);
@@ -62,16 +62,19 @@ namespace PaRuX.Services
                         // occasionally; never rescan the directory per card.
                         await MaintainCacheIfDueAsync(gamingActive, cancellationToken);
                         return !gamingActive() && !cancellationToken.IsCancellationRequested
+                            && MediaGalleryPreviewPolicy.KindFor(item) == MediaGalleryPreviewKind.Video
                             && MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
                             && IsUsableCachedThumbnail(hit) ? hit : null;
                     }
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                if (gamingActive()) return null;
+                if (gamingActive() || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video)
+                    return null;
                 StorageFile file = await StorageFile.GetFileFromPathAsync(source);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (gamingActive()) return null;
+                if (gamingActive() || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video)
+                    return null;
 
                 // Windows uses its own video thumbnail provider to extract a
                 // frame. Skip generic icons and broken/unsupported formats.
@@ -96,8 +99,8 @@ namespace PaRuX.Services
                 if (!MediaGalleryVideoThumbnailPolicy.TryGetImageExtension(encoded, out string extension))
                     return null;
 
-                if (!MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
-                    || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video)
+                if (MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video
+                    || !MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks))
                     return null;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -110,7 +113,8 @@ namespace PaRuX.Services
                 staging = Path.Combine(CacheDirectory, key + "-" + Guid.NewGuid().ToString("N") + ".tmp");
                 await File.WriteAllBytesAsync(staging, encoded, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                if (gamingActive() || !MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks))
+                if (gamingActive() || MediaGalleryPreviewPolicy.KindFor(item) != MediaGalleryPreviewKind.Video
+                    || !MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks))
                     return null;
                 File.Move(staging, destination, overwrite: true);
                 staging = null;
@@ -119,6 +123,7 @@ namespace PaRuX.Services
                 // source output, and never claims a missing thumbnail exists.
                 await MaintainCacheIfDueAsync(gamingActive, cancellationToken);
                 return !gamingActive() && !cancellationToken.IsCancellationRequested
+                    && MediaGalleryPreviewPolicy.KindFor(item) == MediaGalleryPreviewKind.Video
                     && MediaGalleryVideoThumbnailPolicy.SourceMatches(fileInfo, size, ticks)
                     && IsUsableCachedThumbnail(destination) ? destination : null;
             }

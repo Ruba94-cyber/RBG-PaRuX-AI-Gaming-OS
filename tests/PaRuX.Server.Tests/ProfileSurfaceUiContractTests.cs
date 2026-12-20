@@ -357,7 +357,8 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("MediaGalleryOutputRecovery.IsGenerating(item?.Status)", preview, StringComparison.Ordinal);
         Assert.Contains("MediaGalleryOutputRecovery.IsGenerationStopped(item?.Status)", preview, StringComparison.Ordinal);
         Assert.Contains("new FileInfo(full).Length == 0", preview, StringComparison.Ordinal);
-        Assert.Contains("FileAttributes.ReparsePoint", recovery, StringComparison.Ordinal);
+        Assert.Contains("MediaGalleryPreviewPolicy.HasOrdinaryMediaMetadata(full)", recovery, StringComparison.Ordinal);
+        Assert.Contains("CorporatePackagePathObservation.InspectDirectoryChain(parent, readAttributes)", preview, StringComparison.Ordinal);
         Assert.Contains("DecodePixelWidth = 1280", create, StringComparison.Ordinal);
         Assert.Contains("Generated image preview is unavailable", create, StringComparison.Ordinal);
         Assert.Contains("Create_Result_PreviewVideo_Button", create, StringComparison.Ordinal);

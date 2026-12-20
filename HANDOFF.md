@@ -1,3 +1,9 @@
+## 2026-12-20 — Require ordinary local sources for Gallery video previews
+
+Actual linked Gallery metadata admission and readiness plus focused source contracts passed 32/32. The exact original baseline passed 19/21 comparable cases, admitting a real redirected descendant in the disposable fixture and missing the shell thumbnail recheck. Seven fixed-only deferred/recall metadata cases verified refusal before descendant reads where applicable. No Windows, shell thumbnail extraction, player, live media or network was exercised.
+
+Base `3ab32d8`.
+
 ## 2026-12-20 — Keep crop nudge within its focused keyboard control
 
 Actual linked crop geometry, exact crop key handler replay and focused xUnit checks passed 41/41 versus 31/41 on the exact original baseline. The previous handler claimed modified chords and moved the preview from an unavailable control. Plain and Shift arrows preserve the existing one-pixel and coarse moves without saving. Focus, controls and key state were fixture boundaries; no Windows, WinUI, accessibility tooling, or actual input was run.

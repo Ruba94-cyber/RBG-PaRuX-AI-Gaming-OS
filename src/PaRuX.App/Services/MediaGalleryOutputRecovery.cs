@@ -46,8 +46,7 @@ namespace PaRuX.Services
 
             try
             {
-                FileAttributes attrs = File.GetAttributes(full);
-                if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                if (!MediaGalleryPreviewPolicy.HasOrdinaryMediaMetadata(full))
                     return MediaGalleryOutputState.Unsupported;
 
                 return new FileInfo(full).Length > 0
