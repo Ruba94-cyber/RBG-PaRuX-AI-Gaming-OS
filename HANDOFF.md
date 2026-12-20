@@ -1,3 +1,9 @@
+## 2026-12-20 — Distinguish text and Vision file footprints in the GGUF review
+
+Source-linked fit and presentation checks: 368 passed. The renamed fixture combines 15,686,273,440-byte main weights with a 1,664,293,760-byte matched projector, exceeding a reported 16 GiB before caches and buffers. Discover labels browse estimates text-only. No authority, download, runtime or rank change. Native WinUI, actual GPU/multimodal model, and runtime/offload: NOT RUN.
+
+Integration range base `a59ec8a`.
+
 ## 2026-12-20 — Preserve Ollama length without admitting incomplete proposals
 
 Linked production parser, SSE pump and in-memory ASP.NET transport: 367 passed versus 364 on the unchanged exact base. The documented native done reason and upstream mapping are in https://github.com/ollama/ollama/blob/main/docs/openapi.yaml and https://github.com/ollama/ollama/blob/main/llm/llama_server.go. No real SDK, model process or Windows inference: NOT RUN.

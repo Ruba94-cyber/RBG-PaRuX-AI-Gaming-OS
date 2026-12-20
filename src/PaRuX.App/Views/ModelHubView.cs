@@ -6024,24 +6024,36 @@ namespace PaRuX.Views
                     ?? throw ManualReviewUnavailable();
 
             if (_hardware == null) _hardware = await TryGetHardwareAsync(CancellationToken.None);
-            ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(plan.TotalBytes, _hardware);
-            string? observedFit = ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(
-                plan.TotalBytes, _hardware, StartItalian, DateTime.UtcNow);
+            DateTime fitReviewedUtc = DateTime.UtcNow;
+            ModelHubGgufFitPresentation.Review footprints = ModelHubGgufFitPresentation.Inspect(
+                plan, expectedPublisherFiles, exact?.Plan.Revision ?? reviewedRecommendation?.ProviderRevision);
+            ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(footprints.TextWeightBytes, _hardware);
+            string? observedTextFit = ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(
+                footprints.TextWeightBytes, _hardware, StartItalian, fitReviewedUtc);
+            string visionFit = ModelHubGgufFitPresentation.DescribeVision(footprints, _hardware, StartItalian, fitReviewedUtc);
             var planContent = new StackPanel { Spacing = 8 };
             planContent.Children.Add(new TextBlock
             {
                 Text = plan.SetName + " · " + plan.Quantization + " · " + plan.PartCount
-                    + (plan.PartCount == 1 ? T(" part", " parte") : T(" parts", " parti")) + " · " + FormatBytes(plan.TotalBytes),
+                    + (plan.PartCount == 1 ? T(" part", " parte") : T(" parts", " parti"))
+                    + T(" · download storage: ", " · spazio per il download: ") + FormatBytes(plan.TotalBytes),
                 TextWrapping = TextWrapping.Wrap,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
             planContent.Children.Add(new TextBlock
             {
-                Text = T("Capacity estimate: ", "Stima della capacità: ") + ModelFitVerdictWords.Of(fit.Verdict) + " · " + fit.Summary,
+                Text = T("Text-only capacity estimate: ", "Stima della capacità per il solo testo: ")
+                    + ModelFitVerdictWords.Of(fit.Verdict) + " · " + fit.Summary
+                    + (footprints.TextWeightBytes > 0
+                        ? " · " + footprints.TextWeightBytes.ToString("N0", CultureInfo.CurrentCulture)
+                            + T(" weight bytes", " byte di pesi") : string.Empty),
                 TextWrapping = TextWrapping.Wrap
             });
-            if (observedFit is not null)
-                planContent.Children.Add(new TextBlock { Text = observedFit, TextWrapping = TextWrapping.Wrap });
+            if (observedTextFit is not null)
+                planContent.Children.Add(new TextBlock { Text = observedTextFit, TextWrapping = TextWrapping.Wrap });
+            var visionEstimate = new TextBlock { Text = visionFit, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(visionEstimate, "ModelHub_GgufReviewVisionFit");
+            planContent.Children.Add(visionEstimate);
             planContent.Children.Add(new TextBlock
             {
                 Text = expectedPublisherFiles is null

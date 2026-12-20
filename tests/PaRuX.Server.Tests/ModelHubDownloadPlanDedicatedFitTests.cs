@@ -68,15 +68,17 @@ public sealed class ModelHubDownloadPlanDedicatedFitTests
         int review = source.IndexOf("private async Task ChooseQuantChoiceAsync(", StringComparison.Ordinal);
         int end = source.IndexOf("private async Task ", review + 25, StringComparison.Ordinal);
         string method = source[review..end];
-        int evidence = method.IndexOf("ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(\n                plan.TotalBytes, _hardware, StartItalian, DateTime.UtcNow)", StringComparison.Ordinal);
-        int display = method.IndexOf("Text = observedFit", StringComparison.Ordinal);
+        int evidence = method.IndexOf("ModelDiscoverPolicy.DownloadPlanDedicatedFitLabel(\n                footprints.TextWeightBytes, _hardware, StartItalian, fitReviewedUtc)", StringComparison.Ordinal);
+        int display = method.IndexOf("Text = observedTextFit", StringComparison.Ordinal);
         int dialog = method.IndexOf("await planDialog.ShowAsync()", StringComparison.Ordinal);
         int consent = method.IndexOf("ConfirmAndStartAtRevisionAsync(", StringComparison.Ordinal);
         int dispatch = method.IndexOf("StartDownloadPlanAsync(", StringComparison.Ordinal);
         Assert.True(evidence >= 0 && display > evidence && dialog > display && consent > dialog && dispatch > consent);
-        Assert.Contains("if (observedFit is not null)", method);
-        Assert.Contains("Capacity estimate: ", method);
-        Assert.DoesNotContain("observedFit", method[dialog..]);
+        Assert.Contains("if (observedTextFit is not null)", method);
+        Assert.Contains("Text-only capacity estimate: ", method);
+        Assert.Contains("ModelHubGgufFitPresentation.DescribeVision(footprints, _hardware, StartItalian, fitReviewedUtc)", method);
+        Assert.Contains("planContent.Children.Add(visionEstimate);", method[..dialog]);
+        Assert.DoesNotContain("observedTextFit", method[dialog..]);
     }
 
     private static string? Review(long bytes, RuntimeManagerHardwareStatus hardware, bool italian, DateTime now)
@@ -101,8 +103,11 @@ public sealed class ModelHubDownloadPlanDedicatedFitTests
     {
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
         RamTotalBytes = 32 * GiB, RamAvailableBytes = ramGiB * GiB, VramFreeMib = 16 * 1024,
+        GpuAdapters = [new() { Index = 0, Name = "Reference discrete", VendorId = vendor == "amd" ? 0x1002u : 0x8086u,
+            DedicatedVideoMemoryBytes = 16 * GiB }],
         AcceleratorProfile = new() { GpuPresent = true, AcceleratorEligible = true,
-            InventorySource = "dxgi", Backend = "text-vulkan", Vendor = vendor, DedicatedVideoMemoryBytes = 16 * GiB,
+            InventorySource = "dxgi", Backend = "text-vulkan", Vendor = vendor, AdapterName = "Reference discrete",
+            DedicatedVideoMemoryBytes = 16 * GiB,
             DedicatedHeadroom = new(remainingGiB * GiB, Now) }
     };
 }

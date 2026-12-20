@@ -849,7 +849,7 @@ namespace PaRuX.Views
             if (e.LocalFile is { } local) facts += " · " + local.FileName;
             string extraFacts = ModelDiscoverPolicy.ConfidenceLabel(e.EstimateConfidence, it)
                 + " · " + ModelDiscoverPolicy.LicenseBadge(e.LicenseStatus, e.DeclaredLicense, it)
-                + (e.HasVisionProjector ? T(" · +mmproj vision", " · +mmproj visione") : string.Empty);
+                + (e.HasVisionProjector ? T(" · Projector listed", " · Proiettore elencato") : string.Empty);
             v.Facts.Text = string.IsNullOrEmpty(facts) ? extraFacts : facts + " · " + extraFacts;
             v.Facts.Visibility = Visibility.Visible;
             v.Description.Text = e.Description;
@@ -929,6 +929,9 @@ namespace PaRuX.Views
             }
             string label = card.DedicatedFitRetired ? ModelDiscoverPolicy.ExpiredDedicatedFitLabel(StartItalian)
                 : ModelDiscoverPolicy.BrowseFitLabel(entry, StartItalian, nowUtc);
+            if (entry.Task == DiscoverTask.Vision || entry.HasVisionProjector)
+                label = T("Text only: ", "Solo testo: ") + label + " · "
+                    + T("Vision fit not verified here.", "Compatibilità Vision non verificata qui.");
             DiscoverFit fit = card.DedicatedFitRetired ? DiscoverFit.Unknown : measured?.Fit ?? entry.Fit;
             string line = ModelDiscoverPolicy.FitGlyph(fit) + " " + label;
             if (card.Fit.Text != line) card.Fit.Text = line;
