@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep background removal on the exact selected image
+
+Exact managed reviewed source file, inert transport and native-stage callback stand-ins: 29 passed versus 2 inherited. Same-size same-time replacement, retired visit/Core, partial or invalid output, and unknown acceptance cannot trigger a fallback or repaint. Exact transport also bound against real peer-attestation source. Native WinUI, Windows path/peer behavior and real Cutout model: NOT RUN.
+
+Integration range base `d1270f7`.
+
 ## 2026-12-20 — Index Python type stubs separately from runtime modules
 
 Production-linked actual SQLite ordinary/detached indexing and saved symbol reader: 71 passed. With the new tests, the unchanged base passed 67 and failed all four added cases. No dependency, execution, or worker installation. Native Windows, real Python AST worker/LSP and 50,000-file validation: NOT RUN.

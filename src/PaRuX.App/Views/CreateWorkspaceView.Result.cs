@@ -133,10 +133,11 @@ namespace PaRuX.Views
                 if (_resultPath is not { } path || !IsImageFile(path)) return;
                 await UseHandedOffEditSourceAsync(path);
             }));
-            _imageOnlyResultButtons.Add(ResultButton("Remove background", "Create_Result_RemoveBackground_Button", async (_, _) =>
+            _imageOnlyResultButtons.Add(ResultButton(T("Review for background removal", "Controlla per rimuovere lo sfondo"),
+                "Create_Result_RemoveBackground_Button", async (_, _) =>
             {
-                if (_resultPath == null || !IsImageFile(_resultPath)) return;
-                await RemoveBackgroundAsync(_resultPath);
+                if (_resultPath is not { } path || !IsImageFile(path)) return;
+                await UseHandedOffEditSourceAsync(path);
             }));
             AutomationProperties.SetAutomationId(_useResultAsVideoStart, "Create_Result_Animate_Button");
             _useResultAsVideoStart.Click += UseResultAsVideoStart_Click;

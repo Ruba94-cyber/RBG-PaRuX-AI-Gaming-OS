@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -13,57 +15,76 @@ namespace PaRuX.Views
     /// <summary>Create &gt; Edit &gt; Remove background: BiRefNet-lite cutout, locally, returning a transparent PNG.</summary>
     public sealed partial class CreateWorkspaceView
     {
+        private readonly Image _cutoutSourcePreview = new()
+        {
+            Visibility = Visibility.Collapsed, MaxWidth = 280, MaxHeight = 180, HorizontalAlignment = HorizontalAlignment.Left,
+            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
+        };
         private readonly Button _removeBackgroundButton = new Button { Content = T("Remove background", "Rimuovi lo sfondo") };
 
         private UIElement BuildCutoutControls()
         {
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(NewSetupCard("cutout", "background removal"));
+            AutomationProperties.SetAutomationId(_cutoutSourcePreview, "Create_Cutout_ReviewedSource_Preview");
+            AutomationProperties.SetName(_cutoutSourcePreview, T("Reviewed background-removal source", "Immagine verificata per la rimozione dello sfondo"));
+            panel.Children.Add(_cutoutSourcePreview);
             AutomationProperties.SetAutomationId(_removeBackgroundButton, "Create_Edit_RemoveBackground_Button");
             ToolTipService.SetToolTip(_removeBackgroundButton, T("Cuts the subject out of the source image and saves a transparent PNG. Runs on this PC.", "Ritaglia il soggetto dall'immagine di origine e salva un PNG trasparente. Funziona su questo PC."));
-            _removeBackgroundButton.Click += async (_, _) => await RemoveBackgroundAsync(_editSourcePath);
+            _removeBackgroundButton.Click += async (_, _) => await RemoveReviewedBackgroundAsync();
             _runButtons.Add(_removeBackgroundButton);
             panel.Children.Add(_removeBackgroundButton);
             return panel;
         }
 
-        private async Task RemoveBackgroundAsync(string? sourcePath)
+        private async Task RemoveReviewedBackgroundAsync()
         {
-            if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath) || !IsImageFile(sourcePath))
+            long visit = _editVisit, resultVersion = _resultVersion;
+            if (!OwnsEditVisit(visit) || _operations.IsBusy) return;
+            if (_inpaintReviewedSource is not { } exact || exact.Path != _editSourcePath || exact.Selection != _editSelection)
             {
-                _status.Text = T("Choose a source image first (PNG, JPEG or WebP).", "Scegli prima un'immagine di origine (PNG, JPEG o WebP).");
+                FinishOperation(null, T("Choose or reselect a readable local image. Review it before removing its background.",
+                    "Scegli o riseleziona un’immagine locale leggibile. Controllala prima di rimuovere lo sfondo."));
                 return;
             }
-            CreateOperationTicket? ticket = BeginOperation(T("Removing the background locally… (a few seconds to a minute on the CPU)", "Rimozione dello sfondo in locale… (da pochi secondi a un minuto sulla CPU)"));
-            if (ticket == null) return;
+            bool OwnsSource() => OwnsEditVisit(visit) && _resultVersion == resultVersion
+                && ReferenceEquals(_inpaintReviewedSource, exact) && exact.Selection == _editSelection && exact.Path == _editSourcePath;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } core)
+            {
+                FinishOperation(null, T("PaRuX Core is not confirmed. Wait until local setup reports ready, then try Remove background again.",
+                    "PaRuX Core non è confermato. Attendi che la configurazione locale risulti pronta, poi riprova Rimuovi lo sfondo."));
+                return;
+            }
+            var ticket = BeginOperation(T("Checking the reviewed image and removing the background locally…",
+                "Controllo dell’immagine selezionata e rimozione locale dello sfondo…"));
+            if (ticket is null) return;
+            string Unconfirmed() => T("Background removal was not confirmed. No new local file was saved and nothing was retried.",
+                "La rimozione dello sfondo non è stata confermata. Nessun nuovo file locale è stato salvato e il tentativo non è stato ripetuto.");
             try
             {
-                MediaAsset asset = await CutoutClient.Current.RemoveAsync(sourcePath, ticket.Token);
-                string path = await CutoutClient.SaveAsync(asset, null, ticket.Token);
-                bool registered = false;
-                try
-                {
-                    registered = await ArtifactCaptureService.Current.CaptureFileAsync(
-                        path, "image", string.IsNullOrWhiteSpace(asset.FileName) ? Path.GetFileName(path) : asset.FileName, "create-workspace",
-                        new { operation = "cutout", source = Path.GetFileName(sourcePath), mediaType = asset.MediaType, width = asset.Width, height = asset.Height, seconds = asset.DurationSeconds },
-                        markFinal: true, CancellationToken.None) is not null;
-                }
-                catch (Exception ex)
-                {
-                    // A failed index write must not hide a successfully saved result.
-                    Log.Write("Cutout Artifact Workspace registration failed: " + ex.GetType().Name);
-                }
+                string? path = await ReviewedCutoutClient.RemoveAndSaveAsync(exact, core, OwnsSource, ticket.Token);
+                if (!OwnsSource()) { FinishOperation(ticket); return; }
+                if (path is null) { FinishOperation(ticket, Unconfirmed()); return; }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path, isCutout: true);
                 SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Cutout Engine", Model = "BiRefNet-lite (ONNX, MIT)", IsLocal = true });
-                FinishOperation(ticket, registered
-                    ? T("Background removed locally; the transparent PNG is registered in Artifact Workspace.",
-                        "Sfondo rimosso in locale; il PNG trasparente è registrato nell'area di lavoro degli artefatti.")
-                    : T("Background removed and PNG saved locally; Artifact Workspace registration could not be confirmed.",
-                        "Sfondo rimosso e PNG salvato in locale; registrazione nell'area di lavoro degli artefatti non confermata."));
+                FinishOperation(ticket, T("Cutout PNG saved locally. It was not added to a project or shared.",
+                    "PNG del ritaglio salvato in locale. Non è stato aggiunto a un progetto né condiviso."));
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, T("Background removal cancelled.", "Rimozione dello sfondo annullata.")); }
-            catch (Exception ex) { FinishOperation(ticket, T("Background removal failed: ", "Rimozione dello sfondo non riuscita: ") + ex.Message); }
+            catch (OperationCanceledException)
+            {
+                FinishOperation(ticket, OwnsSource() ? Unconfirmed() : null);
+            }
+            catch (InvalidDataException ex) when (ex.Message == ReviewedCutoutTransport.SourceChanged)
+            {
+                FinishOperation(ticket, OwnsSource() ? T("The image changed after review. Choose it again; nothing was sent.",
+                    "L’immagine è cambiata dopo il controllo. Sceglila di nuovo: non è stato inviato nulla.") : null);
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException
+                or InvalidDataException or JsonException or InvalidOperationException or FormatException or NotSupportedException)
+            {
+                FinishOperation(ticket, OwnsSource() ? Unconfirmed() : null);
+            }
         }
     }
 }

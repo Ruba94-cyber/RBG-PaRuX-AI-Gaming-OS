@@ -178,6 +178,8 @@ namespace PaRuX.Views
             _editSourcePath = path;
             _editSourceLabel.Text = Path.GetFileName(path);
             _inpaintReviewedSource = null;
+            _cutoutSourcePreview.Source = null;
+            _cutoutSourcePreview.Visibility = Visibility.Collapsed;
             FinishInpaintStroke();
             _inpaintMask = null;
             _inpaintOverlay = null;
@@ -214,6 +216,8 @@ namespace PaRuX.Views
                 _inpaintMask = mask;
                 _inpaintOverlay = overlay;
                 _inpaintReviewedSource = reviewed;
+                _cutoutSourcePreview.Source = bitmap; // same decoded review; no file reopen
+                _cutoutSourcePreview.Visibility = Visibility.Visible;
                 _inpaintCanvas.Visibility = Visibility.Visible;
                 RefreshInpaintOverlay();
             }
