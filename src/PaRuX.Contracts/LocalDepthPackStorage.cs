@@ -119,6 +119,60 @@ public static class LocalDepthPackStorage
         }
     }
 
+    /// <summary>Holds the existing ordinary Windows directory chain for an optional local read.
+    /// No creation, recall, enumeration, writes, or link traversal are admitted.</summary>
+    internal static HeldLocalReadDirectory? TryOpenExistingLocalReadDirectory(string path, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsFixedLocation(path)) throw InvalidLocation();
+        try
+        {
+            FolderLease held = FolderLease.Open(path, createMissing: false, ct);
+            return new(held.Path, held);
+        }
+        catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    internal sealed class HeldLocalReadDirectory(string directory, IDisposable lease) : IDisposable
+    {
+        private bool _disposed;
+
+        internal FileStream? TryOpenLeaf(string leaf, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_disposed || leaf is "" or "." or ".." || !leaf.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-'))
+                throw InvalidLocation();
+            string path = System.IO.Path.Combine(directory, leaf);
+            if (!IsOrdinaryDosPath(path)) throw InvalidLocation();
+            SafeFileHandle? held = null;
+            try
+            {
+                held = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
+                ct.ThrowIfCancellationRequested();
+                var stream = new FileStream(held, FileAccess.Read, 8192, isAsync: false);
+                held = null; // The stream owns the handle.
+                return stream;
+            }
+            catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+            finally { held?.Dispose(); }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            lease.Dispose();
+        }
+    }
+
     private static bool IsFixedLocation(string requested)
     {
         if (!OperatingSystem.IsWindows()) return false;

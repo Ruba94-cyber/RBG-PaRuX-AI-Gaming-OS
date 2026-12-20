@@ -424,6 +424,140 @@ namespace PaRuX.Services
             }
         }
 
+        internal async Task<StagedMsiReviewState> CheckStagedUpdateAsync(AppReleaseStatus release, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string? dataRoot = PaRuX.Contracts.PaRuXDataRoot.ReadResolvedPath();
+            bool CurrentScope() => PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate
+                && !PaRuX.Contracts.CorporateMode.IsActive && dataRoot is not null
+                && string.Equals(dataRoot, PaRuX.Contracts.PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
+            if (!CurrentScope() || !release.SecureInstallerReady || release.SignedManifest is not { } reviewed
+                || release.SignedEnvelopeJson is not { Length: > 0 } json
+                || Encoding.UTF8.GetByteCount(json) > SignedAppUpdateVerifier.MaximumEnvelopeBytes)
+                return StagedMsiReviewState.Unconfirmed;
+            try
+            {
+                var manifest = SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, json, ReleaseTrustAnchor.PublicKeyPem);
+                RequireNewerMsiVersion(CurrentVersion, manifest.Version);
+                if (!CurrentScope()) return StagedMsiReviewState.Unconfirmed;
+                var state = await ObserveStagedFilesAsync(dataRoot!, manifest, Encoding.UTF8.GetBytes(json), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return CurrentScope() ? state : StagedMsiReviewState.Unconfirmed;
+            }
+            catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
+        }
+
+        // Caller already re-authenticated the exact signed envelope. This observes
+        // only its canonical existing cache leaves, not other releases or pending files.
+        internal static async Task<StagedMsiReviewState> ObserveStagedFilesAsync(string dataRoot,
+            SignedAppUpdateManifest manifest, byte[] verifiedEnvelope, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (verifiedEnvelope.Length is 0 or > SignedAppUpdateVerifier.MaximumEnvelopeBytes
+                    || !Path.IsPathFullyQualified(dataRoot)) return StagedMsiReviewState.Unconfirmed;
+                dataRoot = Path.GetFullPath(dataRoot);
+                if (OperatingSystem.IsWindows() && (PaRuX.Contracts.CorporateModelImportPolicy.GetApprovedLocalPath(dataRoot) is null
+                    || new DriveInfo(Path.GetPathRoot(dataRoot)!).DriveType != DriveType.Fixed))
+                    return StagedMsiReviewState.Unconfirmed;
+
+                byte[] expected = verifiedEnvelope.AsSpan().ToArray();
+                string msiPath = ManagedMsiCachePath(dataRoot, manifest);
+                string directory = Path.GetDirectoryName(msiPath)!;
+                string envelopePath = ExactEnvelopeCachePath(directory, expected);
+                if (OperatingSystem.IsWindows())
+                {
+                    using var lease = PaRuX.Contracts.LocalDepthPackStorage.TryOpenExistingLocalReadDirectory(directory, ct);
+                    if (lease is null)
+                    {
+                        using var repeated = PaRuX.Contracts.LocalDepthPackStorage.TryOpenExistingLocalReadDirectory(directory, ct);
+                        return repeated is null ? StagedMsiReviewState.NothingStaged : StagedMsiReviewState.Unconfirmed;
+                    }
+                    return await ObserveHeldStagedFilesAsync(lease.TryOpenLeaf, Path.GetFileName(msiPath),
+                        Path.GetFileName(envelopePath), manifest, expected, ct).ConfigureAwait(false);
+                }
+
+                // Deterministic non-Windows fixture path; the Desktop/installer are Windows only.
+                var state = PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(directory);
+                if (state == PaRuX.Contracts.DirectoryObservation.Missing)
+                    return PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(directory) == state
+                        ? StagedMsiReviewState.NothingStaged : StagedMsiReviewState.Unconfirmed;
+                RequireOrdinaryCacheDirectory(directory);
+
+                var msi = ObserveStagedCacheLeaf(msiPath);
+                var envelope = ObserveStagedCacheLeaf(envelopePath);
+                ct.ThrowIfCancellationRequested();
+                // Both streams stay held through verification and metadata readback.
+                // This is observation of these exact bytes, not a future reuse receipt.
+                await using FileStream? heldMsi = msi is not null ? OpenStagedRead(msiPath) : null;
+                await using FileStream? heldEnvelope = envelope is not null ? OpenStagedRead(envelopePath) : null;
+                if (heldEnvelope is not null) await VerifyExactEnvelopeBytesAsync(heldEnvelope, expected, ct).ConfigureAwait(false);
+                if (heldMsi is not null) await MsiAppUpdatePackage.VerifyHeldPackageAsync(heldMsi, manifest, ct).ConfigureAwait(false);
+                if (ObserveStagedCacheLeaf(msiPath) != msi || ObserveStagedCacheLeaf(envelopePath) != envelope)
+                    return StagedMsiReviewState.Unconfirmed;
+                ct.ThrowIfCancellationRequested();
+                return StagedFilesState(msi is not null, envelope is not null);
+            }
+            catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
+        }
+
+        // The native directory lease remains held for all these reads, and each
+        // existing file remains open with no write/delete share. Null means the
+        // exact leaf was confirmed missing, not that opening it failed.
+        internal static async Task<StagedMsiReviewState> ObserveHeldStagedFilesAsync(
+            Func<string, CancellationToken, FileStream?> openOptionalLeaf, string msiName, string envelopeName,
+            SignedAppUpdateManifest manifest, byte[] expected, CancellationToken ct)
+        {
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                await using FileStream? msi = openOptionalLeaf(msiName, ct);
+                await using FileStream? envelope = openOptionalLeaf(envelopeName, ct);
+                if (envelope is not null) await VerifyExactEnvelopeBytesAsync(envelope, expected, ct).ConfigureAwait(false);
+                if (msi is not null) await MsiAppUpdatePackage.VerifyHeldPackageAsync(msi, manifest, ct).ConfigureAwait(false);
+
+                await using FileStream? appearedMsi = msi is null ? openOptionalLeaf(msiName, ct) : null;
+                await using FileStream? appearedEnvelope = envelope is null ? openOptionalLeaf(envelopeName, ct) : null;
+                ct.ThrowIfCancellationRequested();
+                if (appearedMsi is not null || appearedEnvelope is not null)
+                    return StagedMsiReviewState.Unconfirmed;
+                return StagedFilesState(msi is not null, envelope is not null);
+            }
+            catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
+        }
+
+        private static StagedMsiReviewState StagedFilesState(bool msi, bool envelope) => (msi, envelope) switch
+        {
+            (true, true) => StagedMsiReviewState.VerifiedPair,
+            (true, false) => StagedMsiReviewState.VerifiedMsiOnly,
+            (false, true) => StagedMsiReviewState.ExactEnvelopeOnly,
+            _ => StagedMsiReviewState.NothingStaged
+        };
+
+        private readonly record struct CacheLeafObservation(long Length, DateTime WriteUtc, DateTime CreationUtc);
+
+        private static CacheLeafObservation? ObserveStagedCacheLeaf(string path)
+        {
+            if (!ObserveOrdinaryCacheLeaf(path)) return null;
+            var metadata = new FileInfo(path);
+            if (!metadata.Exists || (metadata.Attributes & (PaRuX.Contracts.CorporatePackagePathObservation.UnavailableLocalPath
+                | FileAttributes.Directory)) != 0)
+                throw new InvalidDataException("An update cache entry changed during observation.");
+            return new(metadata.Length, metadata.LastWriteTimeUtc, metadata.CreationTimeUtc);
+        }
+
+        private static FileStream OpenStagedRead(string path)
+        {
+            if (!ObserveOrdinaryCacheLeaf(path)) throw new InvalidDataException("A staged update file disappeared.");
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+
+        private static bool IsCacheObservationFailure(Exception ex) =>
+            ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or InvalidOperationException
+                or System.Security.SecurityException or JsonException or CryptographicException;
+
         internal async Task<string> PersistVerifiedEnvelopeForHandoffAsync(AppReleaseStatus release, string downloadedMsi,
             CancellationToken ct)
         {
@@ -455,26 +589,30 @@ namespace PaRuX.Services
 
             // Freeze the exact bytes that were just authenticated by the caller.
             byte[] expected = verifiedBytes.AsSpan().ToArray();
-            string envelopeDigest = Convert.ToHexStringLower(SHA256.HashData(expected));
-            string finalPath = Path.Combine(expectedDirectory, "envelope-" + envelopeDigest + ".json");
+            string finalPath = ExactEnvelopeCachePath(expectedDirectory, expected);
             return await ReuseOrStageVerifiedCacheFileAsync(finalPath,
                 (stream, token) => stream.WriteAsync(expected.AsMemory(), token).AsTask(), VerifyExactAsync, ct)
                 .ConfigureAwait(false);
 
             async Task VerifyExactAsync(string path, CancellationToken token)
             {
-                if (!ObserveOrdinaryCacheLeaf(path))
-                    throw new InvalidDataException("The exact signed envelope could not be verified in the cache.");
-                await using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192,
-                    FileOptions.Asynchronous | FileOptions.SequentialScan);
-                if (held.Length != expected.Length)
-                    throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
-                byte[] observed = new byte[expected.Length];
-                await held.ReadExactlyAsync(observed, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                if (held.ReadByte() != -1 || !observed.AsSpan().SequenceEqual(expected))
-                    throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
+                await using FileStream held = OpenStagedRead(path);
+                await VerifyExactEnvelopeBytesAsync(held, expected, token).ConfigureAwait(false);
             }
+        }
+
+        private static string ExactEnvelopeCachePath(string directory, byte[] bytes) =>
+            Path.Combine(directory, "envelope-" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + ".json");
+
+        private static async Task VerifyExactEnvelopeBytesAsync(FileStream held, byte[] expected, CancellationToken ct)
+        {
+            if (held.Length != expected.Length)
+                throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
+            byte[] observed = new byte[expected.Length];
+            await held.ReadExactlyAsync(observed, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (held.ReadByte() != -1 || !observed.AsSpan().SequenceEqual(expected))
+                throw new InvalidDataException("The existing signed envelope conflicts with the exact reviewed bytes.");
         }
 
         internal static Task<string> StageVerifiedMsiAsync(string finalPath,
@@ -876,6 +1014,8 @@ namespace PaRuX.Services
             [JsonExtensionData] public Dictionary<string, JsonElement>? ReleaseFields { get; set; }
         }
     }
+
+    internal enum StagedMsiReviewState { Unconfirmed, NothingStaged, VerifiedPair, VerifiedMsiOnly, ExactEnvelopeOnly }
 
     public sealed class AppReleaseStatus
     {

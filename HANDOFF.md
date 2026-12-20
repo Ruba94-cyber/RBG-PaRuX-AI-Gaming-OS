@@ -1,3 +1,9 @@
+## 2026-12-20 — Check exact staged update files without installing
+
+Linked cache/staging and inert update transport: 94 passed versus 82 inherited baseline; exact desktop callback stand-in: 13 passed. Future installation still re-verifies and requires its separate explicit approval. Native Windows custody/UI, real certificates, UAC, actual MSI and signed installer lifecycle: NOT RUN.
+
+Integration range base `aecbfdc`.
+
 ## 2026-12-20 — Keep exact text filename citations current after a verified move
 
 Linked actual KnowledgeIndex and SQLite: 95 passed versus 90 unchanged baseline, with five expected new failures. The same bytes must be reobserved, user body text and independent sources stay unchanged, and a late failure rolls back FTS, trigram, header and file changes. Native Windows path custody and filesystem acceptance: NOT RUN.

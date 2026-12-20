@@ -46,6 +46,7 @@ namespace PaRuX.Views
         private readonly UpdateManagerSession _session = new();
         private CancellationTokenSource? _operation;
         private CancellationTokenSource? _msiDownload;
+        private CancellationTokenSource? _msiCacheReview;
         private CancellationTokenSource? _cancelPending;
         private string? _activeInstallId;
         private ReviewedComfyRuntimeOffer? _activeComfyOffer;
@@ -70,6 +71,7 @@ namespace PaRuX.Views
         {
             _session.Hide();
             _msiDownload?.Cancel();
+            _msiCacheReview?.Cancel();
         }
 
         public async void OnShown() => await RefreshAsync();
@@ -137,7 +139,12 @@ namespace PaRuX.Views
 
         private async Task RefreshAsync()
         {
-            if (Visibility != Visibility.Visible || _session.BeginRefresh() is not { } revision) return;
+            if (Visibility != Visibility.Visible) return;
+            if (_session.BeginRefresh() is not { } revision)
+            {
+                _msiCacheReview?.Cancel();
+                return;
+            }
             _app.Children.Clear();
             _components.Children.Clear();
             _models.Children.Clear();
@@ -202,11 +209,19 @@ namespace PaRuX.Views
                 _app.Children.Add(new TextBlock { Text = T("Published ", "Pubblicata ") + release.PublishedUtc.Value.ToLocalTime().ToString("g"), FontSize = 12, Opacity = 0.68 });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            TextBlock? stagedStatus = null;
             if (state == UpdateSectionReadState.Read && ReviewedMsiUpdate.Capture(release) is { } reviewed)
             {
                 var install = new Button { Content = T("Download & install verified MSI", "Scarica e installa l'MSI verificato") };
                 install.Click += async (_, _) => await RunReviewedActionAsync(revision, action => InstallAppUpdateAsync(reviewed, action));
                 actions.Children.Add(install);
+                stagedStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.9 };
+                var evidence = stagedStatus;
+                var checkStaged = new Button { Content = T("Check staged update files", "Controlla i file di aggiornamento preparati") };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(checkStaged, "UpdateManager_CheckStagedMsi_Button");
+                checkStaged.Click += async (_, _) => await RunReviewedActionAsync(revision,
+                    action => CheckStagedUpdateAsync(reviewed, action, checkStaged, evidence));
+                actions.Children.Add(checkStaged);
             }
             if (state == UpdateSectionReadState.Read && release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
             {
@@ -215,6 +230,7 @@ namespace PaRuX.Views
                 actions.Children.Add(open);
             }
             if (actions.Children.Count > 0) _app.Children.Add(actions);
+            if (stagedStatus is not null) _app.Children.Add(stagedStatus);
 
             // Store edition: no MSI/GitHub self-update story to explain; the Store owns app updates.
             if (!PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate) return state;
@@ -240,6 +256,50 @@ namespace PaRuX.Views
             {
                 SetBusy(false);
                 if (_session.EndAction(action)) await RefreshAsync();
+            }
+        }
+
+        private async Task CheckStagedUpdateAsync(ReviewedMsiUpdate reviewed, UpdateManagerSession.ActionLease action,
+            Button button, TextBlock result)
+        {
+            var root = XamlRoot;
+            bool OwnsCard() => _session.IsCurrent(action) && !App.IsShuttingDown && root is not null
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
+                && ReferenceEquals(result.XamlRoot, root);
+            if (!OwnsCard() || !button.IsEnabled) return;
+            using var check = new CancellationTokenSource();
+            _msiCacheReview = check;
+            CancellationToken ct = check.Token;
+            button.IsEnabled = false;
+            result.Text = T("Checking local update files only…", "Controllo dei soli file di aggiornamento locali…");
+            string unconfirmed = T("The staged update files could not be confirmed. This check did not change any files.",
+                "Impossibile confermare i file di aggiornamento preparati. Il controllo non ha modificato alcun file.");
+            try
+            {
+                var state = await AppUpdateClient.Current.CheckStagedUpdateAsync(reviewed.ToDownloadRequest(), ct);
+                if (!OwnsCard() || ct.IsCancellationRequested || _msiCacheReview != check) return;
+                result.Text = state switch
+                {
+                    StagedMsiReviewState.VerifiedPair => T("The staged MSI and its exact signed envelope were verified. A future install still requires fresh verification and approval.",
+                        "L’MSI preparato e la sua busta firmata esatta sono stati verificati. L’installazione richiederà comunque una nuova verifica e approvazione."),
+                    StagedMsiReviewState.VerifiedMsiOnly => T("The staged MSI was verified, but its exact signed envelope is not staged.",
+                        "L’MSI preparato è stato verificato, ma la sua busta firmata esatta non è stata preparata."),
+                    StagedMsiReviewState.ExactEnvelopeOnly => T("The exact signed envelope is staged, but its MSI is not staged.",
+                        "La busta firmata esatta è stata preparata, ma l’MSI non è stato preparato."),
+                    StagedMsiReviewState.NothingStaged => T("No staged files were found for this exact update.",
+                        "Nessun file preparato trovato per questo aggiornamento esatto."),
+                    _ => unconfirmed
+                };
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (OwnsCard() && !ct.IsCancellationRequested && _msiCacheReview == check) result.Text = unconfirmed;
+            }
+            finally
+            {
+                if (_msiCacheReview == check) _msiCacheReview = null;
+                if (OwnsCard()) button.IsEnabled = true;
             }
         }
 

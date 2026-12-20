@@ -276,11 +276,15 @@ namespace PaRuX.Services
             if (!string.Equals(Path.GetExtension(msiPath), ".msi", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The downloaded PaRuX update is not an MSI package.");
 
-            long signedLength = manifest.PackageSizeBytes;
-            if (signedLength <= 0 || signedLength > SignedAppUpdateVerifier.MaximumPackageBytes)
-                throw new InvalidDataException("The signed MSI size is outside the allowed bound.");
-
+            _ = RequireSignedPackageLength(manifest);
             await using FileStream stream = new(msiPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await VerifyHeldPackageAsync(stream, manifest, ct).ConfigureAwait(false);
+        }
+
+        // Reuse the package verifier without closing a caller-owned exact read handle.
+        internal static async Task VerifyHeldPackageAsync(FileStream stream, SignedAppUpdateManifest manifest, CancellationToken ct)
+        {
+            long signedLength = RequireSignedPackageLength(manifest);
             if (stream.Length != signedLength)
                 throw new InvalidDataException("The downloaded MSI size does not match the signed manifest.");
 
@@ -307,6 +311,10 @@ namespace PaRuX.Services
             }
             finally { ArrayPool<byte>.Shared.Return(rented); }
         }
+
+        private static long RequireSignedPackageLength(SignedAppUpdateManifest manifest) =>
+            manifest.PackageSizeBytes is > 0 and <= SignedAppUpdateVerifier.MaximumPackageBytes
+                ? manifest.PackageSizeBytes : throw new InvalidDataException("The signed MSI size is outside the allowed bound.");
 
         /// <summary>Arguments for an explicit interactive Windows Installer upgrade. No shell is used.</summary>
         public static string BuildInteractiveInstallArguments(string msiPath)
