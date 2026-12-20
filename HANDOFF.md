@@ -1,3 +1,9 @@
+## 2026-12-20 — Audit exact-reviewed model transfer requests
+
+Actual linked Corporate audit middleware, ASP.NET route context and Models classifier passed 30/30 versus 27/30 on the exact original baseline. The three new cases cover success, conflict and denial for the exact-reviewed start; the adjacent metadata review remains unaudited. No desktop authentication, real transfer, durable audit storage or Windows run.
+
+Base `481df6a`.
+
 ## 2026-12-20 — Promote verified named overviews beyond their ranked prefix
 
 Actual linked Document Chat planner, KnowledgeIndex and SQLite/FTS passed 28/28 versus 27/28 on the exact original baseline. The new ranking-to-plan case preserves the cited chunk and obtains its units from the verified indexed continuation, without repeating the short prefix. Same-chunk conflicts, previous versions, synthetic Office formats, bounded passages and existing source restrictions were checked. No live Core, real Office, model or native Windows run.

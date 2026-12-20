@@ -65,6 +65,7 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/models/download-plan/start"] = "model.transfer.plan_start.request",
         ["POST /api/v1/models/download-plan/start-verified"] = "model.transfer.plan_start_verified.request",
         ["POST /api/v1/models/download-plan/start-publisher-pinned"] = "model.transfer.plan_start_publisher_pinned.request",
+        ["POST /api/v1/models/download-plan/start-exact-reviewed"] = "model.transfer.plan_start_exact_reviewed.request",
         ["POST /api/v1/models/downloads/{id}/pause"] = "model.transfer.pause.request",
         ["POST /api/v1/models/downloads/{id}/cancel"] = "model.transfer.cancel.request",
         ["DELETE /api/v1/models/downloads/{id}"] = "model.transfer.remove.request",

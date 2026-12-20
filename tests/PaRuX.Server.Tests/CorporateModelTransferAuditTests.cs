@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -21,10 +22,22 @@ public sealed class CorporateModelTransferAuditTests
     [InlineData("PUT", "/api/v1/models/download-credentials", "credential_set", 400, "rejected http=400")]
     [InlineData("DELETE", "/api/v1/models/download-credentials", "credential_clear", 204, "success http=204")]
     [InlineData("PUT", "/api/v1/models/download-settings", "settings", 204, "success http=204")]
-    public async Task Managed_model_transfer_controls_record_only_the_http_outcome(
-        string method, string template, string action, int status, string outcome)
+    public Task Managed_model_transfer_controls_record_only_the_http_outcome(
+        string method, string template, string action, int status, string outcome) =>
+        AssertRedactedOutcome(method, template, action, status, outcome, "device:transfer-audit-fixture");
+
+    [Theory]
+    [InlineData("desktop", 200, "success http=200")]
+    [InlineData("desktop", 409, "rejected http=409")]
+    [InlineData("device:transfer-audit-fixture", 403, "denied http=403")]
+    public Task Exact_reviewed_start_records_the_http_outcome(
+        string principal, int status, string outcome) =>
+        AssertRedactedOutcome("POST", "/api/v1/models/download-plan/start-exact-reviewed",
+            "plan_start_exact_reviewed", status, outcome, principal);
+
+    private static async Task AssertRedactedOutcome(
+        string method, string template, string action, int status, string outcome, string principal)
     {
-        const string principal = "device:transfer-audit-fixture";
         var ctx = new DefaultHttpContext();
         ctx.Request.Method = method;
         ctx.Request.Path = "/private-actual-path";
@@ -48,10 +61,13 @@ public sealed class CorporateModelTransferAuditTests
         Assert.Equal(("http.model.transfer." + action + ".request", CorporateAuditMiddleware.Actor(principal), outcome),
             Assert.Single(entries));
         Assert.Equal(0, requestBody.Position);
+        Assert.Equal(AuditHistoryCategory.Models, AuditHistoryCategoryClassifier.Classify(entries[0].Action));
     }
 
     [Theory]
     [InlineData("GET", "/api/v1/models/download-plan")]
+    [InlineData("GET", "/api/v1/models/download-plan/exact-review")]
+    [InlineData("POST", "/api/v1/models/download-plan/exact-review")]
     [InlineData("GET", "/api/v1/models/downloads")]
     [InlineData("GET", "/api/v1/models/downloads/{id}")]
     [InlineData("GET", "/api/v1/models/download-credentials")]
