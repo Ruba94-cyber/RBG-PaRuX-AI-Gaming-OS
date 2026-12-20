@@ -96,7 +96,10 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         queryParams.Add("direction=-1");
         queryParams.Add("limit=" + PageSize);
         queryParams.Add("expand[]=downloads&expand[]=likes&expand[]=lastModified&expand[]=gated&expand[]=tags&expand[]=pipeline_tag&expand[]=sha&expand[]=cardData&expand[]=private&expand[]=disabled");
-        string? url = _root + "/api/models?" + string.Join('&', queryParams);
+        var route = new Uri(_root + "/api/models?" + string.Join('&', queryParams));
+        string? url = route.AbsoluteUri;
+        string[] originalParameters = ReadQueryParameters(route).Order(StringComparer.Ordinal).ToArray();
+        var requestedPages = new HashSet<string>(StringComparer.Ordinal);
         var repos = new List<MediaRepoSummary>();
         string? etag = null;
         int pageLimit = Math.Max(1, query.MaxPages);
@@ -106,7 +109,10 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
         string? validator = requestedTag?.ToString();
         for (int page = 0; page < pageLimit && url is not null; page++)
         {
-            using HttpResponseMessage response = await GetAsync(url, page == 0 ? validator : null, null, ct).ConfigureAwait(false);
+            string? expectedCursor = SearchCursor(new Uri(url));
+            using HttpResponseMessage response = await GetAsync(url, page == 0 ? validator : null, null, ct,
+                candidate => SameSearchPage(candidate) && SearchCursor(candidate) == expectedCursor,
+                "unexpected_search_page").ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
                 if (page != 0 || requestedTag is null
@@ -118,10 +124,68 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             if (pageLimit == 1) etag = ReadPageValidator(response)?.ToString();
             string json = await ReadBoundedStringAsync(response, MaxJsonBytes, ct).ConfigureAwait(false);
             repos.AddRange(ParseSearch(json));
-            url = NextLink(response);
+            url = page + 1 < pageLimit ? NextLink(response) : null;
+            if (url != null)
+            {
+                if (!Uri.TryCreate(route, url, out Uri? next) || !SameSearchResource(next))
+                    throw new MediaDiscoveryFetchException("unexpected_search_page");
+                string[] linkedParameters = ReadQueryParameters(next);
+                string[] cursorParameters = linkedParameters.Where(IsSearchCursor).ToArray();
+                if (cursorParameters is not [var cursor] || cursor.Length == "cursor=".Length
+                    || !MatchesPublisherLink(linkedParameters.Where(p => !IsSearchCursor(p)).ToArray())
+                    || !requestedPages.Add(cursor))
+                    throw new MediaDiscoveryFetchException("unexpected_search_page");
+                // Never send the publisher's query verbatim: even a cursor-only
+                // continuation or an equivalent projection uses our original query.
+                url = route.AbsoluteUri + "&" + cursor;
+            }
         }
         return new MediaSearchPage(false, etag, repos);
+
+        bool SameSearchResource(Uri candidate) =>
+            string.Equals(candidate.GetLeftPart(UriPartial.Authority), _root, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(candidate.AbsolutePath, route.AbsolutePath, StringComparison.Ordinal)
+            && string.IsNullOrEmpty(candidate.UserInfo) && string.IsNullOrEmpty(candidate.Fragment);
+
+        bool MatchesPublisherLink(string[] fixedParameters)
+        {
+            if (fixedParameters.Length == 0) return true;
+            // Hub pagination writes repeated expand= values for our expand[]=
+            // request. Only permit that exact alias with the identical projection.
+            const string hubExpand = "expand=";
+            const string requestExpand = "expand%5B%5D=";
+            if (fixedParameters.Any(p => p.StartsWith(hubExpand, StringComparison.Ordinal)))
+            {
+                if (fixedParameters.Any(p => p.StartsWith(requestExpand, StringComparison.Ordinal))) return false;
+                fixedParameters = fixedParameters.Select(p => p.StartsWith(hubExpand, StringComparison.Ordinal)
+                    ? requestExpand + p[hubExpand.Length..] : p).ToArray();
+            }
+            return fixedParameters.Order(StringComparer.Ordinal).SequenceEqual(originalParameters, StringComparer.Ordinal);
+        }
+
+        bool SameSearchPage(Uri candidate)
+        {
+            if (!SameSearchResource(candidate)) return false;
+            string[] parameters = ReadQueryParameters(candidate);
+            string[] cursors = parameters.Where(IsSearchCursor).ToArray();
+            return (cursors.Length == 0 || (cursors.Length == 1 && cursors[0].Length > "cursor=".Length))
+                && parameters.Where(p => !IsSearchCursor(p)).Order(StringComparer.Ordinal)
+                    .SequenceEqual(originalParameters, StringComparer.Ordinal);
+        }
     }
+
+    private static string? SearchCursor(Uri uri) => ReadQueryParameters(uri).FirstOrDefault(IsSearchCursor);
+
+    private static bool IsSearchCursor(string parameter) => parameter.StartsWith("cursor=", StringComparison.Ordinal);
+
+    private static string[] ReadQueryParameters(Uri uri) => uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+        .Select(part =>
+        {
+            int divider = part.IndexOf('=');
+            return divider < 0 ? Normalize(part) : Normalize(part[..divider]) + "=" + Normalize(part[(divider + 1)..]);
+        }).ToArray();
+
+    private static string Normalize(string escaped) => Uri.EscapeDataString(WebUtility.UrlDecode(escaped));
 
     private static EntityTagHeaderValue? ParsePageValidator(string? value) =>
         value is { Length: > 0 and <= 1024 }
@@ -239,13 +303,13 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
     }
 
     private async Task<HttpResponseMessage> GetAsync(string url, string? ifNoneMatch, (long From, long To)? range, CancellationToken ct,
-        Func<Uri, bool>? resourceAllowed = null)
+        Func<Uri, bool>? resourceAllowed = null, string resourceError = "unexpected_tree_page")
     {
         for (int hop = 0; hop <= MaxRedirects; hop++)
         {
             Uri uri = new(url);
             if (!IsAllowedHost(uri)) throw new MediaDiscoveryFetchException("unsafe_redirect");
-            if (resourceAllowed != null && !resourceAllowed(uri)) throw new MediaDiscoveryFetchException("unexpected_tree_page");
+            if (resourceAllowed != null && !resourceAllowed(uri)) throw new MediaDiscoveryFetchException(resourceError);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("PaRuX/1.0");
             if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);

@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind media publisher pages to the admitted search query
+
+Actual linked media discovery provider with controlled transport and xUnit passed 36/36 versus 18/36 on the exact original baseline. Public metadata-only first-page observations returned HTTP 200 and verified the publisher's projection-key alias in the continuation link. Live second-page completion remains NOT RUN; a separate two-page smoke attempt timed out on the first request. No weights, accounts, native WinUI or renderer were used.
+
+Base `5c16702`.
+
 ## 2026-12-20 — Report unconfirmed Corporate offline model files honestly
 
 Actual linked Corporate readiness Contracts and xUnit passed 77/77 versus 70/77 on the exact original baseline, using isolated local file fixtures and injected observations. An inaccessible or disappearing model is not treated as missing when it is the only candidate; a readable alternate and existing package pin behavior are preserved. No package extraction, runtime launch, ACL, corporate policy or native Windows run.
