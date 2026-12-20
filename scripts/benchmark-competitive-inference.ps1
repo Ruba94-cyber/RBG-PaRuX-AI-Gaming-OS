@@ -1,3 +1,5 @@
+#requires -Version 7.3
+# The existing cancellable StreamReader.ReadLineAsync overload requires .NET 7.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$PaRuXEndpoint,
@@ -74,8 +76,20 @@ function Assert-CompetitiveWorkloadSchedule([int[]]$contexts, [int[]]$parallelis
     }
 }
 
+function Get-FrozenPromptDigests([int[]]$contexts, [int]$outputLimit) {
+    $sequenceLength = Get-ReferenceSequenceLength $outputLimit
+    $digests = @{}
+    foreach ($context in $contexts) {
+        $prompt = New-ContextPrompt $context $sequenceLength
+        $digests[$context] = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData(
+            [Text.Encoding]::UTF8.GetBytes($prompt))).ToLowerInvariant()
+    }
+    return $digests
+}
+
 # Refuse ambiguous cells before preparing the transport, output or benchmark.
 Assert-CompetitiveWorkloadSchedule $ContextTargets $Concurrency $MaxOutputTokens
+$frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
 
 # External HTTP benchmark. PaRuX does not load competitor code. The OpenAI-compatible endpoints
 # receive the same prompt and sampling settings with their respective model IDs. A completed HTTP response is not
@@ -84,29 +98,16 @@ Assert-CompetitiveWorkloadSchedule $ContextTargets $Concurrency $MaxOutputTokens
 # and no hidden-reasoning ambiguity. Missing evidence is INCONCLUSIVE, never
 # estimated as characters/4 and never allowed to promote a winner.
 if (-not ('PaRuXCompetitiveHttpBench' -as [type])) {
-    # Reference the assemblies that actually back the using directives below, resolved from the
-    # running process rather than named as files. "System.Net.Http.dll" alone was enough on Windows
-    # PowerShell's full framework, but under PowerShell 7 the compiler starts from a minimal set and
-    # the very first using - System.Linq - failed with CS0234, so this benchmark could not run at all
-    # in a freshly started shell.
-    # Referencing the loaded runtime wholesale, rather than naming assemblies one at a time: the
-    # first attempt named System.Net.Http.dll, the next added Linq and friends, and each round
-    # surfaced another transitively required assembly (System.Net.Primitives for HttpStatusCode).
-    # The set a benchmark needs is not worth maintaining by hand.
-    # Load the JSON assembly before taking the Add-Type reference inventory.
-    $null = [System.Text.Json.JsonDocument].Assembly
-    $benchReferences = [AppDomain]::CurrentDomain.GetAssemblies() |
-        Where-Object { -not $_.IsDynamic -and $_.Location } |
-        Select-Object -ExpandProperty Location |
-        Sort-Object -Unique
-
-    Add-Type -Language CSharp -ReferencedAssemblies $benchReferences -TypeDefinition @'
+    # Keep PowerShell's matching reference assemblies. Replacing them with
+    # loaded implementation binaries can fail on a fresh PowerShell process.
+    Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -115,6 +116,7 @@ using System.Threading.Tasks;
 
 public sealed class PaRuXBenchResult
 {
+    public string PromptContentSha256 { get; set; }
     public bool Success { get; set; }
     public bool Comparable { get; set; }
     public string Error { get; set; }
@@ -137,6 +139,72 @@ public sealed class PaRuXBenchResult
     public int CompletionTokens { get; set; }
     public int OutputCharacters { get; set; }
     public string TokenSource { get; set; }
+}
+
+// The witness covers the decoded UTF-8 bytes of the one scheduled user message,
+// not JSON escapes, other request members, provider tokenization, or server execution.
+public sealed class PaRuXBenchmarkRequest
+{
+    internal string Body { get; }
+    public string PromptContentSha256 { get; }
+
+    private PaRuXBenchmarkRequest(string body, string digest)
+    {
+        Body = body;
+        PromptContentSha256 = digest;
+    }
+
+    private static bool HasExactProperties(JsonElement element, params string[] names)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        int seen = 0;
+        foreach (var member in element.EnumerateObject())
+        {
+            int index = Array.IndexOf(names, member.Name);
+            if (index < 0 || (seen & (1 << index)) != 0) return false;
+            seen |= 1 << index;
+        }
+        return seen == (1 << names.Length) - 1;
+    }
+
+    public static PaRuXBenchmarkRequest PrepareScheduled(string body, string frozenFixturePrompt,
+        string expectedDigest, string model, int outputLimit)
+    {
+        using (var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 5 }))
+        {
+            var root = document.RootElement;
+            if (!HasExactProperties(root, "model", "stream", "stream_options", "temperature", "max_tokens", "messages")
+                || root.GetProperty("model").ValueKind != JsonValueKind.String
+                || !string.Equals(root.GetProperty("model").GetString(), model, StringComparison.Ordinal)
+                || root.GetProperty("stream").ValueKind != JsonValueKind.True
+                || root.GetProperty("temperature").ValueKind != JsonValueKind.Number
+                || root.GetProperty("temperature").GetDouble() != 0
+                || root.GetProperty("max_tokens").ValueKind != JsonValueKind.Number
+                || !root.GetProperty("max_tokens").TryGetInt32(out int limit) || limit != outputLimit)
+                throw InvalidScope();
+            var options = root.GetProperty("stream_options");
+            var messages = root.GetProperty("messages");
+            if (!HasExactProperties(options, "include_usage") || options.GetProperty("include_usage").ValueKind != JsonValueKind.True
+                || messages.ValueKind != JsonValueKind.Array || messages.GetArrayLength() != 1
+                || !HasExactProperties(messages[0], "role", "content")
+                || messages[0].GetProperty("role").ValueKind != JsonValueKind.String
+                || messages[0].GetProperty("role").GetString() != "user"
+                || messages[0].GetProperty("content").ValueKind != JsonValueKind.String)
+                throw InvalidScope();
+            string actualPrompt = messages[0].GetProperty("content").GetString();
+            // The caller supplies only the built-in synthetic schedule. Never hash
+            // unrelated/malformed content as a substitute for its exact fixture.
+            if (string.IsNullOrEmpty(actualPrompt) || !string.Equals(actualPrompt, frozenFixturePrompt, StringComparison.Ordinal))
+                throw InvalidScope();
+            string digest = Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false, true).GetBytes(actualPrompt))).ToLowerInvariant();
+            if (!string.Equals(digest, expectedDigest, StringComparison.Ordinal))
+                throw InvalidScope();
+            return new PaRuXBenchmarkRequest(body, digest);
+        }
+    }
+
+    private static InvalidDataException InvalidScope() =>
+        new InvalidDataException("The generated benchmark request does not match the frozen fixture schedule.");
 }
 
 // A standard dispatched SSE message may span several data fields. Only an
@@ -485,7 +553,7 @@ public static class PaRuXCompetitiveHttpBench
     internal static HttpClientHandler CreateDirectHandler() =>
         new HttpClientHandler { AllowAutoRedirect = false };
 
-    public static PaRuXBenchResult[] RunMany(string endpoint, string authHeader, string token, string body, int concurrency, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput)
+    public static PaRuXBenchResult[] RunMany(string endpoint, string authHeader, string token, PaRuXBenchmarkRequest prepared, int concurrency, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput)
     {
         using (var client = new HttpClient(CreateDirectHandler()))
         {
@@ -498,10 +566,19 @@ public static class PaRuXCompetitiveHttpBench
                     client.DefaultRequestHeaders.TryAddWithoutValidation(authHeader.Trim(), token.Trim());
             }
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-            Task<PaRuXBenchResult>[] tasks = Enumerable.Range(0, concurrency)
-                .Select(_ => RunOne(client, endpoint, body, timeoutSeconds, requestedPromptTokens, expectedModel, expectedOutput)).ToArray();
-            return Task.WhenAll(tasks).GetAwaiter().GetResult();
+            return RunPrepared(client, endpoint, prepared, concurrency, timeoutSeconds,
+                requestedPromptTokens, expectedModel, expectedOutput);
         }
+    }
+
+    internal static PaRuXBenchResult[] RunPrepared(HttpClient client, string endpoint, PaRuXBenchmarkRequest prepared,
+        int concurrency, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput)
+    {
+        Task<PaRuXBenchResult>[] tasks = Enumerable.Range(0, concurrency)
+            .Select(_ => RunOne(client, endpoint, prepared.Body, timeoutSeconds, requestedPromptTokens, expectedModel, expectedOutput)).ToArray();
+        PaRuXBenchResult[] rows = Task.WhenAll(tasks).GetAwaiter().GetResult();
+        foreach (var row in rows) row.PromptContentSha256 = prepared.PromptContentSha256;
+        return rows;
     }
 
     private static async Task<PaRuXBenchResult> RunOne(HttpClient client, string endpoint, string body, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput)
@@ -807,7 +884,8 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
     $expectedOutput = ((1..$sequenceLength | ForEach-Object { $_.ToString([System.Globalization.CultureInfo]::InvariantCulture) }) -join ',')
     foreach ($context in $ContextTargets) {
         $prompt = New-ContextPrompt $context $sequenceLength
-        $body = New-RequestBody $model $prompt
+        $prepared = [PaRuXBenchmarkRequest]::PrepareScheduled(
+            (New-RequestBody $model $prompt), $prompt, $frozenPromptDigests[$context], $model, $MaxOutputTokens)
         foreach ($c in $Concurrency) {
             Write-Host ("{0}: context≈{1:N0}, concurrency={2}" -f $name,$context,$c)
             # Keep warmup requests as evidence, in a separate phase. A
@@ -816,7 +894,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                 $phase = if ($trial -le 0) { 'warmup' } else { 'measurement' }
                 $run = if ($trial -le 0) { $WarmupRuns + $trial } else { $trial }
                 $batchWatch=[Diagnostics.Stopwatch]::StartNew()
-                $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context,$model,$expectedOutput)
+                $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$prepared,$c,$TimeoutSeconds,$context,$model,$expectedOutput)
                 $batchWatch.Stop()
                 # Keep the independent whole-request batch diagnostic even when
                 # a response provides no usable visible-decode span.
@@ -856,7 +934,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                     try {
                     $rows.Add([pscustomobject]@{
                         stack=$name; endpoint=$endpoint; model=$model; contextTargetTokens=$context;
-                        promptCharacters=$prompt.Length; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
+                        promptCharacters=$prompt.Length; promptContentSha256=$r.PromptContentSha256; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
                         success=[bool]$r.Success; comparable=[bool]$r.Comparable; error=[string]$r.Error;
                         inconclusiveReason=if ($r.VisibleTimingComplete -and $r.WinnerCompletionTokens -gt $MaxOutputTokens) {
                             'reported completion usage exceeded the requested output token limit'
@@ -883,7 +961,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             -f $name,$context,$c,($i+1),$_.Exception.Message)
                         $rows.Add([pscustomobject]@{
                             stack=$name; endpoint=$endpoint; model=$model; contextTargetTokens=$context;
-                            promptCharacters=$prompt.Length; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
+                            promptCharacters=$prompt.Length; promptContentSha256=$null; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
                             success=$false; comparable=$false; error=[string]$_.Exception.Message;
                             inconclusiveReason='row-construction-failed'; finishReason=''; reasoningObserved=$false;
                             reasoningTokens=$null; outputCharacters=$null; ttftMs=$null; lastVisibleMs=$null; endToEndMs=$null;
@@ -993,8 +1071,14 @@ function New-PairingEvidenceIssue([string]$code, [string]$stack = '', $row = $nu
 
 # One bounded first failure per phase. A null result is the exact same gate
 # that previously returned true: no comparable shortcut or estimated counts.
+function Test-FrozenPromptDigest($row, [string]$expectedDigest) {
+    $claim = $row.PSObject.Properties['promptContentSha256']
+    return $expectedDigest -cmatch '^[0-9a-f]{64}$' -and $null -ne $claim -and
+        $claim.Value -is [string] -and $claim.Value -ceq $expectedDigest
+}
+
 function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
-    [string]$leftModel, [string]$rightModel, [int]$outputLimit) {
+    [string]$leftModel, [string]$rightModel, [int]$outputLimit, [string]$expectedPromptDigest) {
     if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1) {
         return New-PairingEvidenceIssue 'invalid_schedule'
     }
@@ -1006,6 +1090,9 @@ function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
     }
     $slots = @{}
     foreach ($row in $left) {
+        if (-not (Test-FrozenPromptDigest $row $expectedPromptDigest)) {
+            return New-PairingEvidenceIssue 'fixture_prompt_unverified' 'PaRuX' $row
+        }
         if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel $outputLimit)) {
             return New-PairingEvidenceIssue 'request_not_comparable' 'PaRuX' $row
         }
@@ -1014,6 +1101,9 @@ function Get-PairedCellEvidenceIssue($left, $right, [int]$runs, [int]$parallel,
         $slots.Add($slot, $row)
     }
     foreach ($row in $right) {
+        if (-not (Test-FrozenPromptDigest $row $expectedPromptDigest)) {
+            return New-PairingEvidenceIssue 'fixture_prompt_unverified' 'Competitor' $row
+        }
         if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel $outputLimit)) {
             return New-PairingEvidenceIssue 'request_not_comparable' 'Competitor' $row
         }
@@ -1137,11 +1227,11 @@ foreach($context in $ContextTargets){
                 New-PairingEvidenceIssue 'unrequested_warmup'
             }
         } else {
-            Get-PairedCellEvidenceIssue $warmups['PaRuX'] $warmups['Competitor'] $WarmupRuns $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+            Get-PairedCellEvidenceIssue $warmups['PaRuX'] $warmups['Competitor'] $WarmupRuns $c $PaRuXModel $CompetitorModel $MaxOutputTokens $frozenPromptDigests[$context]
         }
         # A bad warmup still blocks the winner but should not obscure whether
         # measurement pairing had its own problem or was otherwise complete.
-        $measurementIssue = Get-PairedCellEvidenceIssue $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+        $measurementIssue = Get-PairedCellEvidenceIssue $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens $frozenPromptDigests[$context]
         $conditioning = if ($null -ne $warmupIssue) { 'inconclusive' }
             elseif ($WarmupRuns -gt 0) { 'requested_warmup_verified' } else { 'unconditioned' }
         $paired = $null -eq $warmupIssue -and $null -eq $measurementIssue
@@ -1178,18 +1268,23 @@ $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $endpointPairingCode = Get-EndpointPairingCode $parux $competitor
 $summary=[pscustomobject]@{
-    schemaVersion=14; benchmark='external-openai-compatible-same-hardware-v14';
+    schemaVersion=15; benchmark='external-openai-compatible-same-hardware-v15';
     evidenceRunId=$evidenceRunId;
     requestEvidence=[pscustomobject]@{fileName=$rawCsvName;sha256=$rawCsvSha256};
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
-        samePromptBytes=$true;sequentialStacks=$true;stackOrder=$stackOrder;manualGpuResidencyHandoff=$PauseBetweenStacks;
+        samePromptBytes=($cells.Count -gt 0 -and $inconclusive.Count -eq 0);
+        promptContentEvidence='sha256-of-decoded-utf8-single-synthetic-user-message';
+        promptContentSchedule=@(foreach ($context in $ContextTargets) {
+            [pscustomobject]@{contextTargetTokens=$context;promptContentSha256=$frozenPromptDigests[$context]}
+        });
+        sequentialStacks=$true;stackOrder=$stackOrder;manualGpuResidencyHandoff=$PauseBetweenStacks;
         endpointPairingCode=$endpointPairingCode;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Redirects are not followed and cannot supply comparable observations. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Counterbalance order with a separate run on the same setup; recorded order does not attest residency, thermal state, or an order-independent result. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Every admitted warmup and measurement must bind the actual client request to its frozen synthetic UTF-8 message-content digest. JSON escapes are not part of this digest. Missing or conflicting input evidence blocks ranking; samePromptBytes is true only for fully admitted cells. This does not attest bytes used by a provider or its rendered prompt. Distinct request targets are required for an independent-stack campaign but do not attest independent runtimes. Shared or unverified targets retain diagnostic cell metrics only. Redirects are not followed and cannot supply comparable observations. Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Counterbalance order with a separate run on the same setup; recorded order does not attest residency, thermal state, or an order-independent result. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win uses the unrounded admitted timings and rates: it must be at least as good on all three gate metrics and strictly better on at least one. The displayed metrics are rounded and can show equal values even when the unrounded values differ. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;

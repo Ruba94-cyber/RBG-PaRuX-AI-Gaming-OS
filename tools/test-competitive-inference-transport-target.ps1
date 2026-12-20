@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$Source = (Join-Path $PSScriptRoot '../scripts/benchmark-competitive-inference.ps1')
+    [string]$Source = (Join-Path $PSScriptRoot '../scripts/benchmark-competitive-inference.ps1'),
+    [switch]$VerifyProductionCompiler
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -10,6 +11,22 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
+if ($VerifyProductionCompiler) {
+    $compiler = $ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.IfStatementAst] -and
+            $node.Extent.Text.StartsWith("if (-not ('PaRuXCompetitiveHttpBench'", [StringComparison]::Ordinal)
+    }, $false)
+    if ($null -eq $compiler -or ('PaRuXCompetitiveHttpBench' -as [type])) {
+        throw 'Run this production compiler check in a fresh PowerShell process.'
+    }
+    . ([scriptblock]::Create($compiler.Extent.Text))
+    if (-not ('PaRuXBenchmarkRequest' -as [type]) -or -not ('PaRuXCompetitiveHttpBench' -as [type])) {
+        throw 'The benchmark transport did not compile.'
+    }
+    Write-Host 'PASS production transport compiler in a fresh shell. No request issued.'
+    return
+}
 $literal = $ast.Find({
     param($node)
     $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
@@ -94,6 +111,58 @@ public static class PaRuXCompetitiveTargetFixture
             Requests++;
             RequestedUri = request.RequestUri.AbsoluteUri;
             return Task.FromResult(response);
+        }
+    }
+
+    private sealed class PreparedProbe : HttpMessageHandler
+    {
+        public string Body;
+        public int Requests;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Requests++;
+            Body = await request.Content.ReadAsStringAsync(token);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+        }
+    }
+
+    public static bool PreparedFixtureUsesExactBody(string scenario)
+    {
+        const string fixture = "Public synthetic fixture è";
+        string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fixture))).ToLowerInvariant();
+        const string canonical = "{\"model\":\"fixture\",\"stream\":true,\"stream_options\":{\"include_usage\":true},"
+            + "\"temperature\":0,\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"Public synthetic fixture è\"}]}";
+        string body = canonical;
+        string expectedDigest = digest;
+        switch (scenario)
+        {
+            case "escaped": body = canonical.Replace("è", "\\u00e8"); break;
+            case "wrong-message": body = canonical.Replace("Public synthetic fixture", "Other synthetic fixture"); break;
+            case "wrong-digest": expectedDigest = new string('f', 64); break;
+            case "wrong-model": body = canonical.Replace("\"fixture\"", "\"another\""); break;
+            case "wrong-output-cap": body = canonical.Replace("512", "128"); break;
+            case "duplicate-messages": body = canonical.Insert(1, "\"messages\":[],"); break;
+            case "extra-system": body = canonical.Replace("[{", "[{\"role\":\"system\",\"content\":\"a\"},{"); break;
+            case "noncanonical-message": body = canonical.Replace("\"content\"", "\"Content\""); break;
+            case "sampling-drift": body = canonical.Replace("\"temperature\":0", "\"temperature\":0.1"); break;
+        }
+
+        bool accepted = scenario == "canonical" || scenario == "escaped";
+        var handler = new PreparedProbe();
+        using (var client = new HttpClient(handler))
+        {
+            try
+            {
+                var prepared = PaRuXBenchmarkRequest.PrepareScheduled(body, fixture, expectedDigest, "fixture", 512);
+                var result = PaRuXCompetitiveHttpBench.RunPrepared(client, "http://fixture.invalid/v1/chat/completions",
+                    prepared, 1, 5, 8192, "fixture", null);
+                return accepted && handler.Requests == 1 && handler.Body == body && result.Length == 1
+                    && result[0].PromptContentSha256 == digest && !result[0].Success;
+            }
+            catch (InvalidDataException ex)
+            {
+                return !accepted && handler.Requests == 0 && !ex.Message.Contains("Public synthetic", StringComparison.Ordinal);
+            }
         }
     }
 
@@ -385,6 +454,27 @@ $cases = [ordered]@{
     'corrupt UTF-8 in ignored metadata cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-metadata', $false)
     'incomplete UTF-8 after terminal marker cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-tail', $false)
     'UTF-16 preamble cannot switch benchmark response encoding' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf16-bom', $false)
+}
+# Exercise the exact PowerShell renderer and schedule, not just manually assembled JSON.
+$requestInputs = @('New-RequestBody','Get-FrozenPromptDigests','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength')
+foreach ($fn in $ast.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $requestInputs
+}, $false)) { . ([scriptblock]::Create($fn.Extent.Text)) }
+$MaxOutputTokens = 512
+$plannedDigests = Get-FrozenPromptDigests @(8192, 16384) $MaxOutputTokens
+$scheduledPrompt = New-ContextPrompt 8192 (Get-ReferenceSequenceLength $MaxOutputTokens)
+$leftPrepared = [PaRuXBenchmarkRequest]::PrepareScheduled(
+    (New-RequestBody 'left-model' $scheduledPrompt), $scheduledPrompt, $plannedDigests[8192], 'left-model', $MaxOutputTokens)
+$rightPrepared = [PaRuXBenchmarkRequest]::PrepareScheduled(
+    (New-RequestBody 'right-model' $scheduledPrompt), $scheduledPrompt, $plannedDigests[8192], 'right-model', $MaxOutputTokens)
+$cases['both real payload renderers preserve the exact frozen scheduled content separately from model ID'] = (
+    $leftPrepared.PromptContentSha256 -ceq $plannedDigests[8192] -and
+    $rightPrepared.PromptContentSha256 -ceq $plannedDigests[8192] -and
+    $plannedDigests[16384] -cne $plannedDigests[8192])
+foreach ($fixture in @('canonical','escaped','wrong-message','wrong-digest','wrong-model','wrong-output-cap',
+    'duplicate-messages','extra-system','noncanonical-message','sampling-drift')) {
+    $cases["frozen request fixture: $fixture"] = [PaRuXCompetitiveTargetFixture]::PreparedFixtureUsesExactBody($fixture)
 }
 $failures = 0
 foreach ($case in $cases.GetEnumerator()) {

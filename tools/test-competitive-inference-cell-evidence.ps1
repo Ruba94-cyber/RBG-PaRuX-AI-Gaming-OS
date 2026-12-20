@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-FrozenPromptDigest','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -352,6 +352,8 @@ if ($end -lt 0) { $end = $text.IndexOf('$losses=@(', $start, [StringComparison]:
 if ($start -lt 0 -or $end -le $start) { throw 'Cell summary block not found.' }
 $build = [scriptblock]::Create($text.Substring($start, $end - $start) + "`n" + '$cells.ToArray()')
 
+$frozenPromptDigests = Get-FrozenPromptDigests @(8192) 512
+$defaultFixtureDigest = $frozenPromptDigests[8192]
 function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
     $better = $stack -eq 'PaRuX'
     $first = if ($better) { 5.0 } else { 6.0 }
@@ -359,7 +361,7 @@ function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
     $last = $first + 99000.0 / $decode
     $batchRate = if ($better) { 30.0 } else { 28.0 }
     [pscustomobject]@{
-        stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel; phase = $phase
+        stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel; phase = $phase; promptContentSha256 = $defaultFixtureDigest
         model = if ($better) { 'parux-fixture' } else { 'competitor-fixture' }; responseModelEvidence = 'matched'
         success = $true; comparable = $true; promptTokens = 8192; completionTokens = 100
         tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
@@ -383,6 +385,12 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
     $warmupCode = $null, $measurementCode = $null, $measurementSlot = $null, $measurementStack = $null) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
+    $frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
+    if ($MaxOutputTokens -ne 512) {
+        foreach ($row in $all) {
+            if ($row.promptContentSha256 -ceq $defaultFixtureDigest) { $row.promptContentSha256 = $frozenPromptDigests[8192] }
+        }
+    }
     try {
         $summary = @(& $build)
         $actualTie = $summary.Count -eq 1 -and $null -ne $summary[0].PSObject.Properties['tied'] -and $summary[0].tied
@@ -405,6 +413,24 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
         $script:failed++
     }
 }
+
+foreach ($scenario in @('legacy-missing','uppercase','foreign-stack','equal-but-wrong','wrong-context')) {
+    $rows = @(Cohort)
+    switch ($scenario) {
+        'legacy-missing' { $rows[5].PSObject.Properties.Remove('promptContentSha256') }
+        'uppercase' { $rows[5].promptContentSha256 = $defaultFixtureDigest.ToUpperInvariant() }
+        'foreign-stack' { $rows[5].promptContentSha256 = ('f' * 64) }
+        'equal-but-wrong' { foreach ($row in $rows) { $row.promptContentSha256 = ('f' * 64) } }
+        'wrong-context' { $otherFixture = Get-FrozenPromptDigests @(16384) 512; $rows[5].promptContentSha256 = $otherFixture[16384] }
+    }
+    $firstStack = if ($scenario -ceq 'equal-but-wrong') { 'PaRuX' } else { 'Competitor' }
+    $observedSlot = if ($scenario -ceq 'equal-but-wrong') { '1/1' } else { '1/2' }
+    Check "frozen prompt mismatch ($scenario)" $rows $false $true -measurementCode 'fixture_prompt_unverified' -measurementStack $firstStack -measurementSlot $observedSlot
+}
+$rows = @(Cohort) + @((Row 'PaRuX' 1 1 2 'warmup'), (Row 'PaRuX' 1 2 2 'warmup'),
+    (Row 'Competitor' 1 1 2 'warmup'), (Row 'Competitor' 1 2 2 'warmup'))
+$rows[-1].promptContentSha256 = 'f' * 64
+Check 'unknown warmup prompt with matching measurements cannot certify a win' $rows $false $true -WarmupRuns 1 -warmupCode 'fixture_prompt_unverified' -measurementCode 'matched'
 
 function Equal-MetricCohort {
     $rows = @(Cohort)
@@ -610,7 +636,7 @@ Check 'a request cannot finish after its own batch' $rows $false $true
 $rows = @(Cohort)
 $rows[5].winnerPromptTokens++
 $rows[5] | Add-Member -NotePropertyName error -NotePropertyValue 'private-raw-diagnostic-fixture'
-$fixed = Get-PairedCellEvidenceIssue $rows[0..3] $rows[4..7] 2 2 'parux-fixture' 'competitor-fixture' 512
+$fixed = Get-PairedCellEvidenceIssue $rows[0..3] $rows[4..7] 2 2 'parux-fixture' 'competitor-fixture' 512 $defaultFixtureDigest
 $fixedWire = $fixed | ConvertTo-Json -Compress
 if ($fixedWire -cne '{"code":"prompt_tokens_differ","round":1,"requestIndex":2}') {
     throw 'The phase reason must disclose only fixed classification and scheduled coordinates.'
@@ -631,6 +657,7 @@ function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512, $secondC
         $proof = $sample -eq 0 -or $secondProof
         [pscustomobject]@{
             Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
+            PromptContentSha256=$defaultFixtureDigest
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
             VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
@@ -644,7 +671,8 @@ function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512, $secondC
 $proofRows = @(Project-Batch $true)
 if ($proofRows.Count -ne 2 -or -not $proofRows[0].winnerComparable -or -not $proofRows[1].winnerComparable -or
     $proofRows[0].winnerBatchTps -ne 0.6 -or $proofRows[0].aggregateBatchTokensPerSecond -ne 10 -or
-    $proofRows[0].winnerDecodeTps -ne 1 -or $proofRows[0].winnerPromptTokens -ne 40) {
+    $proofRows[0].winnerDecodeTps -ne 1 -or $proofRows[0].winnerPromptTokens -ne 40 -or
+    $proofRows[0].promptContentSha256 -cne $defaultFixtureDigest) {
     throw 'The actual row/batch projection must use the exact stream counts for winner rates only.'
 }
 $missingProofRows = @(Project-Batch $false)
@@ -760,6 +788,7 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
         $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
         $stackOrder = @('PaRuX', 'Competitor')
         $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
+        $frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
         $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
         $evidenceRunId = '20261216T011400Z-0123456789abcdef0123456789abcdef'
         $rawCsvName = "competitive-inference-requests-$evidenceRunId.csv"
@@ -772,6 +801,12 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
         if ($wire.schemaVersion -ge 11 -and ($wire.evidenceRunId -cne $evidenceRunId -or
              $wire.requestEvidence.fileName -cne $rawCsvName -or $wire.requestEvidence.sha256 -cne $rawCsvSha256)) {
             throw 'The summary has no exact private sibling receipt binding.'
+        }
+        if ($wire.schemaVersion -ne 15 -or $wire.fairness.samePromptBytes -ne ($observedCells.Count -gt 0 -and $unknown -eq 0) -or
+            $wire.fairness.promptContentSchedule.Count -ne 1 -or
+            $wire.fairness.promptContentSchedule[0].promptContentSha256 -cne $frozenPromptDigests[8192] -or
+            $wire.fairness.promptContentEvidence -cne 'sha256-of-decoded-utf8-single-synthetic-user-message') {
+            throw 'The v15 report must bind the exact schedule without claiming provider input identity.'
         }
         if ($pairingCode) {
             $observedPairing = $wire.fairness.PSObject.Properties['endpointPairingCode']
@@ -866,6 +901,7 @@ try {
     $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
     $stackOrder = @('Competitor', 'PaRuX')
     $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
+    $frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
     $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
     $parux = 'http://localhost:9001/v1/chat/completions'
     $competitor = 'http://localhost:9002/v1/chat/completions'

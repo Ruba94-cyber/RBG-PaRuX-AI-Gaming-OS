@@ -1,3 +1,9 @@
+## 2026-12-20 — Bind competitive benchmark evidence to the exact synthetic input
+
+Actual PowerShell runner transport and cell-gate fixtures passed 45/45 and 276/276 (original regression sets 34/34 and 270/270). The exact differential admitted matching, missing or different same-count input on the old proof; v15 admits only the matching scheduled digest from the prepared client request. Report output stores digests of public frozen synthetic prompt text, not user data, and does not attest bytes used by the provider or its rendered prompt. Fresh PowerShell 7.5.4 production Add-Type compiles; the original process failed on its explicit assembly references. PowerShell 7.3 is the existing .NET 7 async API floor. See [PowerShell 7.3](https://learn.microsoft.com/en-us/powershell/scripting/whats-new/what-s-new-in-powershell-73). No sockets, performance campaign, native Windows/GPU/provider or release runs.
+
+Integration range base `186e555`.
+
 ## 2026-12-20 — Bind the managed context cache to the exact live launch
 
 Actual linked production-entry, controlled credential/transport and response replay passed 29/29, versus 7/28 on the exact original path (28 comparable and one additional production-entry check). Same-port replacements or old in-flight responses cannot publish into a later refresh. Valid exact lookups reuse the cache with no second socket; misses independently attest their captured listener with its opaque credential witness. Range or malformed/mismatched lengths, model identity, duplicate fields and contradictory context values are unavailable. Existing Anthropic and Ollama paths remain unchanged. Actual Windows sockets, process ACLs, OS confinement and live inference remain NOT RUN.
