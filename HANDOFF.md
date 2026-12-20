@@ -1,3 +1,9 @@
+## 2026-12-20 — Open an exact finding in its saved diff
+
+Exact source-linked callbacks, review and diff checks: 216 passed (181 inherited baseline cases). A stale pane, changed receipt and byte-identical result from a replacement Core cannot open the saved finding. Native WinUI, live Core sockets and actual editor or Git operations: NOT RUN.
+
+Integration range base `34a7747`.
+
 ## 2026-12-20 — Bind the Discover Chat choice to exact owner intent
 
 Exact linked Discover callback: 16 passed; durable owner-selection store: 43 passed. Existing non-text/split handoffs, AUTO authority and transfer settlement are unchanged. WinUI, sockets, child-held GGUF SHA-at-use and runtime on the reference PC: NOT RUN.

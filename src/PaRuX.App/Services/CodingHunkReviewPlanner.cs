@@ -764,6 +764,9 @@ namespace PaRuX.Services
 
         internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
 
+        internal sealed record SavedFindingDiff(string FileLabel, string ExactFileDiff,
+            IReadOnlyList<SavedDiffContextLine>? ReportedLineContext);
+
         internal sealed record SavedDiffChangedLine(string FileLabel, int Line, bool IsAddition,
             string? EscapedRecord, bool HasNoFinalNewline)
         {
@@ -831,6 +834,8 @@ namespace PaRuX.Services
         {
             internal const int MaximumSearchResults = 128;
             private readonly IReadOnlyList<CodingReviewHunk> _hunks;
+            private readonly IReadOnlyList<SavedDiffFile> _files;
+            private readonly string _exact;
             private readonly Dictionary<string, string> _fileLabels;
             private readonly ConditionalWeakTable<SavedDiffChangedLine, MatchLocation> _matchLocations = new();
             internal const int MaximumHunkReviewRows = 8;
@@ -844,9 +849,11 @@ namespace PaRuX.Services
                 int? NewLine, bool IsMatch, bool HasNoFinalNewline);
             internal IReadOnlyList<SavedDiffFile>? NavigationFiles { get; }
 
-            internal SavedDiffSnapshot(SavedDiffFile[] files, IReadOnlyList<CodingReviewHunk> hunks)
+            internal SavedDiffSnapshot(SavedDiffFile[] files, IReadOnlyList<CodingReviewHunk> hunks, string exact)
             {
-                NavigationFiles = files.Length > 1 ? Array.AsReadOnly(files) : null;
+                _exact = exact;
+                _files = Array.AsReadOnly(files);
+                NavigationFiles = files.Length > 1 ? _files : null;
                 _fileLabels = files.ToDictionary(file => file.Path, file => file.Label, StringComparer.Ordinal);
                 _hunks = Array.AsReadOnly(hunks.ToArray());
             }
@@ -872,6 +879,52 @@ namespace PaRuX.Services
                     SavedRecordScope.All, ignoreCase: false, requestedLine: line, oldSide: oldSide);
                 return found is { Total: 1 } && ReadMatchContext(found.Results[0]) is { } rows
                     ? (found.Results[0].FileLabel, rows) : null;
+            }
+
+            internal SavedFindingDiff? ReadFindingFile(string path, int firstLine, int lastLine)
+            {
+                // Use both the parser's exact path and the offsets into its own immutable text.
+                // A finding-supplied path never permits a path search, a normalized alias, or an adjacent file.
+                var file = _files.SingleOrDefault(found => string.Equals(found.Path, path, StringComparison.Ordinal));
+                if (file is null || firstLine < 1 || lastLine < firstLine) return null;
+                return new(file.Label, _exact.Substring(file.Offset, file.Length),
+                    ReadReportedContext(file.Path, firstLine, lastLine));
+            }
+
+            private IReadOnlyList<SavedDiffContextLine>? ReadReportedContext(string path, int firstLine, int lastLine)
+            {
+                if ((long)lastLine - firstLine + 1 > MaximumHunkReviewRows) return null;
+                HunkReviewFrame? selected = null;
+                foreach (CodingReviewHunk hunk in _hunks)
+                {
+                    if (hunk.RelativePath != path || hunk.NewCount == 0) continue;
+                    long end = (long)hunk.NewStart + hunk.NewCount - 1;
+                    if (hunk.NewStart > lastLine || end < firstLine) continue;
+                    if (selected is not null || hunk.NewStart > firstLine || end < lastLine
+                        || ReadHunkReviewFrame(hunk) is not { } exact) return null;
+                    selected = exact;
+                }
+                if (selected is null) return null;
+                var rows = selected.Rows;
+                int first = -1, last = -1;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i].NewLine == firstLine) first = i;
+                    if (rows[i].NewLine == lastLine) last = i;
+                }
+                if (first < 0 || last < first || last - first + 1 > MaximumHunkReviewRows) return null;
+
+                int begin = Math.Max(0, first - Math.Min(2, MaximumHunkReviewRows - (last - first + 1)));
+                var context = new List<SavedDiffContextLine>(MaximumHunkReviewRows);
+                for (int i = begin; i < Math.Min(rows.Count, begin + MaximumHunkReviewRows); i++)
+                {
+                    ContextPosition row = rows[i];
+                    bool reported = row.NewLine is int line && firstLine <= line && line <= lastLine;
+                    string? escaped = EscapeRecord(selected.Hunk.Text.AsSpan(row.Offset, row.Length));
+                    if (reported && escaped is null) return null;
+                    context.Add(new(row.OldLine, row.NewLine, reported, escaped, row.HasNoFinalNewline));
+                }
+                return context.AsReadOnly();
             }
 
             internal SavedDiffHunkReviewPage? BeginHunkReview(int fileScope)
@@ -1215,7 +1268,7 @@ namespace PaRuX.Services
             if (starts.Count == 0 || starts.Count != paths.Length) return null;
             var sections = starts.Select((file, index) => new SavedDiffFile(file.Path, file.Label, file.Offset,
                 (index + 1 < starts.Count ? starts[index + 1].Offset : exact.Length) - file.Offset)).ToArray();
-            return new(sections, hunks);
+            return new(sections, hunks, exact);
         }
 
         private static SavedDiffSnapshot? ReadSavedDiffWithSpacedSections(string exact, string prefix, int maximumFiles)
@@ -1277,7 +1330,7 @@ namespace PaRuX.Services
                 }
                 catch (Exception error) when (error is FormatException or ArgumentException) { return null; }
             }
-            return sawSpacedFile ? new(files.ToArray(), hunks) : null;
+            return sawSpacedFile ? new(files.ToArray(), hunks, exact) : null;
         }
 
         /// <summary>Display-only projection of the same saved diff. It cannot

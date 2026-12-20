@@ -264,7 +264,7 @@ namespace PaRuX.Views
             AgentTaskLogListResponse? logs = null,
             AgentUserQuestionStateDto? userQuestion = null,
             string? diffStat = null,
-            string? observedDiffWorkspace = null)
+            string? observedDiffWorkspace = null, WorkflowQueueIdentity? reviewedTaskPeer = null)
         {
             if (card.Child is not StackPanel panel) return;
             panel.Children.Clear();
@@ -915,7 +915,7 @@ namespace PaRuX.Views
             if (task is null) return;
             var reviewState = new CodingPublishedReviewRegion(task.Id);
             var reviewRegion = new StackPanel { Spacing = 8, Tag = reviewState };
-            UpdateCodingPublishedReviewRegion(reviewRegion, reviewState, message, task);
+            UpdateCodingPublishedReviewRegion(reviewRegion, reviewState, message, task, reviewedTaskPeer);
             panel.Children.Add(reviewRegion);
         }
 
@@ -1363,10 +1363,10 @@ namespace PaRuX.Views
             return panel;
         }
 
-        private static string FormatSavedDiffContext(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffContextLine> entries) =>
+        private static string FormatSavedDiffContext(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffContextLine> entries, bool reportedLines = false) =>
             T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
             + string.Join("\n", entries.Select(entry =>
-                (entry.IsMatch ? T("Match: ", "Risultato: ") : string.Empty)
+                (entry.IsMatch ? reportedLines ? T("Reported line: ", "Riga segnalata: ") : T("Match: ", "Risultato: ") : string.Empty)
                 + FormatSavedDiffLineNumber(entry.OldLine) + " | " + FormatSavedDiffLineNumber(entry.NewLine) + " | "
                 + (entry.EscapedRecord ?? T("[record too long to show in full]", "[riga troppo lunga da mostrare per intero]"))
                 + (entry.HasNoFinalNewline ? T(" [no final newline]", " [senza fine riga finale]") : string.Empty)));
@@ -1374,7 +1374,8 @@ namespace PaRuX.Views
         private static string FormatSavedDiffLineNumber(int? value) =>
             value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
 
-        private async Task ViewSavedCodingDiffAsync(ChatMessage message, Button trigger, string expectedResult, string expectedDiff)
+        private async Task ViewSavedCodingDiffAsync(ChatMessage message, Button trigger, string expectedResult, string expectedDiff,
+            CodingSavedFindingOffer? finding = null, Func<bool>? ownsFindingOffer = null, WorkflowQueueIdentity? renderedFindingPeer = null)
         {
             ChatSession session = ChatSession.Current;
             if (session.Conversation.IsIncognito || message.CodeTaskId is not string taskId
@@ -1382,7 +1383,8 @@ namespace PaRuX.Views
             var ownership = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
             XamlRoot? CurrentAnchor() => IsLoaded && trigger.IsLoaded && ReferenceEquals(XamlRoot, trigger.XamlRoot)
                 ? trigger.XamlRoot : null;
-            bool Current() => ownership.Matches(session.Conversation, CurrentAnchor()) && !session.Conversation.IsIncognito;
+            bool Current() => ownership.Matches(session.Conversation, CurrentAnchor()) && !session.Conversation.IsIncognito
+                && (finding is null || ownsFindingOffer?.Invoke() == true);
             using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             ContentDialog? dialog = null;
             bool hunkReviewClosed = false;
@@ -1407,12 +1409,36 @@ namespace PaRuX.Views
             {
                 if (!Current()) return;
                 trigger.IsEnabled = false;
-                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } peer)
+                if ((finding is null ? PaRuXServerController.TryReadReviewedCoreIdentity() : renderedFindingPeer) is not { } peer
+                    || (finding is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != peer))
                     throw new LocalAiException("The saved diff's local Core is not available.");
+                if (finding is not null)
+                {
+                    bool OwnsExactReview() => Current() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+                    var exactFinding = await finding.ReadOwnedAsync(taskId, expectedResult, expectedDiff, OwnsExactReview,
+                        token => AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, token), lifetime.Token);
+                    if (!OwnsExactReview() || lifetime.IsCancellationRequested) return;
+                    if (exactFinding is null)
+                    {
+                        ShowTransientStatus(T("The exact finding or its file is unavailable in this saved diff. No other file was opened.",
+                            "Il risultato esatto o il suo file non è disponibile nel diff salvato. Non è stato aperto un altro file."));
+                        return;
+                    }
+                    dialog = BuildSavedFindingDiffDialog(anchor, exactFinding, finding.Target);
+                    if (Current() && !lifetime.IsCancellationRequested
+                        && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
+                    return; // A saved finding never opens the all-file browser or the live worktree.
+                }
+
                 AgentTaskDto fresh = await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(peer, taskId, lifetime.Token);
                 if (!Current()) return;
-                if (lifetime.IsCancellationRequested || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
-                    || !string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)
+                if (lifetime.IsCancellationRequested || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                {
+                    ShowTransientStatus(T("The saved diff is no longer confirmed for this task.",
+                        "Il diff salvato non è più confermato per questo task."));
+                    return;
+                }
+                if (!string.Equals(expectedResult, fresh.ResultJson, StringComparison.Ordinal)
                     || CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(fresh, taskId) is not { } exact
                     || !string.Equals(expectedDiff, exact, StringComparison.Ordinal))
                 {
@@ -1539,6 +1565,62 @@ namespace PaRuX.Views
             }
         }
 
+        private bool IsVisibleSavedFindingOwner(DependencyObject origin, StackPanel panel, Border card)
+        {
+            bool foundPanel = false, foundCard = false;
+            for (DependencyObject? node = origin; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is UIElement { Visibility: not Visibility.Visible }) return false;
+                foundPanel |= ReferenceEquals(node, panel);
+                foundCard |= foundPanel && ReferenceEquals(node, card);
+                if (ReferenceEquals(node, this)) return foundCard;
+            }
+            return false;
+        }
+
+        private static ContentDialog BuildSavedFindingDiffDialog(XamlRoot anchor,
+            CodingHunkReviewPlanner.SavedFindingDiff finding, CodingPublishedFindingTarget target)
+        {
+            var diff = AutoId(new TextBox
+            {
+                Text = finding.ExactFileDiff, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                MaxHeight = CodingFindingDiffViewport.HeightFor(anchor.Size.Height), FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New")
+            }, "Chat_CodingTask_SavedFinding_ExactFile");
+            AutomationProperties.SetName(diff, T("Exact saved finding file diff", "Diff salvato del file esatto segnalato"));
+            var context = AutoId(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = finding.ReportedLineContext is { } rows
+                    ? FormatSavedDiffContext(rows, reportedLines: true)
+                    : T("The complete reported range cannot be located uniquely on the new side of this saved file. The file diff is shown below.",
+                        "L’intervallo segnalato non è localizzabile per intero e in modo univoco sul lato nuovo di questo file salvato. Il diff del file è qui sotto.")
+            }, "Chat_CodingTask_SavedFinding_Context");
+            string range = target.StartLine == target.EndLine ? FormatSavedDiffLineNumber(target.StartLine)
+                : FormatSavedDiffLineNumber(target.StartLine) + "–" + FormatSavedDiffLineNumber(target.EndLine);
+            return new ContentDialog
+            {
+                XamlRoot = anchor, Title = T("Finding in saved diff", "Risultato nel diff salvato"),
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = finding.FileLabel, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock
+                        {
+                            Text = T("Reported lines: ", "Righe segnalate: ") + range + ". "
+                                + T("These numbers are historical hints, not a match against current source. Nothing will be applied.",
+                                    "I numeri si riferiscono alla segnalazione storica, non sono verificati sul codice corrente. Non verrà applicato nulla."),
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        context,
+                        diff
+                    }
+                }
+            };
+        }
+
         private sealed class CodingPublishedReviewRegion(string taskId)
         {
             internal string TaskId { get; } = taskId;
@@ -1551,7 +1633,7 @@ namespace PaRuX.Views
         }
 
         private void UpdateCodingPublishedReviewRegion(StackPanel panel, CodingPublishedReviewRegion region,
-            ChatMessage message, AgentTaskDto task)
+            ChatMessage message, AgentTaskDto task, WorkflowQueueIdentity? reviewedTaskPeer = null)
         {
             TextBox? priorFilter = region.FindingsFileFilterControl;
             bool restoreFilterFocus = priorFilter is not null && priorFilter.FocusState != FocusState.Unfocused;
@@ -1562,7 +1644,7 @@ namespace PaRuX.Views
             region.FindingsFileFilterControl = null;
             region.FindingsClearExactPathControl = null;
             panel.Children.Clear();
-            AppendCodingReviewStatusUi(panel, region, message, task);
+            AppendCodingReviewStatusUi(panel, region, message, task, reviewedTaskPeer);
             panel.Visibility = panel.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (restoreFilterFocus && region.FindingsFileFilterControl is { } filter && filter.Focus(FocusState.Programmatic))
             {
@@ -1580,7 +1662,7 @@ namespace PaRuX.Views
         /// task has published none of them. Revert is requested through the desktop-owner API and executed by
         /// the desktop worker on exactly the files the agent wrote.
         /// </summary>
-        private void AppendCodingReviewStatusUi(StackPanel panel, CodingPublishedReviewRegion region, ChatMessage message, AgentTaskDto task)
+        private void AppendCodingReviewStatusUi(StackPanel panel, CodingPublishedReviewRegion region, ChatMessage message, AgentTaskDto task, WorkflowQueueIdentity? reviewedTaskPeer)
         {
             if (string.IsNullOrWhiteSpace(task.ReviewStatusJson)) return;
             AgentTaskReviewStatusDto? status;
@@ -1598,6 +1680,8 @@ namespace PaRuX.Views
                 var allPages = new CodingReviewFindingPages(findings.Where(finding => finding != null));
                 HashSet<string>? navigableFindingIds = CodingTaskApplyAdmissionPolicy.CanApply(task, message.CodeTaskId)
                     ? CodingPublishedFindingTarget.UniquePublishedIds(findings) : null;
+                string? findingSavedDiff = navigableFindingIds is { Count: > 0 }
+                    ? CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, message.CodeTaskId) : null;
                 CodingReviewFindingPages? openPages = null;
                 CodingReviewFindingPages CurrentPages() =>
                     (region.FindingsOpenOnly ? openPages ??= allPages.OnlyOpen() : allPages)
@@ -1710,6 +1794,28 @@ namespace PaRuX.Views
                             preview.Click += async (_, _) =>
                                 await ReviewSingleFileHunksAsync(message, preview, target, observedReview);
                             rows.Children.Add(preview);
+                            if (findingSavedDiff is { } savedDiff && task.ResultJson is { } observedResult
+                                && reviewedTaskPeer is { } renderedPeer
+                                && PaRuXServerController.TryReadReviewedCoreIdentity() == renderedPeer)
+                            {
+                                var savedFinding = AutoId(new Button
+                                {
+                                    Content = T("View finding in saved diff", "Vedi risultato nel diff salvato"),
+                                    Padding = new Thickness(10, 4, 10, 4)
+                                }, "CodingTask_Findings_ViewSavedDiff");
+                                SetCodingActionHelp(savedFinding, T(
+                                    "Read only. Opens the exact file in the task's saved verification diff without the worktree.",
+                                    "Sola lettura. Mostra il file esatto nel diff salvato durante la verifica, senza aprire la copia di lavoro."));
+                                var offer = new CodingSavedFindingOffer(finding.Id, target, observedReview);
+                                bool OwnsSavedOffer() => savedFinding.IsLoaded
+                                    && ReferenceEquals(region.FindingsFileFilterControl, filter)
+                                    && rows.Children.Contains(savedFinding)
+                                    && _codingTaskCards.TryGetValue(message, out Border? currentCard)
+                                    && IsVisibleSavedFindingOwner(savedFinding, panel, currentCard);
+                                savedFinding.Click += async (_, _) =>
+                                    await ViewSavedCodingDiffAsync(message, savedFinding, observedResult, savedDiff, offer, OwnsSavedOffer, renderedPeer);
+                                rows.Children.Add(savedFinding);
+                            }
                         }
                     }
 
@@ -2004,11 +2110,34 @@ namespace PaRuX.Views
                 string? cachedDiff = null;
                 string? cachedDiffWorkspace = null;
                 CodingReviewCardObservation? lastObservation = null;
+                WorkflowQueueIdentity? lastReviewedTaskPeer = null;
                 while (!cts.IsCancellationRequested)
                 {
                     try
                     {
                         AgentTaskDto task = await AgentOrchestratorClient.Current.GetAsync(taskId, cts.Token).ConfigureAwait(false);
+                        WorkflowQueueIdentity? reviewedTaskPeer = null;
+                        if (CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, taskId) is not null
+                            && !string.IsNullOrWhiteSpace(task.ReviewStatusJson)
+                            && PaRuXServerController.TryReadReviewedCoreIdentity() is { } observedPeer)
+                        {
+                            try
+                            {
+                                AgentTaskDto reviewed = await AgentOrchestratorClient.ReadReviewedDispatchTaskAsync(
+                                    observedPeer, taskId, cts.Token).ConfigureAwait(false);
+                                if (PaRuXServerController.TryReadReviewedCoreIdentity() == observedPeer
+                                    && CodingSavedFindingOffer.MatchesRenderedReview(task, reviewed, taskId))
+                                {
+                                    task = reviewed;
+                                    reviewedTaskPeer = observedPeer;
+                                }
+                            }
+                            catch (Exception ex) when (!cts.IsCancellationRequested &&
+                                ex is LocalAiException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+                            {
+                                // Keep ordinary review controls; do not attest a generic observation.
+                            }
+                        }
                         AgentTaskLogListResponse logs = await AgentOrchestratorClient.Current.GetLogsAsync(taskId, cts.Token).ConfigureAwait(false);
                         AgentUserQuestionStateDto? question = null;
 
@@ -2050,7 +2179,8 @@ namespace PaRuX.Views
                             cachedDiff ?? string.Empty,
                             cachedDiffWorkspace ?? string.Empty);
                         var observation = CodingReviewCardObservation.Capture(uiSignature, task.ReviewStatusJson);
-                        CodingReviewRefreshKind change = observation.ChangeFrom(lastObservation);
+                        CodingReviewRefreshKind change = reviewedTaskPeer == lastReviewedTaskPeer
+                            ? observation.ChangeFrom(lastObservation) : CodingReviewRefreshKind.WholeCard;
                         if (change != CodingReviewRefreshKind.Unchanged)
                         {
                             string? displayed = cachedDiff;
@@ -2068,11 +2198,14 @@ namespace PaRuX.Views
                                     && owner.Children.LastOrDefault() is StackPanel review
                                     && review.Tag is CodingPublishedReviewRegion region
                                     && string.Equals(region.TaskId, taskId, StringComparison.Ordinal))
-                                    UpdateCodingPublishedReviewRegion(review, region, message, task);
+                                    UpdateCodingPublishedReviewRegion(review, region, message, task, reviewedTaskPeer);
                                 else
-                                    RefreshCodingTaskCardUi(message, card, task, logs, question, displayed, displayedWorkspace);
+                                    RefreshCodingTaskCardUi(message, card, task, logs, question, displayed, displayedWorkspace, reviewedTaskPeer);
                             }))
+                            {
                                 lastObservation = observation;
+                                lastReviewedTaskPeer = reviewedTaskPeer;
+                            }
                         }
 
                         if (AgentTaskStatus.Terminal.Contains(task.Status))

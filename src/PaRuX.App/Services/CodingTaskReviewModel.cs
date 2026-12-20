@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services
@@ -422,6 +425,84 @@ namespace PaRuX.Services
             if (rejected > 0)
                 header += "\n\nRejected files (will not be modified):\n" + string.Join("\n", RejectedPaths.Select(path => "- " + path));
             return header;
+        }
+    }
+
+    /// <summary>A read-only gesture tied to the exact published finding and task result shown to the user.</summary>
+    internal sealed record CodingSavedFindingOffer(string FindingId, CodingPublishedFindingTarget Target, string ObservedReview)
+    {
+        private static readonly JsonSerializerOptions SavedReviewJson = new(JsonSerializerDefaults.Web);
+        private static readonly string[] FindingNavigationFields = ["id", "file", "startLine", "endLine", "state", "outdatedReason"];
+
+        internal static bool MatchesRenderedReview(AgentTaskDto original, AgentTaskDto reviewed, string taskId) =>
+            string.Equals(original.Id, taskId, StringComparison.Ordinal)
+            && string.Equals(reviewed.Id, taskId, StringComparison.Ordinal)
+            && string.Equals(original.ReviewStatusJson, reviewed.ReviewStatusJson, StringComparison.Ordinal)
+            && string.Equals(original.ResultJson, reviewed.ResultJson, StringComparison.Ordinal)
+            && CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(reviewed, taskId) is not null;
+
+        internal async Task<CodingHunkReviewPlanner.SavedFindingDiff?> ReadOwnedAsync(string taskId,
+            string expectedResult, string expectedDiff, Func<bool> ownsReview,
+            Func<CancellationToken, Task<AgentTaskDto>> readExactTask, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested || !ownsReview()) return null;
+            // The owner predicate includes the Desktop pane; keep its caller context.
+            AgentTaskDto fresh = await readExactTask(ct);
+            if (ct.IsCancellationRequested || !ownsReview()) return null;
+            var found = Resolve(fresh, taskId, expectedResult, expectedDiff);
+            return !ct.IsCancellationRequested && ownsReview() ? found : null;
+        }
+
+        internal CodingHunkReviewPlanner.SavedFindingDiff? Resolve(AgentTaskDto currentTask, string taskId,
+            string expectedResult, string expectedDiff)
+        {
+            if (ObservedReview.Length is < 1 or > 1_000_000
+                || !string.Equals(ObservedReview, currentTask.ReviewStatusJson, StringComparison.Ordinal)
+                || !string.Equals(expectedResult, currentTask.ResultJson, StringComparison.Ordinal)
+                || CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(currentTask, taskId) is not { } verified
+                || !string.Equals(expectedDiff, verified, StringComparison.Ordinal)
+                || !MatchesExactFinding()) return null;
+
+            return CodingHunkReviewPlanner.ReadSavedDiffSnapshot(verified)
+                ?.ReadFindingFile(Target.RelativePath, Target.StartLine, Target.EndLine);
+        }
+
+        private bool MatchesExactFinding()
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(ObservedReview,
+                    new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !CanonicalNames(root, "findings")
+                    || !root.TryGetProperty("findings", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array)
+                    return false;
+                CodingPublishedFindingTarget? selected = null;
+                int matchingIds = 0;
+                foreach (JsonElement row in rows.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Object || !CanonicalNames(row, FindingNavigationFields))
+                        return false;
+                    if (!row.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
+                        || !string.Equals(id.GetString(), FindingId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (id.GetString() != FindingId || ++matchingIds != 1
+                        || !row.TryGetProperty("file", out var path) || path.ValueKind != JsonValueKind.String
+                        || !row.TryGetProperty("startLine", out var first) || first.ValueKind != JsonValueKind.Number
+                        || !row.TryGetProperty("endLine", out var last) || last.ValueKind != JsonValueKind.Number
+                        || !row.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String
+                        || row.Deserialize<AgentReviewFindingStatusDto>(SavedReviewJson)
+                            is not { } item)
+                        return false;
+                    selected = CodingPublishedFindingTarget.From(item,
+                        CodingPublishedFindingTarget.UniquePublishedIds([item]));
+                }
+                return matchingIds == 1 && selected == Target;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException) { return false; }
+
+            static bool CanonicalNames(JsonElement obj, params string[] exactNames) =>
+                obj.EnumerateObject().All(entry => !exactNames.Any(name => !entry.NameEquals(name)
+                    && string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase)));
         }
     }
 
