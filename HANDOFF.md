@@ -1,3 +1,9 @@
+## 2026-12-20 — Accept the Go Ollama client's empty Generate template
+
+Actual linked Ollama request translation and focused xUnit passed 36/36 versus 35/36 on the exact original baseline. The [official Go GenerateRequest](https://github.com/ollama/ollama/blob/main/api/types.go#L2288-L2298) serializes an empty template by default, which previously refused an ordinary nonempty prompt. An empty template now translates exactly like omission, while whitespace, nonempty and malformed templates remain refused; Chat does not gain a template field. No live SDK, model, HTTP server or Windows was run.
+
+Base `7fc191f`.
+
 ## 2026-12-20 — Verify declared SSE length before scoring competitive inference
 
 Actual linked PowerShell/C# competitive inference transport passed 34/34 versus 30/34 on the exact original baseline. The cell evidence regression passed 270/270. A valid-looking terminal SSE receipt cannot certify a win if the declared length is contradictory, malformed or duplicated; matching and unknown lengths remain compatible. Inert HTTP only; no live provider, model inference, hardware, competitors or native Windows were exercised.

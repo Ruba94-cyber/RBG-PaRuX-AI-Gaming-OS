@@ -721,7 +721,7 @@ public static class OllamaCompatibilityEndpoints
             ? new(StringComparer.Ordinal)
             {
                 "model", "prompt", "system", "images", "format", "stream", "think", "raw",
-                "suffix", "keep_alive", "options", "logprobs", "top_logprobs"
+                "suffix", "template", "keep_alive", "options", "logprobs", "top_logprobs"
             }
             : new(StringComparer.Ordinal)
             {
@@ -745,6 +745,10 @@ public static class OllamaCompatibilityEndpoints
 
         if (generate)
         {
+            // The official Go GenerateRequest serializes the zero-value template
+            // as an empty string. Only that inert value is equivalent to omission.
+            if (!string.IsNullOrEmpty(ReadOptionalString(root, "template")))
+                throw Unsupported("generate template override", "PaRuX keeps its local provider chat-template boundary authoritative");
             if (root["suffix"] != null)
             {
                 string? suffix = ReadOptionalString(root, "suffix");
