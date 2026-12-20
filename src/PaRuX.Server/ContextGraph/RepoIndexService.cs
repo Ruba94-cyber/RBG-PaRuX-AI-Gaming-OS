@@ -390,7 +390,8 @@ public sealed class RepoIndexService
                     priorEntityIds.Add(oldFile.Id);
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
-                priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
+                if (!IsPythonStubExtension(Path.GetExtension(path)))
+                    priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
             }
 
             AddSourcePaths(affectedSources, scope, _graph.ListTopologyNeighborSources(scope, priorEntityIds, TopologyRelationTypes));
@@ -463,7 +464,8 @@ public sealed class RepoIndexService
                 if (seedFileEntities.TryGetValue(path, out ContextEntityDto? oldFile)) priorEntityIds.Add(oldFile.Id);
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
-                priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
+                if (!IsPythonStubExtension(Path.GetExtension(path)))
+                    priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
             }
             AddSourcePaths(affectedSources, scope, _graph.ListTopologyNeighborSources(scope, priorEntityIds, TopologyRelationTypes));
             AddSourcePaths(affectedSources, scope, _graph.FindTopologyCallReferrers(scope, _graph.FilterNamesStillResolvable(scope, priorSymbolNames, SeedSources(repoRoot, seedPaths))));
@@ -494,7 +496,7 @@ public sealed class RepoIndexService
         if (!fullTopologyFallback)
         {
             var changedSymbolNames = new HashSet<string>(priorSymbolNames, StringComparer.OrdinalIgnoreCase);
-            foreach (string relativePath in changed)
+            foreach (string relativePath in changed.Where(path => !IsPythonStubExtension(Path.GetExtension(path))))
                 changedSymbolNames.UnionWith(_graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, relativePath)).Select(entity => entity.Name));
             AddSourcePaths(affectedSources, scope, _graph.FindTopologyCallReferrers(scope, _graph.FilterNamesStillResolvable(scope, changedSymbolNames, SeedSources(repoRoot, seedPaths))));
             AddImportReferrerPaths(affectedSources, root, scope, seedPaths);
@@ -650,7 +652,7 @@ public sealed class RepoIndexService
                 throw MissingCertifiedTypeScript();
             observeCertifiedTypeScript!(relativePath, syntax.ToArray());
         }
-        bool usePython = python != null && extension == ".py";
+        bool usePython = python != null && IsPythonDeclarationExtension(extension);
         var pythonSyntax = usePython ? python!.TryRead(content, ct) : null;
         if (appendDeclarationsOnly && ((useTypeScript && syntax is null) || (usePython && pythonSyntax is null)))
         {
@@ -909,6 +911,7 @@ public sealed class RepoIndexService
 
         long topoStart = System.Diagnostics.Stopwatch.GetTimestamp();
         Dictionary<string, ContextEntityDto> uniqueSymbols = _graph.ListEntitiesBySourcePrefix(EntityTypeSymbol, scope)
+            .Where(symbol => symbol.Source is null || !IsPythonStubExtension(Path.GetExtension(symbol.Source)))
             .GroupBy(symbol => symbol.Name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
@@ -1195,6 +1198,7 @@ public sealed class RepoIndexService
         HashSet<string> targets = changedPaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path.Replace('\\', '/').Trim('/'))
+            .Where(path => !IsPythonStubExtension(Path.GetExtension(path)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (targets.Count == 0) return;
 
@@ -1277,7 +1281,7 @@ public sealed class RepoIndexService
         var candidates = new HashSet<string>(GetTestCodeCandidatePaths(relativePath), StringComparer.OrdinalIgnoreCase);
         string fileName = Path.GetFileNameWithoutExtension(relativePath);
         string extension = Path.GetExtension(relativePath);
-        if (IsCppInlineImplementationExtension(extension)) return Array.Empty<string>();
+        if (IsCppInlineImplementationExtension(extension) || IsPythonStubExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(relativePath)?.Replace('\\', '/') ?? string.Empty;
         string[] directories = new[] { directory }.Concat(GetMirroredTestDirectories(directory)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string[] extensions = IsCppExtension(extension)
@@ -1315,7 +1319,7 @@ public sealed class RepoIndexService
     {
         string fileName = Path.GetFileNameWithoutExtension(testRelativePath);
         string extension = Path.GetExtension(testRelativePath);
-        if (IsCppInlineImplementationExtension(extension)) return Array.Empty<string>();
+        if (IsCppInlineImplementationExtension(extension) || IsPythonStubExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(testRelativePath)?.Replace('\\', '/') ?? string.Empty;
         string? candidateBaseName = null;
         foreach (string suffix in TestSuffixes.OrderByDescending(value => value.Length))
@@ -1367,8 +1371,16 @@ public sealed class RepoIndexService
     internal static bool UsesCppImportSyntax(string extension) =>
         IsCppExtension(extension) || IsCppInlineImplementationExtension(extension);
 
+    // Type stubs are declaration sources, not runtime modules or call targets.
+    internal static bool IsPythonStubExtension(string extension) =>
+        extension.Equals(".pyi", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsPythonDeclarationExtension(string extension) =>
+        extension.Equals(".py", StringComparison.OrdinalIgnoreCase) || IsPythonStubExtension(extension);
+
     private static bool IsIndexableSourceExtension(string extension) =>
-        IndexableExtensions.Contains(extension) || IsCppInlineImplementationExtension(extension);
+        IndexableExtensions.Contains(extension) || IsCppInlineImplementationExtension(extension)
+        || IsPythonStubExtension(extension);
 
 
     private void AddImportResolutionCandidates(
@@ -1432,7 +1444,7 @@ public sealed class RepoIndexService
             string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
             string? canonical = NormalizeWithinRoot(root, normalizedSpec);
-            if (canonical != null)
+            if (canonical != null && !IsPythonStubExtension(Path.GetExtension(canonical)))
             {
                 if (IsTypeScriptExtensionlessImport(spec, extension))
                 {
@@ -1453,7 +1465,7 @@ public sealed class RepoIndexService
             if (UsesCppImportSyntax(extension))
             {
                 string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
-                if (rootRelative != null) candidates.Add(rootRelative);
+                if (rootRelative != null && !IsPythonStubExtension(Path.GetExtension(rootRelative))) candidates.Add(rootRelative);
             }
         }
     }
@@ -1904,8 +1916,9 @@ public sealed class RepoIndexService
     private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines,
         CancellationToken ct, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, HashSet<string>? directJvm = null,
         HashSet<string>? refusedJvm = null) =>
-        new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax, directJvm, refusedJvm)),
-            JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
+        IsPythonStubExtension(Path.GetExtension(relativePath)) ? new("[]", "[]")
+            : new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax, directJvm, refusedJvm)),
+                JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
 
     private static string[] ParseStringArray(string json)
     {
@@ -1997,7 +2010,7 @@ public sealed class RepoIndexService
         string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
         string? canonicalRelative = NormalizeWithinRoot(root, normalizedSpec);
-        if (canonicalRelative == null) return null;
+        if (canonicalRelative == null || IsPythonStubExtension(Path.GetExtension(canonicalRelative))) return null;
         if (IsTypeScriptExtensionlessImport(spec, sourceExtension))
         {
             // Without a project resolver, do not invent module precedence or
@@ -2033,7 +2046,7 @@ public sealed class RepoIndexService
         if (UsesCppImportSyntax(sourceExtension))
         {
             string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
-            if (rootRelative != null && allPaths.Contains(rootRelative)) return rootRelative;
+            if (rootRelative != null && !IsPythonStubExtension(Path.GetExtension(rootRelative)) && allPaths.Contains(rootRelative)) return rootRelative;
         }
         return null;
     }
@@ -2309,7 +2322,7 @@ public sealed class RepoIndexService
         Func<string, Match> matcher = extension switch
         {
             ".cs" => SafeMatchCSharp,
-            ".py" => line => SafeMatch(PythonDeclaration, line),
+            ".py" or ".pyi" => line => SafeMatch(PythonDeclaration, line),
             ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".mts" or ".cts" => SafeMatchJavaScript,
             ".java" => line => SafeMatch(JavaDeclaration, line),
             ".kt" => line => SafeMatch(KotlinDeclaration, line),

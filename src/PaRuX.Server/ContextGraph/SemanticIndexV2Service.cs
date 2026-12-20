@@ -526,7 +526,7 @@ ON CONFLICT(alias) DO UPDATE SET
         }
 
         bool IsTypeScript(string path) => TypeScriptSyntaxProtocol.SupportsExtension(Path.GetExtension(path).ToLowerInvariant());
-        bool IsPython(string path) => string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase);
+        bool IsPython(string path) => RepoIndexService.IsPythonDeclarationExtension(Path.GetExtension(path));
         bool NeedsTypeScriptTopologyRefresh(string path) => !typeScriptTopologyCurrent && IsTypeScript(path);
         bool NeedsJvmImportTopologyRefresh(string path) => !jvmImportTopologyCurrent
             && Path.GetExtension(path).ToLowerInvariant() is ".java" or ".kt";
@@ -536,7 +536,8 @@ ON CONFLICT(alias) DO UPDATE SET
             && RepoIndexService.UsesCppImportSyntax(Path.GetExtension(path).ToLowerInvariant());
         bool NeedsRubyImportTopologyRefresh(string path) => !rubyImportTopologyCurrent
             && string.Equals(Path.GetExtension(path), ".rb", StringComparison.OrdinalIgnoreCase);
-        bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent && IsPython(path);
+        bool NeedsPythonTopologyRefresh(string path) => !pythonTopologyCurrent
+            && string.Equals(Path.GetExtension(path), ".py", StringComparison.OrdinalIgnoreCase);
         bool NeedsJavaScriptTopologyRefresh(string path)
         {
             string extension = Path.GetExtension(path).ToLowerInvariant();
@@ -1048,7 +1049,7 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         if (ExcludedFileNames.Contains(name)) return false;
         string extension = Path.GetExtension(name);
         return IndexableFileNames.Contains(name) || IndexableExtensions.Contains(extension)
-            || RepoIndexService.IsCppInlineImplementationExtension(extension);
+            || RepoIndexService.IsCppInlineImplementationExtension(extension) || RepoIndexService.IsPythonStubExtension(extension);
     }
 
     private static IEnumerable<string> EnumerateIndexableFiles(string root, CancellationToken ct)

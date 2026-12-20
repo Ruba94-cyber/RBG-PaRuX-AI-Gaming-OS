@@ -948,7 +948,7 @@ LIMIT $limit;";
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"SELECT id, entity_type, name, metadata_json, source, created_utc, updated_utc
 FROM context_entities WHERE entity_type = 'symbol' AND " + ScopeRangeSql + @"
-AND name = $name COLLATE NOCASE LIMIT 2;";
+AND name = $name COLLATE NOCASE AND substr(source, -4) <> '.pyi' COLLATE NOCASE LIMIT 2;";
             AddScopeRange(command, sourcePrefix);
             command.Parameters.AddWithValue("$name", name);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -974,7 +974,7 @@ AND name = $name COLLATE NOCASE LIMIT 2;";
             {
                 using SqliteCommand command = connection.CreateCommand();
                 command.CommandText = @"SELECT source FROM context_entities WHERE entity_type = 'symbol' AND " + ScopeRangeSql + @"
-AND name = $name COLLATE NOCASE LIMIT " + (excludedSources.Count + 2) + ";";
+AND name = $name COLLATE NOCASE AND substr(source, -4) <> '.pyi' COLLATE NOCASE LIMIT " + (excludedSources.Count + 2) + ";";
                 AddScopeRange(command, sourcePrefix);
                 command.Parameters.AddWithValue("$name", name);
                 int outside = 0;

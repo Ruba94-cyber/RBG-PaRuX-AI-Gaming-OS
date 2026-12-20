@@ -1,3 +1,9 @@
+## 2026-12-20 — Index Python type stubs separately from runtime modules
+
+Production-linked actual SQLite ordinary/detached indexing and saved symbol reader: 71 passed. With the new tests, the unchanged base passed 67 and failed all four added cases. No dependency, execution, or worker installation. Native Windows, real Python AST worker/LSP and 50,000-file validation: NOT RUN.
+
+Integration range base `d1270f7`.
+
 ## 2026-12-20 — Edit a saved game's controller response in Controller Tools
 
 Production-linked mapped ASP.NET owner route and local library/profile store: 37 passed versus 24 inherited. Exact Desktop callback stand-ins: 16 passed. Changed or ambiguous game, retired review, browser or paired access do not write; complex A/B and other remaps are preserved. Existing active-session behavior and canonical title storage are unchanged. Real Windows/WinUI, Playnite and controller: NOT RUN.
