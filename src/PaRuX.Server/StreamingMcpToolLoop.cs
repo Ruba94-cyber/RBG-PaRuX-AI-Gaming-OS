@@ -40,6 +40,66 @@ internal sealed class StreamingMcpToolLoop
     /// <summary>Sends one provider request (after any prompt-growth check) and returns the response with headers read.</summary>
     internal delegate Task<HttpResponseMessage> OpenRound(JsonObject payload, CancellationToken cancellationToken);
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<HttpResponseMessage, object>
+        RoundsWithObservedUserText = new();
+    private static readonly object PositiveInput = new();
+
+    // Evidence only: inspect the very JSON sent by the final HTTP dispatch.
+    // Unknown, unusual and oversized request shapes keep existing accounting.
+    // A reply from another round never inherits this one-bit observation.
+    internal static bool ObservesSentUserText(string wireJson)
+    {
+        if (wireJson.Length is 0 or > 256 * 1024) return false;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(wireJson, new JsonDocumentOptions
+            {
+                MaxDepth = 24, AllowDuplicateProperties = false
+            });
+            if (!TryExact(document.RootElement, "messages", out var messages) || messages.ValueKind != JsonValueKind.Array)
+                return false;
+            for (int i = messages.GetArrayLength() - 1; i >= 0; i--)
+            {
+                if (!TryExact(messages[i], "role", out var role) || role.ValueKind != JsonValueKind.String) return false;
+                if (!role.ValueEquals("user")) continue;
+                if (!TryExact(messages[i], "content", out var content)) return false;
+                if (HasText(content)) return true;
+                if (content.ValueKind != JsonValueKind.Array) return false;
+                foreach (JsonElement part in content.EnumerateArray())
+                    if (TryExact(part, "type", out var kind) && kind.ValueKind == JsonValueKind.String && kind.ValueEquals("text")
+                        && TryExact(part, "text", out var text) && HasText(text))
+                        return true;
+                return false;
+            }
+        }
+        catch (JsonException) { }
+        return false;
+
+        static bool HasText(JsonElement value) =>
+            value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString());
+
+        static bool TryExact(JsonElement obj, string name, out JsonElement value)
+        {
+            value = default;
+            if (obj.ValueKind != JsonValueKind.Object) return false;
+            bool found = false;
+            foreach (JsonProperty property in obj.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found || !property.NameEquals(name)) return false;
+                found = true;
+                value = property.Value;
+            }
+            return found;
+        }
+    }
+
+    internal static void BindSentUserText(HttpResponseMessage response, bool observed)
+    {
+        if (observed) RoundsWithObservedUserText.AddOrUpdate(response, PositiveInput);
+        else RoundsWithObservedUserText.Remove(response);
+    }
+
     private readonly JsonObject _payload;
     private readonly JsonArray _tools;
     private readonly IReadOnlySet<string> _advertisedToolNames;
@@ -388,7 +448,10 @@ internal sealed class StreamingMcpToolLoop
 
     private async Task<TurnResult> StreamTurnAsync(HttpResponseMessage response, bool toolsAllowed, CancellationToken cancellationToken)
     {
-        var turn = new TurnResult();
+        var turn = new TurnResult
+        {
+            ObservedSentUserText = RoundsWithObservedUserText.Remove(response)
+        };
         var calls = new SortedDictionary<int, PendingToolCall>();
         bool sawDone = false, sawFinish = false, sawAccountingFinish = false;
         string? finalFinishReason = null;
@@ -780,6 +843,7 @@ internal sealed class StreamingMcpToolLoop
 
         public string? CompletionId { get; set; }
         public string? ReportedModel { get; set; }
+        public bool ObservedSentUserText { get; init; }
         public bool HasDedicatedUsage => _terminalUsage.Observed;
         public bool ObservedGeneratedOutput { get; set; }
         public void InvalidateAccounting() => _invalidAccounting = true;
@@ -881,6 +945,10 @@ internal sealed class StreamingMcpToolLoop
             // can consume content or local permissions can withhold a native call.
             if (ObservedGeneratedOutput && usage.CompletionTokens == 0)
                 usage = usage with { CompletionTokens = null };
+            // The input/cache columns depend on this same dispatched prompt.
+            // A contradictory zero is unknown for this round, not a smaller sum.
+            if (ObservedSentUserText && usage.PromptTokens == 0)
+                usage = usage with { PromptTokens = null, CachedPromptTokens = null };
             if (_retiredDedicatedUsage)
                 // No counters or cache from the older mixed/timing evidence
                 // may fill missing fields in a replacement dedicated snapshot.

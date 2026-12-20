@@ -1357,13 +1357,17 @@ public sealed class ChatProxyService
                     },
                     async (candidate, token) =>
                     {
+                        string wireJson = candidate.ToJsonString(JsonOptions);
                         using var upstreamRequest = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions")
                         {
-                            Content = new StringContent(candidate.ToJsonString(JsonOptions), Encoding.UTF8, "application/json")
+                            Content = new StringContent(wireJson, Encoding.UTF8, "application/json")
                         };
+                        bool observedUserText = StreamingMcpToolLoop.ObservesSentUserText(wireJson);
                         ExternalTextProviderService.ApplyRemoteAuthorization(upstreamRequest, endpoint);
                         route.RequireCurrent(token);
-                        return await Http.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                        var response = await Http.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                        StreamingMcpToolLoop.BindSentUserText(response, observedUserText);
+                        return response;
                     }, ct, routeStillCurrent: route.IsCurrent);
             },
             invokeTool: (name, args, ct) => route.InvokeToolAsync(() =>

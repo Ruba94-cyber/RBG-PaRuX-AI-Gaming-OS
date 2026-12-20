@@ -1,3 +1,9 @@
+## 2026-12-20 — Reject impossible zero prompt counts in dedicated MCP streaming
+
+The final dispatch binds a one-bit nonblank user text observation to its exact returned response. MCP aggregation refuses that round's contradictory zero input and dependent cache, keeping independent output and visible/tool events. Actual source-linked SSE and inert final HTTP dispatch passed 116 checks versus 109 of the same suite on the exact baseline; 94 inherited checks passed before the new fixtures. Real provider, Windows and full build remain NOT RUN.
+
+Integration range base `d2a0d67`.
+
 ## 2026-12-20 — Edit a separate copy of the exact storyboard scene image
 
 The saved single-scene preview hands the verified frozen PNG to the existing transform after closing the preview. An explicit Save performs a local-only named SQLite checkpoint comparison and appends one neutral attachment without mutating official scene media or enqueueing a sync. Focused replay passed 74 checks (65 inherited on exact baseline), including actual disposable SQLite and filesystem checks for refusal and rollback. Windows UI, decoder and real visual continuity remain NOT RUN.

@@ -18,6 +18,69 @@ public sealed class McpDedicatedUsageFreshnessTests
     private const string EarlyMixed = """{"choices":[{"delta":{"content":"first"}}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}""";
 
     [Theory]
+    [InlineData("""[{"role":"user","content":"Inspect this synthetic text."}]""", true, false)]
+    [InlineData("""[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,fixture"}},{"type":"text","text":"Inspect this synthetic text."}]}]""", true, false)]
+    [InlineData("""[{"role":"user","content":"Inspect this synthetic text."}]""", true, true)]
+    [InlineData("""[{"role":"user","content":"   "}]""", false, false)]
+    [InlineData("""[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,fixture"}}]}]""", false, false)]
+    [InlineData("""[{"role":"assistant","content":"An earlier assistant message."}]""", false, false)]
+    [InlineData("""[{"role":"user","content":"older user"},{"role":"user","content":""}]""", false, false)]
+    [InlineData("""[{"role":"user","Content":"aliased user"}]""", false, false)]
+    public async Task A_bound_dispatched_user_message_cannot_report_zero_input(
+        string sentMessages, bool hasProvenText, bool timingOnly)
+    {
+        const string native = """{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":3,"total_tokens":3,"prompt_tokens_details":{"cached_tokens":0}}}""";
+        const string timing = """{"choices":[],"timings":{"prompt_n":0,"cache_n":0,"predicted_n":3}}""";
+        var result = await RunAsync([Sse(First, Stop, timingOnly ? timing : native, Rates)], wireMessages: [sentMessages]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(3, summary["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(hasProvenText ? null : (int?)0, summary["usage"]!["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(hasProvenText ? null : (int?)3, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(hasProvenText ? null : (int?)0, summary["timings"]!["cache_n"]?.GetValue<int>());
+        Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(result.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task One_untrustworthy_prompt_only_withdraws_aggregate_input_and_cache(bool exactSecondDispatch)
+    {
+        const string tool = """{"choices":[{"delta":{"tool_calls":[{"id":"call_fixture","index":0,"function":{"name":"local_fixture","arguments":"{}"}}]}}]}""";
+        const string finish = """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""";
+        const string complete = """{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":2}}}""";
+        const string zero = """{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":3,"total_tokens":3,"prompt_tokens_details":{"cached_tokens":0}}}""";
+        const string user = """[{"role":"user","content":"Read the synthetic fixture."}]""";
+        const string toolOnly = """[{"role":"tool","content":"Only the tool result was sent."}]""";
+        var result = await RunAsync([Sse(tool, finish, complete), Sse(First, Stop, zero)], allowFixtureTool: true,
+            wireMessages: [user, exactSecondDispatch ? user : toolOnly]);
+        Assert.Equal(("local_fixture", "{}"), Assert.Single(result.Calls));
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(7, summary["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(exactSecondDispatch ? null : (int?)8, summary["usage"]!["prompt_tokens"]?.GetValue<int>());
+        Assert.Equal(exactSecondDispatch ? null : (int?)15, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(exactSecondDispatch ? null : (int?)2, summary["timings"]?["cache_n"]?.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("""{"messages":[{"role":"user","content":"x"}]}""", true)]
+    [InlineData("""{"messages":[{"role":"user","content":[{"type":"text","text":"x"}]}]}""", true)]
+    [InlineData("""{"messages":[{"role":"user","content":"	 " }]}""", false)]
+    [InlineData("""{"messages":[{"Role":"user","content":"x"}]}""", false)]
+    [InlineData("""{"Messages":[{"role":"user","content":"x"}]}""", false)]
+    [InlineData("""{"messages":[{"role":"user","content":"x","Content":"y"}]}""", false)]
+    [InlineData("""{"messages":[{"role":"user","content":"x","content":"y"}]}""", false)]
+    [InlineData("""{"messages":[{"role":"user","content":[{"Type":"text","text":"x"}]}]}""", false)]
+    [InlineData("""{"messages":[{"role":"user","content":[{"type":"image_url","text":"not a text part"}]}]}""", false)]
+    public void Only_canonical_nonblank_user_text_counts_as_wire_evidence(string wireJson, bool observed)
+    {
+        Assert.Equal(observed, StreamingMcpToolLoop.ObservesSentUserText(wireJson));
+        Assert.False(StreamingMcpToolLoop.ObservesSentUserText(wireJson + new string(' ', 256 * 1024)));
+    }
+
+    [Theory]
     [InlineData(First, "content", "first")]
     [InlineData(Reasoning, "reasoning_content", "reasoning")]
     [InlineData("""{"choices":[{"delta":{"role":"assistant","content":"","reasoning_content":"","tool_calls":[]}}]}""", null, null)]
@@ -620,7 +683,8 @@ public sealed class McpDedicatedUsageFreshnessTests
         frame["choices"] is JsonArray { Count: > 0 } choices ? choices[0]?["delta"]?[name]?.GetValue<string>() : null;
 
     private static async Task<(JsonNode[] Frames, List<(string, string)> Calls)> RunAsync(
-        string[] turns, bool allowFixtureTool = false, bool rejectTailRead = false, string? requestedModel = null)
+        string[] turns, bool allowFixtureTool = false, bool rejectTailRead = false, string? requestedModel = null,
+        string[]? wireMessages = null)
     {
         var output = new List<string>();
         var calls = new List<(string, string)>();
@@ -632,11 +696,19 @@ public sealed class McpDedicatedUsageFreshnessTests
             (payload, _) =>
             {
                 if (requestedModel is not null) Assert.Equal(requestedModel, payload["model"]?.GetValue<string>());
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                int current = round++;
+                var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = rejectTailRead ? new StreamContent(new RejectTailStream(Encoding.UTF8.GetBytes(turns[round++])))
-                        : new StringContent(turns[round++], Encoding.UTF8, "text/event-stream")
-                });
+                    Content = rejectTailRead ? new StreamContent(new RejectTailStream(Encoding.UTF8.GetBytes(turns[current])))
+                        : new StringContent(turns[current], Encoding.UTF8, "text/event-stream")
+                };
+                if (wireMessages is not null)
+                {
+                    var sent = (JsonObject)payload.DeepClone();
+                    sent["messages"] = JsonNode.Parse(wireMessages[current]);
+                    StreamingMcpToolLoop.BindSentUserText(response, StreamingMcpToolLoop.ObservesSentUserText(sent.ToJsonString()));
+                }
+                return Task.FromResult(response);
             },
             (name, arguments, _) =>
             {
