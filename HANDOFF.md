@@ -1,3 +1,9 @@
+## 2026-12-20 — Require complete PNG evidence for built-in still output
+
+Actual linked inline artifact finalizer and production route source passed 19/19 versus 13/19 on the exact original baseline. The built-in still path rejected foreign bytes, header-only, truncated, trailing and mislabeled output; complete PNG and the existing video and unrestricted artifact paths remained compatible. No real ComfyUI, pixel decode or Windows run.
+
+Base `43a8737`.
+
 ## 2026-12-20 — Audit exact-reviewed model transfer requests
 
 Actual linked Corporate audit middleware, ASP.NET route context and Models classifier passed 30/30 versus 27/30 on the exact original baseline. The three new cases cover success, conflict and denial for the exact-reviewed start; the adjacent metadata review remains unaudited. No desktop authentication, real transfer, durable audit storage or Windows run.

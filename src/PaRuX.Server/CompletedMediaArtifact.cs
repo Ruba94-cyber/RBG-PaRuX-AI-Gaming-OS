@@ -7,15 +7,19 @@ internal static class CompletedMediaArtifact
 {
     internal const long MaximumInlineBytes = 512L * 1024 * 1024;
 
-    internal static async Task<byte[]> ReadFileAsync(string path, long maxArtifactBytes, bool requireMp4, CancellationToken ct)
+    internal static async Task<byte[]> ReadFileAsync(string path, long maxArtifactBytes, bool requireMp4, CancellationToken ct,
+        bool requirePng = false)
     {
         ct.ThrowIfCancellationRequested();
+        if (requirePng && !string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase))
+            throw InvalidPng();
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return await ReadAsync(input, maxArtifactBytes, requireMp4, ct).ConfigureAwait(false);
+        return await ReadAsync(input, maxArtifactBytes, requireMp4, ct, requirePng).ConfigureAwait(false);
     }
 
-    internal static async Task<byte[]> ReadAsync(Stream input, long maxArtifactBytes, bool requireMp4, CancellationToken ct)
+    internal static async Task<byte[]> ReadAsync(Stream input, long maxArtifactBytes, bool requireMp4, CancellationToken ct,
+        bool requirePng = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!input.CanRead || !input.CanSeek || input.Position != 0)
@@ -39,12 +43,17 @@ internal static class CompletedMediaArtifact
             using var snapshot = new MemoryStream(bytes, writable: false);
             await CompleteMp4Envelope.RequireCompleteAsync(snapshot, ct).ConfigureAwait(false);
         }
+        if (requirePng && !LocalPngEnvelope.IsComplete(bytes, maxArtifactBytes))
+            throw InvalidPng();
         ct.ThrowIfCancellationRequested();
         return bytes;
     }
 
     internal static bool FitsArtifactBudget(long artifactBytes, long maxArtifactBytes) =>
         artifactBytes >= 0 && maxArtifactBytes > 0 && artifactBytes <= maxArtifactBytes;
+
+    private static InvalidDataException InvalidPng() =>
+        new("The generated still image does not have a complete PNG envelope. No inline result was published.");
 
     private static InvalidDataException InvalidArtifact() =>
         new("The generated media is empty or changed during finalization. No inline result was published.");

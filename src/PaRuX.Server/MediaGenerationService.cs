@@ -243,7 +243,8 @@ public sealed class MediaGenerationService
 
             progress?.Report(("Finalizing media", 92, 10));
             byte[] bytes = await CompletedMediaArtifact.ReadFileAsync(result.Path, maxArtifactBytes,
-                requireMp4: type == "video", runCt).ConfigureAwait(false);
+                requireMp4: type == "video", runCt,
+                requirePng: type is "image" or "edit" or "img2img" or "inpaint" or "upscale").ConfigureAwait(false);
             (int actualWidth, int actualHeight) = TryReadPngSize(bytes) ?? (0, 0);
             var asset = new MediaAsset
             {

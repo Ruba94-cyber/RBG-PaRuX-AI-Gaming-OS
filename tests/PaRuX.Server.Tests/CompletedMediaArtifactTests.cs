@@ -97,8 +97,55 @@ public sealed class CompletedMediaArtifactTests
         int story = view.IndexOf("StoryClipProvenance.RecordOutput(asset, result.Path, bytes", final, StringComparison.Ordinal);
         Assert.True(final >= 0 && admitted > final && bytes > admitted && story > bytes);
         Assert.Contains("requireMp4: type == \"video\", runCt", view[admitted..bytes]);
+        Assert.Contains("requirePng: type is \"image\" or \"edit\" or \"img2img\" or \"inpaint\" or \"upscale\"", view[admitted..bytes]);
         Assert.DoesNotContain("ReadAllBytesAsync", view[final..story]);
     }
+
+    [Theory]
+    [InlineData("non-png")]
+    [InlineData("header-only")]
+    [InlineData("truncated")]
+    [InlineData("trailing")]
+    [InlineData("wrong-extension")]
+    public async Task Built_in_still_refuses_incomplete_or_mislabeled_png_while_other_workflows_keep_their_bytes(string defect)
+    {
+        byte[] content = Png();
+        content = defect switch
+        {
+            "non-png" => Encoding.ASCII.GetBytes("not a PNG"),
+            "header-only" => content[..33],
+            "truncated" => content[..^1],
+            "trailing" => [.. content, 0],
+            _ => content
+        };
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-completed-still-");
+        try
+        {
+            string path = Path.Combine(temp.FullName, defect == "wrong-extension" ? "still.webp" : "still.png");
+            File.WriteAllBytes(path, content);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                CompletedMediaArtifact.ReadFileAsync(path, content.Length, false, CancellationToken.None, requirePng: true));
+            Assert.Equal(content, await CompletedMediaArtifact.ReadFileAsync(path, content.Length, false, CancellationToken.None));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task Built_in_still_returns_the_exact_complete_png_bytes()
+    {
+        byte[] content = Png();
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-completed-still-");
+        try
+        {
+            string path = Path.Combine(temp.FullName, "still.PNG");
+            File.WriteAllBytes(path, content);
+            Assert.Equal(content, await CompletedMediaArtifact.ReadFileAsync(path, content.Length, false, CancellationToken.None, requirePng: true));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private static byte[] Png() =>
+        Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII=");
 
     private static byte[] Mp4(string defect = "")
     {
