@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -99,52 +98,52 @@ namespace PaRuX.Services
         /// </summary>
         public async Task<int> PullNewerAsync(CancellationToken ct)
         {
+            int pulled = 0;
             try
             {
-                ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
-                string root = server.Endpoint.TrimEnd('/');
+                ct.ThrowIfCancellationRequested();
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } peer) return 0;
+                bool OwnsPull() => !ct.IsCancellationRequested
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+                TimeSpan budget = TimeSpan.FromSeconds(5);
+                if (!OwnsPull()) return 0;
+                IReadOnlyList<ConversationSummary> summaries = await MediaCheckpointsClient.SendReviewedAsync<IReadOnlyList<ConversationSummary>>(
+                    peer, "/api/v1/conversations", null, ct, method: HttpMethod.Get, timeout: budget,
+                    maximumResponseBytes: DesktopChatWireHistory.MaximumPairedShelfBytes,
+                    readResponse: DesktopChatWireHistory.ReadShareablePairedShelfAsync).ConfigureAwait(false);
+                if (!OwnsPull()) return 0;
 
-                using var listReq = new HttpRequestMessage(HttpMethod.Get, root + "/api/v1/conversations");
-                listReq.Headers.Add("X-PaRuX-Token", server.Token);
-                using HttpResponseMessage listResp = await Http.SendAsync(listReq, ct).ConfigureAwait(false);
-                if (!listResp.IsSuccessStatusCode) return 0;
-
-                List<JsonElement> summaries = await listResp.Content
-                    .ReadFromJsonAsync<List<JsonElement>>(cancellationToken: ct).ConfigureAwait(false)
-                    ?? new List<JsonElement>();
-
-                Dictionary<string, DateTime> local = HistoryStore.LoadAll()
-                    .Where(c => !string.IsNullOrEmpty(c.Id))
-                    .ToDictionary(c => c.Id, c => c.UpdatedUtc);
-
-                int pulled = 0;
-                foreach (JsonElement row in summaries)
+                foreach (ConversationSummary summary in summaries)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    ConversationSummary? summary = DesktopChatWireHistory.ReadShareableSummary(row);
-                    if (summary == null) continue;
-                    if (local.TryGetValue(summary.Id, out DateTime existingUpdated)
-                        && existingUpdated >= summary.UpdatedUtc)
-                        continue;
+                    if (!OwnsPull()) break;
+                    DateTime? remoteUpdated = summary.UpdatedUtc == default ? null : summary.UpdatedUtc;
+                    if (HistoryStore.CapturePairedImport(summary.Id, remoteUpdated) is not { } local) continue;
 
                     using var detailDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    detailDeadline.CancelAfter(Http.Timeout);
-                    using var getReq = new HttpRequestMessage(HttpMethod.Get,
-                        root + "/api/v1/conversations/" + Uri.EscapeDataString(summary.Id));
-                    getReq.Headers.Add("X-PaRuX-Token", server.Token);
-                    using HttpResponseMessage getResp = await Http.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead,
-                        detailDeadline.Token).ConfigureAwait(false);
-                    if (await DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(getResp, summary.Id,
-                        HistoryStore.DeserializeDocument, HistoryStore.Save, detailDeadline.Token).ConfigureAwait(false))
-                        pulled++;
+                    detailDeadline.CancelAfter(budget);
+                    if (!OwnsPull()) break;
+                    PairedDetailReceipt receipt = await MediaCheckpointsClient.SendReviewedAsync<PairedDetailReceipt>(
+                        peer, "/api/v1/conversations/" + Uri.EscapeDataString(summary.Id), null, detailDeadline.Token,
+                        method: HttpMethod.Get, timeout: budget,
+                        maximumResponseBytes: DesktopChatWireHistory.MaximumPairedDetailBytes,
+                        readResponse: async (reply, token) => new(OwnsPull()
+                            && await DesktopChatWireHistory.TryPersistShareablePairedDetailAsync(reply, summary.Id,
+                                HistoryStore.DeserializeDocument,
+                                // This document came from that peer. Never echo it as a new sync or artifact operation.
+                                conversation => OwnsPull() && !token.IsCancellationRequested
+                                    && HistoryStore.TrySavePairedImport(conversation, local,
+                                        () => OwnsPull() && !token.IsCancellationRequested), token, remoteUpdated).ConfigureAwait(false)))
+                        .ConfigureAwait(false);
+                    if (receipt.Saved) pulled++;
                 }
-                return pulled;
             }
             catch (Exception ex)
             {
                 Log.Write("ConversationSyncClient.PullNewerAsync skipped (non-fatal): " + ex.GetType().Name);
-                return 0;
             }
+            return pulled;
         }
+
+        private sealed record PairedDetailReceipt(bool Saved);
     }
 }

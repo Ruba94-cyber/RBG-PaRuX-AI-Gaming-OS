@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -73,34 +74,114 @@ namespace PaRuX.Services
             }
         }
 
+        internal const int MaximumPairedShelfBytes = 16 * 1024 * 1024;
+
+        internal static async Task<IReadOnlyList<ConversationSummary>> ReadShareablePairedShelfAsync(
+            HttpResponseMessage response, CancellationToken ct)
+        {
+            // A modern shelf has one database row per id. A legacy or
+            // malformed duplicate can contradict privacy even when the detail
+            // lacks its old marker. Withhold only that exact identity.
+            using JsonDocument? shelf = await ReadWholePairedJsonAsync(response, MaximumPairedShelfBytes,
+                refuseDuplicateProperties: false, ct).ConfigureAwait(false);
+            if (shelf is not { RootElement.ValueKind: JsonValueKind.Array }) return Array.Empty<ConversationSummary>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var duplicated = new HashSet<string>(StringComparer.Ordinal);
+            var ordinary = new List<ConversationSummary>();
+            foreach (JsonElement row in shelf.RootElement.EnumerateArray())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                try
+                {
+                    // A case-aliased id is not admissible, but its exact value
+                    // can contradict an ordinary row's claim to that same id.
+                    foreach (JsonProperty property in row.EnumerateObject())
+                        if (string.Equals(property.Name, "id", StringComparison.OrdinalIgnoreCase)
+                            && property.Value.ValueKind == JsonValueKind.String
+                            && property.Value.GetString() is { } id && IsPairedId(id) && !seen.Add(id))
+                            duplicated.Add(id);
+                    if (ReadShareableSummary(row) is { } summary && TryReadPairedUpdatedUtc(row, out DateTime? updated))
+                    {
+                        summary.UpdatedUtc = updated ?? default;
+                        ordinary.Add(summary);
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+            }
+            return ordinary.Where(item => !duplicated.Contains(item.Id)).ToArray();
+        }
+
         // A legal shared upload is bounded by Core's 64 MiB request cap. Allow the
         // small difference for its enclosing response identity and timestamps.
         internal const int MaximumPairedDetailBytes = 64 * 1024 * 1024 + 4096;
 
         internal static async Task<bool> TryPersistShareablePairedDetailAsync(HttpResponseMessage response,
-            string expectedId, Func<string, Conversation?> decode, Func<Conversation, bool> save, CancellationToken ct)
+            string expectedId, Func<string, Conversation?> decode, Func<Conversation, bool> save, CancellationToken ct,
+            DateTime? expectedUpdatedUtc = null)
         {
-            string? detail = await ReadShareablePairedDetailAsync(response, expectedId, ct).ConfigureAwait(false);
-            if (detail is null) return false;
+            using JsonDocument? envelope = await ReadWholePairedJsonAsync(response, MaximumPairedDetailBytes,
+                refuseDuplicateProperties: true, ct).ConfigureAwait(false);
+            if (envelope is null) return false;
+            string? detail = ReadShareablePairedDetail(envelope.RootElement, expectedId);
+            if (detail is null || !TryReadPairedUpdatedUtc(envelope.RootElement, out DateTime? detailUpdated)
+                || (expectedUpdatedUtc is { } expected && detailUpdated != expected)) return false;
             Conversation? conversation = decode(detail);
             if (!IsShareable(conversation) || conversation!.Id != expectedId) return false;
+            if (expectedUpdatedUtc is not null) conversation.UpdatedUtc = detailUpdated!.Value;
             ct.ThrowIfCancellationRequested();
             return save(conversation);
+        }
+
+        // A missing timestamp is legacy evidence only: it can never replace a
+        // local row. A malformed or ambiguous explicit timestamp is not legacy.
+        private static bool TryReadPairedUpdatedUtc(JsonElement row, out DateTime? updated)
+        {
+            updated = null;
+            foreach (JsonProperty property in row.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "updatedUtc", StringComparison.OrdinalIgnoreCase)) continue;
+                if (updated.HasValue || !property.NameEquals("updatedUtc")
+                    || property.Value.ValueKind != JsonValueKind.String
+                    || property.Value.GetString() is not { } raw
+                    || !(raw.EndsWith("Z", StringComparison.Ordinal) || raw.EndsWith("+00:00", StringComparison.Ordinal))
+                    || !property.Value.TryGetDateTimeOffset(out DateTimeOffset parsed) || parsed.UtcDateTime == default)
+                    return false;
+                updated = parsed.UtcDateTime;
+            }
+            return true;
         }
 
         internal static async Task<string?> ReadShareablePairedDetailAsync(HttpResponseMessage response,
             string expectedId, CancellationToken ct, int byteLimit = MaximumPairedDetailBytes)
         {
             ct.ThrowIfCancellationRequested();
+            if (!IsPairedId(expectedId) || byteLimit is <= 0 or > MaximumPairedDetailBytes) return null;
+            using JsonDocument? envelope = await ReadWholePairedJsonAsync(response, byteLimit,
+                refuseDuplicateProperties: true, ct).ConfigureAwait(false);
+            if (envelope is null) return null;
+            string? detail = ReadShareablePairedDetail(envelope.RootElement, expectedId);
+            ct.ThrowIfCancellationRequested();
+            return detail;
+        }
+
+        private static async Task<JsonDocument?> ReadWholePairedJsonAsync(HttpResponseMessage response,
+            int byteLimit, bool refuseDuplicateProperties, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
             HttpContent content = response.Content;
-            if (response.StatusCode != HttpStatusCode.OK || content.Headers.Contains("Content-Range")
-                || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
-                || !IsPairedId(expectedId) || byteLimit is <= 0 or > MaximumPairedDetailBytes)
+            if (response.StatusCode != HttpStatusCode.OK
+                || response.Headers.NonValidated.Contains("Content-Range")
+                || response.Headers.NonValidated.Contains("Content-Length")
+                || response.Headers.NonValidated.Contains("Content-Encoding")
+                || content.Headers.NonValidated.Contains("Content-Range")
+                || content.Headers.NonValidated.Contains("Content-Encoding")
+                || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
                 return null;
             long? declared = content.Headers.ContentLength;
-            if ((declared is null && content.Headers.Contains("Content-Length"))
+            if ((declared is null && content.Headers.NonValidated.Contains("Content-Length"))
                 || declared is <= 0 || declared > byteLimit) return null;
-            if (declared.HasValue && (!content.Headers.TryGetValues("Content-Length", out var lengths)
+            if (declared.HasValue && (!content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths)
                 || !HasSingleContentLength(lengths, declared.Value))) return null;
 
             try
@@ -109,10 +190,7 @@ namespace PaRuX.Services
                 ReadOnlyMemory<byte> bytes = await content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 if (bytes.IsEmpty || bytes.Length > byteLimit || (declared is long count && count != bytes.Length)) return null;
-                using var envelope = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
-                string? detail = ReadShareablePairedDetail(envelope.RootElement, expectedId);
-                ct.ThrowIfCancellationRequested();
-                return detail;
+                return JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = !refuseDuplicateProperties });
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or InvalidOperationException)
             {

@@ -857,16 +857,70 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterCopy(reviewed, review, editId),
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
+        private static readonly JsonSerializerOptions PairedImportJson = new(JsonOpts) { AllowDuplicateProperties = false };
+
+        internal sealed record PairedImportRow(string Id, NamedStoryboardRowIdentity? LocalRow, DateTime? RemoteUpdatedUtc);
+
+        internal static PairedImportRow? CapturePairedImport(string id, DateTime? remoteUpdatedUtc)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    // Preserve fresh-profile history initialization, but don't
+                    // repair/migrate or snapshot an existing store during a pull.
+                    using var connection = File.Exists(AppPaths.DatabaseFile)
+                        ? OpenHistoryInspection() : Open();
+                    using var observation = connection.BeginTransaction(deferred: true);
+                    if (ReadNamedStoryboardCheckpoint(connection, id, observation, pairedImport: true) is { } current)
+                        return IsIncomingPairedVersionNewer(current, remoteUpdatedUtc)
+                            ? new(id, current.Identity, remoteUpdatedUtc) : null;
+                    return PairedRowExists(connection, id, observation) ? null : new(id, null, remoteUpdatedUtc);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException
+                or DecoderFallbackException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        internal static bool TrySavePairedImport(Conversation conversation, PairedImportRow observed,
+            Func<bool> ownsPull) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint: null, matchesCheckpoint: null,
+                pairedImport: observed, ownsPairedImport: ownsPull);
+
+        private static bool IsIncomingPairedVersionNewer(NamedStoryboardCheckpoint local, DateTime? incoming) =>
+            incoming is { Kind: DateTimeKind.Utc } remoteUpdated
+            && DateTime.TryParseExact(local.Identity.UpdatedUtc, "O", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind, out DateTime localUpdated)
+            && localUpdated.Kind == DateTimeKind.Utc && localUpdated != default
+            && local.Conversation.UpdatedUtc.Kind == DateTimeKind.Utc && local.Conversation.UpdatedUtc == localUpdated
+            && localUpdated < remoteUpdated;
+
+        private static bool PairedRowExists(SqliteConnection connection, string id, SqliteTransaction? transaction)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT 1 FROM conversations WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", id);
+            return command.ExecuteScalar() is not null;
+        }
+
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false,
-            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true, Func<bool>? confirmExactWrite = null, DeferredConversationSync? deferSync = null)
+            bool requireNoStoryRenderResume = false, bool retainSupersededPath = true, Func<bool>? confirmExactWrite = null, DeferredConversationSync? deferSync = null,
+            PairedImportRow? pairedImport = null, Func<bool>? ownsPairedImport = null)
         {
             if ((requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null)
                 && (checkpoint is null || requireMissingConversation)) return false;
+            if (pairedImport is not null && (!localCheckpoint || checkpoint is not null || requireMissingConversation
+                || conversation?.Id != pairedImport.Id || ownsPairedImport?.Invoke() != true
+                || (pairedImport.RemoteUpdatedUtc is { } incoming && conversation.UpdatedUtc != incoming))) return false;
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
-            if (conversation.Messages == null || conversation.Messages.Count == 0) return checkpoint is null && !requireMissingConversation;
+            if (conversation.Messages == null || conversation.Messages.Count == 0) return checkpoint is null && !requireMissingConversation && pairedImport is null;
 
             Conversation? candidate = CloneConversation(conversation);
             if (candidate == null)
@@ -882,18 +936,32 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 {
                     // Reviewed exact writes require an existing store. Do not create,
                     // migrate or repair it while comparing the captured row.
-                    using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null
+                    using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null || pairedImport is not null
                         ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open())
                     {
                         // Reviewed storyboard writes reserve the row before matching the captured predecessor.
                         // A newer write cannot replace it between verification and commit.
-                        using SqliteTransaction? guardedWrite = checkpoint is null && !requireMissingConversation
+                        using SqliteTransaction? guardedWrite = checkpoint is null && !requireMissingConversation && pairedImport is null
                             ? null : connection.BeginTransaction(deferred: false);
                         if (requireNoStoryRenderResume && (guardedWrite is null
                             || !LocalStoryboardRenderArchive.ProvesNoResumeRow(connection, guardedWrite, candidate.Id)))
                             return false;
                         Conversation? previous;
-                        if (requireMissingConversation)
+                        if (pairedImport is not null)
+                        {
+                            if (guardedWrite is null || ownsPairedImport?.Invoke() != true) return false;
+                            // The exact pre-GET row must still be current, even
+                            // if a new local edit has an older wall-clock value.
+                            var current = ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite, pairedImport: true);
+                            if (pairedImport.LocalRow is null)
+                            {
+                                if (current is not null || PairedRowExists(connection, candidate.Id, guardedWrite)) return false;
+                            }
+                            else if (current is null || current.Identity != pairedImport.LocalRow
+                                || !IsIncomingPairedVersionNewer(current, pairedImport.RemoteUpdatedUtc)) return false;
+                            previous = current?.Conversation;
+                        }
+                        else if (requireMissingConversation)
                         {
                             // A fresh draft has no checkpoint to compare. Reserve the row
                             // before proving absence, including unreadable existing rows.
@@ -922,7 +990,13 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
 
                         // If the conversation already exists and has not changed in content, preserve UpdatedUtc
                         // so selecting, loading, or toggling favorites on a chat does not bump it to the top.
-                        if (previous != null && !HasContentChanged(candidate, previous))
+                        if (pairedImport is not null)
+                        {
+                            // Preserve the peer version; unknown legacy versions
+                            // only enter the store as newly inserted local rows.
+                            candidate.UpdatedUtc = pairedImport.RemoteUpdatedUtc ?? DateTime.UtcNow;
+                        }
+                        else if (previous != null && !HasContentChanged(candidate, previous))
                         {
                             candidate.UpdatedUtc = previous.UpdatedUtc;
                         }
@@ -948,7 +1022,9 @@ ON CONFLICT(id) DO UPDATE SET
                             command.Parameters.AddWithValue("$created", candidate.CreatedUtc.ToString("O"));
                             command.Parameters.AddWithValue("$updated", candidate.UpdatedUtc.ToString("O"));
                             command.Parameters.AddWithValue("$json", json);
+                            if (pairedImport is not null && ownsPairedImport?.Invoke() != true) return false;
                             int affected = command.ExecuteNonQuery();
+                            if (pairedImport is not null && (affected != 1 || ownsPairedImport?.Invoke() != true)) return false;
                             if (confirmExactWrite is not null)
                             {
                                 string expectedSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
@@ -982,7 +1058,7 @@ ON CONFLICT(id) DO UPDATE SET
             // release any PaRuX-managed attachment that is no longer referenced by the active path,
             // another retained branch, or another conversation. Do this only after the new document
             // is durable so cleanup can use the database as the authoritative retained-reference set.
-            if (prunedBranches.Count > 0)
+            if (pairedImport is null && prunedBranches.Count > 0)
             {
                 DeleteUnreferencedManagedAttachments(prunedBranches
                     .SelectMany(branch => branch.Messages ?? new List<ChatMessage>()));
@@ -1072,7 +1148,8 @@ ON CONFLICT(id) DO UPDATE SET
             return false;
         }
 
-        private static NamedStoryboardCheckpoint? ReadNamedStoryboardCheckpoint(SqliteConnection connection, string id, SqliteTransaction? transaction)
+        private static NamedStoryboardCheckpoint? ReadNamedStoryboardCheckpoint(SqliteConnection connection, string id,
+            SqliteTransaction? transaction, bool pairedImport = false)
         {
             using var command = connection.CreateCommand();
             if (transaction is not null) command.Transaction = transaction;
@@ -1082,12 +1159,13 @@ ON CONFLICT(id) DO UPDATE SET
                   AND length(CAST(document_json AS BLOB)) BETWEEN 1 AND $maximum;
                 """;
             command.Parameters.AddWithValue("$id", id);
-            command.Parameters.AddWithValue("$maximum", MaximumNamedStoryboardDocumentBytes);
+            command.Parameters.AddWithValue("$maximum", pairedImport
+                ? DesktopChatWireHistory.MaximumPairedDetailBytes : MaximumNamedStoryboardDocumentBytes);
             using var reader = command.ExecuteReader();
             if (!reader.Read() || reader.GetValue(0) is not byte[] document) return null;
             string json = new System.Text.UTF8Encoding(false, true).GetString(document);
             if (!DesktopChatWireHistory.HasShareablePrivacyMarker(json)
-                || JsonSerializer.Deserialize<Conversation>(document, NamedStoryboardJson) is not { IsIncognito: false } saved
+                || JsonSerializer.Deserialize<Conversation>(document, pairedImport ? PairedImportJson : NamedStoryboardJson) is not { IsIncognito: false } saved
                 || saved.Id != id) return null;
             return new(saved, new NamedStoryboardRowIdentity(
                 Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(document)),

@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep Desktop paired imports on one Core and preserve concurrent local edits
+
+Production-linked exact reviewed read, privacy, and temporary SQLite transaction: 108 passed. The exact unchanged base passed 71 of 90 comparable checks; seven additional updated-version cases only compile with the new helper and other focused controls are documented in the artifact. The exact pre-read row and Core scope are rechecked near commit; no new startup, backup, requeue or attachment deletion. Real Android/Windows pairing and native peer transport: NOT RUN.
+
+Integration range base `ec6db41`.
+
 ## 2026-12-20 — Report installer handoff without claiming installation
 
 Production-linked session and fixed captions: 30 passed versus 23 inherited. Exact inert Desktop callback: 20 passed versus 3, including explicit RunAs cancellation, lost wait, unknown/nonzero exit, accepted handoff and retired visit. No actual helper process, UAC, signing or install. Native Windows lifecycle: NOT RUN.
