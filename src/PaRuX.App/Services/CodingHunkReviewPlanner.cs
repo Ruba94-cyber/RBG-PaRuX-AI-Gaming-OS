@@ -845,13 +845,27 @@ namespace PaRuX.Services
             internal SavedDiffSearchResult? SearchAllLines(string query, int fileScopeIndex = 0, bool ignoreCase = false) =>
                 SearchLines(query, SavedDiffSearchSide.Both, fileScopeIndex, SavedRecordScope.All, ignoreCase);
 
+            internal (string FileLabel, IReadOnlyList<SavedDiffContextLine> Context)? LocateSourceLine(
+                string lineText, int fileScopeIndex, bool oldSide)
+            {
+                // In a multi-file snapshot one line number may exist in many
+                // files. Never pick the first match from the all-files scope.
+                if (fileScopeIndex == 0 && _fileLabels.Count != 1
+                    || !TryParseSnapshotLine(lineText, out int line)) return null;
+                var found = SearchLines(string.Empty, SavedDiffSearchSide.Both, fileScopeIndex,
+                    SavedRecordScope.All, ignoreCase: false, requestedLine: line, oldSide: oldSide);
+                return found is { Total: 1 } && ReadMatchContext(found.Results[0]) is { } rows
+                    ? (found.Results[0].FileLabel, rows) : null;
+            }
+
             private enum SavedRecordScope { Changed, Context, All }
 
             private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
-                SavedRecordScope scope, bool ignoreCase, int firstOffset = 0)
+                SavedRecordScope scope, bool ignoreCase, int firstOffset = 0,
+                int? requestedLine = null, bool oldSide = false)
             {
                 if (firstOffset < 0 || firstOffset % MaximumSearchResults != 0
-                    || !IsLiteralQuery(query) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
+                    || (requestedLine is null && !IsLiteralQuery(query)) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
                     or SavedDiffSearchSide.Removed) || fileScopeIndex < 0
                     || (fileScopeIndex > 0 && (NavigationFiles is null || fileScopeIndex > NavigationFiles.Count))) return null;
                 // The picker and this filter share the same admitted, ordinal file identities.
@@ -885,8 +899,11 @@ namespace PaRuX.Services
                             || (scope == SavedRecordScope.Context && !context)
                             || (side == SavedDiffSearchSide.Added && marker != '+')
                             || (side == SavedDiffSearchSide.Removed && marker != '-')
-                            || !record[1..].Contains(query.AsSpan(), ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
+                            || (requestedLine is int line ? (oldSide ? oldLine : newLine) != line
+                                : !record[1..].Contains(query.AsSpan(), ignoreCase
+                                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) continue;
 
+                        if (requestedLine is not null && total != 0) return null;
                         total++;
                         // Keep file counts beyond the display cap so a later
                         // matching file is never hidden by a busy earlier one.
@@ -912,7 +929,8 @@ namespace PaRuX.Services
                 {
                     MatchingFiles = matchingFiles.AsReadOnly(),
                     FirstOffset = firstOffset,
-                    ReadBoundPage = offset => SearchLines(query, side, fileScopeIndex, scope, ignoreCase, offset)
+                    ReadBoundPage = requestedLine is null
+                        ? offset => SearchLines(query, side, fileScopeIndex, scope, ignoreCase, offset) : null
                 };
             }
 

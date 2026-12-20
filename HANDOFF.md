@@ -1,3 +1,9 @@
+## 2026-12-20 — Jump to a source line in verified saved diffs
+
+Actual linked saved diff replays passed 87/87 versus 80/87 on the original code; exact read-only UI callbacks passed 10/10 using lightweight controls. The review requires one selected file and an exact old or new coordinate, invalidates the displayed result on selection or visit changes, and reads only the verified in-memory snapshot. No worktree read, Git operation or Apply permission was introduced. Native Windows WinUI and a real project review remain NOT RUN.
+
+Integration range base `4bf0264`.
+
 ## 2026-12-20 — Show own security history to named Corporate operators
 
 Actual linked real SQLite, owner-route regressions and Settings callback replays passed 259/259. The named Operator's exact role and generation precede any audit payload opening on this lane. Only that account's safe event labels and UTC times within the bounded retained window are returned. The audit is explicitly not complete, and corruption remains unavailable. Viewer, bare owner transport, stale roles, other accounts and replaced Core/card cannot obtain this projection; the existing full owner audit route is unchanged. No native Windows WinUI, physical ACL/DPAPI, or real account data was used.

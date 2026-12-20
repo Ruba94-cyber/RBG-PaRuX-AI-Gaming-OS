@@ -1186,19 +1186,87 @@ namespace PaRuX.Views
                 var entries = snapshot.ReadMatchContext(match);
                 contextRows.Text = entries is null
                     ? T("The surrounding saved lines could not be verified.", "Non è stato possibile verificare le righe salvate circostanti.")
-                    : T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
-                        + string.Join("\n", entries.Select(entry =>
-                            (entry.IsMatch ? T("Match: ", "Risultato: ") : string.Empty)
-                            + FormatLineNumber(entry.OldLine) + " | " + FormatLineNumber(entry.NewLine) + " | "
-                            + (entry.EscapedRecord ?? T("[record too long to show in full]", "[riga troppo lunga da mostrare per intero]"))
-                            + (entry.HasNoFinalNewline ? T(" [no final newline]", " [senza fine riga finale]") : string.Empty)));
+                    : FormatSavedDiffContext(entries);
                 contextView.Visibility = Visibility.Visible;
                 contextButton.Content = T("Hide surrounding saved lines", "Nascondi le righe salvate circostanti");
-
-                static string FormatLineNumber(int? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
             }
             return panel;
         }
+
+        private static Expander BuildSavedDiffSourceLineLocator(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
+            ComboBox fileScope, Func<bool> ownsVisit, Action retire)
+        {
+            var side = AutoId(new ComboBox { Header = T("Snapshot side", "Lato dello snapshot") },
+                "Chat_CodingTask_SavedDiff_SourceLineSide");
+            side.Items.Add(T("New line", "Riga nuova"));
+            side.Items.Add(T("Old line", "Riga precedente"));
+            side.SelectedIndex = 0;
+            var line = AutoId(new TextBox
+            {
+                Header = T("Source line number", "Numero di riga"), MaxLength = 10
+            }, "Chat_CodingTask_SavedDiff_SourceLineNumber");
+            var locate = AutoId(new Button
+            {
+                Content = T("Show saved line in context", "Mostra la riga salvata nel contesto"), IsEnabled = false
+            }, "Chat_CodingTask_SavedDiff_SourceLineGo");
+            var result = AutoId(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+            }, "Chat_CodingTask_SavedDiff_SourceLineResult");
+            var panel = AutoId(new Expander
+            {
+                Header = T("Go to a saved source line", "Vai a una riga sorgente salvata"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new StackPanel { Spacing = 6, Children = { side, line, locate, result } }
+            }, "Chat_CodingTask_SavedDiff_SourceLine");
+
+            bool OwnsPanel()
+            {
+                if (ownsVisit()) return true;
+                retire();
+                return false;
+            }
+            AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
+            void Reset(bool expanded)
+            {
+                if (!OwnsPanel()) return;
+                result.Text = string.Empty;
+                bool selectedFile = snapshot.NavigationFiles is null
+                    || (fileScope.SelectedIndex > 0 && fileScope.SelectedIndex <= snapshot.NavigationFiles.Count);
+                if (expanded && !selectedFile)
+                    result.Text = T("Choose one file from the saved snapshot.",
+                        "Scegli un file dello snapshot salvato.");
+                locate.IsEnabled = expanded && selectedFile && side.SelectedIndex is 0 or 1
+                    && CodingHunkReviewPlanner.TryParseSnapshotLine(line.Text, out _);
+            }
+
+            line.TextChanged += (_, _) => Reset(panel.IsExpanded);
+            side.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
+            fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
+            panel.Expanding += (_, _) => Reset(expanded: true);
+            panel.Collapsed += (_, _) => Reset(expanded: false);
+            locate.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || !locate.IsEnabled || side.SelectedIndex is not (0 or 1)) return;
+                result.Text = snapshot.LocateSourceLine(line.Text, fileScope.SelectedIndex, oldSide: side.SelectedIndex == 1)
+                    is { } found
+                    ? found.FileLabel + "\n" + FormatSavedDiffContext(found.Context)
+                    : T("No unique saved row exists for this line on the chosen side.",
+                        "Non c’è una riga salvata univoca per questo numero sul lato scelto.");
+            };
+            return panel;
+        }
+
+        private static string FormatSavedDiffContext(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffContextLine> entries) =>
+            T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
+            + string.Join("\n", entries.Select(entry =>
+                (entry.IsMatch ? T("Match: ", "Risultato: ") : string.Empty)
+                + FormatSavedDiffLineNumber(entry.OldLine) + " | " + FormatSavedDiffLineNumber(entry.NewLine) + " | "
+                + (entry.EscapedRecord ?? T("[record too long to show in full]", "[riga troppo lunga da mostrare per intero]"))
+                + (entry.HasNoFinalNewline ? T(" [no final newline]", " [senza fine riga finale]") : string.Empty)));
+
+        private static string FormatSavedDiffLineNumber(int? value) =>
+            value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "–";
 
         private async Task ViewSavedCodingDiffAsync(ChatMessage message, Button trigger, string expectedResult, string expectedDiff)
         {
@@ -1337,8 +1405,11 @@ namespace PaRuX.Views
                         }
                     }
                 };
-                if (searchPanel is not null && dialog.Content is StackPanel snapshotContent)
+                if (snapshot is not null && searchPanel is not null && dialog.Content is StackPanel snapshotContent)
+                {
                     snapshotContent.Children.Insert(1, searchPanel);
+                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, Current, Retire));
+                }
                 if (Current() && !lifetime.IsCancellationRequested
                     && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
             }
