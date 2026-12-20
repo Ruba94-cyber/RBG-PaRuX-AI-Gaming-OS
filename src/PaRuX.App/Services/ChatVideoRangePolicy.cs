@@ -176,6 +176,10 @@ internal readonly record struct ChatVideoCalculatedMarksUndo
     internal (string Start, string End)? Restore(TimeSpan duration, string start, string end) =>
         duration == Duration && start == ReplacementStart && end == ReplacementEnd
         && Capture(duration, PreviousStart, PreviousEnd, start, end) == this ? (PreviousStart, PreviousEnd) : null;
+
+    internal (string Start, string End)? Reapply(TimeSpan duration, string start, string end) =>
+        duration == Duration && start == PreviousStart && end == PreviousEnd
+        && Capture(duration, start, end, ReplacementStart, ReplacementEnd) == this ? (ReplacementStart, ReplacementEnd) : null;
 }
 
 /// <summary>One initiating visual visit. A retired picker or preview cannot be revived.</summary>

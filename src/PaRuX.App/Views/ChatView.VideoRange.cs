@@ -506,6 +506,12 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(undoCalculatedMarks, T(
                 "Restore the immediately previous valid pair of marks. This does not save a copy.",
                 "Ripristina l’ultima coppia valida di marcatori. Non salva una copia."));
+            var redoCalculatedMarks = VideoReviewButton(T("Redo last mark calculation", "Ripeti l’ultimo calcolo dei marcatori"));
+            redoCalculatedMarks.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetAutomationId(redoCalculatedMarks, "Chat_VideoRange_RedoCalculatedMarks");
+            AutomationProperties.SetHelpText(redoCalculatedMarks, T(
+                "Reapply the exact pair you just undid in this video review. This does not save a copy.",
+                "Riapplica la coppia appena annullata in questa anteprima video. Non salva una copia."));
             string audioLabel = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip");
             var removeAudio = new CheckBox
             {
@@ -549,7 +555,7 @@ public sealed partial class ChatView
             bool closed = false, release = false, settingMarks = false;
             int updatePending = 0;
             Action? refreshKeptMarks = null;
-            ChatVideoCalculatedMarksUndo? calculatedUndo = null;
+            ChatVideoCalculatedMarksUndo? calculatedUndo = null, calculatedRedo = null;
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"),
@@ -568,7 +574,7 @@ public sealed partial class ChatView
             var keptMarks = CreateKeptVideoMarks(
                 () => !closed && !release && StillInChat()
                     && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration,
-                () => duration, ReadRange, SetRangeMarks,
+                () => duration, ReadRange, RestoreKeptRangeMarks,
                 recordedMarksKey is null ? null : OwnsRecordedMarks,
                 recordedMarksKey is { } key
                     ? timeline => OwnsRecordedMarks() ? _storyClipKeptMarks.Read(marksVisit, key, timeline) : null
@@ -578,6 +584,7 @@ public sealed partial class ChatView
                     : null);
             content.Children.Add(keptMarks.Panel);
             content.Children.Add(undoCalculatedMarks);
+            content.Children.Add(redoCalculatedMarks);
             content.Children.Add(status);
             refreshKeptMarks = keptMarks.Refresh;
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
@@ -633,7 +640,7 @@ public sealed partial class ChatView
             void ChangedMarkText()
             {
                 if (settingMarks) return;
-                ClearCalculatedUndo();
+                ClearCalculatedHistory();
                 ReviewMarks();
             }
             frameField.TextChanged += (_, _) =>
@@ -734,42 +741,81 @@ public sealed partial class ChatView
             {
                 if (!OwnsCalculatedMarks() || ChatVideoRangePolicy.ResolveEdits(duration, start, end) is not { } next
                     || next == ReadRange()) return false;
+                calculatedRedo = null;
                 calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(duration, startField.Text, endField.Text, start, end);
                 return true;
             }
 
-            void ClearCalculatedUndo()
+            void ClearCalculatedHistory()
             {
-                calculatedUndo = null;
-                undoCalculatedMarks.IsEnabled = false;
-                undoCalculatedMarks.Visibility = Visibility.Collapsed;
+                calculatedUndo = calculatedRedo = null;
+                SetCalculatedActionAvailable(undoCalculatedMarks, false);
+                SetCalculatedActionAvailable(redoCalculatedMarks, false);
             }
 
-            void RefreshCalculatedUndo()
+            void RefreshCalculatedHistory()
             {
-                if (!OwnsCalculatedMarks() || calculatedUndo?.Restore(duration, startField.Text, endField.Text) is null)
+                if (!OwnsCalculatedMarks())
                 {
-                    ClearCalculatedUndo();
+                    ClearCalculatedHistory();
                     return;
                 }
-                undoCalculatedMarks.IsEnabled = true;
-                undoCalculatedMarks.Visibility = Visibility.Visible;
+                if (calculatedUndo?.Restore(duration, startField.Text, endField.Text) is null)
+                    calculatedUndo = null;
+                if (calculatedRedo?.Reapply(duration, startField.Text, endField.Text) is null)
+                    calculatedRedo = null;
+                SetCalculatedActionAvailable(undoCalculatedMarks, calculatedUndo is not null);
+                SetCalculatedActionAvailable(redoCalculatedMarks, calculatedRedo is not null);
+            }
+
+            static void SetCalculatedActionAvailable(Button button, bool available)
+            {
+                button.IsEnabled = available;
+                button.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
             }
 
             undoCalculatedMarks.Click += (_, _) =>
             {
-                if (!undoCalculatedMarks.IsEnabled || !OwnsCalculatedMarks()
+                if (!undoCalculatedMarks.IsEnabled) return;
+                if (!OwnsCalculatedMarks()
                     || calculatedUndo?.Restore(duration, startField.Text, endField.Text) is not { } previous)
                 {
-                    ClearCalculatedUndo();
+                    ClearCalculatedHistory();
                     return;
                 }
-                ClearCalculatedUndo();
+                bool restoreFocus = undoCalculatedMarks.FocusState != FocusState.Unfocused;
+                calculatedRedo = calculatedUndo;
+                calculatedUndo = null;
                 SetRangeFields(previous.Start, previous.End);
+                if (restoreFocus && redoCalculatedMarks.IsLoaded && redoCalculatedMarks.IsEnabled && OwnsCalculatedMarks())
+                    redoCalculatedMarks.Focus(FocusState.Programmatic);
+            };
+
+            redoCalculatedMarks.Click += (_, _) =>
+            {
+                if (!redoCalculatedMarks.IsEnabled) return;
+                if (!OwnsCalculatedMarks()
+                    || calculatedRedo?.Reapply(duration, startField.Text, endField.Text) is not { } replacement)
+                {
+                    ClearCalculatedHistory();
+                    return;
+                }
+                bool restoreFocus = redoCalculatedMarks.FocusState != FocusState.Unfocused;
+                calculatedUndo = calculatedRedo;
+                calculatedRedo = null;
+                SetRangeFields(replacement.Start, replacement.End);
+                if (restoreFocus && undoCalculatedMarks.IsLoaded && undoCalculatedMarks.IsEnabled && OwnsCalculatedMarks())
+                    undoCalculatedMarks.Focus(FocusState.Programmatic);
             };
 
             void SetRangeMarks(ChatVideoRange range) => SetRangeFields(
                 ChatVideoRangePolicy.FormatMark(range.Start), ChatVideoRangePolicy.FormatMark(range.End));
+
+            void RestoreKeptRangeMarks(ChatVideoRange range)
+            {
+                ClearCalculatedHistory();
+                SetRangeMarks(range);
+            }
 
             void SetRangeFields(string start, string end)
             {
@@ -829,6 +875,7 @@ public sealed partial class ChatView
                     || duration != reviewedDuration || oldStart != startField.Text
                     || oldEnd != endField.Text || frame != frameField.Text)
                     return;
+                calculatedRedo = null;
                 calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(reviewedDuration,
                     oldStart, oldEnd, exact.Start, exact.End);
                 SetRangeFields(exact.Start, exact.End);
@@ -986,7 +1033,7 @@ public sealed partial class ChatView
                 if (closed || release || !StillInChat()) return;
                 StopCutContext();
                 keptMarks.Clear();
-                ClearCalculatedUndo();
+                ClearCalculatedHistory();
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
@@ -1014,7 +1061,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 StopCutContext();
                 keptMarks.Clear();
-                ClearCalculatedUndo();
+                ClearCalculatedHistory();
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 aroundStart.IsEnabled = aroundEnd.IsEnabled = false;
@@ -1191,6 +1238,7 @@ public sealed partial class ChatView
                     == ChatVideoRangePolicy.ParseTimelineMark(mark)) return;
                 // Retain the exact earlier text (including a local decimal
                 // separator) if this replaces a valid reviewed selection.
+                calculatedRedo = null;
                 calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(reviewedDuration,
                     previousStart, previousEnd, nextStart, nextEnd);
                 SetRangeFields(nextStart, nextEnd);
@@ -1292,7 +1340,7 @@ public sealed partial class ChatView
                 RefreshLengthButton();
                 RefreshShiftButton();
                 refreshKeptMarks?.Invoke();
-                RefreshCalculatedUndo();
+                RefreshCalculatedHistory();
                 if (playing.HasValue)
                 {
                     playing = null;
@@ -1315,7 +1363,7 @@ public sealed partial class ChatView
                 release = true;
                 playingCutContext = null;
                 keptMarks.Clear();
-                ClearCalculatedUndo();
+                ClearCalculatedHistory();
                 playing = null;
                 try { player.Pause(); }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }

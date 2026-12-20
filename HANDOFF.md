@@ -1,3 +1,9 @@
+## 2026-12-20 — Redo a calculated mark change in the current video review
+
+Actual linked range, visit and media cancellation policy and exact callback replay with inert controls passed 358/358. The exact original production baseline passed 347/356 comparable cases, including nine expected behavioral failures; two new policy/wiring checks require the updated contract. Undo and redo retain the exact typed pair and timeline; direct edits, a new change, restoring a kept pair and retired or failed views clear the alternate. Focus handoff is confined to the current loaded enabled control. No media dispatch or copy is created; actual WinUI and focus, decoding, playback and export remain NOT RUN.
+
+Base `18a3d6c`.
+
 ## 2026-12-20 — Validate backup export directory framing before saving
 
 Actual .NET ZipArchive output and linked Desktop export receipt/transport passed 37/37 versus 29/37 on the exact original path. Both buffered bytes and the held private file stage now require consistent single-disk directory bounds and counts plus the first central directory signature, with tested maximum archive comments and the ZIP64 count boundary. Reads are bounded to the archive envelope, with no inflation or archive entry enumeration. This is not CRC, content or restore validation. Live Core, owner data, actual backup restore and Windows remain NOT RUN.

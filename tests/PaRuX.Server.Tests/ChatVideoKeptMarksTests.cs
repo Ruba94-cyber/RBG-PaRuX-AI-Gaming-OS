@@ -170,7 +170,11 @@ public sealed class ChatVideoKeptMarksTests
         Assert.Contains("!restore.IsEnabled || !ownsTimeline()", helper);
         Assert.Contains("kept?.Restore(duration(), readRange())", helper);
         Assert.Contains("setMarks(pair);", helper);
-        Assert.Contains("() => duration, ReadRange, SetRangeMarks", view);
+        Assert.Contains("() => duration, ReadRange, RestoreKeptRangeMarks", view);
+        string restoreMarks = view.Split("void RestoreKeptRangeMarks(", StringSplitOptions.None)[1]
+            .Split("void SetRangeFields(", StringSplitOptions.None)[0];
+        int reset = restoreMarks.IndexOf("ClearCalculatedHistory();", StringComparison.Ordinal);
+        Assert.True(reset >= 0 && reset < restoreMarks.IndexOf("SetRangeMarks(range);", StringComparison.Ordinal));
         Assert.Contains("player.PlaybackSession.NaturalDuration == duration", view);
         Assert.Contains("() => !closed && !release && StillInChat()", view);
         Assert.Contains("bool StillInChat() => visit.IsCurrent && ReferenceEquals(owner, session.Conversation)", view);
