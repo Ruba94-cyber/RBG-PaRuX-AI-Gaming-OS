@@ -17,6 +17,24 @@ public sealed class KnowledgeIndexNamedOverviewTests : IDisposable
     private string Database => Path.Combine(_root, "knowledge.db");
 
     [Fact]
+    public async Task Quoted_filename_in_an_ordinary_question_does_not_hide_the_matching_passage()
+    {
+        using var index = NewIndex();
+        WriteText(Selected, "manual.txt", "Calibration instructions: adjust the reference dial.");
+        await index.IndexFolderAsync(Selected, Source(Selected));
+
+        const string question = """What are the calibration instructions in "manual.txt"?""";
+        var body = Assert.Single(index.Search(question, KnowledgeSearchMode.Auto, topK: 1, sourceIds: [Selected]));
+        Assert.Contains("adjust the reference dial", body.Text);
+        Assert.Empty(KnowledgeIndex.ExactTerms(question));
+        Assert.Equal(new[] { "manual.txt" }, KnowledgeIndex.ExactTerms(""" "manual.txt" """));
+        Assert.Equal(new[] { "reference dial" },
+            KnowledgeIndex.ExactTerms("""Where do I find "reference dial" in "manual.txt"?"""));
+        Assert.Equal(new[] { "completed in sample.txt" },
+            KnowledgeIndex.ExactTerms("""Where do I find "completed in sample.txt" in "manual.txt"?"""));
+    }
+
+    [Fact]
     public async Task Named_overview_requires_the_exact_admitted_file_version_and_source()
     {
         using var index = NewIndex(chunkChars: 64, overlap: 16);

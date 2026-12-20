@@ -2099,11 +2099,18 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
     public static IReadOnlyList<string> ExactTerms(string query)
     {
         var terms = new List<string>();
-        foreach (Match m in Quoted.Matches(query)) terms.Add(m.Groups[1].Value.Trim());
         string rest = Quoted.Replace(query, " ");
-        // A question that names a file ("in CAN-1234.asc, how many ...") is scoping, not looking up an identifier: file names
-        // are kept as exact terms only for a short lookup such as the bare name of a file.
+        // A single-token filename in a longer question scopes the search; it
+        // is not evidence for the subject. Preserve multiword quoted content
+        // even when its last word looks like a filename.
         bool isQuestion = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length >= 4;
+        foreach (Match m in Quoted.Matches(query))
+        {
+            string term = m.Groups[1].Value.Trim();
+            bool quotedFile = isQuestion && !term.Any(char.IsWhiteSpace) && FileNameLike.IsMatch(term);
+            if (term.Length > 0 && !quotedFile)
+                terms.Add(term);
+        }
         foreach (Match m in IdentifierPattern.Matches(rest))
             if (!(isQuestion && FileNameLike.IsMatch(m.Value.TrimEnd('.')))) terms.Add(m.Value);
         return terms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();

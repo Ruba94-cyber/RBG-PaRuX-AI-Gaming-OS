@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep quoted filenames from hijacking document questions
+
+Actual linked KnowledgeIndex and SQLite/FTS passed 29/29 versus 28/29 on the exact original implementation. The prior automatic search returned filename evidence instead of the calibration instructions when the filename was quoted in an ordinary question. The new path retrieves the body passage while preserving bare quoted filename and quoted content-term lookup. A multiword phrase ending in a filename remains an exact term. No live model, real Office data or native Windows run.
+
+Base `4a0a9cb`.
+
 ## 2026-12-20 — Bound desktop model fit by conservative physical RAM
 
 Actual linked Desktop hardware fit and Simple onboarding checks passed 80/80 versus 79/80 on the exact original estimator. The original incorrectly admitted a model when the reported RAM profile exceeded conservative capacity for the observed host. Valid tighter profile and live RAM caps, dedicated GPU and shared-memory regressions stayed green. Two native-adjacent server profile rows were outside this scoped replay. No actual Windows, hardware telemetry, download or model loading was run.
