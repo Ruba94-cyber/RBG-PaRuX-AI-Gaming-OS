@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -13,12 +14,20 @@ public sealed partial class SettingsView
     private readonly AuditReviewVisit _namedAccountVisit = new();
     private NamedDesktopSession? _namedDesktopSession;
 
+    private void RetireNamedDesktopSession()
+    {
+        var retired = _namedDesktopSession;
+        _namedDesktopSession = null;
+        retired?.CloseHistory?.Invoke();
+    }
+
     // Per card and attested peer, never reflected into ordinary settings or app sessions.
     private sealed class NamedDesktopSession(AuditReviewVisit.Read visit, WorkflowQueueIdentity peer, string capability)
     {
         internal AuditReviewVisit.Read Visit { get; } = visit;
         internal WorkflowQueueIdentity Peer { get; } = peer;
         internal string Capability { get; } = capability;
+        internal Action? CloseHistory { get; set; }
         internal bool OperatorHint { get; set; } // Presentation only; Core always checks the live role.
     }
 
@@ -39,7 +48,7 @@ public sealed partial class SettingsView
         void Retire()
         {
             _namedAccountVisit.Retire();
-            _namedDesktopSession = null;
+            RetireNamedDesktopSession();
             sessionControls.Children.Clear();
             list.Children.Clear();
             status.Text = T("Not reviewed in this visit.", "Non verificati in questa visita.");
@@ -68,7 +77,7 @@ public sealed partial class SettingsView
             && ReferenceEquals(section.XamlRoot, root) ? root : null;
 
         if (!button.IsEnabled || _namedAccountVisit.Begin(VisibleRoot()) is not { } visit) return;
-        _namedDesktopSession = null;
+        RetireNamedDesktopSession();
         sessionControls.Children.Clear();
         bool Owns() => _namedAccountVisit.Owns(visit, VisibleRoot());
         string unavailable = T("Could not verify local accounts with the same running Core.",
@@ -357,14 +366,14 @@ public sealed partial class SettingsView
                 renderSession();
                 return;
             }
-            _namedDesktopSession = null;
+            RetireNamedDesktopSession();
             status.Text = NamedSignInUnavailable();
             renderSession();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!OwnsSession()) return;
-            _namedDesktopSession = null;
+            RetireNamedDesktopSession();
             status.Text = T("Your named role could not be verified on the same Core. Nothing was retried.",
                 "Impossibile verificare il ruolo nominativo sullo stesso Core. Nessun nuovo tentativo.");
             renderSession();
@@ -493,14 +502,50 @@ public sealed partial class SettingsView
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
             };
             if (!OnPeer() || !OwnsSession()) return;
-            // Visit retirement originates from this Settings UI. Scrub an open
-            // private dialog as well as preventing a delayed result from opening it.
-            using var retirement = session.Visit.Token.Register(() =>
+            bool OwnsPresentation() => OwnsSession() && session.OperatorHint
+                && ReferenceEquals(visibleRoot(), root) && OnPeer() && OwnsSession();
+            if (!OwnsPresentation() || session.CloseHistory is not null) return;
+            using var dismissed = new CancellationTokenSource();
+            bool showing = false;
+            void Scrub()
             {
+                if (dismissed.IsCancellationRequested) return;
+                dismissed.Cancel();
                 entries.Children.Clear();
-                dialog.Hide();
-            });
-            if (OnPeer() && OwnsSession()) await dialog.ShowAsync();
+                if (showing)
+                {
+                    try { dialog.Hide(); }
+                    catch (InvalidOperationException)
+                    {
+                        // A retiring visual root may already have torn down the dialog.
+                        // Its private content was cleared before asking WinUI to close it.
+                    }
+                }
+            }
+
+            // The UI can retire a session without replacing its Settings visit.
+            session.CloseHistory = Scrub;
+            using var retirement = session.Visit.Token.Register(Scrub);
+            Task? monitor = null;
+            try
+            {
+                if (!OwnsPresentation() || dismissed.IsCancellationRequested) return;
+                var shown = dialog.ShowAsync();
+                showing = true;
+                monitor = NamedHistoryPresentation.ObserveAsync(OwnsPresentation, async ct =>
+                    await OwnerRecordsClient.Current.CheckOrEndNamedHumanAtPeerAsync(session.Peer,
+                        CorporateNamedHumanSignIn.Status, session.Capability, ct) == CorporateNamedHumanSignIn.Active,
+                    Scrub, dismissed.Token);
+                await shown;
+            }
+            finally
+            {
+                showing = false;
+                dismissed.Cancel();
+                entries.Children.Clear();
+                if (session.CloseHistory == Scrub) session.CloseHistory = null;
+                if (monitor is not null) await monitor;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -587,7 +632,7 @@ public sealed partial class SettingsView
         refresh.IsEnabled = false;
         if (end)
         {
-            _namedDesktopSession = null; // Drop the exact local grant before the one best-effort call.
+            RetireNamedDesktopSession(); // Drop the exact local grant before the one best-effort call.
             renderSession();
         }
         bool MayPresent() => end ? SameVisit() && _namedDesktopSession is null : Exact();
@@ -607,7 +652,7 @@ public sealed partial class SettingsView
                 status.Text = T("Named sign-in is still valid on this card.", "Il login nominativo è ancora valido in questa scheda.");
             else
             {
-                _namedDesktopSession = null;
+                RetireNamedDesktopSession();
                 status.Text = NamedSignInUnavailable();
                 renderSession();
             }
@@ -615,7 +660,7 @@ public sealed partial class SettingsView
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!MayPresent()) return;
-            _namedDesktopSession = null;
+            RetireNamedDesktopSession();
             status.Text = end
                 ? T("Signed out on this desktop. The same Core could not confirm; nothing was retried.",
                     "Uscita effettuata su questo desktop. Lo stesso Core non ha confermato; nessun nuovo tentativo.")

@@ -1,3 +1,9 @@
+## 2026-12-20 — Bound the private Operator history to its exact visible session
+
+Controlled monotonic presentation checks: 7 passed. Exact Desktop callback stand-ins: 7 passed versus 1 on the unchanged base. Existing session status is read only while this modal is active; no renewal, store or permission change. Real account sessions and native WinUI/Windows: NOT RUN.
+
+Integration range base `c2b0184`.
+
 ## 2026-12-20 — Require matched first-visible boundaries in competitive timing
 
 Linked cell evidence: 297 passed versus 276 inherited; inert HTTP/SSE: 46 passed versus 45 inherited; schedule fixtures: 15 passed; fresh actual PowerShell Add-Type compile passed. No live stacks, GPU, Windows, provider, or measured competitive victory: NOT RUN.
