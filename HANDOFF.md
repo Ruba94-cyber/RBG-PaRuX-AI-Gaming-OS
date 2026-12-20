@@ -1,3 +1,9 @@
+## 2026-12-20 — Review and replace ordered inputs of an existing draft step
+
+Linked production graph helper, DTO, preview, scoped history and exact callback stand-ins: 196 passed, including 173 inherited. The local review rejects replaced editor/card/state, malformed graphs and forward edges. Native WinUI, actual save/run, provider, network and model execution: NOT RUN.
+
+Integration range base `ac9fb9f`.
+
 ## 2026-12-20 — Show verified historical runtime builds in measured text results
 
 Linked Core shortlist with real held files and ledger: 59 passed; linked Desktop presentation and bounded reply parser: 352 passed. Added response-only backend/build with no paths, fingerprints or host identifiers. Native WinUI, sockets, deployed runtime, Windows, model execution and GPU: NOT RUN.

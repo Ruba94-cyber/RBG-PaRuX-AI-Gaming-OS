@@ -1598,7 +1598,7 @@ internal static class WorkflowStepEditor
         if (offset is not (-1 or 1) || slot < 0 || slot >= sources.Count
             || slot + offset < 0 || slot + offset >= sources.Count
             || sources[slot].Index != expectedIndex || !ReferenceEquals(sources[slot].Card, expectedCard)
-            || ReadJoinOrder(steps, sources) is null)
+            || ReadJoinOrder(steps, sources, needsNewCard: false) is null)
             return false;
         int target = slot + offset;
         (sources[slot], sources[target]) = (sources[target], sources[slot]);
@@ -1606,9 +1606,9 @@ internal static class WorkflowStepEditor
     }
 
     private static List<int>? ReadJoinOrder(IReadOnlyList<WorkflowStepTemplate> steps,
-        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources)
+        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources, bool needsNewCard = true)
     {
-        if (steps.Count >= MaximumSteps || sources.Count < 2 || sources.Count > steps.Count)
+        if ((needsNewCard ? steps.Count >= MaximumSteps : steps.Count > MaximumSteps) || sources.Count < 2 || sources.Count > steps.Count)
             return null;
 
         var seen = new HashSet<int>();
@@ -1620,6 +1620,80 @@ internal static class WorkflowStepEditor
             ordered.Add(index);
         }
         return HasCanonicalEdges(steps) ? ordered : null;
+    }
+
+    internal static ReviewedJoinedInputs? ReviewJoinedInputs(IReadOnlyList<WorkflowStepTemplate> steps,
+        IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources, int consumer,
+        WorkflowStepTemplate expectedConsumer, bool italian)
+    {
+        if (consumer < 2 || consumer >= steps.Count || !ReferenceEquals(steps[consumer], expectedConsumer)
+            || ReadJoinOrder(steps, sources, needsNewCard: false) is not { } ordered
+            || ordered.Any(input => input >= consumer)
+            || ordered.SequenceEqual(expectedConsumer.DependsOnStepIndexes)) return null;
+        return new(steps, consumer, ordered, italian);
+    }
+
+    internal sealed class ReviewedJoinedInputs
+    {
+        private readonly ReconnectDraftEdges _before;
+        private readonly int[] _inputs;
+        private readonly Dictionary<int, (string Name, string Goal, string? Role)> _texts;
+        internal int Consumer { get; }
+        internal string TargetLabel { get; }
+        internal IReadOnlyList<string> Before { get; }
+        internal IReadOnlyList<string> After { get; }
+
+        internal ReviewedJoinedInputs(IReadOnlyList<WorkflowStepTemplate> steps, int consumer,
+            List<int> inputs, bool italian)
+        {
+            _before = new(steps);
+            Consumer = consumer;
+            _inputs = inputs.ToArray();
+            int[] prior = _before.Inputs[consumer];
+            _texts = prior.Concat(_inputs).Append(consumer).Distinct()
+                .ToDictionary(index => index, index => (steps[index].Name, steps[index].Goal, steps[index].Role));
+            TargetLabel = StepLabel(steps[consumer], consumer, italian);
+            Before = Array.AsReadOnly(prior.Select(index => StepLabel(steps[index], index, italian)).ToArray());
+            After = Array.AsReadOnly(_inputs.Select(index => StepLabel(steps[index], index, italian)).ToArray());
+        }
+
+        // The confirmation belongs to the active editor render and review
+        // epoch. Recheck the exact graph and named/goal/role cards before
+        // changing only the consumer list, with no possible forward edge.
+        internal JoinedInputChange? TryApply(List<WorkflowStepTemplate> steps, bool ownsEditor,
+            long reviewedEpoch, long currentEpoch)
+        {
+            if (!ownsEditor || reviewedEpoch != currentEpoch || !_before.Matches(steps)
+                || _texts.Any(pair => pair.Value != (steps[pair.Key].Name, steps[pair.Key].Goal, steps[pair.Key].Role)))
+                return null;
+            steps[Consumer].DependsOnStepIndexes = _inputs.ToList();
+            return new(steps, Consumer, _before.Inputs[Consumer]);
+        }
+    }
+
+    internal sealed class JoinedInputChange
+    {
+        private readonly ReconnectDraftEdges _after;
+        private readonly int[] _prior;
+        private bool _restored;
+        internal int Consumer { get; }
+
+        internal JoinedInputChange(IReadOnlyList<WorkflowStepTemplate> steps, int consumer, int[] prior)
+        {
+            _after = new(steps);
+            Consumer = consumer;
+            _prior = prior.ToArray();
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) => !_restored && _after.Matches(steps);
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            steps[Consumer].DependsOnStepIndexes = _prior.ToList();
+            _restored = true;
+            return true;
+        }
     }
 
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>

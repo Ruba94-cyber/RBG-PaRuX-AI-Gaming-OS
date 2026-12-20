@@ -2256,6 +2256,20 @@ namespace PaRuX.Views
                 Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(undoFollowUp, "Workflows_UndoFollowUp_Button");
+            WorkflowStepEditor.JoinedInputChange? lastJoinedInputChange = null;
+            var undoJoinedInputs = new Button
+            {
+                Content = new TextBlock { Text = T("Undo combined input replacement", "Annulla sostituzione combinata degli input"),
+                    TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoJoinedInputs, "Workflows_UndoJoinedInputs");
+            void UpdateJoinedInputsUndo()
+            {
+                if (lastJoinedInputChange is { } ticket && !ticket.CanUndo(steps)) lastJoinedInputChange = null;
+                undoJoinedInputs.IsEnabled = lastJoinedInputChange is not null;
+                undoJoinedInputs.Visibility = lastJoinedInputChange is null ? Visibility.Collapsed : Visibility.Visible;
+            }
             var rangeActions = new StackPanel();
             var finderQuery = new TextBox
             {
@@ -2442,6 +2456,8 @@ namespace PaRuX.Views
                 finderStatus.Text = string.Empty;
                 draftTargets.Clear();
                 rangeActions.Children.Clear();
+                lastJoinedInputChange = null;
+                UpdateJoinedInputsUndo();
                 lastRangeCopy = null;
                 lastBlank = null;
                 UpdateBlankUndo();
@@ -2556,6 +2572,7 @@ namespace PaRuX.Views
                 UpdatePriorityUndo();
                 UpdateDuplicateUndo();
                 UpdateFollowUpUndo();
+                UpdateJoinedInputsUndo();
                 UpdateBlankUndo();
                 UpdateReconnectUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
@@ -2783,7 +2800,14 @@ namespace PaRuX.Views
                     rangeActions.Children.Add(removeEditor);
                 }
                 Action? refreshJoinLabels = null;
-                if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 1)
+                Action? invalidateReviewedJoin = null;
+                void ObserveJoinedInputDraftEdit()
+                {
+                    reconnectDraftEpoch++;
+                    invalidateReviewedJoin?.Invoke();
+                    UpdateJoinedInputsUndo();
+                }
+                if (!rangeVisitRetired && (steps.Count >= 3 || (steps.Count >= 2 && remaining >= 1)))
                 {
                     var joinSources = steps.ToArray();
                     var ordered = new List<(int Index, WorkflowStepTemplate Card)>();
@@ -2807,6 +2831,18 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(removeSelected, "Workflows_JoinOutputs_RemoveSelected");
                     AutomationProperties.SetAutomationId(order, "Workflows_JoinOutputs_Order");
                     AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
+                    var joinTarget = new ComboBox { Header = T("Later step whose inputs will be replaced",
+                        "Passaggio successivo di cui sostituire gli input"), IsEnabled = false };
+                    var reviewJoinedInputs = new Button { Content = T("Review input replacement", "Rivedi sostituzione input"), IsEnabled = false };
+                    var joinedInputPreview = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                    var applyJoinedInputs = new Button { Content = T("Replace reviewed inputs in draft", "Sostituisci gli input verificati nella bozza"), IsEnabled = false };
+                    AutomationProperties.SetAutomationId(joinTarget, "Workflows_JoinExisting_Target");
+                    AutomationProperties.SetAutomationId(reviewJoinedInputs, "Workflows_JoinExisting_Review");
+                    AutomationProperties.SetAutomationId(joinedInputPreview, "Workflows_JoinExisting_Preview");
+                    AutomationProperties.SetLiveSetting(joinedInputPreview, AutomationLiveSetting.Polite);
+                    AutomationProperties.SetAutomationId(applyJoinedInputs, "Workflows_JoinExisting_Apply");
+                    WorkflowStepEditor.ReviewedJoinedInputs? reviewedJoin = null;
+                    long reviewedJoinEpoch = 0;
                     bool OwnsJoinEditor() => RangeVisitCurrent() && rendered == editorRender;
                     var joinEditor = new Expander
                     {
@@ -2821,6 +2857,76 @@ namespace PaRuX.Views
                         && selectedInput.Items.Contains(item) ? choice : null;
 
                     bool CanChangeJoinSelection() => OwnsJoinEditor() && joinEditor.IsExpanded;
+
+                    int? CurrentJoinTarget() => joinTarget.SelectedItem is ComboBoxItem { Tag: int index } option
+                        && joinTarget.Items.Contains(option) && index >= 0 && index < joinSources.Length
+                        && index < steps.Count && ReferenceEquals(joinSources[index], steps[index]) ? index : null;
+
+                    void ClearJoinedInputReview()
+                    {
+                        reviewedJoin = null;
+                        applyJoinedInputs.IsEnabled = false;
+                        joinedInputPreview.Text = string.Empty;
+                        joinedInputPreview.Visibility = Visibility.Collapsed;
+                        reviewJoinedInputs.IsEnabled = CanChangeJoinSelection() && CurrentJoinTarget() is not null;
+                    }
+
+                    void RefreshJoinTargets()
+                    {
+                        int? prior = CurrentJoinTarget();
+                        joinTarget.Items.Clear();
+                        if (ordered.Count >= 2)
+                            for (int i = ordered.Max(source => source.Index) + 1; i < joinSources.Length; i++)
+                            {
+                                var option = new ComboBoxItem { Tag = i, Content = WorkflowStepEditor.StepLabel(joinSources[i], i, UiText.IsItalian) };
+                                joinTarget.Items.Add(option);
+                                if (prior == i) joinTarget.SelectedItem = option;
+                            }
+                        joinTarget.IsEnabled = joinTarget.Items.Count > 0;
+                        ClearJoinedInputReview();
+                    }
+
+                    invalidateReviewedJoin = ClearJoinedInputReview;
+                    joinTarget.SelectionChanged += (_, _) => ClearJoinedInputReview();
+                    reviewJoinedInputs.Click += (_, _) =>
+                    {
+                        ClearJoinedInputReview();
+                        if (!CanChangeJoinSelection() || CurrentJoinTarget() is not int target) return;
+                        reviewedJoin = WorkflowStepEditor.ReviewJoinedInputs(steps, ordered, target, joinSources[target], UiText.IsItalian);
+                        reviewedJoinEpoch = reconnectDraftEpoch;
+                        joinedInputPreview.Visibility = Visibility.Visible;
+                        if (reviewedJoin is not { } exact)
+                        {
+                            joinedInputPreview.Text = T("No input change is available for this step in the current draft.",
+                                "Non è disponibile una modifica degli input per questo passaggio nella bozza corrente.");
+                            return;
+                        }
+                        string FormatInputs(IReadOnlyList<string> labels) => labels.Count == 0 ? T("None", "Nessuno")
+                            : string.Join("\n", labels.Select((label, i) => $"{i + 1}. {label}"));
+                        joinedInputPreview.Text = exact.TargetLabel + "\n"
+                            + T("Current inputs (in order):", "Input correnti (in ordine):") + "\n" + FormatInputs(exact.Before) + "\n"
+                            + T("Replacement inputs (in order):", "Input sostitutivi (in ordine):") + "\n" + FormatInputs(exact.After)
+                            + "\n" + T("Only this draft step changes. Nothing will be saved or run.",
+                                "Cambia solo questo passaggio della bozza. Nulla verrà salvato o eseguito.");
+                        applyJoinedInputs.IsEnabled = true;
+                    };
+                    applyJoinedInputs.Click += (_, _) =>
+                    {
+                        if (!CanChangeJoinSelection() || reviewedJoin is not { } exact
+                            || CurrentJoinTarget() != exact.Consumer) return;
+                        var applied = exact.TryApply(steps, CanChangeJoinSelection(), reviewedJoinEpoch, reconnectDraftEpoch);
+                        ClearJoinedInputReview();
+                        if (applied is null)
+                        {
+                            error.Text = T("The draft changed. Review the inputs again; nothing was replaced.",
+                                "La bozza è cambiata. Rivedi gli input: non è stato sostituito nulla.");
+                            return;
+                        }
+                        lastJoinedInputChange = applied;
+                        error.Text = T("Replaced only the reviewed draft inputs. Nothing was saved or run.",
+                            "Sono stati sostituiti solo gli input verificati della bozza. Nulla è stato salvato o eseguito.");
+                        RenderSteps(applied.Consumer, focusGoal: true);
+                    };
 
                     void RefreshOrderButtons()
                     {
@@ -2846,8 +2952,8 @@ namespace PaRuX.Views
                             if (preservePicker == i) next.SelectedItem = option;
                         }
                         append.IsEnabled = next.SelectedItem is ComboBoxItem;
-                        join.IsEnabled = ordered.Count >= 2;
-                        insertJoin.IsEnabled = ordered.Count >= 2 && ordered.Max(source => source.Index) < steps.Count - 1;
+                        join.IsEnabled = remaining >= 1 && ordered.Count >= 2;
+                        insertJoin.IsEnabled = remaining >= 1 && ordered.Count >= 2 && ordered.Max(source => source.Index) < steps.Count - 1;
                         selectedInput.Items.Clear();
                         for (int i = 0; i < ordered.Count; i++)
                         {
@@ -2862,6 +2968,7 @@ namespace PaRuX.Views
                         }
                         selectedInput.IsEnabled = ordered.Count > 0;
                         RefreshOrderButtons();
+                        RefreshJoinTargets();
                         order.Text = ordered.Count == 0 ? T("No inputs selected", "Nessun input selezionato")
                             : string.Join("\n", ordered.Select((source, i) => $"{i + 1}. "
                                 + WorkflowStepEditor.StepLabel(source.Card, source.Index, UiText.IsItalian)));
@@ -2937,14 +3044,19 @@ namespace PaRuX.Views
                         {
                             new TextBlock
                             {
-                                Text = T("Choose at least two inputs in the order you want. Add a blank final step, or insert it after the last source if other steps follow. Existing steps keep their input sources.",
-                                    "Scegli almeno due input nell’ordine desiderato. Aggiungi un passaggio vuoto in fondo oppure inseriscilo dopo l’ultima sorgente se seguono altri passaggi. I passaggi esistenti mantengono le stesse sorgenti."),
+                                Text = remaining >= 1
+                                    ? T("Choose at least two inputs in order. Add a blank step, or review replacing inputs of an existing later step.",
+                                        "Scegli almeno due input in ordine. Aggiungi un passaggio vuoto o rivedi la sostituzione degli input di un passaggio successivo.")
+                                    : T("The draft is full. You can still review replacing the inputs of an existing later step.",
+                                        "La bozza è piena. Puoi ancora rivedere la sostituzione degli input di un passaggio successivo."),
                                 TextWrapping = TextWrapping.Wrap
                             },
-                            next, append, order, selectedInput, earlier, later, removeSelected, join, insertJoin
+                            next, append, order, selectedInput, earlier, later, removeSelected, join, insertJoin,
+                            joinTarget, reviewJoinedInputs, joinedInputPreview, applyJoinedInputs
                         }
                     };
                     joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();
+                    joinEditor.Collapsed += (_, _) => ClearJoinedInputReview();
                     rangeActions.Children.Add(joinEditor);
                 }
                 UpdateRangeUndo();
@@ -2973,7 +3085,7 @@ namespace PaRuX.Views
                         && ReferenceEquals(steps[index], step);
                     void CheckInsertedDraft()
                     {
-                        reconnectDraftEpoch++;
+                        ObserveJoinedInputDraftEdit();
                         UpdateStarterUndo();
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
@@ -3166,7 +3278,7 @@ namespace PaRuX.Views
                                         "La bozza è cambiata. Riapri la verifica per vedere gli input attuali. Nessuna modifica effettuata.");
                                     return;
                                 }
-                                reconnectDraftEpoch++;
+                                ObserveJoinedInputDraftEdit();
                                 error.Text = T("Reviewed entries removed from this draft. Nothing was saved or run.",
                                     "Voci verificate rimosse da questa bozza. Non è stato salvato né eseguito nulla.");
                                 RenderSteps(index);
@@ -3213,7 +3325,7 @@ namespace PaRuX.Views
                                     UpdateInputRemovalUndo();
                                     return;
                                 }
-                                reconnectDraftEpoch++;
+                                ObserveJoinedInputDraftEdit();
                                 error.Text = T("Input restored at its original priority in the draft.",
                                     "Input ripristinato alla priorità originale nella bozza.");
                                 RenderSteps(index, focusDependency: ticket.Predecessor);
@@ -3380,7 +3492,7 @@ namespace PaRuX.Views
                                     if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
                                         steps, index, dependency, 0, step, predecessor) is not { } ticket) return;
                                     lastPriorityChange = ticket;
-                                    reconnectDraftEpoch++;
+                                    ObserveJoinedInputDraftEdit();
                                     UpdatePriorityActions();
                                     check.Focus(FocusState.Programmatic);
                                 };
@@ -3389,7 +3501,7 @@ namespace PaRuX.Views
                                     if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
                                         steps, index, dependency, direction, step, predecessor) is not { } ticket) return;
                                     lastPriorityChange = ticket;
-                                    reconnectDraftEpoch++;
+                                    ObserveJoinedInputDraftEdit();
                                     UpdatePriorityActions();
                                     Button action = direction < 0 ? earlier : later;
                                     Control target = action.IsEnabled ? action : check;
@@ -3406,7 +3518,7 @@ namespace PaRuX.Views
                                         step.DependsOnStepIndexes.Add(dependency);
                                         ClearDraftDependencyReview();
                                         ClearDraftInputResult();
-                                        reconnectDraftEpoch++;
+                                        ObserveJoinedInputDraftEdit();
                                     }
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
                                     UpdatePriorityActions();
@@ -3418,7 +3530,7 @@ namespace PaRuX.Views
                                     if (WorkflowStepEditor.TryRemoveDependency(steps, index, dependency, step, predecessor, out var removed))
                                     {
                                         lastInputRemoval = removed;
-                                        reconnectDraftEpoch++;
+                                        ObserveJoinedInputDraftEdit();
                                         ClearDraftDependencyReview();
                                         ClearDraftInputResult();
                                     }
@@ -3906,6 +4018,21 @@ namespace PaRuX.Views
                     "Passaggio vuoto a valle rimosso dalla bozza. Gli altri passaggi sono rimasti invariati.");
                 RenderSteps(ticket.Source, focusGoal: true);
             };
+            undoJoinedInputs.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || lastJoinedInputChange is not { } ticket) return;
+                lastJoinedInputChange = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateJoinedInputsUndo();
+                    error.Text = T("The draft inputs changed. Nothing was restored.",
+                        "Gli input della bozza sono cambiati. Non è stato ripristinato nulla.");
+                    return;
+                }
+                error.Text = T("Restored the original input order in the draft. Nothing was saved or run.",
+                    "Ripristinato l’ordine originale degli input nella bozza. Nulla è stato salvato o eseguito.");
+                RenderSteps(ticket.Consumer, focusGoal: true);
+            };
             undoPriorityChange.Click += (_, _) =>
             {
                 if (lastPriorityChange is not { } ticket) return;
@@ -4077,6 +4204,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoPriorityChange);
             panel.Children.Add(undoDuplicate);
             panel.Children.Add(undoFollowUp);
+            panel.Children.Add(undoJoinedInputs);
             panel.Children.Add(undoBlank);
             panel.Children.Add(rangeActions);
             panel.Children.Add(undoRangeCopy);
