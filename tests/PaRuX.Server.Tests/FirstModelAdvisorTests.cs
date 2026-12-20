@@ -260,6 +260,7 @@ public sealed class FirstModelAdvisorTests
     [InlineData("fresh", "live", true)]
     [InlineData("expiry-edge", "live", true)]
     [InlineData("failed", "stale", false)]
+    [InlineData("exact-success-after-broad-failure", "stale", false)]
     [InlineData("old", "stale", false)]
     [InlineData("future", "stale", false)]
     [InlineData("missing", "curated_only", false)]
@@ -273,6 +274,10 @@ public sealed class FirstModelAdvisorTests
         {
             case "expiry-edge": catalog.LastSuccessUtc = file.LastSeenUtc = PublishedDate.AddHours(-24); break;
             case "failed": catalog.LastErrorCode = "timeout"; break;
+            case "exact-success-after-broad-failure":
+                catalog.LastBroadSuccessUtc = PublishedDate.AddHours(-2);
+                catalog.BroadRefreshFailed = true;
+                break;
             case "old": catalog.LastSuccessUtc = PublishedDate.AddHours(-24).AddTicks(-1); break;
             case "future": catalog.LastSuccessUtc = PublishedDate.AddTicks(1); break;
             case "missing": catalog.LastSuccessUtc = null; break;
@@ -296,11 +301,18 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal(allowed, advice.Alternatives.Any(row => row.CandidateId == candidate.Model.Id));
     }
 
-    [Fact]
-    public void Unavailable_online_catalogue_does_not_hide_the_installed_local_fallback()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unavailable_online_catalogue_does_not_hide_the_installed_local_fallback(bool exactSuccessAfterBroadFailure)
     {
         ModelDiscoveryCatalog catalog = PublishedCatalog(PublishedRow("fixture/llama-8b", 'a'));
-        catalog.LastErrorCode = "timeout";
+        if (exactSuccessAfterBroadFailure)
+        {
+            catalog.LastBroadSuccessUtc = PublishedDate.AddHours(-2);
+            catalog.BroadRefreshFailed = true;
+        }
+        else catalog.LastErrorCode = "timeout";
         FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog, [new ManagedModelInfo
         {
             FileName = "local-4b.gguf", FilePath = "local-4b.gguf", SizeBytes = 2 * Gb

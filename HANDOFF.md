@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep broad model advice stale after a scoped refresh
+
+Actual linked FirstModelAdvisor, text inventory and policy xUnit passed 12/12 versus 10/12 on the exact original baseline. A scoped success after broad failure cannot produce a live general download recommendation or appear among the proposed starter alternatives; installed fallback and pinned metadata display remain. No live Hugging Face, download, native WinUI or inference run.
+
+Base `1076648`.
+
 ## 2026-12-20 — Preview one exact saved storyboard still in Chat
 
 Actual linked storyboard command, receipt/byte verification and source-wiring xUnit passed 53/53 versus 44/53 on the exact original baseline. The single-scene preview uses only the selected extant receipt and does not start generation or save anything. Native WinUI, media rendering and paired devices were not run.

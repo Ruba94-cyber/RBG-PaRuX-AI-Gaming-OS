@@ -701,6 +701,11 @@ public static class FirstModelAdvisor
         ModelDiscoveryCatalog cat = context.DiscoveryCatalog;
         if (!string.IsNullOrWhiteSpace(cat.LastErrorCode))
             return ("stale", $"Discovery refresh reported '{cat.LastErrorCode}'; showing curated and last cached candidates.");
+        // A later exact-repository success clears LastErrorCode and advances LastSuccessUtc,
+        // but cannot recover a failed broad discovery. Keep individually pinned files
+        // browsable without treating the incomplete Standard catalogue as current.
+        if (context.DiscoveryFirst && cat.BroadRefreshFailed)
+            return ("stale", "The broad discovery refresh did not succeed. An exact repository lookup did not refresh the catalogue.");
         if (cat.LastSuccessUtc is not { } last) return ("curated_only", null);
         if (last.Kind != DateTimeKind.Utc || last == default || last > utcNow)
             return ("stale", "Discovery cache time could not be verified; refresh Model Hub when online.");
