@@ -15,6 +15,38 @@ public enum PlayniteReturnDecision
 
 public enum PlayniteReturnWatchOutcome { Returned, SettledNoReturn, TimedOut, Cancelled }
 
+public enum PlayniteReturnAdmission { Retry, Retire, Ready, Dispatched }
+
+/// <summary>One observed owned close; a newer process observation may confirm it, not replace it.</summary>
+public sealed record PlayniteReturnWitness(Guid LauncherEpoch, long BeforeCloseCounter, long ClosedCounter,
+    long ProcessSequence, long ObservedAt, bool ForceReturn)
+{
+    internal static readonly TimeSpan Freshness = TimeSpan.FromSeconds(8);
+
+    internal bool IsFresh(TimeProvider clock)
+    {
+        long now = clock.GetTimestamp();
+        return now >= ObservedAt && clock.GetElapsedTime(ObservedAt, now) <= Freshness;
+    }
+
+    internal bool WasSuperseded(PlayniteStatusDto status) =>
+        status.Session.LauncherEpoch != LauncherEpoch || status.Session.PaRuXLaunchedClosedCounter != ClosedCounter
+        || status.Session.PaRuXLaunchedPlaynite || status.Session.PlayniteRunning || status.Component.Running;
+
+    internal PlayniteReturnAdmission Check(PlayniteStatusDto status, long minimumSequence, TimeProvider clock)
+    {
+        if (!IsFresh(clock) || status.Session.ProcessSnapshotUnavailable) return PlayniteReturnAdmission.Retry;
+        if (status.Session.LauncherEpoch != LauncherEpoch) return PlayniteReturnAdmission.Retire;
+        if (status.Session.ProcessObservationSequence <= ProcessSequence
+            || status.Session.ProcessObservationSequence < minimumSequence) return PlayniteReturnAdmission.Retry;
+        if (WasSuperseded(status) || (!ForceReturn && !status.Settings.ReturnToPaRuXOnClose))
+            return PlayniteReturnAdmission.Retire;
+        return PlayniteReturnWatchPolicy.ShouldBringForward(BeforeCloseCounter, status, ForceReturn)
+            && string.IsNullOrEmpty(status.Session.GameProcessName)
+            ? PlayniteReturnAdmission.Ready : PlayniteReturnAdmission.Retry;
+    }
+}
+
 /// <summary>Pure, single decision of the Playnite return watch. No I/O, no clock: fully unit-testable.</summary>
 public static class PlayniteConsoleReturnPolicy
 {
@@ -49,7 +81,6 @@ public static class PlayniteReturnWatcher
 {
     // At the normal three-second polling cadence this permits ordinary
     // jitter but not a machine sleep or long stall between idle witnesses.
-    private static readonly TimeSpan StatusObservationWindow = TimeSpan.FromSeconds(8);
     public static async Task<PlayniteReturnWatchOutcome> RunAsync(
         Func<CancellationToken, Task<PlayniteStatusDto?>> poll,
         Func<TimeSpan, CancellationToken, Task> delay,
@@ -65,15 +96,19 @@ public static class PlayniteReturnWatcher
         CancellationToken ct = default,
         Func<Task<bool>>? releaseOnOwnedDesktopReplacement = null,
         Guid? expectedLauncherEpoch = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        Func<PlayniteReturnWitness, long, CancellationToken, Task<PlayniteReturnAdmission>>? confirmForeground = null)
     {
         // Keep the original close counter even when the regular return watcher follows the
         // replacement. Never infer a replacement from an unknown Console baseline.
         long? fullscreenBaseline = externalOwned ? null : baseline;
         clock ??= TimeProvider.System;
         (long Counter, long ObservedAt)? lastIdleDesktop = null;
+        PlayniteReturnWitness? returnWitness = null;
+        bool foregroundRetired = false;
+        bool returnNeedsFreshPair = false;
         bool InObservationWindow(long from, long to) =>
-            to >= from && clock.GetElapsedTime(from, to) <= StatusObservationWindow;
+            to >= from && clock.GetElapsedTime(from, to) <= PlayniteReturnWitness.Freshness;
         Guid? observationEpoch = null;
         long latestObservation = 0;
         bool desktopReleaseHandled = false;
@@ -130,6 +165,7 @@ public static class PlayniteReturnWatcher
                     // Keep the modern sequence watermark, so a quick replay of this
                     // same sample also cannot restore PaRuX or release support apps.
                     lastIdleDesktop = null;
+                    returnNeedsFreshPair = true;
                 }
                 else if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
                     fullscreenBaseline is { } knownCounter)
@@ -162,11 +198,43 @@ public static class PlayniteReturnWatcher
                 {
                     baseline ??= status.Session.PaRuXLaunchedClosedCounter;
                     if (externalOwned) observedExternalRunning |= status.Session.PlayniteRunning || status.Component.Running;
+                    if (returnWitness is { } witnessed && witnessed.WasSuperseded(status)) foregroundRetired = true;
                     switch (PlayniteConsoleReturnPolicy.Decide(baseline, status, forceReturn, externalOwned, observedExternalRunning))
                     {
                         case PlayniteReturnDecision.ReturnToPaRuX:
-                            log(returnLogLine);
-                            return PlayniteReturnWatchOutcome.Returned;
+                            if (confirmForeground is null)
+                            {
+                                log(returnLogLine);
+                                return PlayniteReturnWatchOutcome.Returned;
+                            }
+
+                            // Cleanup may still settle normally if a replacement or newer
+                            // unobserved close retires the original foreground obligation.
+                            if (foregroundRetired || expectedLauncherEpoch is not { } exactEpoch || exactEpoch == Guid.Empty
+                                || !baseline.HasValue || baseline.Value < 0 || baseline.Value == long.MaxValue
+                                || session.PaRuXLaunchedClosedCounter != baseline.Value + 1)
+                                return PlayniteReturnWatchOutcome.SettledNoReturn;
+                            if (!freshObservation || !string.IsNullOrEmpty(session.GameProcessName)) break;
+                            if (returnWitness is null || returnNeedsFreshPair || !returnWitness.IsFresh(clock))
+                            {
+                                returnWitness = new(exactEpoch, baseline.Value, session.PaRuXLaunchedClosedCounter,
+                                    sequence, now, forceReturn);
+                                returnNeedsFreshPair = false;
+                                break;
+                            }
+                            if (sequence <= returnWitness.ProcessSequence) break;
+
+                            PlayniteReturnAdmission admission;
+                            try { admission = await confirmForeground(returnWitness, sequence, ct).ConfigureAwait(false); }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return PlayniteReturnWatchOutcome.Cancelled; }
+                            if (ct.IsCancellationRequested || shuttingDown()) return PlayniteReturnWatchOutcome.Cancelled;
+                            if (admission == PlayniteReturnAdmission.Dispatched)
+                            {
+                                log(returnLogLine);
+                                return PlayniteReturnWatchOutcome.Returned;
+                            }
+                            if (admission == PlayniteReturnAdmission.Retire) foregroundRetired = true;
+                            break;
                         case PlayniteReturnDecision.SettledNoReturn:
                             log(externalOwned
                                 ? "Playnite closed (started by the user): PaRuX stays where it is."
@@ -190,6 +258,7 @@ public static class PlayniteReturnWatcher
             else
             {
                 lastIdleDesktop = null;
+                returnNeedsFreshPair = true;
                 idle++;
             }
             try { await delay(interval, ct).ConfigureAwait(false); }

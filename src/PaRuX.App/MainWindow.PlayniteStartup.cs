@@ -333,13 +333,12 @@ public sealed partial class MainWindow
                     releaseOnOwnedDesktopReplacement: mayReleaseOnOwnedDesktop && support is not null
                         ? () => support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)
                         : null,
-                    expectedLauncherEpoch: expectedLauncherEpoch);
+                    expectedLauncherEpoch: expectedLauncherEpoch,
+                    confirmForeground: (witness, sequence, ct) =>
+                        ConfirmPlayniteForegroundAsync(witness, sequence, consoleEpoch, CanReturn, ct));
                 if (consoleHandoffWatcher) Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);
                 confirmedConsoleExit = consoleHandoffWatcher && CanReturn() &&
                     outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn;
-                if (outcome == PlayniteReturnWatchOutcome.Returned && CanReturn())
-                    if (!_dispatcher.TryEnqueue(() => { if (CanReturn()) ReturnToPaRuXAfterPlaynite(); }))
-                        Log.Write("Playnite return: the UI queue refused the request.");
             }
             catch (Exception ex) { Log.Write("Playnite return watch stopped: " + ex.GetType().Name); }
             finally
@@ -370,26 +369,49 @@ public sealed partial class MainWindow
         });
     }
 
+    private async Task<PlayniteReturnAdmission> ConfirmPlayniteForegroundAsync(PlayniteReturnWitness witness,
+        long minimumSequence, long consoleEpoch, Func<bool> ownsVisit, CancellationToken ct)
+    {
+        if (!ownsVisit() || !witness.IsFresh(TimeProvider.System)
+            || PaRuXServerController.TryReadReviewedCoreIdentity() is not { } exactCore)
+            return PlayniteReturnAdmission.Retry;
+
+        var latest = await PlayniteClient.Current.ObserveReviewedForegroundAsync(exactCore, ct).ConfigureAwait(false);
+        if (latest is null || !ownsVisit() || PaRuXServerController.TryReadReviewedCoreIdentity() != exactCore)
+            return PlayniteReturnAdmission.Retry;
+
+        PlayniteReturnAdmission decision = witness.Check(latest, minimumSequence, TimeProvider.System);
+        if (decision != PlayniteReturnAdmission.Ready) return decision;
+        return await PlayniteReturnObservation.QueueForegroundAsync(witness,
+            run => _dispatcher.TryEnqueue(() => run()),
+            () => ownsVisit() && PaRuXServerController.TryReadReviewedCoreIdentity() == exactCore
+                && ownsVisit() && CanChangePlayniteForeground(),
+            () => ReturnToPaRuXAfterPlaynite(consoleEpoch), TimeProvider.System, ct).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Playnite (and any game it started) has ended: show the main window again (Chat/Home), restoring it from minimized or hidden
     /// state. The window object lives for the whole process (closing only hides it), so "recreating" is a plain show.
     /// </summary>
-    private void ReturnToPaRuXAfterPlaynite()
+    private bool ReturnToPaRuXAfterPlaynite(long consoleEpoch)
     {
         try
         {
-            if (App.IsShuttingDown) return;
+            if (App.IsShuttingDown) return false;
             // The Core marker and the Desktop Gaming projection may update on
             // different ticks. Recheck both on the dispatcher before taking focus.
             if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive())
             {
                 Log.Write("Playnite return skipped: a game became active.");
-                return;
+                return false;
             }
+            // Retire deferred Fullscreen focus before moving this window.
+            Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);
             PadBringForward();
             ShowChat();
         }
         catch (Exception ex) { Log.Write("Playnite return failed: " + ex.GetType().Name); }
+        return true; // An admitted native focus attempt is not replayed.
     }
 
     /// <summary>

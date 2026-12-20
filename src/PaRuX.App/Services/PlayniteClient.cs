@@ -36,6 +36,26 @@ namespace PaRuX.Services
             PlayniteReturnObservation.ReadAsync(
                 PaRuXServerController.Current.TryGetAuthenticatedRunningAsync, Http, ct);
 
+        // Re-observation for UI admission only. Does not launch a stopped Core,
+        // start Playnite, reserve a monitor, or mutate the application's settings.
+        internal async Task<PlayniteStatusDto?> ObserveReviewedForegroundAsync(WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer) return null;
+            try
+            {
+                var status = await MediaCheckpointsClient.SendReviewedAsync<PlayniteStatusDto>(peer,
+                    "/api/v1/gaming/playnite/status?live=true", null, ct, method: HttpMethod.Get,
+                    maximumResponseBytes: PlayniteReturnObservation.ForegroundResponseLimit, timeout: TimeSpan.FromSeconds(2),
+                    readResponse: PlayniteReturnObservation.ReadForegroundResponseAsync).ConfigureAwait(false);
+                return PaRuXServerController.TryReadReviewedCoreIdentity() == peer ? status : null;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or LocalAiException or JsonException or InvalidOperationException or OperationCanceledException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+
         internal async Task<PlayniteControllerSessionDto?> ObserveControllerSessionAsync(CancellationToken ct)
         {
             // A passive controller watch must never start a stopped Core.

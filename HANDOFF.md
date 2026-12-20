@@ -1,3 +1,9 @@
+## 2026-12-20 — Reconfirm the owned Playnite exit before requesting foreground
+
+Linked watcher, strict parser and bounded queue: 113 passed versus 93 inherited. Exact application/client callback stand-ins: 18 passed. No atomic native focus/process proof; real WinUI, Windows, Playnite, foreground, TV, display and controller: NOT RUN.
+
+Integration range base `74ff22b`.
+
 ## 2026-12-20 — Keep document folder actions and pagination reachable
 
 Linked synthetic layout and exact surface regressions: 26 passed versus 24 on the unchanged base, including nine exact panel arrange/measure cases. Native WinUI, screen readers and DPI 100/125/150 percent: NOT RUN.

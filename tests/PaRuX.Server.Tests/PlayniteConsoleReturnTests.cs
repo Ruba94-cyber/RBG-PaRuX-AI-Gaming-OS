@@ -721,7 +721,7 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("GetLiveStatusAsync", src);
         Assert.Contains("ReturnToPaRuXAfterPlaynite", src);
         Assert.Contains("if (automaticTv == null && PlayniteFullscreenFocusPolicy.FromLaunch(result.Value) is { } focus)", src);
-        string returnMethod = src.Split("private void ReturnToPaRuXAfterPlaynite()", StringSplitOptions.None)[1]
+        string returnMethod = src.Split("private bool ReturnToPaRuXAfterPlaynite(long consoleEpoch)", StringSplitOptions.None)[1]
             .Split("private void RaisePlayniteFullscreen(", StringSplitOptions.None)[0];
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", returnMethod);
         Assert.Contains("PadBringForward();", src);
@@ -738,10 +738,14 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("consoleEpoch != Volatile.Read(ref _retiredPlayniteForegroundEpoch)", raise);
         Assert.Contains("&& CanChangePlayniteForeground();", raise);
         Assert.Contains("MayRaise, TimeSpan.FromSeconds(12)", raise);
-        int observed = view.IndexOf("expectedLauncherEpoch: expectedLauncherEpoch);", view.IndexOf("await PlayniteReturnWatcher.RunAsync", StringComparison.Ordinal), StringComparison.Ordinal);
-        int retire = view.IndexOf("Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);", observed, StringComparison.Ordinal);
-        int enqueue = view.IndexOf("_dispatcher.TryEnqueue", observed, StringComparison.Ordinal);
-        Assert.True(observed >= 0 && retire > observed && enqueue > retire);
+        int observed = view.IndexOf("expectedLauncherEpoch: expectedLauncherEpoch,", view.IndexOf("await PlayniteReturnWatcher.RunAsync", StringComparison.Ordinal), StringComparison.Ordinal);
+        int confirm = view.IndexOf("ConfirmPlayniteForegroundAsync(witness, sequence, consoleEpoch, CanReturn, ct)", observed, StringComparison.Ordinal);
+        int exactStatus = view.IndexOf("ObserveReviewedForegroundAsync(exactCore, ct)", confirm, StringComparison.Ordinal);
+        int enqueue = view.IndexOf("QueueForegroundAsync(witness,", exactStatus, StringComparison.Ordinal);
+        int retire = view.IndexOf("Volatile.Write(ref _retiredPlayniteForegroundEpoch, consoleEpoch);",
+            view.IndexOf("private bool ReturnToPaRuXAfterPlaynite(", enqueue, StringComparison.Ordinal), StringComparison.Ordinal);
+        int foreground = view.IndexOf("PadBringForward();", retire, StringComparison.Ordinal);
+        Assert.True(observed >= 0 && confirm > observed && exactStatus > confirm && enqueue > exactStatus && retire > enqueue && foreground > retire);
 
         string helper = Src("src", "PaRuX.App", "Services", "ForegroundWindowHelper.cs");
         string loop = helper.Split("public static async Task<bool> BringOwnedFullscreenForwardAsync", StringSplitOptions.None)[1];
