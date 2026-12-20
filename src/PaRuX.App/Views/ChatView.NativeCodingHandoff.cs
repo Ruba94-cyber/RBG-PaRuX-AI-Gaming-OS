@@ -1257,6 +1257,112 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private static Expander BuildSavedDiffHunkReview(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
+            ComboBox fileScope, Func<bool> ownsVisit, Action retire)
+        {
+            var previousHunk = AutoId(new Button { Content = T("Previous hunk", "Blocco precedente") },
+                "Chat_CodingTask_SavedDiff_PreviousHunk");
+            var nextHunk = AutoId(new Button { Content = T("Next hunk", "Blocco successivo") },
+                "Chat_CodingTask_SavedDiff_NextHunk");
+            var previousRows = AutoId(new Button { Content = T("Previous rows", "Righe precedenti") },
+                "Chat_CodingTask_SavedDiff_PreviousHunkRows");
+            var nextRows = AutoId(new Button { Content = T("Next rows", "Righe successive") },
+                "Chat_CodingTask_SavedDiff_NextHunkRows");
+
+            var summary = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap },
+                "Chat_CodingTask_SavedDiff_HunkSummary");
+            AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
+            var records = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                FontFamily = new FontFamily("Consolas, Cascadia Code, Courier New") },
+                "Chat_CodingTask_SavedDiff_HunkRows");
+            var hunkButtons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 6, Children = { previousHunk, nextHunk }
+            };
+            var rowButtons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 6, Children = { previousRows, nextRows }
+            };
+            var rowsView = new ScrollViewer { MaxHeight = 250, Content = records };
+            var panel = AutoId(new Expander
+            {
+                Header = T("Review saved hunks", "Esamina i blocchi salvati"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        summary, hunkButtons, rowButtons,
+                        rowsView
+                    }
+                }
+            }, "Chat_CodingTask_SavedDiff_HunkReview");
+
+            CodingHunkReviewPlanner.SavedDiffHunkReviewPage? current = null;
+            bool OwnsPanel()
+            {
+                if (ownsVisit()) return true;
+                retire();
+                return false;
+            }
+
+            void Render(CodingHunkReviewPlanner.SavedDiffHunkReviewPage? page, bool visible)
+            {
+                current = page;
+                rowsView.ChangeView(null, 0, null);
+                previousHunk.IsEnabled = page?.HasEarlierHunk == true;
+                nextHunk.IsEnabled = page?.HasLaterHunk == true;
+                previousRows.IsEnabled = page?.HasEarlierRecords == true;
+                nextRows.IsEnabled = page?.HasLaterRecords == true;
+                hunkButtons.Visibility = page is { HunkCount: > 1 } ? Visibility.Visible : Visibility.Collapsed;
+                rowButtons.Visibility = page is { } rows && (rows.HasEarlierRecords || rows.HasLaterRecords)
+                    ? Visibility.Visible : Visibility.Collapsed;
+                if (page is null)
+                {
+                    records.Text = string.Empty;
+                    summary.Text = !visible ? string.Empty
+                        : snapshot.NavigationFiles is not null && fileScope.SelectedIndex <= 0
+                            ? T("Choose one file from the saved snapshot.", "Scegli un file dello snapshot salvato.")
+                            : T("The complete saved hunks cannot be inspected here. Use the saved diff below.",
+                                "Non è possibile esaminare qui tutti i blocchi. Usa il diff salvato qui sotto.");
+                    return;
+                }
+                summary.Text = page.FileLabel + "\n" + T(
+                    $"Hunk {page.HunkNumber}/{page.HunkCount} · +{page.Additions} / −{page.Removals} changes",
+                    $"Blocco {page.HunkNumber}/{page.HunkCount} · +{page.Additions} / −{page.Removals} modifiche")
+                    + "\n" + T(
+                        $"Saved ranges: −{page.OldStart},{page.OldCount} +{page.NewStart},{page.NewCount}",
+                        $"Intervalli salvati: −{page.OldStart},{page.OldCount} +{page.NewStart},{page.NewCount}")
+                    + "\n" + T(
+                        $"Records {page.FirstRecord}–{page.FirstRecord + page.Rows.Count - 1} of {page.RecordCount}",
+                        $"Righe {page.FirstRecord}–{page.FirstRecord + page.Rows.Count - 1} di {page.RecordCount}");
+                records.Text = FormatSavedDiffContext(page.Rows);
+            }
+
+            void Reset(bool expanded)
+            {
+                if (!OwnsPanel()) return;
+                Render(expanded ? snapshot.BeginHunkReview(fileScope.SelectedIndex) : null, expanded);
+            }
+
+            void Move(Button invoked, bool hunk, bool forward)
+            {
+                if (!OwnsPanel() || !panel.IsExpanded || !invoked.IsEnabled || current is not { } before) return;
+                Render(snapshot.MoveHunkReview(before, fileScope.SelectedIndex, changeHunk: hunk, forward: forward), true);
+            }
+
+            panel.Expanding += (_, _) => Reset(expanded: true);
+            panel.Collapsed += (_, _) => Reset(expanded: false);
+            fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
+            previousHunk.Click += (_, _) => Move(previousHunk, hunk: true, forward: false);
+            nextHunk.Click += (_, _) => Move(nextHunk, hunk: true, forward: true);
+            previousRows.Click += (_, _) => Move(previousRows, hunk: false, forward: false);
+            nextRows.Click += (_, _) => Move(nextRows, hunk: false, forward: true);
+            Render(null, false);
+            return panel;
+        }
+
         private static string FormatSavedDiffContext(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffContextLine> entries) =>
             T("Old line | New line | Saved record", "Vecchia riga | Nuova riga | Riga salvata") + "\n"
             + string.Join("\n", entries.Select(entry =>
@@ -1279,6 +1385,7 @@ namespace PaRuX.Views
             bool Current() => ownership.Matches(session.Conversation, CurrentAnchor()) && !session.Conversation.IsIncognito;
             using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             ContentDialog? dialog = null;
+            bool hunkReviewClosed = false;
             void Retire()
             {
                 ownership.Invalidate();
@@ -1405,10 +1512,13 @@ namespace PaRuX.Views
                         }
                     }
                 };
+                dialog.Closed += (_, _) => hunkReviewClosed = true;
                 if (snapshot is not null && searchPanel is not null && dialog.Content is StackPanel snapshotContent)
                 {
                     snapshotContent.Children.Insert(1, searchPanel);
                     snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, Current, Retire));
+                    snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope,
+                        () => !hunkReviewClosed && Current(), () => { if (!hunkReviewClosed) Retire(); }));
                 }
                 if (Current() && !lifetime.IsCancellationRequested
                     && PaRuXServerController.TryReadReviewedCoreIdentity() == peer) await dialog.ShowAsync();
@@ -1421,6 +1531,7 @@ namespace PaRuX.Views
             }
             finally
             {
+                hunkReviewClosed = true;
                 session.ConversationChanged -= Retire;
                 trigger.Unloaded -= Unload;
                 Unloaded -= Unload;

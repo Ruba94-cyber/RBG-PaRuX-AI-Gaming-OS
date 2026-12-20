@@ -1,3 +1,9 @@
+## 2026-12-20 — Review exact hunks in verified saved diffs
+
+Actual linked planner and source wiring replays passed 132/132, with 121 existing checks also passing on the original code. Exact selected-file headers and body counts are verified before bounded first/previous/next review, with old/new coordinates and explicit oversized records. Snapshot-bound controls reset on file, view, task or conversation change and cannot open the worktree or enable an effect. Only source-level wiring was exercised; native WinUI/FlaUI, editor integration, file Apply and rollback remain NOT RUN.
+
+Integration range base `9fa0726`.
+
 ## 2026-12-20 — Keep command palette admission and selection in the current shell
 
 Actual linked command-palette source, navigation catalog and controlled callback replay passed 40/40 versus 17/39 on the original code. The accelerator refuses an unavailable shell or competing modal without marking the key as handled; only the first eligible selection can run after close. Root, overlay, edition, workspace, profile and Chat revision constrain delivery; stale queued content and GamingOnly chat action are withheld. Other visible eligible commands remain. Windows WinUI, physical keyboard, focus and DPI remain NOT RUN.

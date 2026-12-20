@@ -817,12 +817,28 @@ namespace PaRuX.Services
                 : (HasEarlierPage ? ReadBoundPage?.Invoke(FirstOffset - SavedDiffSnapshot.MaximumSearchResults) : null);
         }
 
+        internal sealed record SavedDiffHunkReviewPage(
+            string FileLabel, int HunkNumber, int HunkCount, int OldStart, int OldCount, int NewStart, int NewCount,
+            int Additions, int Removals, int FirstRecord, int RecordCount, IReadOnlyList<SavedDiffContextLine> Rows)
+        {
+            internal bool HasEarlierHunk => HunkNumber > 1;
+            internal bool HasLaterHunk => HunkNumber < HunkCount;
+            internal bool HasEarlierRecords => FirstRecord > 1;
+            internal bool HasLaterRecords => FirstRecord + Rows.Count - 1 < RecordCount;
+        }
+
         internal sealed class SavedDiffSnapshot
         {
             internal const int MaximumSearchResults = 128;
             private readonly IReadOnlyList<CodingReviewHunk> _hunks;
             private readonly Dictionary<string, string> _fileLabels;
             private readonly ConditionalWeakTable<SavedDiffChangedLine, MatchLocation> _matchLocations = new();
+            internal const int MaximumHunkReviewRows = 8;
+            private readonly ConditionalWeakTable<SavedDiffHunkReviewPage, HunkReviewLocation> _hunkReviewLocations = new();
+            private sealed record HunkReviewFrame(CodingReviewHunk Hunk, IReadOnlyList<ContextPosition> Rows,
+                int Additions, int Removals);
+            private sealed record HunkReviewLocation(int FileScope, IReadOnlyList<HunkReviewFrame> FileHunks,
+                int HunkOffset, int RecordOffset);
             private sealed record MatchLocation(CodingReviewHunk Hunk, int Offset);
             private readonly record struct ContextPosition(int Offset, int Length, int? OldLine,
                 int? NewLine, bool IsMatch, bool HasNoFinalNewline);
@@ -856,6 +872,115 @@ namespace PaRuX.Services
                     SavedRecordScope.All, ignoreCase: false, requestedLine: line, oldSide: oldSide);
                 return found is { Total: 1 } && ReadMatchContext(found.Results[0]) is { } rows
                     ? (found.Results[0].FileLabel, rows) : null;
+            }
+
+            internal SavedDiffHunkReviewPage? BeginHunkReview(int fileScope)
+            {
+                string? selectedFile = NavigationFiles is { } files
+                    ? fileScope > 0 && fileScope <= files.Count ? files[fileScope - 1].Path : null
+                    : fileScope == 0 && _fileLabels.Count == 1 ? _fileLabels.Keys.Single() : null;
+                if (selectedFile is null) return null;
+                var frames = new List<HunkReviewFrame>();
+                foreach (CodingReviewHunk hunk in _hunks)
+                {
+                    if (hunk.RelativePath != selectedFile) continue;
+                    if (frames.Count >= MaximumReviewHunks || ReadHunkReviewFrame(hunk) is not { } frame) return null;
+                    frames.Add(frame);
+                }
+                return frames.Count > 0 ? PublishHunkReview(new(fileScope, frames.AsReadOnly(), 0, 0)) : null;
+            }
+
+            internal SavedDiffHunkReviewPage? MoveHunkReview(SavedDiffHunkReviewPage page, int activeFileScope,
+                bool changeHunk, bool forward)
+            {
+                if (!_hunkReviewLocations.TryGetValue(page, out var current) || current.FileScope != activeFileScope)
+                    return null;
+                if (changeHunk)
+                {
+                    if (forward ? !page.HasLaterHunk : !page.HasEarlierHunk) return null;
+                    int next = current.HunkOffset + (forward ? 1 : -1);
+                    return PublishHunkReview(current with { HunkOffset = next, RecordOffset = 0 });
+                }
+
+                if (forward ? !page.HasLaterRecords : !page.HasEarlierRecords) return null;
+                int offset = current.RecordOffset + (forward ? MaximumHunkReviewRows : -MaximumHunkReviewRows);
+                return PublishHunkReview(current with { RecordOffset = offset });
+            }
+
+            private SavedDiffHunkReviewPage PublishHunkReview(HunkReviewLocation location)
+            {
+                HunkReviewFrame frame = location.FileHunks[location.HunkOffset];
+                CodingReviewHunk hunk = frame.Hunk;
+                var displayed = frame.Rows.Skip(location.RecordOffset).Take(MaximumHunkReviewRows)
+                    .Select(row => new SavedDiffContextLine(row.OldLine, row.NewLine, false,
+                        EscapeRecord(hunk.Text.AsSpan(row.Offset, row.Length)), row.HasNoFinalNewline)).ToArray();
+                var result = new SavedDiffHunkReviewPage(_fileLabels[hunk.RelativePath], location.HunkOffset + 1,
+                    location.FileHunks.Count, hunk.OldStart, hunk.OldCount, hunk.NewStart, hunk.NewCount,
+                    frame.Additions, frame.Removals, location.RecordOffset + 1, frame.Rows.Count, Array.AsReadOnly(displayed));
+                _hunkReviewLocations.Add(result, location);
+                return result;
+            }
+
+            private static HunkReviewFrame? ReadHunkReviewFrame(CodingReviewHunk hunk)
+            {
+                // Use the exact admitted header and full body. In particular a
+                // trailing fragment or suffix touching the closing @@ must not
+                // supply apparently valid ranges/counts in the stepper.
+                if (hunk.Header.Length > MaximumFocusedLineCharacters
+                    || hunk.Text.Length > CodingWorkspaceVerificationFingerprint.MaximumInlineReviewCharacters
+                    || !IsRepresentableHunkRange(hunk.OldStart, hunk.OldCount)
+                    || !IsRepresentableHunkRange(hunk.NewStart, hunk.NewCount)) return null;
+                Match header = Header.Match(hunk.Header);
+                if (!header.Success || header.Length < hunk.Header.Length && hunk.Header[header.Length] != ' '
+                    || !MatchesHeaderGroup(header.Groups[1], hunk.OldStart)
+                    || !MatchesHeaderGroup(header.Groups[2], hunk.OldCount, impliedOne: true)
+                    || !MatchesHeaderGroup(header.Groups[3], hunk.NewStart)
+                    || !MatchesHeaderGroup(header.Groups[4], hunk.NewCount, impliedOne: true)) return null;
+
+                var rows = new List<ContextPosition>();
+                int oldConsumed = 0, newConsumed = 0, additions = 0, removals = 0;
+                bool oldEnded = false, newEnded = false;
+                ReadOnlySpan<char> rest = hunk.Text.AsSpan();
+                while (!rest.IsEmpty)
+                {
+                    int offset = hunk.Text.Length - rest.Length;
+                    int end = rest.IndexOf('\n');
+                    var record = end < 0 ? rest : rest[..end];
+                    rest = end < 0 ? default : rest[(end + 1)..];
+                    // Consume an EOF annotation only with the row it describes.
+                    // It advances neither side's logical line nor the page count.
+                    if (record.IsEmpty || record[0] is not (' ' or '-' or '+')) return null;
+                    char marker = record[0];
+                    bool takesOld = marker != '+', takesNew = marker != '-';
+                    if (takesOld && (oldEnded || oldConsumed >= hunk.OldCount)
+                        || takesNew && (newEnded || newConsumed >= hunk.NewCount)) return null;
+                    int? old = takesOld ? hunk.OldStart + oldConsumed++ : null;
+                    int? next = takesNew ? hunk.NewStart + newConsumed++ : null;
+                    if (marker == '+') additions++;
+                    if (marker == '-') removals++;
+                    bool noFinalNewline = NextIsNoFinalNewline(rest);
+                    if (noFinalNewline)
+                    {
+                        if (record.Length <= 1 || takesOld && oldConsumed != hunk.OldCount
+                            || takesNew && newConsumed != hunk.NewCount) return null;
+                        oldEnded |= takesOld;
+                        newEnded |= takesNew;
+                        int annotationEnd = rest.IndexOf('\n');
+                        rest = annotationEnd < 0 ? default : rest[(annotationEnd + 1)..];
+                    }
+                    rows.Add(new(offset, record.Length, old, next, false, noFinalNewline));
+                }
+
+                return oldConsumed == hunk.OldCount && newConsumed == hunk.NewCount && additions + removals > 0
+                    ? new(hunk, rows.AsReadOnly(), additions, removals) : null;
+
+                static bool MatchesHeaderGroup(Group group, int value, bool impliedOne = false)
+                {
+                    if (!group.Success) return impliedOne && value == 1;
+                    ReadOnlySpan<char> digits = group.ValueSpan;
+                    return !digits.IsEmpty && digits.IndexOfAnyExceptInRange('0', '9') < 0
+                        && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int actual) && actual == value;
+                }
             }
 
             private enum SavedRecordScope { Changed, Context, All }
