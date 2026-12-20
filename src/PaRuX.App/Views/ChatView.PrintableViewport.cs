@@ -429,9 +429,10 @@ public sealed partial class ChatView
             MoveView(delta);
             e.Handled = true;
         };
+        bool OwnsPointerInput() => !closed && image.IsLoaded && scope.IsCurrent();
         image.PointerPressed += (_, e) =>
         {
-            if (pointerId.HasValue) return;
+            if (e.Handled || pointerId.HasValue || !OwnsPointerInput()) return;
             if (move.IsChecked != true && ruler.IsChecked == true && CanMeasureProjection())
             {
                 var point = e.GetCurrentPoint(image).Position;
@@ -455,6 +456,12 @@ public sealed partial class ChatView
         image.PointerMoved += (_, e) =>
         {
             if (pointerId != e.Pointer.PointerId) return;
+            if (!OwnsPointerInput())
+            {
+                EndDrag(image, e);
+                return;
+            }
+            if (e.Handled) return;
             var point = e.GetCurrentPoint(image).Position;
             if (movingPointer) MoveView(new((float)(point.X - previous.X), (float)(point.Y - previous.Y)));
             else if (point.X != previous.X || point.Y != previous.Y)
@@ -469,6 +476,8 @@ public sealed partial class ChatView
         };
         image.PointerWheelChanged += (_, e) =>
         {
+            // Keep the frame stable during a drag and leave retired input to its owner.
+            if (e.Handled || pointerId.HasValue || !OwnsPointerInput()) return;
             var pointer = e.GetCurrentPoint(image);
             int delta = pointer.Properties.MouseWheelDelta;
             if (pointer.Properties.IsHorizontalMouseWheel || delta == 0) return;

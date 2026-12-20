@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep STL camera input on the current viewport
+
+Exact STL pointer callbacks with inert controls, production-linked geometry and scoped source checks passed 60/60 versus 46/60 on the original baseline. Closed, unloaded, stale and already-handled input no longer alters a preview. Moving a pointer after its matching drag is retired releases capture without advancing camera state; the wheel no longer changes framing mid-drag. Active rotation, panning, measurements, picking and anchored zoom remain available. Native WinUI, physical input and printing remain NOT RUN.
+
+Base `0b95db8`.
+
 ## 2026-12-20 — Withhold Simple discovery highlight under observed memory pressure
 
 Actual linked ModelDiscoverPolicy, hardware fit and scoped xUnit passed 322/322 versus 318/322 on the exact original production baseline. A current known shortfall prevents the prominent download review from contradicting the same card's observed GPU/RAM fit warning. The replay covers exact freshness boundaries and synthetic adapter-bound AMD and Intel profiles through the actual estimator, while preserving manual review, installed advice and authorization. Native WinUI, actual GPU telemetry, downloads and model loading remain NOT RUN.
