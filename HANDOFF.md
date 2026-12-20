@@ -1,3 +1,9 @@
+## 2026-12-20 — Navigate direct Rust macro definitions from saved symbols
+
+Actual linked Rust projection, incremental SQLite/Graph and saved-reader replay passed 76/76 versus 72/76 on the exact original production baseline. Supported macro_rules headers now provide a saved exact source location, without expanding macros, changing earlier declaration/file IDs or matching nested/comment/string examples. Rust-only epoch backfills unchanged Rust files, then reindexes moved/removed macro locations without disturbing other languages or owner links. A synthetic macro-free Linux extractor replay over 144 files and 33,408 lines reproduced all 7,200 rows. In six serial matched pairs the process-median p50 was 37.569 to 37.410 ms and p95 was 58.309 to 64.057 ms, with overlapping ranges and mixed tail results across trials; managed allocation increased by 5,760 bytes per corpus (+0.113%). No performance gain is claimed. Compiler/LSP, WinUI/Windows and the cross-language 50,000-file benchmark remain NOT RUN.
+
+Base `bc21af1`.
+
 ## 2026-12-20 — Keep STL camera input on the current viewport
 
 Exact STL pointer callbacks with inert controls, production-linked geometry and scoped source checks passed 60/60 versus 46/60 on the original baseline. Closed, unloaded, stale and already-handled input no longer alters a preview. Moving a pointer after its matching drag is retired releases capture without advancing camera state; the wheel no longer changes framing mid-drag. Active rotation, panning, measurements, picking and anchored zoom remain available. Native WinUI, physical input and printing remain NOT RUN.

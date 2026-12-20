@@ -1458,12 +1458,15 @@ public sealed class RepoIndexService
 
     // Restrict the one-line Rust import and declaration heuristics to source,
     // not examples in nested comments, cooked strings or hash-delimited raw strings.
-    private sealed class RustLexicalState
+    private sealed class RustLexicalState(bool trackDelimiters = false)
     {
         private int _commentDepth;
         private int _rawHashes = -1;
         private bool _quoted;
+        private Stack<char>? _delimiterEnds;
+        private bool _unexpectedDelimiter;
         internal bool StartsInCode => _commentDepth == 0 && _rawHashes < 0 && !_quoted;
+        internal bool StartsAtTopLevel => StartsInCode && !_unexpectedDelimiter && (_delimiterEnds?.Count ?? 0) == 0;
 
         internal void Observe(ReadOnlySpan<char> line, CancellationToken ct)
         {
@@ -1513,6 +1516,14 @@ public sealed class RepoIndexService
                 else if (current == '"') _quoted = true;
                 else if (current == '\'' && i + 2 < line.Length && line[i + 2] == '\'' && next != '\\') i += 2;
                 else if (current == '\'' && next == '\\' && i + 3 < line.Length && line[i + 3] == '\'') i += 3;
+                else if (trackDelimiters && !_unexpectedDelimiter)
+                {
+                    char expectedEnd = current switch { '(' => ')', '[' => ']', '{' => '}', _ => '\0' };
+                    if (expectedEnd != '\0') (_delimiterEnds ??= new()).Push(expectedEnd);
+                    else if (current is ')' or ']' or '}')
+                        _unexpectedDelimiter = _delimiterEnds is null
+                            || !_delimiterEnds.TryPop(out char expected) || expected != current;
+                }
                 // Unmatched apostrophes are lifetimes, not multiline literals.
             }
         }
@@ -1995,6 +2006,20 @@ public sealed class RepoIndexService
         + @"|(?:const\s+|static\s+(?:mut\s+)?)" + RustRawNamePrefix + @"([A-Za-z_][A-Za-z0-9_]*)\s*:(?!:))",
         RegexOptions.Compiled, SymbolMatchTimeout);
 
+    // A conservative source-location projection, not macro expansion or resolution.
+    // The name and its opening delimiter must both be explicit on one physical line.
+    private static readonly Regex RustMacroRulesDeclaration = new(
+        @"^\s*macro_rules\s*!\s*(?<raw>r#)?(?<name>[A-Za-z_][A-Za-z0-9_]{0,239})\s*[({\[]",
+        RegexOptions.Compiled, SymbolMatchTimeout);
+    private static readonly HashSet<string> RustMacroReservedNames = new(StringComparer.Ordinal)
+    {
+        "_", "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
+        "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+        "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while", "async",
+        "await", "dyn", "abstract", "become", "box", "do", "final", "gen", "macro", "override", "priv",
+        "try", "typeof", "unsized", "virtual", "yield"
+    };
+
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
         string relativePath, string[] lines, CancellationToken cancellationToken = default,
         JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null)
@@ -2031,8 +2056,10 @@ public sealed class RepoIndexService
 
         var results = new List<(string Name, string Signature, int LineNumber)>();
         bool rust = extension == ".rs";
+        List<(string Name, string Signature, int LineNumber)>? rustMacros = rust
+            && ContainsRustMacroHeader(lines, cancellationToken) ? [] : null;
         IEnumerable<(string Text, int LineNumber)> sourceLines = rust
-            ? RustDeclarationLines(lines, cancellationToken) : JoinContinuationLines(lines, cancellationToken);
+            ? RustDeclarationLines(lines, rustMacros, cancellationToken) : JoinContinuationLines(lines, cancellationToken);
         foreach ((string text, int lineNumber) in sourceLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -2046,24 +2073,52 @@ public sealed class RepoIndexService
             string signature = rust ? ReadContinuation(lines, ref first) : text;
             results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
         }
+        // Preserve the previous declaration order and projection budget.
+        if (rustMacros is not null) results.AddRange(rustMacros);
         return results;
     }
 
     private static IEnumerable<(string Text, int LineNumber)> RustDeclarationLines(
-        string[] lines, CancellationToken cancellationToken)
+        string[] lines, List<(string Name, string Signature, int LineNumber)>? macros,
+        CancellationToken cancellationToken)
     {
         // Classify each physical line before matching. Parentheses in a doc
         // comment or string must not consume the next real declaration line.
-        var lexical = new RustLexicalState();
+        // Ordinary Rust files retain the existing lexical pass. Tracking token
+        // trees is needed only if a line could contain a direct macro header.
+        var lexical = new RustLexicalState(trackDelimiters: macros is not null);
         for (int i = 0; i < lines.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string line = lines[i];
             bool startsInCode = lexical.StartsInCode;
+            if (macros is not null && lexical.StartsAtTopLevel && HasRustMacroPrefix(line)
+                && SafeMatch(RustMacroRulesDeclaration, line) is { Success: true } match)
+            {
+                string name = match.Groups["name"].Value;
+                bool allowed = match.Groups["raw"].Success
+                    ? name is not ("_" or "crate" or "self" or "Self" or "super")
+                    : !RustMacroReservedNames.Contains(name);
+                if (allowed)
+                    macros.Add((name, Truncate(line.Trim(), 300), i + 1));
+            }
             lexical.Observe(line, cancellationToken);
             if (startsInCode) yield return (line, i + 1);
         }
     }
+
+    private static bool ContainsRustMacroHeader(string[] lines, CancellationToken cancellationToken)
+    {
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if ((i & 127) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (HasRustMacroPrefix(lines[i])) return true;
+        }
+        return false;
+    }
+
+    private static bool HasRustMacroPrefix(string line) =>
+        line.AsSpan().TrimStart().StartsWith("macro_rules", StringComparison.Ordinal);
 
     private static Match SafeMatchCSharp(string line)
     {
