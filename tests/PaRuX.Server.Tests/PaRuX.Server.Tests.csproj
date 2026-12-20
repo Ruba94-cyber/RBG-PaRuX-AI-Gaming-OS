@@ -203,6 +203,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmWavStreamWriter.cs" Link="Speech\SpeechPcmWavStreamWriter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmTimeline.cs" Link="Speech\SpeechPcmTimeline.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateVideoJobReview.cs" Link="Media\CreateVideoJobReview.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CreateVideoDraft.cs" Link="Media\CreateVideoDraft.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaJobCancellation.cs" Link="Media\MediaJobCancellation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmPlaybackQueue.cs" Link="Speech\SpeechPcmPlaybackQueue.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechStreamingPlaybackSession.cs" Link="Speech\SpeechStreamingPlaybackSession.cs" />

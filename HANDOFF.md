@@ -1,3 +1,9 @@
+## 2026-12-20 — Submit only the current exact Create Video draft
+
+Production-linked draft, preference revisions, wiring and exact existing MediaJobClient with inert transport: 57 passed; exact base passed 30 inherited tests and failed one stale source assertion already describing the old dispatch signature. No new runtime or Core model pin; external settings, selected bytes and renderer are not proven. Native WinUI/ComfyUI and resident video: NOT RUN.
+
+Integration range base `64128ca`.
+
 ## 2026-12-20 — Confirm already applied named-account changes after a lost response
 
 Exact Desktop callback stand-ins: 13 passed versus 6 on the unchanged base. Earlier selected actual local ASP.NET + temporary SQLite coverage: 48 passed (44 on the exact base); final narrowed route replay: 5 passed including replacement-and-return. The bounded in-memory receipt needs original exact consent, current installation and same desktop owner; no credential is retained or resubmitted. Actual restart, real accounts and Windows/WinUI: NOT RUN.

@@ -143,6 +143,90 @@ public sealed class CreateMediaModelRefreshTests
         Assert.Null(fixture.Refresh.Current);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Relevant_write_fences_video_before_transport_and_until_refresh_even_when_failed(bool succeeds)
+    {
+        var fixture = new Probe();
+        fixture.Refresh.Observe(true);
+        fixture.Finish(0, "same");
+        long? before = fixture.Refresh.ReadVideoPreferenceRevision();
+        Assert.NotNull(before);
+        var write = new TaskCompletionSource();
+        int calls = 0;
+        Exception? error = null;
+        Task pending = fixture.Refresh.MutateAsync(() =>
+        {
+            Assert.Null(fixture.Refresh.ReadVideoPreferenceRevision());
+            calls++;
+            return write.Task;
+        }, failure => error = failure, affectsVideoPreference: true);
+        await fixture.Refresh.MutateAsync(() => { calls++; return Task.CompletedTask; }, _ => Assert.Fail(), affectsVideoPreference: true);
+        Assert.Equal(1, calls);
+        Assert.Null(fixture.Refresh.ReadVideoPreferenceRevision());
+
+        if (succeeds) write.SetResult();
+        else write.SetException(new InvalidOperationException("Synthetic lost or failed write."));
+        Assert.Null(fixture.Refresh.ReadVideoPreferenceRevision());
+        fixture.Finish(1, "same");
+        await pending;
+        Assert.Equal(before + 1, fixture.Refresh.ReadVideoPreferenceRevision());
+        Assert.Equal(succeeds, error is null);
+    }
+
+    [Fact]
+    public async Task Non_video_write_and_automatic_refresh_never_advance_the_video_epoch()
+    {
+        var fixture = new Probe();
+        fixture.Refresh.Observe(true);
+        fixture.Finish(0, "first");
+        long? before = fixture.Refresh.ReadVideoPreferenceRevision();
+        var write = new TaskCompletionSource();
+        Task pending = fixture.Refresh.MutateAsync(() => write.Task, _ => Assert.Fail());
+        Assert.Equal(before, fixture.Refresh.ReadVideoPreferenceRevision());
+        write.SetResult();
+        fixture.Finish(1, "inventory-changed");
+        await pending;
+        fixture.Refresh.Observe(false);
+        fixture.Refresh.Observe(true);
+        fixture.Finish(2, "new-observation");
+        Assert.Equal(before, fixture.Refresh.ReadVideoPreferenceRevision());
+    }
+
+    [Fact]
+    public async Task Same_value_or_return_to_old_value_after_a_real_admitted_write_does_not_restore_old_epoch()
+    {
+        var fixture = new Probe();
+        fixture.Refresh.Observe(true);
+        fixture.Finish(0, "A");
+        long? before = fixture.Refresh.ReadVideoPreferenceRevision();
+        for (int i = 1; i <= 3; i++)
+        {
+            Task write = fixture.Refresh.MutateAsync(() => Task.CompletedTask, _ => Assert.Fail(), affectsVideoPreference: true);
+            Assert.Null(fixture.Refresh.ReadVideoPreferenceRevision());
+            fixture.Finish(i, i == 2 ? "B" : "A");
+            await write;
+            Assert.Equal(before + i, fixture.Refresh.ReadVideoPreferenceRevision());
+        }
+    }
+
+    [Fact]
+    public void Actual_controls_classify_only_the_explicit_video_override_and_shared_lane_write()
+    {
+        const string view = "src/PaRuX.App/Views/MediaModelRow.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, view))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root!.FullName, view));
+        Assert.Equal(2, source.Split("affectsVideoPreference:", StringSplitOptions.None).Length - 1);
+        Assert.Contains("affectsVideoPreference: kind == \"video\"",
+            source[source.IndexOf("private async Task OnModelChangedAsync", StringComparison.Ordinal)..]);
+        Assert.Contains("affectsVideoPreference: true", source[..source.IndexOf("internal void ApplyWorkspaceInventory()", StringComparison.Ordinal)]);
+        Assert.Contains("if (_loading || _model.SelectedIndex", source);
+        Assert.Contains("if (_loading || _lane.SelectedItem", source);
+    }
+
     private static MediaLaneStatus Lane(string label) => new() { Lane = label };
     private static List<MediaCheckpointStatus> Models(string label) =>
         [new() { Type = "edit", CurrentFile = label + "-edit" }, new() { Type = "image", CurrentFile = label + "-image" }];

@@ -40,7 +40,7 @@ public sealed class InpaintSourceSnapshotTests
         string Read(string suffix) => File.ReadAllText(Path.Combine(root.FullName, prefix + suffix));
         var view = Read(".cs");
         int hash = view.IndexOf("InpaintSourceSnapshot.Matches(", StringComparison.Ordinal);
-        int dispatch = view.IndexOf("continueInpaint ?? continuePickedVideo);", StringComparison.Ordinal);
+        int dispatch = view.IndexOf("continueInpaint ?? continueVideo,", StringComparison.Ordinal);
         Assert.True(hash >= 0 && hash < dispatch);
         Assert.Contains("await ChooseEditSourceAsync()", view);
         Assert.Contains("await UseHandedOffEditSourceAsync(filePath)", view);

@@ -68,14 +68,13 @@ public sealed class CreateResultVideoHandoffTests
 
         string generation = Between(create, "private async Task GenerateMediaAsync(", "private async Task<(MediaAsset Asset");
         Assert.Contains("string? selectedStartImage = type == \"video\" ? _videoStartImagePath : null;", generation);
-        Assert.Contains("long selectedStartImageRevision = _videoStartImageRevision;", generation);
-        Assert.Contains("long videoVisit = _videoInputVisit;", generation);
-        Assert.Contains("OwnsPickedVideoReference() => IsCurrentPickedVideoInput(videoVisit, selectedStartImageRevision, requiresVideoReference);", generation);
-        Assert.Contains("continuePickedVideo = hasPickedVideoReference ? OwnsPickedVideoReference : null;", generation);
+        Assert.Contains("new CreateVideoDraft(_videoInputVisit, _videoStartImageRevision, _videoDraftRevision,", generation);
+        Assert.Contains("OwnsVideo() => IsCurrentVideoDraft(draft);", generation);
+        Assert.Contains("continueVideo = OwnsVideo;", generation);
 
         string preflight = Between(generation, "else if (type == \"video\")", "else if (type is \"edit\"");
         string read = "reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);";
-        string guard = "if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }";
+        string guard = "if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);";
         string beforeRead = Between(preflight, "ticket = BeginOperation(", read);
         Assert.Contains(guard, beforeRead);
         Assert.Contains("ticket.Token.ThrowIfCancellationRequested();", beforeRead);
@@ -87,12 +86,11 @@ public sealed class CreateResultVideoHandoffTests
         Assert.DoesNotContain("ReadPickedFileAsync(", afterEnhancement);
 
         string reuse = Between(generation, "ticket ??= BeginOperation(", "var jobClock");
-        Assert.Contains("if (selectedStartImageRevision != _videoStartImageRevision)", reuse);
-        Assert.Contains("if (reviewedVideoReference is not null)", reuse);
-        Assert.Contains(guard, Between(reuse, "if (reviewedVideoReference is not null)", "request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);"));
+        Assert.Contains("if (continueVideo?.Invoke() != true)", Between(reuse, "if (type == \"video\")", "if (reviewedVideoReference is not null)"));
+        Assert.Contains("request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);", reuse);
         Assert.DoesNotContain("ReadPickedFileAsync(", reuse);
         Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,", generation);
-        Assert.Contains("continueInpaint ?? continuePickedVideo, type == \"video\" ? review => acceptedVideo = review : null);", generation);
+        Assert.Contains("continueInpaint ?? continueVideo, type == \"video\" ? review => acceptedVideo = review : null);", generation);
     }
 
     private static string Between(string text, string start, string end)

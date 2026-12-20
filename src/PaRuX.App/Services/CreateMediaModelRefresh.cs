@@ -23,6 +23,11 @@ internal sealed class CreateMediaModelRefresh(
     private bool _writing;
     private CancellationTokenSource? _read;
     private long _visibilityEpoch;
+    private long _videoPreferenceRevision;
+    private bool _videoPreferenceWriting;
+
+    // Create's local write epoch only. This does not pin or attest Core routing.
+    internal long? ReadVideoPreferenceRevision() => _videoPreferenceWriting ? null : _videoPreferenceRevision;
     internal Batch? Current { get; private set; }
 
     internal void Observe(bool loadedAndVisible)
@@ -34,10 +39,18 @@ internal sealed class CreateMediaModelRefresh(
         if (_visible && !_writing) _ = RefreshAsync();
     }
 
-    internal async Task MutateAsync(Func<Task> write, Action<Exception> report)
+    internal async Task MutateAsync(Func<Task> write, Action<Exception> report, bool affectsVideoPreference = false)
     {
         if (!_visible || _writing || Current is null) return;
         _writing = true;
+        if (affectsVideoPreference)
+        {
+            // Even a rejected/ambiguous write could have reached Core. Never revive
+            // an older draft, including a same-value choice or a return to the old value.
+            ++_videoPreferenceRevision;
+            _videoPreferenceWriting = true;
+        }
+        long videoPreferenceRevision = _videoPreferenceRevision;
         long visibility = _visibilityEpoch;
         Invalidate();
         Exception? error = null;
@@ -46,10 +59,18 @@ internal sealed class CreateMediaModelRefresh(
         catch (OperationCanceledException) { }
         finally { _writing = false; }
 
-        if (!_visible) return;
-        Task<bool> refresh = RefreshAsync();
-        if (await refresh && error != null && _visibilityEpoch == visibility)
-            report(error);
+        try
+        {
+            if (!_visible) return;
+            Task<bool> refresh = RefreshAsync();
+            if (await refresh && error != null && _visibilityEpoch == visibility)
+                report(error);
+        }
+        finally
+        {
+            if (affectsVideoPreference && _videoPreferenceRevision == videoPreferenceRevision)
+                _videoPreferenceWriting = false;
+        }
     }
 
     private void Invalidate()

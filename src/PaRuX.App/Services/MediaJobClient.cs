@@ -23,8 +23,9 @@ namespace PaRuX.Services
 
         internal Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithReceiptAsync(
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct,
-            Action<CreateVideoJobReview>? acceptedVideo = null) =>
-            RunCoreAsync(request, progress, ct, null, null, acceptedVideo: acceptedVideo);
+            Action<CreateVideoJobReview>? acceptedVideo = null, Action? verifyBeforeCreate = null) =>
+            RunCoreAsync(request, progress, ct, null, null,
+                verifyBeforeCreate: verifyBeforeCreate, acceptedVideo: acceptedVideo);
 
         internal static async Task<CreateVideoJobReview.StatusResponse?> ReadReviewedVideoJobAsync(
             WorkflowQueueIdentity core, string id, CancellationToken ct)
