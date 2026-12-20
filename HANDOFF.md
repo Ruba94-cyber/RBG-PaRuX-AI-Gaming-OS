@@ -1,3 +1,9 @@
+## 2026-12-20 — Refuse private paired summaries before Desktop history retrieval
+
+Actual linked Desktop wire admission and paired pull with a controlled HTTP handler passed 45/45. The exact original baseline failed both comparable new checks, including requesting a document for an explicitly private summary, while all 30 earlier checks passed. Thirteen new direct admission cases apply only to the new helper. Local history and Core bootstrap were fixture boundaries; no live socket, real data, phone pairing or WinUI was run.
+
+Base `cefda3a`.
+
 ## 2026-12-20 — Preserve incomplete text feed coverage for unidentified rows
 
 Actual linked Hugging Face discovery, catalogue persistence, Trending witness and presentation passed 131/131 versus 126/131 on the exact original provider. Null, missing, aliased, duplicated and undecodable identity fields cannot certify whole Trending coverage despite a verified neighboring model. Valid repeated repository identities still deduplicate and verified empty feeds remain complete. No live publisher, model inference, download or Windows was run.

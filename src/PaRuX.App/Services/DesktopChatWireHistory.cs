@@ -48,6 +48,25 @@ namespace PaRuX.Services
         internal static bool IsShareable(Conversation? conversation) =>
             conversation is { IsIncognito: false } && !string.IsNullOrEmpty(conversation.Id);
 
+        private static readonly JsonSerializerOptions SummaryJson = new(JsonSerializerDefaults.Web);
+
+        // A private legacy shelf row must not cause the client to retrieve its
+        // document, even if the corresponding legacy body has no privacy marker.
+        internal static ConversationSummary? ReadShareableSummary(JsonElement row)
+        {
+            if (row.ValueKind != JsonValueKind.Object) return null;
+            try
+            {
+                if (!HasShareablePrivacyMarker(row, "isIncognito")) return null;
+                var summary = row.Deserialize<ConversationSummary>(SummaryJson);
+                return string.IsNullOrEmpty(summary?.Id) ? null : summary;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
         // Older Core or local archives can carry documents from before the store
         // privacy gate. Never let duplicate/case-aliased values overwrite private.
         internal static bool HasShareablePrivacyMarker(string? json)
@@ -56,22 +75,26 @@ namespace PaRuX.Services
             try
             {
                 using var document = JsonDocument.Parse(json);
-                if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
-                bool seen = false;
-                foreach (JsonProperty property in document.RootElement.EnumerateObject())
-                {
-                    if (!string.Equals(property.Name, nameof(Conversation.IsIncognito), StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (seen || !property.NameEquals(nameof(Conversation.IsIncognito))
-                        || property.Value.ValueKind != JsonValueKind.False) return false;
-                    seen = true;
-                }
-                return true; // Missing marker is an older ordinary conversation.
+                return document.RootElement.ValueKind == JsonValueKind.Object
+                    && HasShareablePrivacyMarker(document.RootElement, nameof(Conversation.IsIncognito));
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return false;
             }
+        }
+
+        private static bool HasShareablePrivacyMarker(JsonElement row, string canonicalName)
+        {
+            bool seen = false;
+            foreach (JsonProperty property in row.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, canonicalName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen || !property.NameEquals(canonicalName)
+                    || property.Value.ValueKind != JsonValueKind.False) return false;
+                seen = true;
+            }
+            return true; // Missing marker remains compatible with ordinary older rows.
         }
 
         internal static bool HasUsableContinuation(IReadOnlyList<ChatMessage> history) =>

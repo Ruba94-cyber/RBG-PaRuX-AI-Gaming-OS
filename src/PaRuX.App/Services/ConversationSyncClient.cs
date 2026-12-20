@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -108,18 +109,20 @@ namespace PaRuX.Services
                 using HttpResponseMessage listResp = await Http.SendAsync(listReq, ct).ConfigureAwait(false);
                 if (!listResp.IsSuccessStatusCode) return 0;
 
-                List<ConversationSummary> summaries = await listResp.Content
-                    .ReadFromJsonAsync<List<ConversationSummary>>(cancellationToken: ct).ConfigureAwait(false)
-                    ?? new List<ConversationSummary>();
+                List<JsonElement> summaries = await listResp.Content
+                    .ReadFromJsonAsync<List<JsonElement>>(cancellationToken: ct).ConfigureAwait(false)
+                    ?? new List<JsonElement>();
 
                 Dictionary<string, DateTime> local = HistoryStore.LoadAll()
                     .Where(c => !string.IsNullOrEmpty(c.Id))
                     .ToDictionary(c => c.Id, c => c.UpdatedUtc);
 
                 int pulled = 0;
-                foreach (ConversationSummary summary in summaries)
+                foreach (JsonElement row in summaries)
                 {
                     ct.ThrowIfCancellationRequested();
+                    ConversationSummary? summary = DesktopChatWireHistory.ReadShareableSummary(row);
+                    if (summary == null) continue;
                     if (local.TryGetValue(summary.Id, out DateTime existingUpdated)
                         && existingUpdated >= summary.UpdatedUtc)
                         continue;

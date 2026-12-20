@@ -85,6 +85,39 @@ public sealed class DesktopChatWireHistoryTests
     public void Legacy_shared_history_requires_one_exact_false_marker_or_no_marker(string json, bool expected) =>
         Assert.Equal(expected, DesktopChatWireHistory.HasShareablePrivacyMarker(json));
 
+    [Theory]
+    [InlineData("""{"id":"fixture","title":"ordinary"}""", true)]
+    [InlineData("""{"id":"fixture","isIncognito":false}""", true)]
+    [InlineData("""{"id":"fixture","other":{"isIncognito":true}}""", true)]
+    [InlineData("""{"id":"fixture","isIncognito":true}""", false)]
+    [InlineData("""{"id":"fixture","isIncognito":true,"isIncognito":false}""", false)]
+    [InlineData("""{"id":"fixture","isIncognito":false,"isIncognito":false}""", false)]
+    [InlineData("""{"id":"fixture","IsIncognito":false}""", false)]
+    [InlineData("""{"id":"fixture","isIncognito":null}""", false)]
+    [InlineData("""{"id":"fixture","isIncognito":"false"}""", false)]
+    [InlineData("""{"id":"fixture","isIncognit\u006f":true}""", false)]
+    [InlineData("""{"id":"fixture","updatedUtc":"not-a-date"}""", false)]
+    [InlineData("""{"isIncognito":false}""", false)]
+    [InlineData("null", false)]
+    public void Paired_shelf_observes_privacy_before_decoding_a_summary(string json, bool admitted)
+    {
+        using var row = System.Text.Json.JsonDocument.Parse(json);
+        var summary = DesktopChatWireHistory.ReadShareableSummary(row.RootElement);
+        Assert.Equal(admitted, summary is not null);
+        if (admitted) Assert.Equal("fixture", summary!.Id);
+    }
+
+    [Fact]
+    public void Paired_desktop_refuses_private_summary_before_requesting_its_document()
+    {
+        string sync = ReadSource("Services", "ConversationSyncClient.cs");
+        int begin = sync.IndexOf("public async Task<int> PullNewerAsync(", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        InOrder(sync[begin..], "ReadFromJsonAsync<List<JsonElement>>", "foreach (JsonElement row in summaries)",
+            "DesktopChatWireHistory.ReadShareableSummary(row)", "if (summary == null) continue;",
+            "using var getReq", "HasShareablePrivacyMarker(document.DocumentJson)", "HistoryStore.Save(conversation)");
+    }
+
     [Fact]
     public void Switching_from_private_to_normal_cannot_send_or_save_the_old_composer()
     {
