@@ -75,7 +75,7 @@ foreach ($case in @('wrong-pin','wrong-size','wrong-reference','foreign-key','wr
     $result = Observe $reply
     Check (-not $result.valid -and -not $result.measured) "Invalid evidence must not pass: $case."
 }
-foreach ($reason in @('active_reference_unavailable','quality_insufficient_runs','completion_latency_censored')) {
+foreach ($reason in @('active_reference_unavailable','quality_insufficient_runs','completion_latency_censored','performance_cache_conditions_unverified')) {
     $checked = Observe (New-EmptyRefusal $reason)
     Check ($checked.valid -and -not $checked.measured -and $checked.reason -ceq $reason) "Admit only the refusal, not a measurement: $reason."
 }
@@ -90,6 +90,10 @@ $empty.evidenceRecoveryChallengerKey = $a
 Check ((Observe $empty).valid) 'Exact scoped recovery remains a valid refusal.'
 $empty.evidenceRecoveryChallengerKey = $b
 Check (-not (Observe $empty).valid) 'Foreign recovery must not pass.'
+$unknownCache = New-EmptyRefusal 'performance_cache_conditions_unverified'
+$unknownCache.evidenceRecovery = @{ side = 'challenger'; need = 'completed_performance' }
+$unknownCache.evidenceRecoveryChallengerKey = $a
+Check (-not (Observe $unknownCache).valid) 'Unknown cache conditions must not grant an actionable rerun.'
 $empty = New-EmptyRefusal 'active_reference_unavailable'
 $empty.reviewCandidateKey = $a
 Check (-not (Observe $empty).valid) 'A purported no-winner must not nominate a challenger.'

@@ -655,6 +655,8 @@ public static class ModelDiscoverPolicy
                 " Il confronto non dispone di un risultato prestazionale completo e comparabile."),
             "performance_cache_conditions_differ" => Text(" A matched test repetition reported different prompt reuse conditions. Its timings cannot be compared.",
                 " In una ripetizione abbinata è stato riportato un riuso del prompt diverso tra i modelli. I tempi non sono confrontabili."),
+            "performance_cache_conditions_unverified" => Text(" At least one matched repetition did not confirm comparable prompt reuse. No relative speed or winner is verified.",
+                " Almeno una ripetizione abbinata non ha confermato un riuso confrontabile del prompt. Non è stato verificato alcun vantaggio di velocità né un vincitore."),
             "shortlist_decode_measurement_unavailable" => Text(" The latency margins were met, but a comparable generation speed could not be verified.",
                 " I margini di latenza sono stati raggiunti, ma non è stato possibile verificare una velocità di generazione comparabile."),
             "completion_latency_censored" => Text(" At least one response reached the test's answer limit. Completion times cannot be compared.",

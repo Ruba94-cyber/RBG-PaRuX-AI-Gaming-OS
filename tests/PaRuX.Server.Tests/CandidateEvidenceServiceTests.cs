@@ -976,6 +976,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
     [InlineData("different-cache-zero", "NoWinner", "performance_cache_conditions_differ")]
     [InlineData("different-cache-fraction", "NoWinner", "performance_cache_conditions_differ")]
+    [InlineData("unknown-cache-incumbent", "NoWinner", "performance_cache_conditions_unverified")]
+    [InlineData("unknown-cache-challenger", "NoWinner", "performance_cache_conditions_unverified")]
     [InlineData("same-cache-fraction", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("quality-and-performance-gaps", "NoWinner", CandidateShortlistEvidenceGap.CohortReason)]
@@ -1089,14 +1091,12 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                     repetition.CompletionMilliseconds = 450;
                 sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId).Value = 450;
             }
-            if (identity != incumbent && scenario is
-                ("different-cache-zero" or "different-cache-fraction" or "same-cache-fraction"))
+            if (scenario is ("different-cache-zero" or "different-cache-fraction" or "same-cache-fraction"
+                or "unknown-cache-incumbent" or "unknown-cache-challenger"))
             {
-                // Both separately compare with the historical reference, which
-                // has no cache counters; only the declared challenger receipts
-                // establish whether a three-way throughput order is admissible.
+                // Known equal shares against the same reference are transitive, including across tokenizers.
                 CandidatePerformanceSample repetition = sample.Samples[1];
-                int reuse = identity == challenger ? 20 : scenario switch
+                int reuse = identity != second ? 20 : scenario switch
                 {
                     "different-cache-zero" => 0,
                     "different-cache-fraction" => 10,
@@ -1107,8 +1107,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                     repetition.PromptTokens = 40;
                     repetition.PromptMilliseconds = 200;
                 }
-                repetition.CachedPromptTokens = reuse;
-                repetition.WholePromptTokens = repetition.PromptTokens + reuse;
+                bool unknown = (scenario == "unknown-cache-incumbent" && identity == incumbent)
+                    || (scenario == "unknown-cache-challenger" && identity == challenger);
+                repetition.CachedPromptTokens = unknown ? null : reuse;
+                repetition.WholePromptTokens = unknown ? null : repetition.PromptTokens + reuse;
             }
             if (identity == second && scenario == "gap-before-censored"
                 || identity == challenger && scenario == "censored-before-gap")
@@ -2279,6 +2281,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         {
             Repetition = i, Outcome = "pass", FinishReason = "stop", PromptTokens = 20,
             PromptMilliseconds = 100, GeneratedTokens = 30, DecodeMilliseconds = 300,
+            CachedPromptTokens = 0,
             CompletionMilliseconds = 450, TimeToFirstTokenMilliseconds = 90
         }).ToList(),
         Metrics = new List<CandidateMeasuredMetric>

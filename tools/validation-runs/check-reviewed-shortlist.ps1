@@ -70,7 +70,7 @@ function Test-ShortlistFileName($name) {
 function Test-AllowedShortlistNoWinner([string]$reason) {
     $reason -cin @('active_reference_unavailable', 'policy_not_configured', 'quality_insufficient_runs',
         'quality_below_reliability_floor', 'candidate_quality_below_incumbent',
-        'performance_evidence_incomplete_or_incomparable', 'performance_cache_conditions_differ',
+        'performance_evidence_incomplete_or_incomparable', 'performance_cache_conditions_differ', 'performance_cache_conditions_unverified',
         'completion_latency_censored', 'shortlist_decode_measurement_unavailable',
         'candidate_does_not_meet_reference_margin', 'measured_throughput_tied', 'no_unique_policy_qualified_leader')
 }

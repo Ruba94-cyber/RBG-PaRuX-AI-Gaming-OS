@@ -1,3 +1,9 @@
+## 2026-12-20 — Require comparable per-repetition cache evidence before ranking candidates
+
+Actual linked persisted candidate store, evaluator, shortlist and desktop formatter replays passed 161/161 versus 152/161 on the original code; bounded PowerShell observer fixtures passed 241/241. Explicit zero pairs and coherent equal positive reuse fractions remain comparable. Missing counts or positive denominators cannot establish parity, and a known mismatch stays a mismatch. Unknown cache evidence is an unmeasured refusal only: no winning speed, recommendation approval or actionable rerun. No inference, Windows physical performance, launch, download or AUTO authority was exercised.
+
+Integration range base `806edc1`.
+
 ## 2026-12-20 — Keep the exact still across reviewed motion-only scene edits
 
 Actual linked story handler and SQLite CAS replays passed 50/50; the exact original path passed 43/43 inherited cases with no whole-scene reuse API. Named and numbered edits keep only the exact prior owned PNG and unchanged character reference, including a reopened chat and another edit. Live/durable scope or file changes retire reuse; publication rechecks exact predecessors. Future scoped initial/retry video uses one bounded byte read and verifies the saved digest and complete PNG including chunk checksums and pixel bounds. Ordinary images and pinned/non-reused video retain their previous policy. Native Windows WinUI, rendering, CUDA, video and resident Diffusers remain NOT RUN.

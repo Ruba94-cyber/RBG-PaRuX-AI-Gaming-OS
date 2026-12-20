@@ -89,15 +89,13 @@ internal static class CandidateUtilityComparisonEvaluator
             || referenceCandidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop"))
             return NoWinner("completion_latency_censored");
 
-        // Both records follow the same repetition schedule. A reported
-        // zero versus positive reused count is already a known mismatch.
-        // When both repetition receipts also attest the whole prompt, compare
-        // fractions rather than raw counts: different model tokenizers can
-        // describe the same share of work with different token totals.
-        // Missing counts and equal shares prove neither a cold runtime nor
-        // independent cache histories.
+        // A known mismatch beats an unknown repetition. Otherwise the gate needs
+        // positive cache parity evidence for each matched repetition, not just
+        // the absence of a demonstrated difference.
         if (CacheConditionsDiffer(candidate.Performance, referenceCandidate.Performance))
             return NoWinner("performance_cache_conditions_differ");
+        if (!CacheConditionsVerified(candidate.Performance, referenceCandidate.Performance))
+            return NoWinner("performance_cache_conditions_unverified");
 
         // PerformanceReady pins both sides to the same workload and repetition count.
         // Compare equal-sized totals directly; averaging doubles before applying the
@@ -130,6 +128,25 @@ internal static class CandidateUtilityComparisonEvaluator
             if (CacheConditionsDiffer(left.Samples[index], right.Samples[index]))
                 return true;
         return false;
+    }
+
+    private static bool CacheConditionsVerified(CandidatePerformanceEvidence left, CandidatePerformanceEvidence right)
+    {
+        for (int index = 0; index < left.Samples.Count; index++)
+        {
+            CandidatePerformanceSample a = left.Samples[index], b = right.Samples[index];
+            if (a.CachedPromptTokens == 0 && b.CachedPromptTokens == 0) continue;
+            // Each tokenizer can express the same reuse share with different token totals.
+            // Compare totals without rounding; a missing count or whole prompt is unknown.
+            if (a.CachedPromptTokens is not (> 0 and int aReuse)
+                || b.CachedPromptTokens is not (> 0 and int bReuse)
+                || a.WholePromptTokens is not (> 0 and int aWhole)
+                || b.WholePromptTokens is not (> 0 and int bWhole)
+                || (long)aReuse * bWhole != (long)bReuse * aWhole)
+                return false;
+        }
+        // This only compares reported per-prompt reuse, not runtime cold starts or thermal state.
+        return true;
     }
 
     private static bool CacheConditionsDiffer(CandidatePerformanceSample challenger, CandidatePerformanceSample reference)

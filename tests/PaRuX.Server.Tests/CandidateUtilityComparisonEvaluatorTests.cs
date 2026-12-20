@@ -98,16 +98,16 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     [InlineData(5, 5, true, false, 0, 0)] // Same total reused tokens, but in different repetitions.
     [InlineData(0, 0, false, true, 0, 0)]
     [InlineData(5, 5, false, true, 0, 0)]
-    [InlineData(5, null, false, true, 0, 0)]
-    [InlineData(null, 5, false, true, 0, 0)]
-    [InlineData(0, null, false, true, 0, 0)]
-    [InlineData(null, null, false, true, 0, 0)]
+    [InlineData(5, null, false, false, 0, 0)]
+    [InlineData(null, 5, false, false, 0, 0)]
+    [InlineData(0, null, false, false, 0, 0)]
+    [InlineData(null, null, false, false, 0, 0)]
     [InlineData(48, 32, false, false, 128, 128)]
     [InlineData(32, 48, false, false, 128, 128)]
     [InlineData(48, 32, false, false, 128, 256)]
     [InlineData(32, 32, false, false, 128, 256)]
     [InlineData(32, 64, false, true, 128, 256)] // Equal observed reuse shares, different tokenizers.
-    [InlineData(32, 64, false, true, 128, -1)] // Whole count absent: no exact fraction.
+    [InlineData(32, 64, false, false, 128, -1)] // Whole count absent: no exact fraction.
     [InlineData(0, 32, false, false, -1, -1)] // Known zero vs positive still needs no denominator.
     public void Persisted_cache_receipts_refuse_known_different_reuse_conditions_in_a_matched_repetition(
         int? challengerReuse, int? referenceReuse, bool differentRepetition, bool comparable,
@@ -151,20 +151,24 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
             if (referenceWhole != 0)
                 Assert.Equal(referenceWhole < 0 ? (int?)null : referenceWhole, incumbent.Performance.Samples[incumbentIndex].WholePromptTokens);
             var observed = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+            string reason = comparable ? "candidate_meets_reference_margin"
+                : challengerReuse is null || referenceReuse is null || (challengerWhole < 0 || referenceWhole < 0)
+                    && challengerReuse > 0 && referenceReuse > 0
+                    ? "performance_cache_conditions_unverified" : "performance_cache_conditions_differ";
             foreach (DateTimeOffset? observation in new DateTimeOffset?[] { observed, null })
             {
                 CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(
                     Policy(), challenger, incumbent, observation);
                 Assert.Equal(comparable ? CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
                     : CandidateUtilityComparisonDisposition.NoWinner, comparison.Disposition);
-                Assert.Equal(comparable ? "candidate_meets_reference_margin" : "performance_cache_conditions_differ",
+                Assert.Equal(reason,
                     comparison.ReasonCode);
                 Assert.Equal(comparable && observation.HasValue, comparison.DecodeSpeed is not null);
                 Assert.Null(comparison.EvidenceRecovery);
                 if (!comparable)
                 {
                     var shortlist = CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, challenger.Identity.CandidateKey);
-                    Assert.Equal("performance_cache_conditions_differ", shortlist.ReasonCode);
+                    Assert.Equal(reason, shortlist.ReasonCode);
                     Assert.Empty(shortlist.Items);
                     Assert.Null(shortlist.ReviewCandidateKey);
                 }
