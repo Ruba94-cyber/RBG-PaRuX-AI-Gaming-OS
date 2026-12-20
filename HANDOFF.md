@@ -1,3 +1,9 @@
+## 2026-12-20 — Bound passive assistant idle observation bodies
+
+Actual linked passive quiescence, launch descriptor, release policy and xUnit passed 95/95 versus 83/95 on the exact original baseline. The exact byte boundary, unknown or contradictory length, and incomplete status and range evidence were exercised on controlled streams. No socket, real assistant, cache or VRAM release, native process or Windows test was run.
+
+Base `835f40a`.
+
 ## 2026-12-20 — Reject late Playnite close observations before returning focus
 
 Actual linked production watcher, decision policy and xUnit passed 51/51 versus 47/51 on the exact original baseline. The newest accepted status must be timely; a delayed or regressing modern observation cannot settle on its own or by immediate replay. Timely legacy compatibility was exercised separately. No native Windows, Playnite, game, sleep/resume or foreground test was run.

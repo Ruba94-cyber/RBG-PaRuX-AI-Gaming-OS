@@ -186,6 +186,129 @@ public sealed class PassiveMediaAssistantQuiescenceTests
     }
 
     [Theory]
+    [InlineData("/props", true, false, false, "Unconfirmed")]
+    [InlineData("/props", false, false, false, "Unconfirmed")]
+    [InlineData("/slots", false, false, false, "Unconfirmed")]
+    [InlineData("/slots", false, true, false, "Unconfirmed")]
+    [InlineData("/props", true, false, true, "Unconfirmed")]
+    [InlineData("/props", false, false, true, "Exited")]
+    public async Task Passive_admission_requires_a_complete_bounded_observation_body(
+        string target, bool hasContentLength, bool busy, bool exactLimit, string expected)
+    {
+        const int limit = 512 * 1024;
+        string positive = target == "/props" ? """{"is_sleeping":true}""" : busy
+            ? """[{"id":0,"is_processing":true}]""" : """[{"id":0,"is_processing":false}]""";
+        byte[] response = System.Text.Encoding.UTF8.GetBytes(positive.PadRight(
+            exactLimit ? limit : limit + 9_000, ' '));
+        int calls = 0, stops = 0;
+        var reads = new List<ObservedStream>();
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            token => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, 1, (path, _) =>
+            {
+                calls++;
+                if (path != target)
+                    return Reply(new StringContent("""{"is_sleeping":false}"""));
+                var stream = new ObservedStream(response);
+                reads.Add(stream);
+                var content = new StreamContent(stream);
+                if (hasContentLength)
+                    content.Headers.ContentLength = exactLimit ? limit + 1 : response.LongLength;
+                return Reply(content);
+            }, () => true, () => false, token), _ => { stops++; return true; }, default, default);
+        Assert.Equal(expected, result.ToString());
+        Assert.Equal(expected == "Exited" ? 1 : 0, stops);
+        Assert.Equal(target == "/slots" || expected == "Exited" ? 2 : 1, calls);
+        Assert.All(reads, read => Assert.Equal(hasContentLength ? 0 : exactLimit ? limit : limit + 1, read.BytesRead));
+
+        static Task<HttpResponseMessage> Reply(HttpContent content) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task Passive_admission_refuses_valid_json_with_a_contradictory_body_length(int difference)
+    {
+        byte[] json = """{"is_sleeping":true}"""u8.ToArray();
+        int calls = 0;
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            token => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, 1, (path, _) =>
+            {
+                Assert.Equal("/props", path);
+                calls++;
+                var content = new StreamContent(new ObservedStream(json));
+                content.Headers.ContentLength = json.LongLength + difference;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+            }, () => true, () => false, token),
+            _ => throw new InvalidOperationException("The response did not establish idleness."), default, default);
+        Assert.Equal(PassiveMediaAssistantRelease.StopOutcome.Unconfirmed, result);
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(true, 206, false, false)]
+    [InlineData(false, 206, false, true)]
+    [InlineData(true, 200, true, false)]
+    [InlineData(false, 200, true, true)]
+    [InlineData(false, 201, false, false)]
+    public async Task Passive_admission_ignores_nonwhole_success_responses(
+        bool props, int status, bool hasContentRange, bool busy)
+    {
+        byte[] json = System.Text.Encoding.UTF8.GetBytes(props ? """{"is_sleeping":true}""" : busy
+            ? """[{"id":0,"is_processing":true}]""" : """[{"id":0,"is_processing":false}]""");
+        using var rejected = new ObservedStream(json);
+        int calls = 0;
+        var result = await PassiveMediaAssistantRelease.ObserveAndTryStopAsync(() => true,
+            token => TextInferenceQuiescence.ConfirmPassiveAssistantIdleAsync(1, 1, (path, _) =>
+            {
+                calls++;
+                if (!props && path == "/props")
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                        { Content = new StringContent("""{"is_sleeping":false}""") });
+                Assert.Equal(props ? "/props" : "/slots", path);
+                var content = new StreamContent(rejected);
+                if (hasContentRange) content.Headers.TryAddWithoutValidation("Content-Range", "unparseable");
+                return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status)
+                    { Content = content });
+            }, () => true, () => false, token),
+            _ => throw new InvalidOperationException("The response did not establish idleness."), default, default);
+        Assert.Equal(PassiveMediaAssistantRelease.StopOutcome.Unconfirmed, result);
+        Assert.Equal(props ? 1 : 2, calls);
+        Assert.Equal(0, rejected.BytesRead);
+    }
+
+    private sealed class ObservedStream(byte[] data) : Stream
+    {
+        private int _offset;
+        public int BytesRead => _offset;
+        public override bool CanSeek => false;
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read = Math.Min(buffer.Length, data.Length - _offset);
+            data.AsSpan(_offset, read).CopyTo(buffer);
+            _offset += read;
+            return read;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Theory]
     [InlineData("TextServerAbsent", false)]
     [InlineData("Unsupported", false)]
     [InlineData("Unsupported", true)]

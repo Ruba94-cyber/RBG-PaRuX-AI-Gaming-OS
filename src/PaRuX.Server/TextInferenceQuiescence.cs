@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text.Json;
@@ -45,7 +46,7 @@ public static class TextInferenceQuiescence
         // This path is deliberately not allowed to use the generic probe's
         // unkeyed fallback or router-child discovery.
         Task<HttpResponseMessage> ReadAsync(string path, CancellationToken token) =>
-            client.GetAsync(endpoint + path, token);
+            client.GetAsync(endpoint + path, HttpCompletionOption.ResponseHeadersRead, token);
 
         return await ConfirmPassiveAssistantIdleAsync(port, launch.Descriptor?.ReadExplicitParallelSlots(), ReadAsync, isCurrent,
             static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0,
@@ -300,8 +301,9 @@ public static class TextInferenceQuiescence
             if (!response.IsSuccessStatusCode)
                 return new SlotProbe(SlotState.Unsupported, 0, 0, ServerResponded: true);
 
-            using JsonDocument document = JsonDocument.Parse(
-                await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+            using JsonDocument document = exactRead is not null
+                ? await ReadPassiveObservationJsonAsync(response, timeout.Token).ConfigureAwait(false)
+                : JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
             SlotProbe parsed = ParseSlots(document.RootElement, requireCanonicalMembers: exactRead is not null,
                 expectedParallelSlots: expectedParallelSlots);
             return parsed.State == SlotState.Unsupported ? parsed with { ServerResponded = true } : parsed;
@@ -349,7 +351,9 @@ public static class TextInferenceQuiescence
                 ? GetSlotsAsync(ProviderEndpoint + "/props", TextPort, timeout.Token) : exactRead("/props", timeout.Token))
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return false;
-            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+            using JsonDocument document = requireUnambiguous
+                ? await ReadPassiveObservationJsonAsync(response, timeout.Token).ConfigureAwait(false)
+                : JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
             if (requireUnambiguous)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -362,6 +366,47 @@ public static class TextInferenceQuiescence
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (TextRuntimeStateUnavailableException) when (requireUnambiguous) { throw; }
         catch { return false; }
+    }
+
+    // The automatic check holds a GPU maintenance lease. Even an attested
+    // runtime's diagnostic response must not consume unbounded memory or let a
+    // complete JSON prefix stand in for the whole observation.
+    private const int MaximumPassiveObservationBytes = 512 * 1024;
+
+    private static async Task<JsonDocument> ReadPassiveObservationJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        HttpContent content = response.Content;
+        if (response.StatusCode != HttpStatusCode.OK || content.Headers.Contains("Content-Range")
+            || response.Headers.NonValidated.Contains("Content-Range"))
+            throw Unconfirmed();
+        long? declared = content.Headers.ContentLength;
+        if (declared > MaximumPassiveObservationBytes) throw Unconfirmed();
+        using Stream source = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var body = new MemoryStream();
+        byte[] scratch = ArrayPool<byte>.Shared.Rent(8192);
+        try
+        {
+            while (true)
+            {
+                int remaining = MaximumPassiveObservationBytes + 1 - (int)body.Length;
+                int read = await source.ReadAsync(scratch.AsMemory(0, Math.Min(8192, remaining)), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (read == 0) break;
+                if (read == remaining) throw Unconfirmed();
+                if (declared is long length && body.Length + read > length) throw Unconfirmed();
+                body.Write(scratch, 0, read);
+            }
+            if (declared is long expected && body.Length != expected) throw Unconfirmed();
+            // The owned runtime emits UTF-8 JSON. Strip an optional UTF-8 BOM,
+            // but do not transcode an alternate HTTP charset into passive proof.
+            ReadOnlyMemory<byte> bytes = body.GetBuffer().AsMemory(0, (int)body.Length);
+            if (bytes.Span.StartsWith("\uFEFF"u8)) bytes = bytes[3..];
+            return JsonDocument.Parse(bytes);
+        }
+        finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+
+        static TextRuntimeStateUnavailableException Unconfirmed() =>
+            new("The managed text runtime response did not establish a bounded complete idle observation.");
     }
 
     internal static bool ReadPassiveSleepObservation(JsonElement properties)
