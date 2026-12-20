@@ -209,6 +209,45 @@ internal static class ComicPreviousDraft
         return prior;
     }
 
+    internal static ComicStoryDraft? RestoreOrdinaryFromSaved(Conversation saved, string draftId)
+    {
+        if (saved.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(draftId)) return null;
+        var current = saved.Messages.LastOrDefault(message => IsOwnedDraft(saved, message));
+        if (current?.MessageId != draftId || ComicPanelSplit.HasSplitRequest(saved, current)
+            || current.Attachments.Count != 0
+            || ResolveMarker(saved, current, requireUnchangedPinEvent: current.ComicStoryBatchFields is not null)
+                is not { Attachments.Count: 0 } previous)
+            return null;
+        return ComicStoryChat.CaptureRequestDraft(previous.ComicStory);
+    }
+
+    internal static bool MatchesOrdinaryRestoreSuffix(Conversation live, Conversation saved, string draftId,
+        string requestId, string revisionId)
+    {
+        if (RestoreOrdinaryFromSaved(saved, draftId) is not { } restored
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(revisionId)
+            || requestId == revisionId
+            || live.Messages.Take(live.Messages.Count - 2).Any(message =>
+                string.Equals(message.MessageId, requestId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(message.MessageId, revisionId, StringComparison.OrdinalIgnoreCase))
+            || live.Messages is not { Count: >= 2 } messages
+            || !LocalStoryboardRenderArchive.IsCanonicalId(draftId))
+            return false;
+        var current = saved.Messages.Last(message => IsOwnedDraft(saved, message));
+        return messages[^2] is { Role: "user", IsError: false, IsStreaming: false, Attachments.Count: 0 } request
+            && request.MessageId == requestId && request.CharacterReferenceOwnerId == saved.Id
+            && request.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDiscussion
+            && request.Content is "Restore previous comic draft text." or "Ripristina il testo della bozza precedente."
+            && messages[^1] is { Role: "assistant", IsError: false, IsStreaming: false, Attachments.Count: 0 } revision
+            && revision.MessageId == revisionId && revision.CharacterReferenceOwnerId == saved.Id
+            && revision.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+            && revision.CharacterStoryPromptEditId == draftId
+            && revision.CharacterStoryLifecycleParentId == current.CharacterStoryLifecycleParentId
+            && revision.CharacterReferenceDigest == current.CharacterReferenceDigest
+            && revision.ComicStoryBatchFields == current.ComicStoryBatchFields
+            && ComicStoryChat.MatchesRequestDraft(revision.ComicStory, restored);
+    }
+
     internal sealed record PanelTextComparison(ComicStoryPanel Previous, ComicStoryPanel Current);
 
     internal static PanelTextComparison? ComparePanelText(ComicStoryDraft? current, ComicStoryDraft? previous, int number)

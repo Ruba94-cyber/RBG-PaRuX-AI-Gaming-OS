@@ -1,3 +1,9 @@
+## 2026-12-20 — Restore the exact previous text draft without overwriting newer history
+
+The ordinary previous-draft text command and its existing eligible card now compare the exact current and predecessor in the saved Chat checkpoint and append one guarded revision before publishing success. Building the card does not read the store. A refused, replaced or retired review cannot overwrite newer history or leave a refusal in a later save. Existing split handling and the protected panel publication boundary stay separate. Source-linked extraction with real temporary SQLite: 54 passed, zero failed; 50/53 comparable against the original. Includes reopened chat, existing unrelated turns and assets, recreated row, SQL rollback, commit-time card retirement, and current-card offer controls. Native WinUI, protected panel publication, rendering and physical Windows acceptance: NOT RUN.
+
+Integration range base `97e4eaf`.
+
 ## 2026-12-20 — Withdraw ambiguous paired history identities on Android
 
 The Android retained-summary decoder suppresses every collision with a private, invalid or conflicting summary before opening a history document. Equivalent UUID spellings are grouped without rewriting admitted route IDs. A stable ordinary row survives an unrelated refresh; a withdrawn identical row gets a new identity on reappearance, including with StateFlow conflation and Compose callback reuse. The existing Open, Rename and Delete actions recheck the selected identity when dispatching and before applying a result. An already-delivered remote mutation is not claimed to be cancelled. Actual Kotlin serializer/document/row-state/wiring checks: 22 passed. Extracted exact view-model callbacks with an inert delayed transport: 21 passed. Android UI, paired Windows and physical private-chat isolation: NOT RUN.

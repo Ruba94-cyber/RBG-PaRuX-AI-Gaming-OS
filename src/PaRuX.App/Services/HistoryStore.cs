@@ -836,6 +836,13 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     : ComicPanelSplit.MatchesSuffix(candidate, durable, draftId, split, requestId, revisionId)),
                 retainSupersededPath: false, confirmExactWrite: ownsWrite);
 
+        internal static bool SaveExactOrdinaryComicRestore(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            string draftId, string requestId, string revisionId, Func<bool> ownsWrite) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ComicPreviousDraft.MatchesOrdinaryRestoreSuffix(candidate, durable, draftId, requestId, revisionId),
+                retainSupersededPath: false, confirmExactWrite: ownsWrite);
+
         internal static bool SaveComicVisualReuse(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             string draftId, int source, int destination, string direction, string requestId, string revisionId, Func<bool> ownsWrite) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>

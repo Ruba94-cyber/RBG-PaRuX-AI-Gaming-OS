@@ -172,6 +172,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) => StopChatAttachmentAudio();
             Unloaded += (_, _) => _storyClipKeptMarks.Retire();
             Unloaded += (_, _) => ChatSession.Current.NumberedMotionEditRefused -= OnNumberedMotionEditRefused;
+            Unloaded += (_, _) => ChatSession.Current.ComicRestoreRefused -= OnComicRestoreRefused;
             RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) StopChatAttachmentAudio();
@@ -185,6 +186,8 @@ namespace PaRuX.Views
         {
             ChatSession.Current.NumberedMotionEditRefused -= OnNumberedMotionEditRefused;
             ChatSession.Current.NumberedMotionEditRefused += OnNumberedMotionEditRefused;
+            ChatSession.Current.ComicRestoreRefused -= OnComicRestoreRefused;
+            ChatSession.Current.ComicRestoreRefused += OnComicRestoreRefused;
             _ = ChatPortrait.RefreshAsync();
             // UserControl.OnApplyTemplate() is not reliably invoked for a plain UserControl that has
             // no Style/ControlTemplate of its own (ChatView has none) - confirmed live via a temporary
@@ -1713,15 +1716,26 @@ namespace PaRuX.Views
                 copyToScene.Click += async (_, _) => await ShowComicStoryboardCopyAsync(message);
                 actions.Children.Add(copyToScene);
 
-                if (LocalStoryboardRenderArchive.IsCanonicalId(message.CharacterStoryPromptEditId))
+                if (ChatSession.Current.CanOfferComicTextRestore(message))
                 {
                     Button restore = BuildActionButton("\uE7A7", T("Restore previous draft text", "Ripristina il testo della bozza precedente"));
                     AutomationProperties.SetAutomationId(restore, "Chat_RestorePreviousComicDraft");
+                    var restoreSession = ChatSession.Current;
+                    var restoreOwner = restoreSession.Conversation;
+                    var restoreVisit = _boundAttachmentVisit;
+                    long restoreRevision = restoreSession.ConversationRevision;
+                    long restoreVisual = Interlocked.Read(ref _dictationVisualRevision);
+                    bool OwnsRestoreCard() => IsLoaded && restore.IsLoaded && restore.IsEnabled
+                        && XamlRoot is not null && restore.XamlRoot == XamlRoot && actions.Children.Contains(restore)
+                        && Visibility == Visibility.Visible && actions.Visibility == Visibility.Visible
+                        && restore.Visibility == Visibility.Visible && restoreSession.ConversationRevision == restoreRevision
+                        && restoreVisual == Interlocked.Read(ref _dictationVisualRevision)
+                        && OwnsComposerVisit(restoreOwner, restoreVisit);
                     restore.Click += (_, _) =>
                     {
-                        if (!ChatSession.Current.TryRestorePreviousComicDraft(message))
+                        if (OwnsRestoreCard() && !restoreSession.TryRestorePreviousComicDraft(message, OwnsRestoreCard))
                             ShowTransientStatus(T("Open the current comic revision and confirm its original reference. No draft was changed.",
-                                "Apri la revisione corrente del fumetto con il suo riferimento originale. Nessuna bozza è stata modificata."));
+                                "Apri la revisione corrente del fumetto con il suo riferimento originale. Nessuna bozza è stata modificata."), OwnsRestoreCard);
                     };
                     actions.Children.Add(restore);
                 }
@@ -4460,6 +4474,19 @@ namespace PaRuX.Views
             {
                 Log.Write("ChatView.OnWorkspaceActivated failed: " + ex.Message);
             }
+        }
+
+        private void OnComicRestoreRefused(Conversation owner, long revision)
+        {
+            var restoreSession = ChatSession.Current;
+            long visual = Interlocked.Read(ref _dictationVisualRevision);
+            var visit = Volatile.Read(ref _observedAttachmentVisit);
+            bool OwnsFeedback() => IsLoaded && Visibility == Visibility.Visible
+                && restoreSession.ConversationRevision == revision
+                && visual == Interlocked.Read(ref _dictationVisualRevision) && OwnsComposerVisit(owner, visit);
+            if (OwnsFeedback())
+                ShowTransientStatus(T("The saved previous draft could not be restored. No draft was changed.",
+                    "Non è stato possibile ripristinare la bozza precedente salvata. Nessuna bozza è stata modificata."), OwnsFeedback);
         }
 
         public void ShowTransientStatus(string text) => ShowTransientStatus(text, null);

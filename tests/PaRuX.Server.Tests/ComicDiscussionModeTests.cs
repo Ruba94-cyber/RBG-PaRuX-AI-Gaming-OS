@@ -400,15 +400,22 @@ public sealed class ComicDiscussionModeTests
         int draft = view.LastIndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null",
             edit, StringComparison.Ordinal);
         Assert.True(draft >= 0 && edit > draft && start > edit && end > start);
-        Assert.Contains("IsCanonicalId(message.CharacterStoryPromptEditId)", view[edit..start]);
-        Assert.Contains("TryRestorePreviousComicDraft(message)", view[start..end]);
+        Assert.Contains("CanOfferComicTextRestore(message)", view[edit..start]);
+        Assert.Contains("TryRestorePreviousComicDraft(message, OwnsRestoreCard)", view[start..end]);
         Assert.DoesNotContain("InputBox", view[start..end]);
         string source = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
         start = source.IndexOf("internal bool TryRestorePreviousComicDraft", StringComparison.Ordinal);
         end = source.IndexOf("private bool ApplyLiteralComicPanelEdit", start, StringComparison.Ordinal);
         Assert.Contains("lock (_persistGate)", source[start..end]);
-        Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", source[start..end]);
-        Assert.Contains("requireUnchangedPinEvent: target.ComicStoryBatchFields is not null", source[start..end]);
+        Assert.Contains("HistoryStore.SaveExactOrdinaryComicRestore", source[start..end]);
+        Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory", source[start..end]);
+        Assert.DoesNotContain("HistoryStore.Save(owner", source[start..end]);
+        Assert.Contains("TryCommitExactComicPanelSplit", source[start..end]);
+        Assert.Contains("PublishWholeSceneEditRow", source[start..end]);
+        string storage = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/HistoryStore.cs"));
+        int save = storage.IndexOf("internal static bool SaveExactOrdinaryComicRestore", StringComparison.Ordinal);
+        int next = storage.IndexOf("internal static bool SaveComicVisualReuse", save, StringComparison.Ordinal);
+        Assert.Contains("confirmExactWrite: ownsWrite", storage[save..next]);
         Assert.DoesNotContain("RequestComicStoryAsync", source[start..end]);
     }
 

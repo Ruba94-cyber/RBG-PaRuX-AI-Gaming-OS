@@ -71,52 +71,93 @@ public sealed partial class ChatSession
     {
         if (incompatibleInput)
         {
-            RecordStoryNotice(T("Restore the previous comic draft without attachments or a one-time skill.",
-                "Ripristina la bozza precedente del fumetto senza allegati né skill per il singolo invio."), error: true);
+            PublishComicRestoreRefusal(Conversation, ConversationRevision);
             return false;
         }
-        if (LatestComicDraft(Conversation) is { } target && TryRestorePreviousComicDraft(target, expectedDiscussion))
-            return true;
-        RecordStoryNotice(T("The previous draft for this comic and reference could not be restored. Nothing changed.",
-            "Non è stato possibile ripristinare la bozza precedente di questo fumetto e riferimento. Nessuna modifica effettuata."), error: true);
+        var owner = Conversation;
+        long visit = ConversationRevision;
+        if (LatestComicDraft(owner) is { } target)
+        {
+            if (ComicPanelSplit.HasSplitRequest(owner, target))
+            {
+                if (TryCommitExactComicPanelSplit(target, split: null, incompatibleInput: false, expectedDiscussion))
+                    return true;
+                RecordStoryNotice(T("The previous draft for this comic and reference could not be restored. Nothing changed.",
+                    "Non è stato possibile ripristinare la bozza precedente di questo fumetto e riferimento. Nessuna modifica effettuata."), error: true);
+                return false;
+            }
+            if (TryRestorePreviousComicDraft(target, expectedDiscussion)) return true;
+        }
+
+        // A refusal must not call Persist against a possibly newer durable conversation.
+        if (ReferenceEquals(owner, Conversation) && ConversationRevision == visit && !owner.IsIncognito)
+            PublishComicRestoreRefusal(owner, visit);
         return false;
     }
 
-    internal bool TryRestorePreviousComicDraft(ChatMessage target) =>
-        TryRestorePreviousComicDraft(target, _comicDiscussion);
+    // Card rendering consults only the live text projection. The click still
+    // needs the independently checked durable history, reference and visit.
+    internal bool CanOfferComicTextRestore(ChatMessage target)
+    {
+        lock (_persistGate)
+        {
+            var owner = Conversation;
+            return !owner.IsIncognito && target.Attachments.Count == 0
+                && ReferenceEquals(target, LatestComicDraft(owner))
+                && ComicPreviousDraft.ResolveMarker(owner, target,
+                    requireUnchangedPinEvent: target.ComicStoryBatchFields is not null) is { Attachments.Count: 0 };
+        }
+    }
 
-    private bool TryRestorePreviousComicDraft(ChatMessage target, ComicDiscussionMode? expectedDiscussion)
+    internal bool TryRestorePreviousComicDraft(ChatMessage target, Func<bool> ownsCard)
+    {
+        if (!ownsCard()) return false;
+        return ComicPanelSplit.HasSplitRequest(Conversation, target)
+            ? TryCommitExactComicPanelSplit(target, split: null, incompatibleInput: false, _comicDiscussion)
+            : TryRestorePreviousComicDraft(target, _comicDiscussion, ownsCard);
+    }
+
+    internal event Action<Conversation, long>? ComicRestoreRefused;
+
+    private void PublishComicRestoreRefusal(Conversation owner, long visit)
+    {
+        try { ComicRestoreRefused?.Invoke(owner, visit); }
+        catch (Exception) { } // Feedback does not change the stored conversation.
+    }
+
+    private bool TryRestorePreviousComicDraft(ChatMessage target, ComicDiscussionMode? expectedDiscussion, Func<bool>? ownsCard = null)
     {
         Conversation owner = Conversation;
-        if (ComicPanelSplit.HasSplitRequest(owner, target))
-            return TryCommitExactComicPanelSplit(target, split: null, incompatibleInput: false, expectedDiscussion);
+        string ownerId = owner.Id;
+        long visit = ConversationRevision;
+        bool OwnsVisit() => (ownsCard?.Invoke() ?? true) && ReferenceEquals(owner, Conversation)
+            && owner.Id == ownerId && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive;
         ChatMessage request, revision;
         bool discussionChanged = false;
         lock (_persistGate)
         {
-            if (!ReferenceEquals(owner, Conversation) || CaptureComicDraft(target) is not { } exact
+            if (!OwnsVisit() || CaptureComicDraft(target) is not { } exact || target.MessageId is not { } draftId
                 || !ReferenceEquals(_comicDiscussion, expectedDiscussion)
                 || (expectedDiscussion is { } active && !MatchesComicDiscussion(active))
-                || ComicPreviousDraft.Resolve(owner, target, requireUnchangedPinEvent: target.ComicStoryBatchFields is not null)
-                    is not { } restored)
-                return false;
-            var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
-            var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
-            if (IsBusy || _characterIntake || GamingManager.Current.IsActive
-                || !exact.Matches(Conversation, LatestComicDraft(owner), pin, image?.Id, digest))
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || ComicPreviousDraft.RestoreOrdinaryFromSaved(checkpoint.Conversation, draftId) is not { } restored)
                 return false;
 
+            var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
             request = new()
             {
                 Role = "user", Content = T("Restore previous comic draft text.", "Ripristina il testo della bozza precedente."),
                 MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDiscussion,
-                CharacterReferenceOwnerId = owner.Id
+                CharacterReferenceOwnerId = ownerId
             };
             revision = new()
             {
                 Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
                 CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft,
-                CharacterReferenceOwnerId = owner.Id, CharacterStoryPromptEditId = target.MessageId,
+                CharacterReferenceOwnerId = ownerId, CharacterStoryPromptEditId = draftId,
                 CharacterStoryLifecycleParentId = image?.Id, CharacterReferenceDigest = digest, ComicStory = restored,
                 ComicStoryBatchFields = target.ComicStoryBatchFields,
                 Content = FormatComicDraft(restored, textOnlyNotice: T(
@@ -124,10 +165,28 @@ public sealed partial class ChatSession
                     "Il testo precedente è stato ripristinato in una nuova bozza locale. Nessuna immagine è stata modificata."))
             };
 
+            bool staged = false;
+            bool OwnsWrite()
+            {
+                if (!OwnsVisit() || !ReferenceEquals(_comicDiscussion, expectedDiscussion)
+                    || !ReferenceEquals(LatestComicDraft(owner), staged ? revision : target)
+                    || (staged && (owner.Messages.Count < 2 || !ReferenceEquals(owner.Messages[^2], request)
+                        || !ReferenceEquals(owner.Messages[^1], revision)))) return false;
+                var currentPin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+                var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+                return exact.Matches(owner, target, currentPin, currentImage?.Id, currentDigest);
+            }
+
+            if (!OwnsWrite()) return false;
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
+            staged = true;
             bool saved = false;
-            try { saved = HistoryStore.Save(owner, localCheckpoint: true); }
+            try
+            {
+                saved = HistoryStore.SaveExactOrdinaryComicRestore(owner, checkpoint, draftId, request.MessageId!,
+                    revision.MessageId!, OwnsWrite);
+            }
             finally
             {
                 if (!saved)
@@ -137,23 +196,20 @@ public sealed partial class ChatSession
                 }
             }
             if (!saved) return false;
-            if (_comicDiscussion is { } discussion)
+            if (_comicDiscussion is { } discussion && OwnsWrite())
             {
                 _comicDiscussion = discussion.RebindAfterSavedRevision(owner, revision, pin, image?.Id, digest);
                 discussionChanged = true;
             }
         }
 
-        try
+        if (OwnsVisit())
         {
-            if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(request);
-            if (ReferenceEquals(owner, Conversation))
-            {
-                MessageAdded?.Invoke(revision);
-                if (discussionChanged) RaiseState();
-            }
+            PublishWholeSceneEditRow(new(owner, ownerId, visit, request, revision));
+            PublishWholeSceneEditRow(new(owner, ownerId, visit, revision, request));
+            try { if (discussionChanged && OwnsVisit()) RaiseState(); }
+            catch (Exception) { } // The local checkpoint already committed.
         }
-        catch (Exception) { }
         return true;
     }
 
