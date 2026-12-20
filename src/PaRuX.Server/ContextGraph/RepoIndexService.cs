@@ -1985,8 +1985,14 @@ public sealed class RepoIndexService
     private static readonly Regex CppFunctionDeclaration = new(
         @"^\s*(?:(?:inline|static|virtual|constexpr|consteval|constinit|extern|friend|explicit)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b)(?:[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:\s*[*&]+)?(?:\s*<[^;{}()]+>)?\s+)+(?:(?:[A-Za-z_]\w*::)*~?([A-Za-z_]\w*)|operator\s*([^\s(]+))\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:->\s*[^;{]+)?(?:\{|;|$)",
         RegexOptions.Compiled, SymbolMatchTimeout);
+    // Keep the semantic name in the graph and the raw spelling in the signature.
+    // A malformed raw identifier must not degrade into the prefix "r".
+    private const string RustRawNamePrefix = @"(?:r#(?!(?:crate|self|super|Self|_)\b))?";
+    private const string RustItemName = RustRawNamePrefix + @"([A-Za-z_]\w*)(?![\w#])";
     private static readonly Regex RustDeclaration = new(
-        @"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+""[^""]+"")?)\s+)*(?:fn\s+([A-Za-z_]\w*)|(?:struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*)|(?:const\s+|static\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*:(?!:))",
+        @"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+""[^""]+"")?)\s+)*(?:fn\s+"
+        + RustItemName + @"|(?:struct|enum|trait|union|type|mod)\s+" + RustItemName
+        + @"|(?:const\s+|static\s+(?:mut\s+)?)" + RustRawNamePrefix + @"([A-Za-z_][A-Za-z0-9_]*)\s*:(?!:))",
         RegexOptions.Compiled, SymbolMatchTimeout);
 
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(

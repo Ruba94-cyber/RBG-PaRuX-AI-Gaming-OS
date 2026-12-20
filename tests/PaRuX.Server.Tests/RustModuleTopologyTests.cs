@@ -226,6 +226,42 @@ public sealed class RustModuleTopologyTests : IDisposable
         Assert.Empty(projected);
     }
 
+    [Fact]
+    public void Earlier_rust_projection_epoch_refreshes_raw_names_in_unchanged_files_only()
+    {
+        Write(Importer, "pub fn ordinary() {}\npub fn r#match() {}");
+        Write("src/unrelated.cs", "public class Ordinary {}");
+        Sync();
+        Sync();
+        var file = FileRow(Importer).Id;
+        var ordinary = Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "ordinary").Id;
+        var raw = _graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "match");
+        if (raw is not null) Assert.True(_graph.DeleteEntity(raw.Id));
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_rust_declaration_projection SET epoch=1 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var report = Sync();
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Equal(new[] { Importer }, projected);
+        string key = SavedRepoSymbolSearchPolicy.RepositoryKey(_root)!;
+        Assert.Equal(new SavedRepoSymbol("match", Importer, 2),
+            Assert.Single(_graph.BrowseSavedSymbols(key, "match", CancellationToken.None).Symbols));
+        Assert.Equal(file, FileRow(Importer).Id);
+        Assert.Equal(ordinary, Assert.Single(_graph.ListEntities("symbol"), item => item.Name == "ordinary").Id);
+
+        projected.Clear();
+        Sync();
+        Assert.Empty(projected);
+    }
+
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);
     private ContextEntityDto FileRow(string path) => Assert.Single(_graph.ListEntities("file"), row => row.Name == path);
     private IReadOnlyList<ContextRelationDto> Imports() =>

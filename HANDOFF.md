@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve raw Rust declaration names in incremental indexing
+
+Actual linked repository indexing, incremental semantic projection and SQLite graph passed 18/18 versus 15/18 on the exact original baseline. The [Rust Reference](https://doc.rust-lang.org/reference/identifiers.html#raw-identifiers) excludes the r# prefix from the semantic identifier. Saved signatures and physical lines remain exact, malformed raw names cannot become r, and the previous declaration epoch refreshes only Rust inputs without replacing the existing file or ordinary symbol rows. The scoped replay reported dependency version-unification warnings from its fixture assembly references. Rust compiler/LSP, native Windows, and performance tests were not run.
+
+Base `f0449bf`.
+
 ## 2026-12-20 — Require complete PNG evidence for built-in still output
 
 Actual linked inline artifact finalizer and production route source passed 19/19 versus 13/19 on the exact original baseline. The built-in still path rejected foreign bytes, header-only, truncated, trailing and mislabeled output; complete PNG and the existing video and unrestricted artifact paths remained compatible. No real ComfyUI, pixel decode or Windows run.
