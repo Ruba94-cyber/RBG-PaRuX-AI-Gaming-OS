@@ -8,6 +8,77 @@ namespace PaRuX.Server.Tests;
 public sealed class GoReceiverNavigationTests
 {
     [Fact]
+    public void Generic_go_functions_have_exact_physical_lines_without_nested_or_opaque_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("generic.go",
+        [
+            "package fixture",
+            "func Identity[T any](value T) T { return value }",
+            "func Clone[",
+            "    T, U interface { ~[]string | ~string },",
+            "](value T) T { return value }",
+            "const raw = `func Ghost[T any](value T) T { return value }`",
+            "// func Stale[T any]() {}",
+            "func Invalid[T]() {}",
+            "func Unattached[T any]",
+            "() {}",
+            "func Ordinary() {}",
+            "func (Codec) Read() {}"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Identity", "generic function Identity", 2),
+            ("Clone", "generic function Clone", 3)
+        }, declarations.Where(row => row.Signature.StartsWith("generic function ", StringComparison.Ordinal)));
+        Assert.Contains(declarations, row => row.Name == "Ordinary" && row.LineNumber == 11);
+        Assert.Contains(declarations, row => row.Name == "Codec.Read" && row.LineNumber == 12);
+    }
+
+    [Fact]
+    public void Unchanged_go_epoch_backfills_generic_functions_at_exact_saved_locations()
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "generic.go";
+        File.WriteAllText(Path.Combine(repo, relative), "package fixture\nfunc Ordinary() {}\nfunc Identity[T any](value T) T { return value }\n");
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        service.Sync(request);
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string ordinary = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Ordinary").Id;
+        var generic = graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Identity");
+        if (generic is not null) Assert.True(graph.DeleteEntity(generic.Id));
+
+        using var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        sqlite.Open();
+        using var sql = sqlite.CreateCommand();
+        sql.CommandText = "UPDATE semantic_go_projection SET epoch=11 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var observed = new List<string>();
+        index.AfterFileProjectedForTest = observed.Add;
+        var report = Assert.Single(service.Sync(request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Equal(new[] { relative }, observed);
+        var key = SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!;
+        Assert.Equal(new SavedRepoSymbol("Identity", relative, 3),
+            Assert.Single(graph.BrowseSavedSymbols(key, "Identity", default).Symbols));
+        Assert.Contains(graph.ListEntities("file"), item => item.Id == file);
+        Assert.Contains(graph.ListEntities("symbol"), item => item.Id == ordinary);
+        observed.Clear();
+        service.Sync(request);
+        Assert.Empty(observed);
+    }
+
+    [Fact]
     public void Qualifies_exact_physical_declarations_without_losing_existing_names()
     {
         var declarations = RepoIndexService.ExtractSymbols("codec.go",

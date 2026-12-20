@@ -2,7 +2,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.ContextGraph;
 
-/// <summary>Bounded syntax-only exact Go receiver method and named type member locations, not type resolution.</summary>
+/// <summary>Bounded syntax-only exact Go declaration locations, not type resolution.</summary>
 internal static class GoReceiverDeclarationIndex
 {
     private const int MaxCharacters = 256 * 1024;
@@ -52,6 +52,13 @@ internal static class GoReceiverDeclarationIndex
             }
             bool statementStart = i == 0 || tokens[i - 1].Text == ";"
                 || (tokens[i - 1].Line < current.Line && EndsStatement(tokens[i - 1]));
+            if (brackets.Count == 0 && statementStart && current.Text == "func"
+                && GenericFunction(tokens, i + 1, ct) is { } generic)
+            {
+                counts[generic.Name] = counts.GetValueOrDefault(generic.Name) + 1;
+                rows.Add(generic);
+            }
+
             if (brackets.Count == 0 && statementStart && current.Text == "const" && i + 1 < tokens.Count)
             {
                 if (tokens[i + 1].Text == "(")
@@ -466,6 +473,35 @@ internal static class GoReceiverDeclarationIndex
             "chan" => IsMemberName(tokens[next]) || tokens[next].Text is "*" or "[" or "<-",
             _ => false
         };
+    }
+
+    // The fallback line matcher covers ordinary functions but cannot
+    // distinguish a generic parameter clause from text or nested syntax.
+    private static (string Name, string Signature, int LineNumber)? GenericFunction(
+        List<Token> tokens, int i, CancellationToken ct)
+    {
+        if (i + 3 >= tokens.Count || !IsMemberName(tokens[i]) || tokens[i + 1].Text != "["
+            || tokens[i].Line != tokens[i + 1].Line) return null;
+        Token name = tokens[i];
+        i += 2;
+        if (ReadSpecNames(tokens, ref i, ct) is null || i >= tokens.Count) return null;
+        if (!IsMemberName(tokens[i]) && tokens[i].Text is not ("interface" or "~" or "[" or "*" or "("))
+            return null;
+
+        int depth = 1;
+        for (; i < tokens.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (tokens[i].Text == "[") depth++;
+            else if (tokens[i].Text == "]" && --depth == 0)
+            {
+                if (i + 1 >= tokens.Count || tokens[i + 1].Text != "(" || tokens[i + 1].Line != tokens[i].Line)
+                    return null;
+                return name.Text.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(name.Text)
+                    ? (name.Text, "generic function " + name.Text, name.Line) : null;
+            }
+        }
+        return null;
     }
 
     private static (string Name, string Signature, int LineNumber)? ReceiverMethod(List<Token> tokens, int i)

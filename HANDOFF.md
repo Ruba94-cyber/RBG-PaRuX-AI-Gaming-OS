@@ -1,3 +1,9 @@
+## 2026-12-20 — Index package-level generic Go function declarations
+
+Actual linked Go declaration indexing, semantic projection and SQLite graph passed 21/21 versus 19/21 on the exact original production baseline. Supported generic function headers, including multiline constraints, now retain their physical declaration lines; malformed or opaque examples do not become locations. The Go-only projection backfills unchanged sources while preserving existing file and ordinary symbol rows. No native Go compiler, LSP, Windows or performance run.
+
+Base `06a2b6f`.
+
 ## 2026-12-20 — Bound media-to-text VRAM settlement by one deadline
 
 Actual linked GPU settle waiter and NVIDIA probe plus scoped xUnit passed 16/16 versus 13/16 on the exact original baseline. The original exceeded the wait budget for a stalled first or second sample and began sampling even with no budget. The revised path preserves timely readings and owner cancellation without allowing late observations to certify settlement. Inert samplers only; no NVIDIA process, real VRAM, media transition or native Windows run.
