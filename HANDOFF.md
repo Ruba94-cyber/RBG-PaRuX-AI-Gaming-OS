@@ -1,3 +1,9 @@
+## 2026-12-20 — Navigate a saved Git diff containing quoted Unicode filenames
+
+The saved native review can select, search and navigate bounded canonical quoted paths while preserving the original raw text, intact hunk records and whole-view fallback. Existing selective Apply and live Git paths are unchanged. Git's documented core.quotePath behavior is at https://git-scm.com/docs/git-config and its diff implementation at https://code.googlesource.com/git/%2B/HEAD/diff.c. Source-linked checks passed 166 versus 163 comparable baseline and 18 inert exact view callbacks versus 17. Real Git, Apply, Windows, WinUI and FlaUI remain NOT RUN.
+
+Integration range base `5dd42e2`.
+
 ## 2026-12-20 — Recover only the missing signed companion for the reviewed local MSI
 
 An explicit separate local recovery verifies the already held package and current signed offer, allows only a create-only companion, and rechecks the persisted bytes before reporting success. Managed independent checks passed 123 versus 113 inherited; all 23 exact inert view callbacks passed, including nine recovery cases. Held slots, concurrent conflicting files, scope retirement and unconfirmed readback were exercised. Real Windows cache, native WinUI, actual signed package, UAC, installer and network remain NOT RUN.

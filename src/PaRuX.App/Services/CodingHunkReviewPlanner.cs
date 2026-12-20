@@ -43,6 +43,13 @@ namespace PaRuX.Services
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
         private enum SavedFileLifecycle { Existing, Added, Removed }
 
+        // A decoded path remains display-only. The raw quoted tokens must
+        // independently identify every saved header and file marker.
+        private sealed record SavedQuotedPath(string Path, string OldToken, string NewToken)
+        {
+            internal string Header => "diff --git " + OldToken + " " + NewToken;
+        }
+
         private const int MaximumReviewHunks = 500;
         private const int MaximumPreviewCharacters = 32_000;
 
@@ -59,7 +66,7 @@ namespace PaRuX.Services
         }
 
         private static IReadOnlyList<CodingReviewHunk> ParseCore(string? unifiedDiff, string? exactSpacedPath,
-            bool allowSavedLifecycle = false)
+            bool allowSavedLifecycle = false, SavedQuotedPath? quoted = null)
         {
             if (string.IsNullOrWhiteSpace(unifiedDiff)) return Array.Empty<CodingReviewHunk>();
             if (unifiedDiff.Length > 2_000_000)
@@ -89,7 +96,7 @@ namespace PaRuX.Services
                 string line = DisplayLine(i);
                 if (line.StartsWith("diff --git ", StringComparison.Ordinal))
                 {
-                    if (insideDiff && exactSpacedPath is not null)
+                    if (insideDiff && (exactSpacedPath is not null || quoted is not null))
                         throw new FormatException("Only the exact requested Git file is allowed.");
                     if (insideDiff && !priorDiffHasHunk)
                         throw new FormatException("A changed file has no reviewable text hunks.");
@@ -102,6 +109,14 @@ namespace PaRuX.Services
                     path = string.Empty;
                     oldPath = string.Empty;
                     expectedPath = string.Empty; // Never carry identity into the next file.
+                    if (quoted is not null)
+                    {
+                        if (!string.Equals(line, quoted.Header, StringComparison.Ordinal))
+                            throw new FormatException("The saved quoted header does not identify the exact requested file.");
+                        expectedPath = quoted.Path;
+                        insideDiff = true;
+                        continue;
+                    }
                     if (exactSpacedPath is not null)
                     {
                         if (!string.Equals(line, "diff --git a/" + exactSpacedPath + " b/" + exactSpacedPath, StringComparison.Ordinal))
@@ -137,10 +152,11 @@ namespace PaRuX.Services
                     continue;
                 }
                 if (line.StartsWith("--- a/", StringComparison.Ordinal)
+                    || (quoted is not null && line.StartsWith("--- \"a/", StringComparison.Ordinal))
                     || (lifecycle == SavedFileLifecycle.Added && line == "--- /dev/null"))
                 {
                     bool absent = line == "--- /dev/null";
-                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath);
+                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath, quoted?.OldToken, quoted?.Path);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
                         || oldPath.Length > 0 || path.Length > 0
                         || absent != (lifecycle == SavedFileLifecycle.Added)
@@ -150,10 +166,11 @@ namespace PaRuX.Services
                     continue;
                 }
                 if (line.StartsWith("+++ b/", StringComparison.Ordinal)
+                    || (quoted is not null && line.StartsWith("+++ \"b/", StringComparison.Ordinal))
                     || (lifecycle == SavedFileLifecycle.Removed && line == "+++ /dev/null"))
                 {
                     bool absent = line == "+++ /dev/null";
-                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath);
+                    string candidate = absent ? expectedPath : ReadFileMarker(line, exactSpacedPath, quoted?.NewToken, quoted?.Path);
                     if (!insideDiff || !string.Equals(candidate, expectedPath, StringComparison.Ordinal)
                         || !string.Equals(candidate, oldPath, StringComparison.Ordinal)
                         || path.Length > 0 || absent != (lifecycle == SavedFileLifecycle.Removed))
@@ -1276,6 +1293,8 @@ namespace PaRuX.Services
                 return null;
             const string Prefix = "diff --git a/";
             const int MaximumFiles = 64;
+            if (exact.StartsWith("diff --git \"a/", StringComparison.Ordinal))
+                return ReadSavedDiffWithSpacedSections(exact, Prefix, MaximumFiles);
             if (!exact.StartsWith(Prefix, StringComparison.Ordinal)) return null;
 
             // The ordinary parser must first account for every file header,
@@ -1334,29 +1353,42 @@ namespace PaRuX.Services
             var files = new List<SavedDiffFile>(offsets.Count);
             var hunks = new List<CodingReviewHunk>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool sawSpacedFile = false;
+            bool sawSpacedFile = false, sawQuotedFile = false;
             for (int i = 0; i < offsets.Count; i++)
             {
                 int offset = offsets[i];
                 int end = i + 1 < offsets.Count ? offsets[i + 1] : exact.Length;
                 string section = exact.Substring(offset, end - offset);
                 int headerEnd = section.IndexOf('\n');
-                if (headerEnd <= prefix.Length || !section.StartsWith(prefix, StringComparison.Ordinal)) return null;
-                ReadOnlySpan<char> header = section.AsSpan(prefix.Length, headerEnd - prefix.Length);
-                if (header[^1] == '\r') header = header[..^1];
-
-                // Match the entire symmetric header. An internal " b/" in an
-                // allowed path is not a separator unless both halves match.
-                const string separator = " b/";
-                int pathLength = (header.Length - separator.Length) / 2;
-                if (pathLength <= 0 || header.Length != 2 * pathLength + separator.Length
-                    || !header.Slice(pathLength, separator.Length).SequenceEqual(separator)
-                    || !header[..pathLength].SequenceEqual(header[(pathLength + separator.Length)..]))
-                    return null;
-                string path = header[..pathLength].ToString();
+                if (headerEnd <= prefix.Length) return null;
+                ReadOnlySpan<char> heading = section.AsSpan(0, headerEnd);
+                if (heading[^1] == '\r') heading = heading[..^1];
+                SavedQuotedPath? quoted = null;
+                string path;
+                if (heading.StartsWith("diff --git \"a/", StringComparison.Ordinal))
+                {
+                    if (ReadSavedQuotedPath(heading) is not { } exactQuoted) return null;
+                    path = exactQuoted.Path;
+                    quoted = exactQuoted;
+                    sawQuotedFile = true;
+                }
+                else
+                {
+                    if (!heading.StartsWith(prefix, StringComparison.Ordinal)) return null;
+                    ReadOnlySpan<char> header = heading[prefix.Length..];
+                    // " b/" inside a name is not a separator unless both
+                    // complete raw halves identify exactly the same file.
+                    const string separator = " b/";
+                    int pathLength = (header.Length - separator.Length) / 2;
+                    if (pathLength <= 0 || header.Length != 2 * pathLength + separator.Length
+                        || !header.Slice(pathLength, separator.Length).SequenceEqual(separator)
+                        || !header[..pathLength].SequenceEqual(header[(pathLength + separator.Length)..]))
+                        return null;
+                    path = header[..pathLength].ToString();
+                }
                 if (!seen.Add(path)) return null;
-                bool spaced = CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path);
-                string? label = spaced ? path : FormatPickerPath(path);
+                bool spaced = quoted is null && CodingHunkReviewDiffReader.IsOrdinarySpacedPath(path);
+                string? label = quoted is not null ? FormatQuotedSavedPath(path) : spaced ? path : FormatPickerPath(path);
                 if (label is null) return null;
                 sawSpacedFile |= spaced;
                 try
@@ -1364,7 +1396,7 @@ namespace PaRuX.Services
                     // Each section is separately proved by its existing parser.
                     // Keep the original aggregate budget and never reuse bytes
                     // from an unsupported section, even if all others passed.
-                    var parsed = ParseCore(section, spaced ? path : null, allowSavedLifecycle: true);
+                    var parsed = ParseCore(section, spaced ? path : null, allowSavedLifecycle: true, quoted);
                     if (parsed.Count == 0 || parsed.Count > MaximumReviewHunks - hunks.Count
                         || parsed.Any(hunk => !string.Equals(hunk.RelativePath, path, StringComparison.Ordinal)))
                         return null;
@@ -1373,7 +1405,96 @@ namespace PaRuX.Services
                 }
                 catch (Exception error) when (error is FormatException or ArgumentException) { return null; }
             }
-            return sawSpacedFile ? new(files.ToArray(), hunks, exact) : null;
+            if (sawQuotedFile)
+            {
+                // Refuse the optional browser rather than let two alternate
+                // spellings appear to address one Windows/Unicode identity.
+                var localKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in files)
+                {
+                    if (!IsSafeQuotedSavedPath(file.Path)) return null;
+                    string localKey = file.Path.Normalize(NormalizationForm.FormKC);
+                    if (!IsSafeQuotedSavedPath(localKey) || !localKeys.Add(localKey)) return null;
+                }
+            }
+            return sawSpacedFile || sawQuotedFile ? new(files.ToArray(), hunks, exact) : null;
+        }
+
+        private static SavedQuotedPath? ReadSavedQuotedPath(ReadOnlySpan<char> heading)
+        {
+            const string prefix = "diff --git \"a/";
+            if (!heading.StartsWith(prefix, StringComparison.Ordinal) || heading.Length > 8200) return null;
+            int closing = heading[prefix.Length..].IndexOf('"');
+            if (closing < 1) return null;
+            int end = prefix.Length + closing;
+            ReadOnlySpan<char> encoded = heading.Slice(prefix.Length, closing);
+            // Exact symmetric tokens. No timestamp, extra label, or alternate
+            // escape can stand in for the same decoded string.
+            if (!heading[(end + 1)..].StartsWith(" \"b/", StringComparison.Ordinal)
+                || heading.Length != end + 1 + 4 + encoded.Length + 1 || heading[^1] != '"'
+                || !heading[(end + 5)..^1].SequenceEqual(encoded))
+                return null;
+
+            // Git core.quotePath: admit only octal high bytes and printable
+            // literal ASCII here. Control, quote and slash-escaping forms are
+            // not useful to this optional Windows read-only review.
+            Span<byte> bytes = stackalloc byte[1024];
+            int length = 0;
+            bool escaped = false;
+            for (int i = 0; i < encoded.Length; i++)
+            {
+                if (length == bytes.Length) return null;
+                char next = encoded[i];
+                if (next != '\\')
+                {
+                    if (next is < ' ' or > '~' || next == '"') return null;
+                    bytes[length++] = (byte)next;
+                    continue;
+                }
+                if (i + 3 >= encoded.Length || encoded[i + 1] is not ('2' or '3')
+                    || encoded[i + 2] is < '0' or > '7' || encoded[i + 3] is < '0' or > '7') return null;
+                bytes[length++] = (byte)((encoded[i + 1] - '0') * 64 + (encoded[i + 2] - '0') * 8 + encoded[i + 3] - '0');
+                escaped = true;
+                i += 3;
+            }
+            if (!escaped) return null; // ASCII names keep their existing unquoted path lane.
+            string path;
+            try { path = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes[..length]); }
+            catch (DecoderFallbackException) { return null; }
+            return IsSafeQuotedSavedPath(path)
+                ? new(path, heading[("diff --git ".Length)..(end + 1)].ToString(), heading[(end + 2)..].ToString()) : null;
+        }
+
+        private static bool IsSafeQuotedSavedPath(string path)
+        {
+            if (path.Length is 0 or > 512 || !path.IsNormalized(NormalizationForm.FormC)) return false;
+            foreach (string part in path.Split('/'))
+            {
+                if (part.Length is 0 or > 255 || part[0] == ' ' || part[^1] is ' ' or '.'
+                    || string.Equals(part, ".git", StringComparison.OrdinalIgnoreCase)
+                    || PaRuX.Contracts.AgentRepositoryAliasValidation.IsWindowsReservedDeviceName(part.Split('.')[0].TrimEnd(' ')))
+                    return false;
+                foreach (Rune rune in part.EnumerateRunes())
+                {
+                    if (rune.IsAscii)
+                    {
+                        char c = (char)rune.Value;
+                        if (!char.IsAsciiLetterOrDigit(c) && c is not (' ' or '.' or '-' or '_' or '(' or ')' or '[' or ']'))
+                            return false;
+                    }
+                    else if (!Rune.IsLetterOrDigit(rune) && Rune.GetUnicodeCategory(rune) is not
+                        (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        private static string? FormatQuotedSavedPath(string path)
+        {
+            var display = new StringBuilder(path.Length);
+            return TryAppendVisibleLine(display, path.AsSpan(), leadingMarkers: 0, escapeNonAscii: true)
+                ? display.ToString() : null;
         }
 
         /// <summary>Display-only projection of the same saved diff. It cannot
@@ -1451,8 +1572,18 @@ namespace PaRuX.Services
             return true;
         }
 
-        private static string ReadFileMarker(string line, string? exactSpacedPath)
+        private static string ReadFileMarker(string line, string? exactSpacedPath,
+            string? quotedToken, string? quotedPath)
         {
+            if (quotedToken is not null)
+            {
+                // Git emits a single record delimiter tab when the label
+                // contains a literal ASCII space, including quoted names.
+                string expected = quotedToken.Contains(' ') ? quotedToken + "\t" : quotedToken;
+                if (!line.AsSpan(4).SequenceEqual(expected))
+                    throw new FormatException("The saved quoted marker does not identify the exact requested file.");
+                return quotedPath!;
+            }
             if (exactSpacedPath is null) return line.Substring(6);
             // Git disambiguates the end of an unquoted spaced filename with
             // a single tab on its ---/+++ marker. Match the entire record.
