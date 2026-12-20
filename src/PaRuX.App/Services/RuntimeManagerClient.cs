@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.Linq;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
@@ -92,6 +93,60 @@ namespace PaRuX.Services
             if ((int)status is < 200 or >= 300)
                 throw new LocalAiException("The reviewed Core did not confirm install cancellation.");
         }
+
+        internal Task<List<ComponentStatus>> GetReviewedRollbackComponentsAsync(WorkflowQueueIdentity core,
+            CancellationToken ct) =>
+            ReviewedComfyRuntimeOffer.ObserveCoreAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity,
+                (peer, token) => MediaCheckpointsClient.SendReviewedAsync<List<ComponentStatus>>(peer,
+                    "/api/v1/runtime/components", null, token, method: HttpMethod.Get,
+                    maximumResponseBytes: 512 * 1024, timeout: TimeSpan.FromSeconds(15)), ct);
+
+        internal Task<List<RuntimeBuildOption>> GetReviewedRollbackInventoryAsync(
+            WorkflowQueueIdentity core, string backend, CancellationToken ct) =>
+            ReviewedComfyRuntimeOffer.ObserveCoreAsync(core, PaRuXServerController.TryReadReviewedCoreIdentity,
+                (peer, token) => MediaCheckpointsClient.SendReviewedAsync<List<RuntimeBuildOption>>(peer,
+                    "/api/v1/runtime/builds/installed?backend=" + Uri.EscapeDataString(backend), null, token,
+                    method: HttpMethod.Get, maximumResponseBytes: 512 * 1024, timeout: TimeSpan.FromSeconds(15)), ct);
+
+        internal async Task<bool> ApplyReviewedRollbackAsync(WorkflowQueueIdentity core,
+            ReviewedRuntimeRollback selected, ReviewedRuntimeRollback? reviewedIncumbent, string componentId, Func<bool> isCurrentView, CancellationToken ct)
+        {
+            // Refresh on the same connected Core before the single apply; do not dispatch
+            // an already-active, missing, or no longer uniquely installed configuration.
+            if (!isCurrentView()) return false;
+            List<ComponentStatus> components = await GetReviewedRollbackComponentsAsync(core, ct);
+            if (!isCurrentView() || !ReviewedRuntimeRollback.IsManagedRollbackComponent(componentId, components))
+                return false;
+            List<RuntimeBuildOption> rows = await GetReviewedRollbackInventoryAsync(core, selected.Backend, ct);
+            if (!isCurrentView()
+                || !ReviewedRuntimeRollback.TryObserveIncumbent(selected.Backend, rows, out var currentIncumbent)
+                || currentIncumbent != reviewedIncumbent
+                || !ReviewedRuntimeRollback.Targets(selected.Backend, rows).Contains(selected))
+                return false;
+            var request = new RuntimeRollbackRequest
+            {
+                Backend = selected.Backend, Tag = selected.Tag, Variant = selected.Variant,
+                CudaToolkit = selected.CudaToolkit, AutoUnload = true
+            };
+            ReviewedRollbackAcknowledgement receipt = await ReviewedComfyRuntimeOffer.ObserveCoreAsync(core,
+                PaRuXServerController.TryReadReviewedCoreIdentity,
+                (peer, token) => MediaCheckpointsClient.SendReviewedAsync<ReviewedRollbackAcknowledgement>(peer,
+                    "/api/v1/runtime/builds/rollback", request, token, timeout: TimeSpan.FromSeconds(35),
+                    readResponse: async (response, readToken) =>
+                    {
+                        if (response.StatusCode != System.Net.HttpStatusCode.OK
+                            || response.Headers.NonValidated.Contains("Content-Range") || response.Content.Headers.ContentRange is not null
+                            || response.Content.Headers.ContentEncoding.Count != 0
+                            || response.Content.Headers.ContentType?.MediaType != "application/json")
+                            throw new LocalAiException("Core did not confirm the reviewed runtime rollback.");
+                        string json = await response.Content.ReadAsStringAsync(readToken).ConfigureAwait(false);
+                        using JsonDocument document = JsonDocument.Parse(json);
+                        return new ReviewedRollbackAcknowledgement(selected.MatchesAcknowledgement(document.RootElement));
+                    }), ct);
+            return receipt.Matches;
+        }
+
+        private sealed record ReviewedRollbackAcknowledgement(bool Matches);
 
         public Task<List<RuntimeBuildOption>> GetInstalledBuildsAsync(string backend, CancellationToken ct) =>
             SendAsync<List<RuntimeBuildOption>>(HttpMethod.Get,

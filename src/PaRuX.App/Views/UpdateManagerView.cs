@@ -362,6 +362,11 @@ namespace PaRuX.Views
         {
             List<ComponentStatus> components = await RuntimeManagerClient.Current.GetComponentsAsync(CancellationToken.None);
             if (!_session.IsCurrent(revision)) return;
+            RenderComponents(revision, components);
+        }
+
+        private void RenderComponents(object revision, List<ComponentStatus> components)
+        {
             _components.Children.Clear();
             foreach (ComponentStatus component in components)
             {
@@ -561,12 +566,20 @@ namespace PaRuX.Views
 
         private async Task RollbackAsync(ComponentStatus component, string backend, UpdateManagerSession.ActionLease action)
         {
+            var root = XamlRoot;
+            bool CurrentView() => _session.IsCurrent(action) && root is not null && ReferenceEquals(XamlRoot, root);
             try
             {
-                List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
-                if (!_session.IsCurrent(action)) return;
+                if (!CurrentView()) return;
+                var core = PaRuXServerController.TryReadReviewedCoreIdentity()
+                    ?? throw new LocalAiException("The owned PaRuX Core is unavailable.");
+                bool CurrentReview() => CurrentView() && PaRuXServerController.TryReadReviewedCoreIdentity() == core;
+                List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetReviewedRollbackInventoryAsync(
+                    core, backend, CancellationToken.None);
+                if (!CurrentReview()) return;
                 IReadOnlyList<ReviewedRuntimeRollback> targets = ReviewedRuntimeRollback.Targets(backend, installed);
-                if (targets.Count == 0) { _status.Text = T("No unambiguous managed build is available for rollback.", "Nessuna build gestita non ambigua disponibile per il ripristino."); return; }
+                if (targets.Count == 0 || !ReviewedRuntimeRollback.TryObserveIncumbent(backend, installed, out var incumbent))
+                { _status.Text = T("No unambiguous managed build is available for rollback.", "Nessuna build gestita non ambigua disponibile per il ripristino."); return; }
                 var combo = new ComboBox { MinWidth = 520 };
                 foreach (ReviewedRuntimeRollback target in targets)
                     combo.Items.Add(new ComboBoxItem { Content = target.Label, Tag = target });
@@ -578,55 +591,67 @@ namespace PaRuX.Views
                     PrimaryButtonText = T("Rollback", "Ripristina"),
                     CloseButtonText = T("Cancel", "Annulla"),
                     DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = XamlRoot
+                    XamlRoot = root
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not ReviewedRuntimeRollback selected
-                    || !targets.Contains(selected) || !_session.AcceptConsent(action)) return;
+                    || !targets.Contains(selected) || !CurrentReview() || !_session.AcceptConsent(action)) return;
 
-                SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
+                SetBusy(true, T("Confirming the reviewed rollback target…", "Verifica della build selezionata per il ripristino…"));
                 try
                 {
-                    await RuntimeManagerClient.Current.RollbackAsync(selected.Backend, selected.Tag, selected.Variant ?? string.Empty,
-                        CancellationToken.None, cudaToolkit: selected.CudaToolkit, autoUnload: true);
+                    if (!await RuntimeManagerClient.Current.ApplyReviewedRollbackAsync(core, selected, incumbent, component.Id, CurrentReview,
+                        CancellationToken.None))
+                    {
+                        if (CurrentView())
+                            _status.Text = T("Rollback was not confirmed. Refresh the runtime list before retrying.",
+                                "Ripristino non confermato. Aggiorna l’elenco dei runtime prima di riprovare.");
+                        return;
+                    }
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    if (_session.IsCurrent(action))
-                        _status.Text = T("Rollback request not confirmed. Check the current runtime before retrying: ",
-                            "Richiesta di ripristino non confermata. Controlla il runtime attuale prima di riprovare: ") + ex.Message;
+                    if (CurrentView())
+                        _status.Text = T("Rollback request not confirmed. Check the current runtime before retrying.",
+                            "Richiesta di ripristino non confermata. Controlla il runtime attuale prima di riprovare.");
                     return;
                 }
-                if (!_session.IsCurrent(action)) return;
+                if (!CurrentReview()) return;
 
                 bool observedActive = false;
                 try
                 {
-                    List<RuntimeBuildOption> observed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
+                    List<RuntimeBuildOption> observed = await RuntimeManagerClient.Current.GetReviewedRollbackInventoryAsync(
+                        core, backend, CancellationToken.None);
                     observedActive = selected.IsObservedActive(observed);
                 }
                 catch (Exception)
                 {
                     // The request was acknowledged; an inventory read failure cannot reverse it.
                 }
-                if (!_session.IsCurrent(action)) return;
+                if (!CurrentReview()) return;
 
                 _status.Text = observedActive
                     ? component.DisplayName + T(" · configured build observed: ", " · build configurata rilevata: ") + selected.Label + "."
                     : T("Rollback was acknowledged, but the selected build is not confirmed as active. Check the runtime before retrying.",
                         "Ripristino riconosciuto, ma la build selezionata non è confermata come attiva. Controlla il runtime prima di riprovare.");
-                try { await RefreshComponentsAsync(action.ViewRevision); }
+                try
+                {
+                    List<ComponentStatus> components = await RuntimeManagerClient.Current.GetReviewedRollbackComponentsAsync(
+                        core, CancellationToken.None);
+                    if (CurrentReview()) RenderComponents(action.ViewRevision, components);
+                }
                 catch (Exception)
                 {
-                    if (_session.IsCurrent(action)) _status.Text += T(" Could not refresh the runtime list.", " Impossibile aggiornare l’elenco dei runtime.");
+                    if (CurrentView()) _status.Text += T(" Could not refresh the runtime list.", " Impossibile aggiornare l’elenco dei runtime.");
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                if (_session.IsCurrent(action))
-                    _status.Text = T("Could not review rollback builds: ", "Impossibile verificare le build da ripristinare: ") + ex.Message;
+                if (CurrentView())
+                    _status.Text = T("Could not review rollback builds on the current Core.", "Impossibile verificare le build da ripristinare sul Core attuale.");
             }
-            finally { SetBusy(false); }
+            finally { if (CurrentView()) SetBusy(false); }
         }
 
         private async Task RefreshModelsAsync(object revision)

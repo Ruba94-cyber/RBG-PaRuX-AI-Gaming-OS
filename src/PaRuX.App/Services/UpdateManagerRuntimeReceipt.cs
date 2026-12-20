@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -129,7 +130,7 @@ internal sealed record ReviewedRuntimeRollback(string Backend, string Tag, strin
         {
             "text-cuda" => variant is null && IsLabel(toolkit),
             "text-vulkan" => variant is null && toolkit is null,
-            "media-comfyui" => IsLabel(variant) && toolkit is null,
+            "media-comfyui" => (variant == "legacy" || ReviewedComfyRuntimeProtocol.IsCanonicalVariant(variant)) && toolkit is null,
             _ => false
         };
         return exact ? new(backend, build.Tag, variant, toolkit) : null;
@@ -144,6 +145,42 @@ internal sealed record ReviewedRuntimeRollback(string Backend, string Tag, strin
             .GroupBy(item => item.Target!)
             .Where(group => group.Count() == 1 && !group.Single().Row.IsActive)
             .Select(group => group.Key).ToList();
+
+    internal static bool TryObserveIncumbent(string backend, IReadOnlyList<RuntimeBuildOption> rows,
+        out ReviewedRuntimeRollback? incumbent)
+    {
+        incumbent = null;
+        if (rows.Any(row => Capture(backend, row) is null)) return false;
+        var active = rows.Where(row => row.IsActive).Take(2).ToArray();
+        if (active.Length > 1) return false;
+        if (active is not [var current]) return true;
+        incumbent = Capture(backend, current);
+        var witness = incumbent;
+        return rows.Count(row => Capture(backend, row) == witness) == 1;
+    }
+
+    internal static bool IsManagedRollbackComponent(string id, IEnumerable<ComponentStatus> components)
+    {
+        var matching = components.Where(row => row?.Id == id).Take(2).ToArray();
+        return matching is [var row] && row.Ownership == ComponentOwnership.PARUX_MANAGED
+            && row.Actions?.Contains("rollback", StringComparer.Ordinal) == true;
+    }
+
+    internal bool MatchesAcknowledgement(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        bool backend = false, tag = false;
+        foreach (var item in root.EnumerateObject())
+        {
+            if (item.Value.ValueKind != JsonValueKind.String) return false;
+            if (item.NameEquals("backend") && !backend && item.Value.GetString() == Backend) backend = true;
+            else if (item.NameEquals("activeTag") && !tag && item.Value.GetString() == Tag) tag = true;
+            else return false;
+        }
+        // The legacy acknowledgement does not echo the variant/toolkit. Only
+        // subsequent exact inventory on this Core can establish configuration.
+        return backend && tag;
+    }
 
     internal bool IsObservedActive(IEnumerable<RuntimeBuildOption> observed)
     {

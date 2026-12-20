@@ -185,4 +185,40 @@ public sealed class UpdateManagerRuntimeReceiptTests
         Assert.False(review.IsObservedActive([Row("nvidia", true)]));
         Assert.True(review.IsObservedActive([Row("legacy", true)]));
     }
+    [Theory]
+    [InlineData("{\"backend\":\"text-cuda\",\"activeTag\":\"v1.test\"}", true)]
+    [InlineData("{\"backend\":\"text-cuda\",\"activeTag\":\"v2.test\"}", false)]
+    [InlineData("{\"backend\":\"text-vulkan\",\"activeTag\":\"v1.test\"}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"activeTag\":\"v1.test\",\"activeTag\":\"v1.test\"}", false)]
+    [InlineData("{\"backend\":\"text-cuda\",\"ActiveTag\":\"v1.test\"}", false)]
+    [InlineData("{\"backend\":\"text-cuda\"}", false)]
+    [InlineData("[]", false)]
+    public void Rollback_acknowledgement_is_exact_but_does_not_establish_configured_toolkit(string json, bool accepted)
+    {
+        var selected = new ReviewedRuntimeRollback("text-cuda", "v1.test", null, "13.1");
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(accepted, selected.MatchesAcknowledgement(document.RootElement));
+        Assert.False(selected.IsObservedActive([new RuntimeBuildOption
+        {
+            Backend = "text-cuda", Tag = "v1.test", CudaToolkit = "12.4",
+            InstalledLocally = true, IsActive = true
+        }]));
+    }
+    [Fact]
+    public void Rollback_observes_one_exact_incumbent_without_resolving_variant_aliases()
+    {
+        RuntimeBuildOption Row(string tag, string variant, bool active) => new()
+        {
+            Backend = "media-comfyui", Tag = tag, Variant = variant, IsActive = active, InstalledLocally = true
+        };
+        var current = Row("v1", "nvidia-cu126", true);
+        var target = Row("legacy", "legacy", false);
+        Assert.True(ReviewedRuntimeRollback.TryObserveIncumbent("media-comfyui", [current, target], out var incumbent));
+        Assert.Equal("nvidia-cu126", incumbent?.Variant);
+        Assert.False(ReviewedRuntimeRollback.TryObserveIncumbent("media-comfyui", [current, current], out _));
+        Assert.False(ReviewedRuntimeRollback.TryObserveIncumbent("media-comfyui", [current, Row("v2", "amd", true)], out _));
+        Assert.Null(ReviewedRuntimeRollback.Capture("media-comfyui", Row("v1", "nvidia-cu12.6", true)));
+        Assert.True(ReviewedRuntimeRollback.TryObserveIncumbent("media-comfyui", [target], out var absent));
+        Assert.Null(absent);
+    }
 }
