@@ -24,22 +24,25 @@ public sealed partial class MainWindow
     private bool _tvInitialEnumerationCompleted;
     private bool _tvAutomaticDispatchActive;
     private string? _tvConnectionSelectionKey;
+    private SettingsStore.TvConnectionPreference? _armedTvConnection;
     private string? _tvFailedSelectionKey;
     internal event Action? TvConnectionObservationChanged;
 
-    private sealed record StartupTvAbsence(ConsoleStartupTvProbe.Result Review, long Started, DateTimeOffset Utc);
+    private sealed record StartupTvAbsence(ConsoleStartupTvProbe.Result Review, long Started, DateTimeOffset Utc,
+        SettingsStore.TvConnectionPreference Incarnation);
     private StartupTvAbsence? _pendingStartupTvAbsence, _initialWatcherAbsence;
 
-    private void RememberStartupTvAbsence(ConsoleStartupTvProbe.Result review)
+    private void RememberStartupTvAbsence(ConsoleStartupTvProbe.Result review, SettingsStore.TvConnectionPreference incarnation)
     {
         if (review is not { HasSelection: true, TvPresent: false, TvAbsenceConfirmed: true } ||
+            !ReferenceEquals(incarnation, SettingsStore.Current.CommittedTvConnection) || incarnation.SelectionKey is null ||
             !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) ||
             !SettingsStore.Current.Data.ConsoleStartOnTvConnection || _playniteConsoleHandoffActive ||
             App.IsShuttingDown || CorporateMode.IsActive ||
             review.StartupAbsenceStarted is not { } started ||
             !review.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs))
             return;
-        _pendingStartupTvAbsence = new(review, started.Monotonic, started.Utc);
+        _pendingStartupTvAbsence = new(review, started.Monotonic, started.Utc, incarnation);
     }
 
     internal void StartPlayniteTvConnectionObserver()
@@ -47,6 +50,7 @@ public sealed partial class MainWindow
         if (_tvConnectionObserverStarted || App.IsShuttingDown || CorporateMode.IsActive) return;
         _tvConnectionObserverStarted = true;
         SettingsStore.Current.Changed += OnTvConnectionSettingsChanged;
+        SettingsStore.Current.CommittedTvConnectionChanged += OnCommittedTvConnectionChanged;
         var startupAbsence = _pendingStartupTvAbsence;
         _pendingStartupTvAbsence = null;
         ReconcilePlayniteTvConnectionObserverCore(startupAbsence);
@@ -57,22 +61,24 @@ public sealed partial class MainWindow
         // Retire the explicit read even if two edits put the same selection
         // back before the queued watcher reconciliation observes either.
         Interlocked.Increment(ref _explicitTvBaselineConfigRevision);
-        DispatcherQueue.TryEnqueue(ReconcilePlayniteTvConnectionObserver);
     }
+
+    private void OnCommittedTvConnectionChanged() =>
+        DispatcherQueue.TryEnqueue(ReconcilePlayniteTvConnectionObserver);
 
     private string? EligibleTvConnectionSelectionKey()
     {
-        if (!_tvConnectionObserverStarted || App.IsShuttingDown || CorporateMode.IsActive
-            || !SettingsStore.Current.Data.ConsoleStartOnTvConnection) return null;
+        if (!_tvConnectionObserverStarted || App.IsShuttingDown || CorporateMode.IsActive) return null;
 
-        string[] selected = ConsoleTvRegistry.Sanitize(SettingsStore.Current.Data.ConsoleTvs)
-            .Where(t => t.Selected && PlayniteTvConnectionGate.IsStrongDisplayId(t.StableId))
-            .Select(t => t.StableId.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal).ToArray();
-        return selected.Length == 0 ? null : string.Join('|', selected);
+        return SettingsStore.Current.CommittedTvConnection.SelectionKey;
     }
+
+    private static string? LiveTvConnectionSelectionKey() => SettingsStore.TvConnectionSelectionKey(
+        SettingsStore.Current.Data.ConsoleStartOnTvConnection, SettingsStore.Current.Data.ConsoleTvs);
 
     internal bool CanRetryPlayniteTvConnectionObserver() =>
         _tvConnectionWatcher is null && _tvFailedSelectionKey is { } failed &&
+        ReferenceEquals(_armedTvConnection, SettingsStore.Current.CommittedTvConnection) &&
         string.Equals(EligibleTvConnectionSelectionKey(), failed, StringComparison.Ordinal);
 
     internal void RetryPlayniteTvConnectionObserver()
@@ -94,7 +100,7 @@ public sealed partial class MainWindow
 
     internal bool CanCheckTvBaseline() =>
         _explicitTvBaselineCheck is null && !_tvConnectionGate.HasTvBaseline && _tvInitialEnumerationCompleted
-        && _tvConnectionWatcher is not null && _tvConnectionProbe is null
+        && _tvConnectionWatcher is { } watcher && OwnsTvWatcher(watcher) && _tvConnectionProbe is null
         && !_tvAutomaticDispatchActive && _tvConnectionSelectionKey is { } key
         && string.Equals(key, EligibleTvConnectionSelectionKey(), StringComparison.Ordinal);
 
@@ -113,13 +119,14 @@ public sealed partial class MainWindow
         check.CancelAfter(budget);
         _explicitTvBaselineCheck = check;
         bool Current() => ReferenceEquals(_explicitTvBaselineCheck, check)
-            && ReferenceEquals(_tvConnectionWatcher, watcher)
+            && OwnsTvWatcher(watcher)
             && _tvInitialEnumerationCompleted && !_tvConnectionGate.HasTvBaseline
             && _tvConnectionProbe is null && !_tvAutomaticDispatchActive
             && !viewToken.IsCancellationRequested && ownsView()
             && Interlocked.Read(ref _explicitTvBaselineConfigRevision) == reviewedConfig
             && string.Equals(_tvConnectionSelectionKey, selection, StringComparison.Ordinal)
             && string.Equals(EligibleTvConnectionSelectionKey(), selection, StringComparison.Ordinal)
+            && string.Equals(LiveTvConnectionSelectionKey(), selection, StringComparison.Ordinal)
             && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
         bool WithinBudget()
         {
@@ -170,8 +177,9 @@ public sealed partial class MainWindow
 
     private void ReconcilePlayniteTvConnectionObserverCore(StartupTvAbsence? startupAbsence)
     {
+        var incarnation = SettingsStore.Current.CommittedTvConnection;
         string? key = EligibleTvConnectionSelectionKey();
-        if (key is null)
+        if (key is null || key != incarnation.SelectionKey)
         {
             _tvFailedSelectionKey = null;
             ReleasePlayniteTvConnectionWatcher();
@@ -179,14 +187,16 @@ public sealed partial class MainWindow
             return;
         }
         // Unrelated Settings saves must not make an interrupted watcher retry by itself.
-        if (string.Equals(key, _tvFailedSelectionKey, StringComparison.Ordinal)) return;
-        if (_tvConnectionWatcher != null && string.Equals(key, _tvConnectionSelectionKey, StringComparison.Ordinal)) return;
+        if (string.Equals(key, _tvFailedSelectionKey, StringComparison.Ordinal)
+            && ReferenceEquals(incarnation, _armedTvConnection)) return;
+        if (_tvConnectionWatcher != null && ReferenceEquals(incarnation, _armedTvConnection)) return;
         _tvFailedSelectionKey = null;
         ReleasePlayniteTvConnectionWatcher();
         try
         {
             _tvConnectionSelectionKey = key;
-            _initialWatcherAbsence = startupAbsence;
+            _armedTvConnection = incarnation;
+            _initialWatcherAbsence = ReferenceEquals(startupAbsence?.Incarnation, incarnation) ? startupAbsence : null;
             DisplayAreaWatcher watcher = DisplayArea.CreateWatcher();
             _tvConnectionWatcher = watcher;
             watcher.EnumerationCompleted += OnTvInitialEnumerationCompleted;
@@ -200,6 +210,7 @@ public sealed partial class MainWindow
         {
             ReleasePlayniteTvConnectionWatcher();
             _tvFailedSelectionKey = key;
+            _armedTvConnection = incarnation;
             Log.Write("Playnite TV connection watcher could not start: " + ex.GetType().Name);
         }
         TvConnectionObservationChanged?.Invoke();
@@ -210,17 +221,21 @@ public sealed partial class MainWindow
         {
             if (_tvConnectionWatcher != sender) return;
             string? stoppedKey = _tvConnectionSelectionKey;
+            var stoppedIncarnation = _armedTvConnection;
             ReleasePlayniteTvConnectionWatcher(stopNative: false);
-            if (stoppedKey is not null &&
-                string.Equals(EligibleTvConnectionSelectionKey(), stoppedKey, StringComparison.Ordinal))
+            if (stoppedKey is not null && ReferenceEquals(stoppedIncarnation, SettingsStore.Current.CommittedTvConnection)
+                && string.Equals(EligibleTvConnectionSelectionKey(), stoppedKey, StringComparison.Ordinal))
+            {
                 _tvFailedSelectionKey = stoppedKey;
+                _armedTvConnection = stoppedIncarnation;
+            }
             TvConnectionObservationChanged?.Invoke();
         });
 
     private void OnTvInitialEnumerationCompleted(DisplayAreaWatcher sender, object args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_tvConnectionWatcher != sender || _tvInitialEnumerationCompleted) return;
+            if (!OwnsTvWatcher(sender) || _tvInitialEnumerationCompleted) return;
             _tvInitialEnumerationCompleted = true;
             var startupAbsence = _initialWatcherAbsence;
             _initialWatcherAbsence = null;
@@ -234,16 +249,20 @@ public sealed partial class MainWindow
     private void OnTvDisplayAdded(DisplayAreaWatcher sender, DisplayArea args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_tvConnectionWatcher == sender && _tvInitialEnumerationCompleted)
+            if (OwnsTvWatcher(sender) && _tvInitialEnumerationCompleted)
                 QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ConnectionChanged);
         });
 
     private void OnTvDisplayRemoved(DisplayAreaWatcher sender, DisplayArea args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_tvConnectionWatcher == sender && _tvInitialEnumerationCompleted)
+            if (OwnsTvWatcher(sender) && _tvInitialEnumerationCompleted)
                 QueuePlayniteTvProbe(PlayniteTvProbeTrigger.Removal);
         });
+
+    private bool OwnsTvWatcher(DisplayAreaWatcher watcher) =>
+        ReferenceEquals(_tvConnectionWatcher, watcher)
+        && ReferenceEquals(_armedTvConnection, SettingsStore.Current.CommittedTvConnection);
 
     private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger, bool retryUnavailableInitialBaseline = false,
         StartupTvAbsence? startupAbsence = null)
@@ -251,6 +270,7 @@ public sealed partial class MainWindow
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
         if (_tvAutomaticDispatchActive || _tvConnectionWatcher is not { } watcher
+            || _armedTvConnection is not { } incarnation || !OwnsTvWatcher(watcher)
             || _tvConnectionSelectionKey is not { } selection
             || !string.Equals(selection, EligibleTvConnectionSelectionKey(), StringComparison.Ordinal)) return;
         // The real event/baseline ticket wins; an owner read never consumes,
@@ -264,7 +284,7 @@ public sealed partial class MainWindow
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
         TvConnectionObservationChanged?.Invoke();
-        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection),
+        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection, incarnation),
             retryUnavailableInitialBaseline, startupAbsence);
     }
 
@@ -273,7 +293,8 @@ public sealed partial class MainWindow
     {
         bool startupBridgeAdmitted = false;
         bool OwnsProbe() => binding.IsCurrent(_tvConnectionWatcher, _tvConnectionProbe,
-            _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey())
+            _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey(), SettingsStore.Current.CommittedTvConnection)
+            && string.Equals(_tvConnectionSelectionKey, LiveTvConnectionSelectionKey(), StringComparison.Ordinal)
             && (!startupBridgeAdmitted || startupAbsence is { } held
                 && ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 && PlayniteTvConnectionGate.IsStartupAbsenceFresh(
@@ -382,7 +403,10 @@ public sealed partial class MainWindow
     internal void StopPlayniteTvConnectionObserver()
     {
         if (_tvConnectionObserverStarted)
+        {
             SettingsStore.Current.Changed -= OnTvConnectionSettingsChanged;
+            SettingsStore.Current.CommittedTvConnectionChanged -= OnCommittedTvConnectionChanged;
+        }
         _tvConnectionObserverStarted = false;
         _pendingStartupTvAbsence = null;
         _tvFailedSelectionKey = null;
@@ -398,6 +422,7 @@ public sealed partial class MainWindow
         _tvInitialEnumerationCompleted = false;
         _initialWatcherAbsence = null;
         _tvConnectionSelectionKey = null;
+        _armedTvConnection = null;
         _tvConnectionGate.Reset();
         if (_tvConnectionWatcher is not { } watcher) return;
         _tvConnectionWatcher = null;

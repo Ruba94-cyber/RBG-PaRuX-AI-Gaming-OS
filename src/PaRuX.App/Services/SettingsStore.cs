@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using PaRuX.Contracts;
@@ -29,6 +30,33 @@ namespace PaRuX.Services
         /// <summary>Raised after any successful Save so live views can react.</summary>
         public event EventHandler? Changed;
 
+        // Object identity, not only the normalized key, distinguishes A -> B -> A.
+        // Set only from the actual committed settings, serialized under the writer gate.
+        internal sealed record TvConnectionPreference(string? SelectionKey);
+        private TvConnectionPreference _committedTvConnection = new(null);
+        internal TvConnectionPreference CommittedTvConnection => Volatile.Read(ref _committedTvConnection);
+        internal event Action? CommittedTvConnectionChanged;
+
+        private sealed record TvConnectionFields(bool ConsoleStartOnTvConnection, List<ConsoleTvEntry>? ConsoleTvs);
+
+        internal static string? TvConnectionSelectionKey(bool enabled, IEnumerable<ConsoleTvEntry?>? history)
+        {
+            if (!enabled) return null;
+            string[] selected = ConsoleTvRegistry.Sanitize(history)
+                .Where(entry => entry.Selected && PlayniteTvConnectionGate.IsStrongDisplayId(entry.StableId))
+                .Select(entry => entry.StableId.ToUpperInvariant()).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            return selected.Length == 0 ? null : string.Join('|', selected);
+        }
+
+        // Must be called under _gate. Publish before another save can commit;
+        // notifications may be delayed or reordered without reissuing authority.
+        private bool CommitTvConnection(string? key)
+        {
+            if (string.Equals(CommittedTvConnection.SelectionKey, key, StringComparison.Ordinal)) return false;
+            Volatile.Write(ref _committedTvConnection, new TvConnectionPreference(key));
+            return true;
+        }
+
         private SettingsStore() { }
 
         public void Load()
@@ -36,7 +64,7 @@ namespace PaRuX.Services
             AppPaths.EnsureCreated();
             try
             {
-                if (TryLoad(AppPaths.SettingsFile, out AppSettings? loaded)) Data = loaded;
+                if (TryLoad(AppPaths.SettingsFile, out AppSettings? loaded)) ApplyLoadedSettings(loaded);
                 else if (TryLoad(AppPaths.SettingsFile + ".bak", out loaded))
                 {
                     Data = loaded;
@@ -47,7 +75,7 @@ namespace PaRuX.Services
             catch (Exception ex)
             {
                 Log.Write("SettingsStore.Load failed: " + ex.Message);
-                Data = new AppSettings();
+                ApplyLoadedSettings(new AppSettings());
             }
         }
 
@@ -55,9 +83,26 @@ namespace PaRuX.Services
         // falling back to the previous .bak here could persist stale settings over that restore.
         internal bool ReloadPrimaryAfterRestore()
         {
-            if (!TryLoad(AppPaths.SettingsFile, out AppSettings? loaded, reportDetails: false)) return false;
-            Data = loaded;
+            bool changed;
+            lock (_gate)
+            {
+                if (!TryLoad(AppPaths.SettingsFile, out AppSettings? loaded, reportDetails: false)) return false;
+                Data = loaded;
+                changed = CommitTvConnection(TvConnectionSelectionKey(loaded.ConsoleStartOnTvConnection, loaded.ConsoleTvs));
+            }
+            if (changed) CommittedTvConnectionChanged?.Invoke();
             return true;
+        }
+
+        private void ApplyLoadedSettings(AppSettings loaded)
+        {
+            bool changed;
+            lock (_gate)
+            {
+                Data = loaded;
+                changed = CommitTvConnection(TvConnectionSelectionKey(loaded.ConsoleStartOnTvConnection, loaded.ConsoleTvs));
+            }
+            if (changed) CommittedTvConnectionChanged?.Invoke();
         }
 
         public void Save() => TrySave(notifyOnFailure: true);
@@ -67,6 +112,7 @@ namespace PaRuX.Services
         private bool TrySave(bool notifyOnFailure)
         {
             bool saved = false;
+            bool tvChanged = false;
             try
             {
                 AppPaths.EnsureCreated();
@@ -97,6 +143,9 @@ namespace PaRuX.Services
                         }
 
                         string json = JsonSerializer.Serialize(Data, JsonOpts);
+                        // Use the serialized values, not mutable Data re-read after the commit.
+                        var tv = JsonSerializer.Deserialize<TvConnectionFields>(json, JsonOpts)!;
+                        string? key = TvConnectionSelectionKey(tv.ConsoleStartOnTvConnection, tv.ConsoleTvs);
                         string tmp = AppPaths.SettingsFile + ".tmp";
                         File.WriteAllText(tmp, json);
                         // Replace atomically so a crash mid-write cannot truncate settings.
@@ -104,6 +153,7 @@ namespace PaRuX.Services
                             File.Replace(tmp, AppPaths.SettingsFile, AppPaths.SettingsFile + ".bak", true);
                         else
                             File.Move(tmp, AppPaths.SettingsFile);
+                        tvChanged = CommitTvConnection(key);
                     });
                 }
                 saved = true;
@@ -113,6 +163,7 @@ namespace PaRuX.Services
                 Log.Write("SettingsStore.Save failed: " + ex.Message);
             }
 
+            if (tvChanged) CommittedTvConnectionChanged?.Invoke();
             if (saved || notifyOnFailure) Changed?.Invoke(this, EventArgs.Empty);
             return saved;
         }

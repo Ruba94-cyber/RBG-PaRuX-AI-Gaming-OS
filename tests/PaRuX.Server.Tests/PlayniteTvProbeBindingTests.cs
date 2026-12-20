@@ -14,6 +14,7 @@ public sealed class PlayniteTvProbeBindingTests
     [InlineData("armed-selection", false)]
     [InlineData("opt-out", false)]
     [InlineData("cancelled", false)]
+    [InlineData("retired-incarnation-with-identical-key", false)]
     public async Task Selection_and_watcher_are_checked_again_after_waiting_for_status(string change, bool allowed)
     {
         object watcher = new(), replacement = new();
@@ -22,7 +23,8 @@ public sealed class PlayniteTvProbeBindingTests
         object active = watcher;
         CancellationTokenSource activeTicket = ticket;
         string? armed = "A|B", live = "A|B";
-        var binding = new PlayniteTvProbeBinding(watcher, ticket, "A|B");
+        object incarnation = new();
+        var binding = new PlayniteTvProbeBinding(watcher, ticket, "A|B", incarnation);
         var status = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int dispatched = 0;
         var check = FinishAsync();
@@ -35,6 +37,7 @@ public sealed class PlayniteTvProbeBindingTests
             case "armed-selection": armed = "A"; break;
             case "opt-out": live = null; break;
             case "cancelled": ticket.Cancel(); break;
+            case "retired-incarnation-with-identical-key": incarnation = new(); break;
         }
         status.SetResult();
         await check;
@@ -42,9 +45,9 @@ public sealed class PlayniteTvProbeBindingTests
 
         async Task FinishAsync()
         {
-            if (!binding.IsCurrent(active, activeTicket, armed, live)) return;
+            if (!binding.IsCurrent(active, activeTicket, armed, live, incarnation)) return;
             await status.Task;
-            if (binding.IsCurrent(active, activeTicket, armed, live)) dispatched++;
+            if (binding.IsCurrent(active, activeTicket, armed, live, incarnation)) dispatched++;
         }
     }
 
@@ -61,8 +64,8 @@ public sealed class PlayniteTvProbeBindingTests
         }
 
         string probe = Read("MainWindow.PlayniteTvConnection.cs");
-        Assert.Contains("new PlayniteTvProbeBinding(watcher, ticket, selection)", probe);
-        Assert.Contains("_tvConnectionSelectionKey, EligibleTvConnectionSelectionKey()", probe);
+        Assert.Contains("new PlayniteTvProbeBinding(watcher, ticket, selection, incarnation)", probe);
+        Assert.Contains("_tvConnectionSelectionKey, EligibleTvConnectionSelectionKey(), SettingsStore.Current.CommittedTvConnection)", probe);
         Assert.Contains("ownsAutomaticTv: OwnsProbe", probe);
 
         string startup = Read("MainWindow.PlayniteStartup.cs");

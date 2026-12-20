@@ -61,6 +61,7 @@ public sealed partial class MainWindow
         if (needTv)
         {
             // Read-only wait for the TV: Core may still be starting and Windows may still be enumerating a TV that just woke.
+            var hotPlugPreference = SettingsStore.Current.CommittedTvConnection;
             ConsoleStartupTvProbe.Result probe = await ConsoleStartupTvProbe.RunAsync(
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, quick ? 2 : ConsoleStartupMaxProbes,
@@ -71,7 +72,7 @@ public sealed partial class MainWindow
             tvAbsenceConfirmed = probe.TvAbsenceConfirmed;
             if (!quick)
             {
-                RememberStartupTvAbsence(probe);
+                RememberStartupTvAbsence(probe, hotPlugPreference);
                 RefreshTvSettingsFromSnapshot(probe.Snapshot);
             }
         }

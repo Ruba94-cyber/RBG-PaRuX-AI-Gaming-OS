@@ -784,8 +784,8 @@ public sealed class PlayniteTvConnectionGateTests
         }
         var watch = Source("PlayniteTvConnection");
         var logon = Source("LogonStartup");
-        Assert.Contains("RememberStartupTvAbsence(probe);", Source("ConsoleStartup"));
-        Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe);", logon);
+        Assert.Contains("RememberStartupTvAbsence(probe, hotPlugPreference);", Source("ConsoleStartup"));
+        Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe, hotPlugPreference);", logon);
         Assert.Contains("ReconcilePlayniteTvConnectionObserverCore(null)", watch);
         Assert.Contains("_initialWatcherAbsence = null;", watch);
         Assert.Contains("TrySeedStartupAbsence(absence.Review, SettingsStore.Current.Data.ConsoleTvs, first", watch);

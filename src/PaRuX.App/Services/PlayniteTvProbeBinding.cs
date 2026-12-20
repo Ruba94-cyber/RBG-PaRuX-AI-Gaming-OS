@@ -7,12 +7,12 @@ using PaRuX.Contracts;
 namespace PaRuX.Services;
 
 /// <summary>One nonrenewable TV observation scope. Only the exact watcher and ticket may carry its selection.</summary>
-internal sealed class PlayniteTvProbeBinding(object watcher, CancellationTokenSource ticket, string normalizedSelection)
+internal sealed class PlayniteTvProbeBinding(object watcher, CancellationTokenSource ticket, string normalizedSelection, object incarnation)
 {
     internal bool IsCurrent(object? currentWatcher, CancellationTokenSource? currentTicket,
-        string? armedSelection, string? liveSelection) =>
+        string? armedSelection, string? liveSelection, object currentIncarnation) =>
         ReferenceEquals(watcher, currentWatcher) && ReferenceEquals(ticket, currentTicket)
-        && !ticket.IsCancellationRequested
+        && !ticket.IsCancellationRequested && ReferenceEquals(incarnation, currentIncarnation)
         && string.Equals(normalizedSelection, armedSelection, StringComparison.Ordinal)
         && string.Equals(normalizedSelection, liveSelection, StringComparison.Ordinal);
 }

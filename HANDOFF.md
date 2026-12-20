@@ -1,3 +1,9 @@
+## 2026-12-20 — Retire stale Playnite TV events after committed preference changes
+
+The exact committed TV/auto-connection identity now fences the queued native event, topology reads, automatic dispatch admission and late local handoff effects. Changing these settings away and back no longer borrows an older absence or queued observation. A replacement watcher rebaselines without launching; successful unrelated and failed writes retain their prior scope. This does not roll back an already accepted external launch or change manual launch authorization. Focused gate/source tests: 101 passed. Production watcher and real temporary settings persistence with inert display/status/launch callbacks: 16 inherited and seven new passed, with two of seven on the comparable original. Native Windows watcher, HDMI hot-plug, sleep/resume, actual Playnite and controller acceptance: NOT RUN.
+
+Integration range base `c380157`.
+
 ## 2026-12-20 — Check the configured offline Chat fallback from the named Operator card
 
 The existing named Operator card offers a separately reviewed same-Core offline check. The Core opens only the protected installation's canonical model directory, fallback marker and the one safe leaf it names, with bounded reads and no-recall/no-reparse, hard-link and delete-pending checks; unreadable or uncertain observations stay unconfirmed. This is not package provenance or inference readiness. The named operation has a distinct one-use review and no path or filename output, general role access, personal selection, legacy discovery, download or loading. 72 mapped ASP.NET/SQLite named-account regressions, 21 focused transport and observation scenarios, and 12 extracted dialog/callback cases passed. Actual Windows handles, native ACL/DPAPI/WinUI and model execution: NOT RUN.

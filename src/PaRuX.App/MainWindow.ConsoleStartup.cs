@@ -29,6 +29,7 @@ public sealed partial class MainWindow
             ConsoleTvSimulation.Mode simulation = ConsoleTvSimulation.FromEnvironment();   // Debug/test seam only; Off in Release
             await MigrateLegacyTvChoiceAsync();
             // Any selected TV (from the persistent list) that is connected counts; no TV selected means nothing to wait for.
+            var hotPlugPreference = SettingsStore.Current.CommittedTvConnection;
             ConsoleStartupTvProbe.Result probe = await ConsoleStartupTvProbe.RunAsync(
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, ConsoleStartupMaxProbes,
@@ -38,7 +39,7 @@ public sealed partial class MainWindow
             if (probe.TvPresent) _reviewedTvStartupClaimed = true;
             if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
-            RememberStartupTvAbsence(probe);
+            RememberStartupTvAbsence(probe, hotPlugPreference);
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
 
             var current = SettingsStore.Current.Data;
