@@ -89,10 +89,21 @@ public static class SavedRepoSymbolSearchPolicy
     public static bool IsSafeName(string? name) =>
         name is { Length: > 0 and <= MaximumNameLength } && !string.IsNullOrWhiteSpace(name) && IsSafeText(name);
 
-    public static bool IsSafeRelativePath(string? path) =>
-        path is { Length: > 0 and <= MaximumPathLength } && !path.Contains('\\') && !path.Contains(':')
-        && path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && part is not ("." or ".."))
-        && IsSafeText(path);
+    public static bool IsSafeRelativePath(string? path)
+    {
+        if (path is not { Length: > 0 and <= MaximumPathLength }) return false;
+        ReadOnlySpan<char> remaining = path.AsSpan();
+        if (remaining.IndexOfAny('\\', ':') >= 0) return false;
+        while (true)
+        {
+            int slash = remaining.IndexOf('/');
+            ReadOnlySpan<char> component = slash < 0 ? remaining : remaining[..slash];
+            if (component.IsWhiteSpace() || component is "." or "..") return false;
+            if (slash < 0) break;
+            remaining = remaining[(slash + 1)..];
+        }
+        return IsSafeText(path);
+    }
 
     private static bool IsSafeText(string value)
     {

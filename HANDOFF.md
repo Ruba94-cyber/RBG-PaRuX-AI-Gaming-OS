@@ -1,3 +1,9 @@
+## 2026-12-20 — Avoid allocating saved-symbol path components
+
+Actual linked SQLite saved-symbol reader and path equivalence xUnit passed 56/56, including all 65,536 individual UTF-16 code units and malformed segments. Across 20 alternating pairs per synthetic workload all ordered results and truncation were identical. The common query p50/p95 were 419.20/528.78 to 382.78/457.63 ms, with 38.40 MB less median current-thread allocation; rare and no-result median latency did not improve. No native Windows, live indexing or comparative acceptance run.
+
+Base `f31efee`.
+
 ## 2026-12-20 — Bind media publisher pages to the admitted search query
 
 Actual linked media discovery provider with controlled transport and xUnit passed 36/36 versus 18/36 on the exact original baseline. Public metadata-only first-page observations returned HTTP 200 and verified the publisher's projection-key alias in the continuation link. Live second-page completion remains NOT RUN; a separate two-page smoke attempt timed out on the first request. No weights, accounts, native WinUI or renderer were used.
