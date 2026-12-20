@@ -1,3 +1,9 @@
+## 2026-12-20 — Compare complete managed GGUF sets with current publisher metadata
+
+Update Manager adds an explicit cancellable whole-set check for exactly admitted managed GGUF rows. The desktop-owner advisory and the held comparison bind the full ordered group, including each shard's exact publisher pin, size and observed local stamp. A replaced same-size later shard cannot borrow first-shard approval. The check is single-flight, sequential and bounded; the same attested Core, original Internet consent and Gaming gates apply. Exact current Standard publisher metadata and the immutable tree must match the layout and complete pins. Changed-byte counts and unchanged bytes are read-only; there is no download, staging, installation, promotion or recommendation. Actual linked Core and disposable held files with inert publisher replies: 41 passed (19 inherited). Extracted desktop callback and strict transport: nine passed. Native Windows, real publisher calls, actual inference and whole-set update installation: NOT RUN.
+
+Integration range base `4a124f7`.
+
 ## 2026-12-20 — Retire stale Playnite TV events after committed preference changes
 
 The exact committed TV/auto-connection identity now fences the queued native event, topology reads, automatic dispatch admission and late local handoff effects. Changing these settings away and back no longer borrows an older absence or queued observation. A replacement watcher rebaselines without launching; successful unrelated and failed writes retain their prior scope. This does not roll back an already accepted external launch or change manual launch authorization. Focused gate/source tests: 101 passed. Production watcher and real temporary settings persistence with inert display/status/launch callbacks: 16 inherited and seven new passed, with two of seven on the comparable original. Native Windows watcher, HDMI hot-plug, sleep/resume, actual Playnite and controller acceptance: NOT RUN.

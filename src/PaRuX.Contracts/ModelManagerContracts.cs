@@ -212,6 +212,9 @@ public sealed class ManagedModelSplitInfo
     public List<string> PartFileNames { get; set; } = new();
     /// <summary>1-based indexes absent from the library. Empty when Complete.</summary>
     public List<int> MissingPartIndexes { get; set; } = new();
+    /// <summary>Opt-in desktop owner advisory fingerprint of the ordered recorded split parts. Not a byte check or authority.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpdateReviewFingerprint { get; set; }
 }
 
 /// <summary>One part of a split model as listed by a Hugging Face repository.</summary>

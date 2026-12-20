@@ -895,7 +895,21 @@ namespace PaRuX.Views
 
         private async Task RefreshModelsAsync(object revision)
         {
-            List<ManagedModelInfo> models = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
+            List<ManagedModelInfo> models;
+            WorkflowQueueIdentity? reviewedPeer = PaRuXServerController.TryReadReviewedCoreIdentity();
+            if (reviewedPeer is { } peer)
+            {
+                // Capture an independently attested inventory for the new
+                // review lane; the existing informational list may still load normally.
+                try { models = await ModelDownloadClient.Current.ReadReviewedManagedModelsAsync(peer, CancellationToken.None, includeSplitUpdateReview: true); }
+                catch
+                {
+                    if (!_session.IsCurrent(revision)) return;
+                    reviewedPeer = null;
+                    models = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
+                }
+            }
+            else models = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
             if (!_session.IsCurrent(revision)) return;
             _models.Children.Clear();
             AddSavedModelOffers(revision);
@@ -916,10 +930,13 @@ namespace PaRuX.Views
                     FontSize = 12,
                     Opacity = 0.76
                 };
+                UIElement content = detail;
+                if (reviewedPeer is not null && ReviewedSplitUpdatePolicy.Capture(model) is { } split)
+                    content = BuildWholeSplitReview(revision, reviewedPeer, split, detail);
                 _models.Children.Add(new Expander
                 {
                     Header = ModelHubRowPresentation.CompactManualLabel(model.Alias, model.FileName),
-                    Content = detail,
+                    Content = content,
                     IsExpanded = false
                 });
             }
@@ -929,6 +946,98 @@ namespace PaRuX.Views
                     Text = T("Showing the first 30 files. Open Model Hub to browse all installed models.", "Mostrati i primi 30 file. Apri il Model Hub per sfogliare tutti i modelli installati."),
                     TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72
                 });
+        }
+
+        private CancellationTokenSource? _wholeSplitReview;
+
+        private UIElement BuildWholeSplitReview(object revision, WorkflowQueueIdentity peer,
+            ManagedSplitUpdateReviewRequest selection, TextBlock detail)
+        {
+            var panel = new StackPanel { Spacing = 6 };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+            var notice = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+            var review = new Button { Content = T("Check this whole set online", "Controlla online tutto il set") };
+            var cancel = new Button { Content = T("Cancel check", "Annulla controllo"), Visibility = Visibility.Collapsed };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(review, "UpdateManager_CheckWholeSplitSet");
+            panel.Children.Add(detail);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("Checks every installed shard and reads public publisher metadata. No model is downloaded or installed.",
+                    "Controlla ogni parte installata e legge i metadati pubblici dell’editore. Non scarica né installa alcun modello."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            panel.Children.Add(review);
+            panel.Children.Add(cancel);
+            panel.Children.Add(status);
+            panel.Children.Add(notice);
+            bool Owns() => _session.IsCurrent(revision) && IsLoaded && review.IsLoaded
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+            review.Click += async (_, _) => await RunButtonBusyAsync(review, T("Checking…", "Controllo…"), async () =>
+            {
+                if (!Owns()) return;
+                if (_wholeSplitReview is not null)
+                {
+                    notice.Text = T("Another whole-set check is in progress.", "È in corso un altro controllo di un set completo.");
+                    return;
+                }
+                using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(4.5));
+                _wholeSplitReview = lifetime;
+                void Stop(object sender, RoutedEventArgs args) => lifetime.Cancel();
+                review.Unloaded += Stop;
+                cancel.Click += Stop;
+                cancel.Visibility = Visibility.Visible;
+                notice.Text = string.Empty;
+                try
+                {
+                    ManagedSplitUpdateReview reply = await ModelDownloadClient.ReadManagedSplitUpdateAsync(peer, selection, lifetime.Token);
+                    if (!Owns() || lifetime.IsCancellationRequested) return;
+                    if (reply.Status is "changed" or "unchanged")
+                        status.Text = T("Last verified: ", "Ultima verifica: ") + DateTimeOffset.Now.ToString("g")
+                            + " · " + WholeSplitReviewText(reply);
+                    else notice.Text = WholeSplitReviewText(reply);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (Owns()) notice.Text = T("Check cancelled or timed out. No models were changed.",
+                        "Controllo annullato o scaduto. Nessun modello è stato modificato.");
+                }
+                catch (Exception)
+                {
+                    if (_session.IsCurrent(revision) && IsLoaded && review.IsLoaded)
+                        notice.Text = T("The same Core could not confirm the set. Refresh Update Manager; nothing was changed.",
+                            "Lo stesso Core non ha potuto confermare il set. Aggiorna il Gestore aggiornamenti; nulla è stato modificato.");
+                }
+                finally
+                {
+                    review.Unloaded -= Stop;
+                    cancel.Click -= Stop;
+                    cancel.Visibility = Visibility.Collapsed;
+                    if (ReferenceEquals(_wholeSplitReview, lifetime)) _wholeSplitReview = null;
+                }
+            });
+            return panel;
+        }
+
+        private static string WholeSplitReviewText(ManagedSplitUpdateReview reply)
+        {
+            string note = T(" No download or install is offered here.", " Qui non viene proposto alcun download o installazione.");
+            if (reply.Status is "unchanged" or "changed")
+            {
+                string result = reply.Status == "unchanged"
+                    ? T("All local shards match the current publisher bytes.", "Tutte le parti locali corrispondono ai file attuali dell’editore.")
+                    : T("Changed publisher shards: ", "Parti dell’editore cambiate: ") + reply.ChangedParts + "/" + reply.Reviewed.PartCount + ".";
+                return result + " " + T("Publisher revision ", "Revisione dell’editore ") + reply.PublisherRevision
+                    + " · " + reply.PublisherLicense + " · " + reply.PublisherTotalBytes?.ToString("N0") + " bytes." + note;
+            }
+            return reply.Status switch
+            {
+                "selection_unavailable" => T("The exact installed set could not be verified.", "Impossibile verificare il set installato esatto."),
+                "publisher_layout_unavailable" => T("The publisher layout changed or is incomplete.", "La struttura dell’editore è cambiata o è incompleta."),
+                "internet_unavailable" => T("Current Internet permission is required for this check.", "Per questo controllo serve il consenso Internet attuale."),
+                "gaming" => T("This check is unavailable in Gaming Mode.", "Questo controllo non è disponibile in Modalità gioco."),
+                "busy" => T("Another whole-set check is in progress.", "È in corso un altro controllo di un set completo."),
+                _ => T("Current publisher evidence could not be verified.", "Impossibile verificare i metadati attuali dell’editore.")
+            } + note;
         }
 
         private void AddSavedModelOffers(object revision)

@@ -599,6 +599,17 @@ public static class RuntimeHardwareEndpointExtensions
             return Results.Ok(await discovery.CheckAllAsync(ct));
         });
 
+        var splitReview = new ManagedSplitUpdateReviewService(ModelDownloadService.ModelsDirectory,
+            app.Services.GetRequiredService<InternetSettingsService>(),
+            modelDownloads.ReadVerifiedManagedSplitPublisherAsync, GamingHardOffWatch.MarkerActive);
+        app.MapPost(ManagedSplitUpdateReviewService.Route, async (ManagedSplitUpdateReviewRequest request,
+            HttpContext context, CancellationToken ct) =>
+        {
+            if (!IsDesktopOwner(context)) return DesktopOnly();
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await splitReview.ReadAsync(request, ct).ConfigureAwait(false));
+        });
+
         app.MapPost("/api/v1/updates/models/install", (
             ManagedModelUpdateInstallRequest request,
             HttpContext context) =>

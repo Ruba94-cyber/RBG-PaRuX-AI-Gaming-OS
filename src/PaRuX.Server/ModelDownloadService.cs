@@ -624,7 +624,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// </summary>
     public IReadOnlyList<ManagedModelInfo> ListManagedLibrary() => BuildLibrary(includeIncomplete: true);
 
-    private static IReadOnlyList<ManagedModelInfo> BuildLibrary(bool includeIncomplete)
+    internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForSplitUpdateReview() =>
+        BuildLibrary(includeIncomplete: false, includeSplitUpdateReview: true);
+
+    private static IReadOnlyList<ManagedModelInfo> BuildLibrary(bool includeIncomplete, bool includeSplitUpdateReview = false)
     {
         if (!Directory.Exists(ModelsDirectory)) return Array.Empty<ManagedModelInfo>();
         try
@@ -689,8 +692,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     PartFileNames = group.Parts.Select(p => p.Path).ToList(),
                     MissingPartIndexes = group.MissingPartIndexes.ToList()
                 };
+                var observations = group.Parts.Select(part => ObserveProjectorIdentity(byName[part.Path])).ToArray();
+                if (includeSplitUpdateReview && group.Complete)
+                    model.SplitSet.UpdateReviewFingerprint = ManagedSplitSetAdmission.CaptureRecordedUpdateReview(observations)?.Fingerprint();
                 model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
-                    group.Parts.Select(part => ObserveProjectorIdentity(byName[part.Path])).ToArray(), projectors, group.Complete);
+                    observations, projectors, group.Complete);
                 result.Add(model);
             }
 
@@ -1016,7 +1022,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private const int MaxHubApiRedirects = 3;
 
     private async Task<HfModelDetail?> FetchHfModelDetailAsync(string repoId, CancellationToken ct,
-        RuntimeDependencyInternetAdmission? planInternet = null, bool strictManual = false, bool requireUngated = false)
+        RuntimeDependencyInternetAdmission? planInternet = null, bool strictManual = false, bool requireUngated = false, bool exactWholeResponse = false)
     {
         HttpClient transport = requireUngated ? RequireAnonymousGuidedTransport() : strictManual ? _manualPublicMetadata : _http;
         if (strictManual && (transport.DefaultRequestHeaders.Authorization is not null
@@ -1044,6 +1050,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                         strictManual ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, network), network);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
+                    if (exactWholeResponse) throw new InvalidDataException(ManualListingUnavailable);
                     Uri next = location.IsAbsoluteUri ? location : new Uri(uri, location);
                     if (hop >= MaxHubApiRedirects
                         || next.Scheme != Uri.UriSchemeHttps
@@ -1056,11 +1063,19 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 }
                 if (strictManual && (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > ManualListingByteLimit))
                     throw new InvalidDataException(ManualListingUnavailable);
+                if (exactWholeResponse && (response.StatusCode != HttpStatusCode.OK
+                    || response.RequestMessage?.RequestUri is { } final && final != uri
+                    || response.Headers.NonValidated.Contains("Content-Range")
+                    || response.Content.Headers.NonValidated.Contains("Content-Range")))
+                    throw new InvalidDataException(ManualListingUnavailable);
                 response.EnsureSuccessStatusCode();
                 await using Stream stream = await response.Content.ReadAsStreamAsync(network);
                 if (!strictManual)
                     return await JsonSerializer.DeserializeAsync<HfModelDetail>(stream, JsonOptions, network);
-                HfModelDetail detail = await ReadStrictManualListingAsync(stream, network, requireUngated).ConfigureAwait(false);
+                using var observed = exactWholeResponse ? new BoundedReadStream(stream, ManualListingByteLimit) : null;
+                HfModelDetail detail = await ReadStrictManualListingAsync(observed ?? stream, network, requireUngated).ConfigureAwait(false);
+                if (observed is not null && response.Content.Headers.ContentLength is { } declared && declared != observed.BytesRead)
+                    throw new InvalidDataException(ManualListingUnavailable);
                 network.ThrowIfCancellationRequested();
                 return detail;
             }
@@ -1089,6 +1104,22 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             strictManual: false, textWeightsOnly: true).ConfigureAwait(false)).Plan;
     }
 
+    // Existing anonymous/ungated publisher resolver plus exact paged tree
+    // verification, without ever entering any download planner dispatch path.
+    internal async Task<ModelDownloadPlan> ReadVerifiedManagedSplitPublisherAsync(string repoId, string setName,
+        string directory, int partCount, RuntimeDependencyInternetAdmission internet, CancellationToken ct)
+    {
+        RequireGuidedTextSelection(setName, directory, partCount);
+        ModelDownloadPlan initial = (await ReadDownloadPlanObservationAsync(repoId, null, ct, setName, directory, partCount,
+            internet, strictManual: false, textWeightsOnly: true, exactWholeResponse: true).ConfigureAwait(false)).Plan;
+        if (!initial.Complete || initial.PartCount != partCount || initial.Parts.Count != partCount)
+            return initial; // The owner comparison reports the changed/incomplete layout.
+        await GuidedGgufPublisherTree.VerifyAsync(RequireAnonymousGuidedTransport(), initial, ct,
+            send => StartPlanOperation(internet, send, ct), requireExactSplitLayout: true).ConfigureAwait(false);
+        CheckPlanInternet(internet, ct);
+        return initial;
+    }
+
     private static void RequireGuidedTextSelection(string? setName, string? directory, int? partCount)
     {
         if (partCount is not (>= 1 and <= 120) || string.IsNullOrWhiteSpace(setName) || directory is null)
@@ -1104,7 +1135,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private async Task<(ModelDownloadPlan Plan, ManualPublisherLicense? Terms)> ReadDownloadPlanObservationAsync(
         string repoId, string? quantization, CancellationToken ct, string? setName,
         string? directory, int? partCount, RuntimeDependencyInternetAdmission? planInternet, bool strictManual,
-        bool textWeightsOnly = false)
+        bool textWeightsOnly = false, bool exactWholeResponse = false)
     {
         string[] repoParts = (repoId ?? string.Empty).Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (repoParts.Length != 2 || repoParts.Any(part => !IsSafeRepoPart(part)))
@@ -1112,7 +1143,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string safeRepoId = repoParts[0] + "/" + repoParts[1];
 
         HfModelDetail? detail = await FetchHfModelDetailAsync(safeRepoId, ct, planInternet,
-            strictManual: strictManual || textWeightsOnly, requireUngated: textWeightsOnly);
+            strictManual: strictManual || textWeightsOnly, requireUngated: textWeightsOnly, exactWholeResponse: exactWholeResponse);
         if (detail != null && !string.Equals(detail.Id, safeRepoId, textWeightsOnly
                 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The publisher listing did not identify the requested repository.");

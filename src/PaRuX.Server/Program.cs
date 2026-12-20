@@ -3816,11 +3816,15 @@ app.MapGet("/api/v1/models/budget", async (ModelDownloadService models) => Resul
 app.MapGet("/api/v1/models/downloads", (ModelDownloadService models, HttpContext context) =>
     Results.Ok(models.ListForPrincipal(DesktopOwnerRouteExtensions.IsDesktopOwner(context))));
 
-app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmarkService benchmarks, HttpContext context) =>
+app.MapGet("/api/v1/models/library", (bool? includeSplitUpdateReview, ModelDownloadService models,
+    ModelBenchmarkService benchmarks, HttpContext context) =>
 {
-    IReadOnlyList<ManagedModelInfo> library = models.ListManagedModels();
-    var byPath = ModelBenchmarkService.UniqueInstalledSummariesByPath(benchmarks.ListModels());
     bool owner = DesktopOwnerRouteExtensions.IsDesktopOwner(context);
+    bool inspectSplitUpdates = owner && includeSplitUpdateReview == true;
+    if (inspectSplitUpdates) context.Response.Headers.CacheControl = "no-store";
+    IReadOnlyList<ManagedModelInfo> library = inspectSplitUpdates
+        ? models.ListManagedModelsForSplitUpdateReview() : models.ListManagedModels();
+    var byPath = ModelBenchmarkService.UniqueInstalledSummariesByPath(benchmarks.ListModels());
     DateTime observedUtc = DateTime.UtcNow;
     foreach (ManagedModelInfo model in library)
     {

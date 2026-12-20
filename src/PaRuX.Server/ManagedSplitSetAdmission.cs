@@ -36,8 +36,13 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
 
     internal sealed record Result(string State, ManagedSplitSetAdmission? Admission = null);
 
+    internal static Task<Result> OpenAsync(string managedDirectory, string modelPath, CancellationToken ct,
+        int directoryEntryLimit = MaximumInspectedDirectoryEntries) =>
+        OpenAsync(managedDirectory, modelPath, ct, long.MaxValue, directoryEntryLimit);
+
     internal static async Task<Result> OpenAsync(string managedDirectory, string modelPath, CancellationToken ct,
-        int directoryEntryLimit = MaximumInspectedDirectoryEntries)
+        long maximumAggregateBytes, int directoryEntryLimit = MaximumInspectedDirectoryEntries,
+        Func<ManagedSplitSetAdmission, bool>? beforeHash = null)
     {
         ct.ThrowIfCancellationRequested();
         if (directoryEntryLimit is < 1 or > MaximumInspectedDirectoryEntries) return new("ownership_unavailable");
@@ -49,6 +54,11 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
 
         var snapshot = Observe(directory, Path.GetFileName(path), directoryEntryLimit);
         if (snapshot.Pins is not { } pins) return new(snapshot.State);
+        foreach (Pin pin in pins)
+        {
+            if (pin.Size > maximumAggregateBytes) return new("managed_split_unverified");
+            maximumAggregateBytes -= pin.Size;
+        }
 
         ManagedSplitSetAdmission? admission = new(directory, Path.GetFileName(path), pins, directoryEntryLimit);
         try
@@ -69,6 +79,7 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
                     return new("managed_split_unverified");
             }
 
+            if (beforeHash is not null && !beforeHash(admission)) return new("managed_split_unverified");
             foreach (var lease in admission._leases)
             {
                 var digest = await SHA256.HashDataAsync(lease.Stream, ct).ConfigureAwait(false);
@@ -116,6 +127,70 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return false; }
+    }
+
+    internal sealed record ReviewPart(string FileName, string PublisherPath, string Sha256, long Size, DateTime WriteUtc);
+    internal sealed record ReviewSnapshot(string RepoId, string Revision, string License, ReviewPart[] Parts)
+    {
+        internal string Fingerprint() => Convert.ToHexStringLower(SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(this)));
+    }
+
+    // Shared projection for advisory inventory and the hashed held observation.
+    // Extra per-shard provenance is never sent to Desktop.
+    internal static ReviewSnapshot? CaptureRecordedUpdateReview(
+        IReadOnlyList<ManagedProjectorAdvisory.Observation> observed)
+    {
+        if (observed.Count is < 2 or > MaximumParts) return null;
+        string? repo = null, revision = null, license = null, folder = null, stem = null;
+        var parts = new ReviewPart[observed.Count];
+        for (int i = 0; i < parts.Length; ++i)
+        {
+            var item = observed[i];
+            if (!item.CurrentOrdinaryFile || item.Record is not { } saved
+                || !ModelDownloadProvenanceManifestStore.IsSafeFileName(item.Name)
+                || !GgufFileNaming.TryParseSplitPart(item.Name, out var shard)
+                || shard.Index != i + 1 || shard.Total != parts.Length
+                || saved.LicenseMetadataStatus != ModelLicenseMetadataStatus.Declared
+                || saved.PublisherDeclaredLicense is not { } declared
+                || !ModelLicenseReviewRules.IsConservativePermissiveSpdx(declared)
+                || !ModelDiscoveryIdentity.IsSafeRepoId(saved.RepoId)
+                || ModelRevisionIdentity.Normalize(saved.Revision) is not { } pinRevision || pinRevision != saved.Revision
+                || !CandidateUtilityReviewedPublisherPin.IsCanonical(saved.ExpectedSha256, saved.SizeBytes)
+                || saved.ExpectedSha256 != saved.ComputedSha256 || saved.IntegrityStatus != "verified"
+                || saved.RepoFilePath is not { } path || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
+                || path[(path.LastIndexOf('/') + 1)..] != item.Name
+                || saved.FileLastWriteUtc.Kind != DateTimeKind.Utc || saved.FileLastWriteUtc == default
+                || saved.PinnedSourceUrl != ModelDiscoveryIdentity.PinnedUrl(saved.RepoId, pinRevision, path))
+                return null;
+            string directory = path[..Math.Max(0, path.LastIndexOf('/'))];
+            if (i == 0) (repo, revision, license, folder, stem) = (saved.RepoId, pinRevision, declared, directory, shard.SetKey);
+            else if (repo != saved.RepoId || revision != pinRevision || license != declared
+                || folder != directory || stem != shard.SetKey)
+                return null;
+            parts[i] = new(item.Name, path, saved.ExpectedSha256!, saved.SizeBytes, saved.FileLastWriteUtc);
+        }
+        return new(repo!, revision!, license!, parts);
+    }
+
+    internal ReviewSnapshot? CaptureUpdateReview(CancellationToken ct)
+    {
+        if (!RequireCurrent(ct)
+            || ModelDownloadProvenanceManifestStore.ReadForSplitAdmission(_directory) is not { } manifest)
+            return null;
+        var rows = new ManagedProjectorAdvisory.Observation[_pins.Length];
+        for (int i = 0; i < _pins.Length; ++i)
+        {
+            ct.ThrowIfCancellationRequested();
+            Pin pin = _pins[i];
+            if (!manifest.Entries.TryGetValue(pin.FileName, out var saved)
+                || saved.RepoId != pin.RepoId || saved.Revision != pin.Revision || saved.RepoFilePath != pin.RepoPath
+                || saved.PinnedSourceUrl != pin.PinnedUrl || saved.ExpectedSha256 != pin.Sha256
+                || saved.SizeBytes != pin.Size || saved.FileLastWriteUtc != pin.Stamp)
+                return null;
+            rows[i] = new(pin.FileName, saved, true);
+        }
+        return CaptureRecordedUpdateReview(rows);
     }
 
     private static Snapshot Observe(string directory, string entry, int directoryEntryLimit)

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
@@ -15,7 +16,8 @@ internal static class GuidedGgufPublisherTree
     private const string Failure = "The complete verified publisher tree is unavailable. Nothing was downloaded.";
 
     internal static async Task<ModelDownloadPlan> VerifyAsync(HttpClient client, ModelDownloadPlan reviewed,
-        CancellationToken ct, Func<Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? start = null)
+        CancellationToken ct, Func<Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? start = null,
+        bool requireExactSplitLayout = false)
     {
         if (client.DefaultRequestHeaders.Authorization is not null
             || !ModelDiscoveryIdentity.IsSafeRepoId(reviewed.RepoId)
@@ -42,12 +44,16 @@ internal static class GuidedGgufPublisherTree
                 using HttpResponseMessage response = await (start is null ? Send() : start(Send)).ConfigureAwait(false);
                 if (response.StatusCode != HttpStatusCode.OK
                     || response.RequestMessage?.RequestUri is { } final && final != requestUri
-                    || response.Content.Headers.ContentLength > MaxPageBytes)
+                    || response.Content.Headers.ContentLength > MaxPageBytes
+                    || requireExactSplitLayout && (response.Headers.NonValidated.Contains("Content-Range")
+                        || response.Content.Headers.NonValidated.Contains("Content-Range")))
                     throw new InvalidDataException(Failure);
                 await using Stream input = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
                 using var bounded = new BoundedReadStream(input, MaxPageBytes);
                 using JsonDocument document = await JsonDocument.ParseAsync(bounded,
                     new JsonDocumentOptions { MaxDepth = 16 }, budget.Token).ConfigureAwait(false);
+                if (requireExactSplitLayout && response.Content.Headers.ContentLength is { } length && length != bounded.BytesRead)
+                    throw new InvalidDataException(Failure);
                 AppendPage(document.RootElement, paths, files, budget.Token);
                 int rows = document.RootElement.GetArrayLength();
                 Uri? next = Next(response, route, requestUri);
@@ -58,6 +64,12 @@ internal static class GuidedGgufPublisherTree
                 if (next is null)
                 {
                     budget.Token.ThrowIfCancellationRequested();
+                    if (requireExactSplitLayout && files.Any(file =>
+                        GgufFileNaming.TryParseSplitPart(file.Path, out var part)
+                        && part.Total != reviewed.PartCount
+                        && string.Equals(part.SetKey, reviewed.SetName, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(file.Path[..Math.Max(0, file.Path.LastIndexOf('/'))], reviewed.Directory, StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException(Failure);
                     ModelDownloadPlan verified = ModelDownloadPlanner.Plan(reviewed.RepoId, revision, files,
                         reviewed.Quantization, setName: reviewed.SetName, directory: reviewed.Directory,
                         partCount: reviewed.PartCount, textWeightsOnly: reviewed.TextWeightsOnly);

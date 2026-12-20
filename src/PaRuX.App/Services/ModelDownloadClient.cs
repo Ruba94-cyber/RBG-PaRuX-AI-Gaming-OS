@@ -658,17 +658,38 @@ namespace PaRuX.Services
         public Task<List<ManagedModelInfo>> ListManagedModelsAsync(CancellationToken ct) =>
             SendAsync<List<ManagedModelInfo>>(HttpMethod.Get, "/api/v1/models/library", null, ct);
 
+        internal static async Task<ManagedSplitUpdateReview> ReadManagedSplitUpdateAsync(
+            WorkflowQueueIdentity reviewedCore, ManagedSplitUpdateReviewRequest review, CancellationToken ct)
+        {
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            const int maximumReplyBytes = 8 * 1024;
+            using HttpClient client = CreateRecommendationPeerClient(reviewedCore, TimeSpan.FromMinutes(4.5), maximumReplyBytes);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(reviewedCore.Endpoint, "/api/v1/updates/models/review-split"))
+            {
+                Content = JsonContent.Create(review)
+            };
+            request.Headers.Add("X-PaRuX-Token", reviewedCore.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.Headers.CacheControl is not { NoStore: true })
+                throw new LocalAiException("Core did not confirm a current whole-set review.");
+            var reply = await CandidateManualChatReview.ReadWholeReviewedReplyAsync<ManagedSplitUpdateReview>(
+                response, maximumReplyBytes, "Core did not return a whole set comparison.", ct).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            return ReviewedSplitUpdatePolicy.Matches(review, reply) ? reply
+                : throw new LocalAiException("Core did not confirm the exact reviewed split model.");
+        }
+
         // Explicit Chat picker refresh observes the already-running local
         // inventory only. Never start Core or retry on a replacement process.
         internal async Task<List<ManagedModelInfo>> ReadReviewedManagedModelsAsync(
-            WorkflowQueueIdentity peer, CancellationToken ct)
+            WorkflowQueueIdentity peer, CancellationToken ct, bool includeSplitUpdateReview = false)
         {
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw new LocalAiException("The local inventory Core changed.");
             List<ManagedModelInfo> models = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
-                peer, "/api/v1/models/library", null, ct, method: HttpMethod.Get,
-                maximumResponseBytes: 4 * 1024 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                peer, includeSplitUpdateReview ? "/api/v1/models/library?includeSplitUpdateReview=true" : "/api/v1/models/library",
+                null, ct, method: HttpMethod.Get, maximumResponseBytes: 4 * 1024 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw new LocalAiException("The local inventory Core changed.");
