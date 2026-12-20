@@ -1,3 +1,9 @@
+## 2026-12-20 — Add bounded Corporate account metadata codec
+
+Actual built-in JSON codec and pure registry xUnit passed 33/33, including 15 codec checks and 18 existing registry regressions. Independently supplied installation identity, exact names and roles, bounds and deterministic generation round-trip are covered. No filesystem, protected storage, credentials, anti-rollback, authentication or native Windows run.
+
+Base `b71be14`.
+
 ## 2026-12-20 — Add bounded Corporate human account registry primitives
 
 The actual pure registry aggregate and xUnit passed 18/18. It validates canonical bounded human labels, explicit non-owner roles and opaque installation and account identities; the exact revision and account generation derive a revocation transition without mutating its previous snapshot. Default account formatting omits account data. No authentication, session, persistence, route, permissions or native Windows run.
