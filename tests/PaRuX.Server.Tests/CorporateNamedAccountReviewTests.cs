@@ -410,13 +410,13 @@ public sealed partial class CorporateNamedAccountReviewTests
         Post(app, CorporateNamedAccountSetup.Route, payload, context);
 
     private static async Task<(int Status, string Body)> Post(WebApplication app, string path, string payload, HttpContext? context,
-        Action<string, string, string>? audit = null)
+        Action<string, string, string>? audit = null, bool dropReply = false)
     {
         context ??= Principal("desktop");
         var route = Route(app, path, "POST");
         Assert.Equal(new[] { "POST" }, route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
         Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
-        await using var body = new MemoryStream();
+        await using var body = dropReply ? new DroppedNamedReply() : new MemoryStream();
         await using var request = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(payload));
         context.Request.Path = path;
         context.Request.Method = HttpMethods.Post;
@@ -428,6 +428,15 @@ public sealed partial class CorporateNamedAccountReviewTests
         if (audit is null) await route.RequestDelegate!(context);
         else await CorporateAuditMiddleware.InvokeAsync(context, route.RequestDelegate!, audit);
         return (context.Response.StatusCode, System.Text.Encoding.UTF8.GetString(body.ToArray()));
+    }
+
+    private sealed class DroppedNamedReply : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException("Synthetic response loss.");
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException(new IOException("Synthetic response loss."));
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException(new IOException("Synthetic response loss."));
     }
 
     [Theory]
@@ -886,6 +895,93 @@ public sealed partial class CorporateNamedAccountReviewTests
             action = revoke ? CorporateNamedAccountAccess.Revoke : CorporateNamedAccountAccess.Change,
             newRole = revoke ? null : newRole, newEnabled = revoke ? (bool?)null : newEnabled
         });
+
+    [Theory]
+    [InlineData(CorporateNamedAccountAccess.Change)]
+    [InlineData(CorporateNamedAccountAccess.Revoke)]
+    [InlineData(CorporateNamedAccountAccess.Recover)]
+    public async Task Named_access_receipt_recovers_only_a_committed_exact_confirmation_after_lost_delivery(string action)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        var account = vault.Enroll(owner, new(installation, 0), "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret").Account!;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        string selection = await AccessSelection(app);
+        var proposal = await Act(app, action == CorporateNamedAccountAccess.Recover
+            ? RecoveryProposal(selection) : AccessProposal(selection, revoke: action == CorporateNamedAccountAccess.Revoke));
+        Assert.Equal("ready", proposal.State);
+        string nonce = proposal.Review!;
+        string check = JsonSerializer.Serialize(new { checkReceipt = nonce });
+        Assert.Equal("unavailable", (await Act(app, check)).State);
+        Assert.Equal(1, vault.ReadReviewedAccounts(owner)!.Revision);
+        string confirmation = action == CorporateNamedAccountAccess.Recover ? RecoveryConfirm(nonce) : AccessConfirm(nonce);
+
+        // A transport failure after the SQLite commit must not cancel the stored result.
+        await Assert.ThrowsAsync<IOException>(() => Post(app, CorporateNamedAccountAccess.Route,
+            confirmation, Principal("desktop"), dropReply: true));
+
+        Assert.Equal(2, sandbox.Open().ReviewAccounts(owner).Accounts!.Revision);
+        Assert.Equal("review-changed", (await Act(app, confirmation)).State);
+        var sibling = Principal("device:fixture");
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route, check, sibling)).Status);
+        Assert.Equal("unavailable", (await Act(app, JsonSerializer.Serialize(new { checkReceipt = new string('B', 32) }))).State);
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route,
+            JsonSerializer.Serialize(new { checkReceipt = nonce, review = nonce }), null)).Status);
+        var exactContext = Principal("desktop");
+        var result = await Post(app, CorporateNamedAccountAccess.Route, check, exactContext);
+        Assert.Equal("no-store", exactContext.Response.Headers.CacheControl.ToString());
+        Assert.Equal(new CorporateNamedAccountSetup("applied", null), Parse(result));
+        Assert.DoesNotContain(account.Id, result.Body);
+        Assert.DoesNotContain("Exact Fixture", result.Body);
+        Assert.DoesNotContain(nonce, result.Body);
+        Assert.Equal(2, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
+
+    [Fact]
+    public async Task Named_access_receipt_never_crosses_retirement_restart_or_lifetime()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        _ = vault.Enroll(owner, new(sandbox.InstallationId(), 0), "Exact Fixture", CorporateHumanRole.Viewer,
+            "synthetic fixture secret");
+        using var replacement = new Sandbox();
+        _ = InitEnrollmentVault(replacement);
+        Sandbox configured = sandbox;
+        bool corporate = true;
+        var clock = new SetupClock();
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => configured.Open(), clock);
+        async Task<string> Revoke()
+        {
+            var review = await Act(app, AccessProposal(await AccessSelection(app), revoke: true));
+            Assert.Equal("applied", (await Act(app, AccessConfirm(review.Review!))).State);
+            return JsonSerializer.Serialize(new { checkReceipt = review.Review });
+        }
+        var first = await Revoke();
+        var second = await Revoke();
+        Assert.Equal("unavailable", (await Act(app, first)).State);
+        Assert.Equal("applied", (await Act(app, second)).State);
+        await using var restarted = WebApplication.CreateBuilder().Build();
+        restarted.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        Assert.Equal("unavailable", (await Act(restarted, second)).State);
+        corporate = false;
+        Assert.Equal(403, (await Post(app, CorporateNamedAccountAccess.Route, second, null)).Status);
+        corporate = true;
+        Assert.Equal("unavailable", (await Act(app, second)).State);
+        string redirected = await Revoke();
+        configured = replacement;
+        Assert.Equal("unavailable", (await Act(app, redirected)).State);
+        configured = sandbox;
+        Assert.Equal("unavailable", (await Act(app, redirected)).State);
+        string last = await Revoke();
+        clock.Advance();
+        Assert.Equal("unavailable", (await Act(app, last)).State);
+        Assert.Equal(5, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
 
     private static string AccessConfirm(string review) => JsonSerializer.Serialize(new { review });
     private static async Task<CorporateNamedAccountSetup> Act(WebApplication app, string payload) =>

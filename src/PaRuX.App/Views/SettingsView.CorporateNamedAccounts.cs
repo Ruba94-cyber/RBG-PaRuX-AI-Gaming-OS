@@ -793,6 +793,47 @@ public sealed partial class SettingsView
             : T("Disabled in the store", "Disabilitato nell’archivio");
         bool revokeOnly = action == CorporateNamedAccountAccess.Revoke;
         bool recovering = action == CorporateNamedAccountAccess.Recover;
+        string? submittedReview = null;
+        string AppliedMessage() => recovering
+            ? T("Password replaced and prior session authorization revoked. Saved status did not change; no new sign-in was performed.",
+                "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; non è stato effettuato un nuovo login.")
+            : revokeOnly
+                ? T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali.")
+                : T("Account access saved. No sign-in was performed. Review local accounts again.", "Ruolo e stato salvati. Non è stato effettuato un login. Verifica di nuovo gli account locali.");
+        string UnconfirmedMessage() => T("The result could not be confirmed. Nothing was retried.",
+            "Impossibile confermare l’esito. Non è stato eseguito alcun nuovo tentativo.");
+
+        void OfferResultCheck()
+        {
+            list.Children.Clear();
+            status.Text = UnconfirmedMessage();
+            if (submittedReview is not { } exact || !Current()) return;
+            var check = new Button { Content = T("Check result (read only)", "Verifica esito (sola lettura)") };
+            AutomationProperties.SetAutomationId(check, "Settings_CorporateNamedAccounts_CheckResult");
+            list.Children.Add(check);
+            check.Click += async (_, _) =>
+            {
+                if (!check.IsEnabled || !refresh.IsEnabled || !Current()) return;
+                check.IsEnabled = refresh.IsEnabled = false;
+                try
+                {
+                    bool applied = await OwnerRecordsClient.Current.ReadNamedCorporateAccessReceiptAtPeerAsync(peer, exact, visit.Token);
+                    if (Current()) status.Text = applied ? AppliedMessage() : UnconfirmedMessage();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (Current()) status.Text = UnconfirmedMessage();
+                }
+                finally
+                {
+                    if (owns())
+                    {
+                        list.Children.Remove(check);
+                        refresh.IsEnabled = true;
+                    }
+                }
+            };
+        }
         string? role = null;
         bool? enabled = null;
         try
@@ -849,7 +890,8 @@ public sealed partial class SettingsView
             if (recovering)
             {
                 confirmed = await ConfirmCorporatePasswordRecoveryAsync(root, name,
-                    $"{Role(account.Role)} · {Saved(account.Enabled)}", status, peer, nonce, Current, visit);
+                    $"{Role(account.Role)} · {Saved(account.Enabled)}", status, peer, nonce, Current, visit,
+                    () => submittedReview = nonce);
                 if (confirmed is null) return;
             }
             else
@@ -871,20 +913,20 @@ public sealed partial class SettingsView
                     CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
                 };
                 if (!Current() || await confirmation.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                submittedReview = nonce;
                 confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
                     peer, null, nonce, visit.Token);
             }
             if (!Current()) return;
+            if (confirmed.State == CorporateNamedAccountSetup.Unavailable)
+            {
+                OfferResultCheck();
+                return;
+            }
             list.Children.Clear();
             status.Text = confirmed.State switch
             {
-                CorporateNamedAccountAccess.Applied when recovering
-                    => T("Password replaced and prior session authorization revoked. Saved status did not change; no new sign-in was performed.",
-                        "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; non è stato effettuato un nuovo login."),
-                CorporateNamedAccountAccess.Applied when revokeOnly
-                    => T("Prior session authorization revoked. Review local accounts again.", "Autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali."),
-                CorporateNamedAccountAccess.Applied
-                    => T("Account access saved. No sign-in was performed. Review local accounts again.", "Ruolo e stato salvati. Non è stato effettuato un login. Verifica di nuovo gli account locali."),
+                CorporateNamedAccountAccess.Applied => AppliedMessage(),
                 CorporateNamedAccountEnrollment.InvalidPassword
                     => T("The replacement password was not accepted. Review local accounts again.", "La nuova password non è stata accettata. Verifica di nuovo gli account locali."),
                 _ => T("The action was not confirmed. Review local accounts again before another action.",
@@ -893,12 +935,7 @@ public sealed partial class SettingsView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (owns())
-            {
-                list.Children.Clear();
-                status.Text = T("The result could not be confirmed. Review local accounts again; nothing was retried.",
-                    "Impossibile confermare l’esito. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
-            }
+            if (owns()) OfferResultCheck();
         }
         finally
         {
@@ -913,7 +950,7 @@ public sealed partial class SettingsView
 
     private async Task<CorporateNamedAccountAccess?> ConfirmCorporatePasswordRecoveryAsync(XamlRoot root,
         string name, string saved, TextBlock status, WorkflowQueueIdentity peer, string nonce,
-        Func<bool> current, AuditReviewVisit.Read visit)
+        Func<bool> current, AuditReviewVisit.Read visit, Action onDispatch)
     {
         var password = PrivateCorporatePasswordField(T("Replacement password (15–128 characters)", "Nuova password (15–128 caratteri)"));
         var repeat = PrivateCorporatePasswordField(T("Repeat replacement password", "Ripeti la nuova password"));
@@ -946,6 +983,7 @@ public sealed partial class SettingsView
                 return null;
             }
             if (!current()) return null;
+            onDispatch();
             var confirmation = OwnerRecordsClient.Current.ConfirmNamedCorporateRecoveryAtPeerAsync(peer, nonce, secret, visit.Token);
             secret = string.Empty;
             return await confirmation;

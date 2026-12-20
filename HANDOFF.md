@@ -1,3 +1,9 @@
+## 2026-12-20 — Confirm already applied named-account changes after a lost response
+
+Exact Desktop callback stand-ins: 13 passed versus 6 on the unchanged base. Earlier selected actual local ASP.NET + temporary SQLite coverage: 48 passed (44 on the exact base); final narrowed route replay: 5 passed including replacement-and-return. The bounded in-memory receipt needs original exact consent, current installation and same desktop owner; no credential is retained or resubmitted. Actual restart, real accounts and Windows/WinUI: NOT RUN.
+
+Integration range base `64128ca`.
+
 ## 2026-12-20 — Recheck the exact actual-launch incumbent before publishing a positive pair
 
 Production-linked final policy and exact existing ASP.NET callback with inert runtime/planning/proof: 25 passed (16 policy and 9 callback). The unchanged base passed 1 of 9 exact callbacks and disclosed stale positives in eight. No runtime was started or recommendation authority added. Real Windows/RTX, model load, inference and promotion: NOT RUN.

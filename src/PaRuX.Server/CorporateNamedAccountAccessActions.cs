@@ -12,6 +12,15 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
     private readonly object _gate = new();
     private Pending? _pending;
     private Snapshot? _snapshot;
+    private AppliedReceipt? _receipt;
+    private sealed class AppliedReceipt(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
+        Func<HttpContext, bool> binding)
+    {
+        internal string Nonce { get; } = nonce;
+        internal long ReviewedAt { get; } = reviewedAt;
+        internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
+        internal Func<HttpContext, bool> Binding { get; } = binding;
+    }
     private sealed class Snapshot(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
         CorporateHumanReviewStamp stamp)
     {
@@ -35,6 +44,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         {
             _pending = null;
             _snapshot = null;
+            _receipt = null;
             _retired = true;
         }
         return false;
@@ -146,6 +156,8 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         if (!Allowed(context)) return Denied();
         object? request = await ReadExactAsync(context.Request, context.RequestAborted);
         if (!Allowed(context)) return Denied();
+        if (request is CorporateNamedAccessReceiptRequest check)
+            return ReadAppliedReceipt(context, check.CheckReceipt);
         if (request is CorporateNamedAccessProposal proposal)
         {
             lock (_gate)
@@ -189,6 +201,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             pending = latest;
             _pending = null;
             _snapshot = null;
+            _receipt = null;
             _committing = true;
             _retired = false;
         }
@@ -203,6 +216,12 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         try
         {
             var outcome = pending.Access.Issuer.ConfirmNamedAccess(context, pending.Access, Current, replacement);
+            // Capture only a successful durable commit, even if its HTTP response
+            // can no longer reach the original caller. Never retain the password or account row.
+            if (outcome == CorporateHumanVaultOutcome.Applied)
+                lock (_gate)
+                    if (!_retired && Fresh(pending.ReviewedAt))
+                        _receipt = new(pending.Nonce, pending.ReviewedAt, pending.Access.Issuer, pending.Access.Binding);
             if (!Allowed(context)) return Denied();
             return Reply(outcome switch
             {
@@ -215,6 +234,30 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         finally
         {
             lock (_gate) _committing = false;
+        }
+    }
+
+    private IResult ReadAppliedReceipt(HttpContext context, string nonce)
+    {
+        AppliedReceipt? receipt;
+        lock (_gate)
+        {
+            if (_receipt is { } elapsed && !Fresh(elapsed.ReviewedAt)) _receipt = null;
+            receipt = _receipt;
+            if (_committing || receipt is null || receipt.Nonce != nonce)
+                return Allowed(context) ? Reply(CorporateNamedAccountSetup.Unavailable) : Denied();
+        }
+        bool binding = receipt.Issuer.SameConfiguredRoots(bootstrap()) && receipt.Issuer.IsCurrentAccessReceiptBinding(context, receipt.Binding);
+        lock (_gate)
+        {
+            if (!Allowed(context)) return Denied();
+            if (_committing || !ReferenceEquals(_receipt, receipt)) return Reply(CorporateNamedAccountSetup.Unavailable);
+            if (!binding || !Fresh(receipt.ReviewedAt) || !receipt.Issuer.SameConfiguredRoots(bootstrap()))
+            {
+                _receipt = null;
+                return Reply(CorporateNamedAccountSetup.Unavailable);
+            }
+            return Allowed(context) ? Reply(CorporateNamedAccountAccess.Applied) : Denied();
         }
     }
 
@@ -254,6 +297,11 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             if (length == data.Length) return null;
             using var document = JsonDocument.Parse(data.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (document.RootElement.TryGetProperty("checkReceipt", out _))
+            {
+                var check = document.RootElement.Deserialize<CorporateNamedAccessReceiptRequest>(Wire);
+                return CorporateNamedAccountSetup.IsReview(check?.CheckReceipt) ? check : null;
+            }
             if (document.RootElement.TryGetProperty("review", out _))
             {
                 if (document.RootElement.TryGetProperty("password", out _))

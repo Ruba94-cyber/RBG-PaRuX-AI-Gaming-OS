@@ -280,7 +280,10 @@ internal sealed class CorporateHumanInstallationBootstrap
                 && WindowsCreation(vault) == vaultCreation && ObserveFile(database)
                 && (!OperatingSystem.IsWindows() || File.GetCreationTimeUtc(database) == databaseCreation);
         }
-        return new(new CorporateHumanAccountVault(vault, installation, _protector, () => Matches(owner), _clock), Matches);
+        // Keep the reusable installation witness independent of the originating HTTP
+        // request; only the immediate vault gate captures the request context.
+        static Func<bool> DuringRequest(Func<HttpContext, bool> matches, HttpContext request) => () => matches(request);
+        return new(new CorporateHumanAccountVault(vault, installation, _protector, DuringRequest(Matches, owner), _clock), Matches);
     }
 
     private RegistryObservation? ObserveNamedRegistry(HttpContext owner)
@@ -381,6 +384,7 @@ internal sealed class CorporateHumanInstallationBootstrap
         internal string Action { get; } = action;
         internal CorporateHumanRole? NewRole { get; } = newRole;
         internal bool? NewEnabled { get; } = newEnabled;
+        internal Func<HttpContext, bool> Binding => matches;
         internal bool Matches(HttpContext owner) => matches(owner);
         internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
     }
@@ -400,6 +404,12 @@ internal sealed class CorporateHumanInstallationBootstrap
                 proposal.NewRole is { } role ? Role(role) : null, proposal.NewEnabled, matches);
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal bool IsCurrentAccessReceiptBinding(HttpContext owner, Func<HttpContext, bool> binding)
+    {
+        try { return binding(owner); }
+        catch (Exception ex) when (Unavailable(ex)) { return false; }
     }
 
     internal CorporateHumanVaultOutcome ConfirmNamedAccess(HttpContext owner, AccessReview review, Func<bool> stillConfigured, string? replacement = null)

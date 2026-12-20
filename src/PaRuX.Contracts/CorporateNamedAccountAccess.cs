@@ -52,3 +52,9 @@ internal sealed record CorporateNamedCredentialConfirmation(string Review, strin
 {
     public override string ToString() => nameof(CorporateNamedCredentialConfirmation);
 }
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record CorporateNamedAccessReceiptRequest(string CheckReceipt)
+{
+    public override string ToString() => nameof(CorporateNamedAccessReceiptRequest);
+}

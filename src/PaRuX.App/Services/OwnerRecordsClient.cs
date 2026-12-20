@@ -140,6 +140,20 @@ namespace PaRuX.Services
                 ? reply : throw new LocalAiException("Invalid local credential recovery response.");
         }
 
+        internal async Task<bool> ReadNamedCorporateAccessReceiptAtPeerAsync(
+            WorkflowQueueIdentity peer, string review, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedAccountSetup.IsReview(review))
+                throw new LocalAiException("Invalid local account receipt request.");
+            var reply = await ReadAuditAsync<CorporateNamedAccountAccess>(HttpMethod.Post, CorporateNamedAccountAccess.Route,
+                new CorporateNamedAccessReceiptRequest(review), ct,
+                CorporateNamedAccountAccess.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            if (reply.Review is not null || reply.State is not (CorporateNamedAccountAccess.Applied or CorporateNamedAccountSetup.Unavailable))
+                throw new LocalAiException("Invalid local account receipt response.");
+            return reply.State == CorporateNamedAccountAccess.Applied;
+        }
+
         internal async Task<bool> SupportsNamedHumanSignInAtPeerAsync(WorkflowQueueIdentity peer, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(peer);
