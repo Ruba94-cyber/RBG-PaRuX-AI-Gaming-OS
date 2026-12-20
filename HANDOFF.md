@@ -1,3 +1,9 @@
+## 2026-12-20 — Refit the existing reference cable clip from ordinary Chat
+
+A standalone instruction such as `Fit this clip to a 10 mm cable` edits an exact same-chat reference STL only after verifying the source recipe and byte digest. Independent serialized-mesh rays verify both nominal channel movement and top-slot movement. The previous height scale and original STL remain unchanged; unsupported or unbound instructions do not fall back to fresh generation. Fourteen focused checks passed versus zero on the exact baseline, plus eleven selected inherited geometry and binding checks. Physical fit, slicing, printing and Windows UI remain NOT RUN.
+
+Integration range base `4413c19`.
+
 ## 2026-12-20 — Review Corporate local account renames without replacing their identity
 
 The existing guarded owner review supports a local account rename only on a capable attested Core. The same account keeps its verifier, role and enabled state; previous sessions for that identity are invalidated. Audit reports a fixed action with neither name. Actual disposable SQLite and mapped ASP.NET checks passed 51/51 versus 48/51 on the exact baseline, with 22 isolated Desktop callback and 8 exact header checks. Windows DPAPI, WinUI and real accounts remain NOT RUN.

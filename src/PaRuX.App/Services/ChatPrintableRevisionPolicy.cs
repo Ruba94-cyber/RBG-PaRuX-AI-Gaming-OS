@@ -154,6 +154,9 @@ internal static class ChatPrintableRevisionPolicy
 
     internal static string DescribeCompletedRevision(string instruction, Func<string, string, string> translate)
     {
+        if (PrintableReferencePhrasing.TryClipRefit(instruction, out double cable))
+            return translate($"The channel and opening in this copy were checked for a nominal {cable:g} mm cable. Previous height scaling was kept; check physical fit before use.",
+                $"Ho verificato il canale e l’apertura di questa copia per un cavo da {cable:g} mm nominali. La scala in altezza è invariata; controlla la vestibilità reale prima dell’uso.");
         if (PrintableHoleRevision.TryMoveLatestBore(instruction, out double x, out double y))
             return translate($"The last added through hole moved to X={x:g} Y={y:g} mm from the bounding box center in this copy. Its diameter is unchanged.",
                 $"L’ultimo foro passante aggiunto è stato spostato a X={x:g} Y={y:g} mm dal centro dell’ingombro in questa copia. Il diametro non è cambiato.");

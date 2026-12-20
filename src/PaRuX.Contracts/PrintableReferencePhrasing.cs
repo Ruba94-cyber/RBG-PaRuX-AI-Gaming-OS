@@ -37,5 +37,34 @@ public static partial class PrintableReferencePhrasing
         return true;
     }
 
+    [GeneratedRegex(@"^(?:fit this clip to a (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm cable|adatta questa clip a un cavo da (?<diameter>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClipRefitInstruction();
+
+    public static bool IsClipRefitIntent(string? instruction)
+    {
+        if (instruction is null) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').TrimEnd();
+        if (text.EndsWith('?')) return false;
+        return text.Equals("fit this clip", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("adatta questa clip", StringComparison.OrdinalIgnoreCase)
+            || HasPrefix("fit this clip to") || HasPrefix("adatta questa clip a");
+
+        bool HasPrefix(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
+    }
+
+    public static bool TryClipRefit(string? instruction, out double diameter)
+    {
+        diameter = 0;
+        if (instruction is not { Length: > 0 and <= 80 } || instruction.Any(char.IsControl)) return false;
+        Match match = ClipRefitInstruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        if (!match.Success) return false;
+        double parsed = Number(match.Groups["diameter"].Value);
+        if (parsed is < 4 or > 14) return false;
+        diameter = parsed;
+        return true;
+    }
+
     private static double Number(string value) => double.Parse(value.Replace(',', '.'), CultureInfo.InvariantCulture);
 }

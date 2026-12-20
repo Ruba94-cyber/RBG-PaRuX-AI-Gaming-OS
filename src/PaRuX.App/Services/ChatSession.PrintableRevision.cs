@@ -9,21 +9,25 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
-    private Task? TrySendPrintableFollowUp(string text)
+    private Task? TrySendPrintableFollowUp(string text, bool incompatibleInput = false)
     {
         Conversation owner = Conversation;
         var (target, needsPosition, resolvedInstruction) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
-        if (target == null)
+        bool refit = PrintableReferencePhrasing.IsClipRefitIntent(text);
+        if (target == null || (refit && (incompatibleInput || !PrintableReferencePhrasing.TryClipRefit(text, out _))))
         {
             bool resize = PrintableHoleRevision.IsLatestBoreResizeIntent(text);
             bool move = PrintableHoleRevision.IsLatestBoreMoveIntent(text);
-            if (!resize && !move && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
+            if (!refit && !resize && !move && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
             // This exact edit never falls back to a model or to a different historical STL.
             var command = new ChatMessage { Role = "user", Content = text.Trim(), Route = RouterService.Label(RouteKind.PrintableModel) };
             var notice = new ChatMessage
             {
                 Role = "assistant", IsError = true,
-                Content = move
+                Content = refit
+                    ? T("Use the immediate editable reference clip and a cable diameter from 4 to 14 mm with at most one decimal place. Send the edit by itself, without attachments or another tool. No change was made.",
+                        "Usa l’ultima clip di riferimento modificabile e un diametro da 4 a 14 mm con al massimo una cifra decimale. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
+                    : move
                     ? T("To move the last added through hole, use the immediate editable STL and enter X and Y in mm from its bounding box center. No change was made.",
                         "Per spostare l’ultimo foro passante aggiunto, usa l’ultimo STL modificabile e indica X e Y in mm dal centro dell’ingombro. Non ho modificato nulla.")
                     : resize
@@ -133,6 +137,10 @@ public sealed partial class ChatSession
         {
             "revision_receipt_required" => T(result.Error, "Seleziona uno STL con il file originale verificato. Nessuna modifica effettuata."),
             "revision_receipt_changed" => T(result.Error, "La geometria salvata non riproduce lo STL selezionato. Nessuna copia creata."),
+            "clip_refit_invalid_diameter" => T(result.Error, "Indica un diametro da 4 a 14 mm con al massimo una cifra decimale."),
+            "clip_refit_unavailable" => T(result.Error, "Posso adattare soltanto la clip di riferimento senza altre aggiunte. Nessuna copia creata."),
+            "clip_refit_unchanged" => T(result.Error, "Questa clip è già impostata per il diametro richiesto. Nessuna copia creata."),
+            "clip_refit_unverified" => T(result.Error, "Non ho potuto verificare il canale, l’apertura e le dimensioni. Nessuna copia creata."),
             "hole_move_invalid_position" => T(result.Error, "Indica X e Y in mm dal centro dell’ingombro dello STL."),
             "hole_move_unavailable" => T(result.Error, "Non ho potuto confermare l’ultimo foro passante su questo STL di riferimento."),
             "hole_move_unchanged" => T(result.Error, "L’ultimo foro passante è già in questa posizione. Nessuna copia creata."),

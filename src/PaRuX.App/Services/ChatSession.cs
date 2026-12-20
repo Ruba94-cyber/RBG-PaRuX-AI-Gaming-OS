@@ -499,7 +499,8 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
 
-            if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)
+            bool clipRefit = PrintableReferencePhrasing.IsClipRefitIntent(text);
+            if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId) || clipRefit
                 || RouterService.Classify(text) is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)))
             {
                 AddIncognitoTextOnlyNotice();
@@ -515,8 +516,9 @@ namespace PaRuX.Services
             if (!Conversation.IsIncognito && TryHandleComicDiscussion(text, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)) is { } discussion)
                 return discussion;
 
-            if (!Conversation.IsIncognito && !hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
-                && TrySendPrintableFollowUp(text) is { } printableFollowUp)
+            bool incompatiblePrintable = hasAttachments || !string.IsNullOrEmpty(oneShotSkillId);
+            if (!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit)
+                && TrySendPrintableFollowUp(text, incompatiblePrintable) is { } printableFollowUp)
                 return printableFollowUp;
 
             var comic = Conversation.IsIncognito ? ComicStoryChat.ParseLiteralPanelSplit(text)

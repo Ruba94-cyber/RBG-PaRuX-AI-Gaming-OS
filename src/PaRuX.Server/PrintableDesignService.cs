@@ -49,6 +49,8 @@ public sealed class PrintableDesignService
     {
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
+        if (PrintableReferencePhrasing.IsClipRefitIntent(text))
+            return Fail("revision_target_required", "Select the existing editable reference cable clip before adjusting its fit.");
         if (PrintableHoleRevision.IsRemoveLatestBore(text))
             return Fail("revision_target_required", "Select the existing reference STL whose last added through hole should be removed.");
         if (PrintableHoleRevision.IsLatestBoreResizeIntent(text))
@@ -122,6 +124,8 @@ public sealed class PrintableDesignService
     public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct,
         string? previousStlSha256 = null)
     {
+        if (PrintableReferencePhrasing.IsClipRefitIntent(instruction))
+            return RefitReferenceClipAsync(instruction, previousRecipeJson, previousStlSha256, ct);
         if (PrintableHoleRevision.IsRemoveLatestBore(instruction))
             return RemoveLatestBoreAsync(previousRecipeJson, previousStlSha256, ct);
         if (PrintableHoleRevision.IsLatestBoreResizeIntent(instruction))
@@ -131,6 +135,40 @@ public sealed class PrintableDesignService
         return PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
             ? ReviseHoleAsync(previousRecipeJson, placement, ct, previousStlSha256)
             : ReviseHeightAsync(instruction, previousRecipeJson, ct, previousStlSha256);
+    }
+
+    private async Task<PrintableModelResponse> RefitReferenceClipAsync(string instruction, string previousRecipeJson,
+        string? previousStlSha256, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!PrintableReferencePhrasing.TryClipRefit(instruction, out double cable))
+            return Fail("clip_refit_invalid_diameter", "Use a cable diameter from 4 to 14 mm with at most one decimal place.");
+        if (!IsStlReceipt(previousStlSha256))
+            return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        return await Task.Run(() =>
+        {
+            if (recipe.Parts is not [_, { Shape: "cylinder_y" } oldChannel, _] || !IsReferenceGeometry(recipe))
+                return Fail("clip_refit_unavailable", "Only the reference cable clip with no added features can be adjusted. No copy was created.");
+            var (before, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+            if (before is null || !ReproducesStl(before, previousStlSha256!)) return ChangedSource();
+            string updated = FormattableString.Invariant($"Create a cable clip for a {cable:0.0} mm cable");
+            if (!PrintableReferenceTemplates.TryInterpret(updated, out var template, out _) || template is null)
+                return Fail("clip_refit_unavailable", "The requested clip template could not be confirmed.");
+            if (template.Parts[1].Width == oldChannel.Width)
+                return Fail("clip_refit_unchanged", "The selected clip already fits this nominal cable size. No copy was created.");
+            PrintableRecipe revised = recipe with { Parts = template.Parts };
+            var (after, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (after is null || !PrintableBoreEvidence.ConfirmsReferenceClip(before, recipe.Parts, recipe.HeightScale, ct)
+                || !PrintableBoreEvidence.ConfirmsReferenceClip(after, revised.Parts, revised.HeightScale, ct)
+                || !PrintableBoreEvidence.ObservesReferenceClipRefit(before, recipe.Parts, after, revised.Parts, revised.HeightScale, ct))
+                return Fail("clip_refit_unverified", "The new channel, slot and clip bounds could not be verified. No copy was created.");
+
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, after, string.Empty, ct, "deterministic_revision");
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<PrintableModelResponse> MoveLatestBoreAsync(string instruction, string previousRecipeJson,

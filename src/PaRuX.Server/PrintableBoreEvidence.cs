@@ -55,6 +55,66 @@ internal static class PrintableBoreEvidence
         return original.All(hit => hit) && !revised.Take(openingRayCount).Any(hit => hit) && revised.Skip(openingRayCount).All(hit => hit);
     }
 
+    // Peer-reviewed clip recipes have one box, one Y-axis channel and one
+    // top slot. Independently interrogate the serialized mesh down Y (not
+    // the vertical Z ray used for an added through hole). This is sampled
+    // shape evidence, not an assurance of insertion force or print strength.
+    internal static bool ConfirmsReferenceClip(PrintableMesh mesh, PrintablePart[] parts, double scale, CancellationToken ct)
+    {
+        if (parts is not [var stock, var channel, var slot] || !double.IsFinite(scale) || scale < 1) return false;
+        var (min, max) = Bounds(mesh, ct);
+        const double extentTolerance = 0.075;
+        if (min.Z != 0
+            || Math.Abs((double)max.X - min.X - stock.Width) > extentTolerance
+            || Math.Abs((double)max.Y - min.Y - stock.Depth) > extentTolerance
+            || Math.Abs((double)max.Z - stock.Height * scale) > extentTolerance
+            || Math.Abs(mesh.WorldCenter.X) > extentTolerance || Math.Abs(mesh.WorldCenter.Y) > extentTolerance)
+            return false;
+
+        const double margin = 0.38;
+        double radius = channel.Width / 2, middle = channel.Z + channel.Height / 2;
+        double inner = radius - margin, outer = radius + margin;
+        double diagonalIn = inner / Math.Sqrt(2), diagonalOut = outer / Math.Sqrt(2);
+        double slotHalf = slot.Width / 2, slotNearTop = stock.Height - 0.7;
+        Vector2 At(double x, double z) => new((float)x - mesh.WorldCenter.X, (float)(z * scale));
+        Vector2[] rays =
+        [
+            // Void along the complete depth of the clip.
+            At(0.047, middle + 0.061), At(inner, middle - 0.071), At(-inner, middle - 0.093),
+            At(diagonalIn, middle - diagonalIn), At(-diagonalIn, middle - diagonalIn),
+            At(slotHalf - margin, slotNearTop), At(-slotHalf + margin, slotNearTop), At(0.031, slotNearTop),
+            // Both outer walls, lower circular boundary and bed still contain stock.
+            At(outer, middle - 0.061), At(-outer, middle - 0.093),
+            At(diagonalOut, middle - diagonalOut), At(-diagonalOut, middle - diagonalOut),
+            At(slotHalf + margin, slotNearTop), At(-slotHalf - margin, slotNearTop), At(0.052, 1)
+        ];
+        bool[] hits = Hits(mesh.Stl, rays, ct, alongY: true);
+        return !hits.Take(8).Any(hit => hit) && hits.Skip(8).All(hit => hit);
+    }
+
+    internal static bool ObservesReferenceClipRefit(PrintableMesh before, PrintablePart[] prior,
+        PrintableMesh after, PrintablePart[] next, double scale, CancellationToken ct)
+    {
+        if (prior is not [_, var oldChannel, var oldSlot] || next is not [_, var newChannel, var newSlot]
+            || oldChannel.Width == newChannel.Width) return false;
+        // Test a point between the old and new boundary on each side.
+        // Tolerance checks alone could otherwise accept the old opening for
+        // a small change. These samples must switch as the requested fit moves.
+        double bore = (oldChannel.Width + newChannel.Width) / 4;
+        double slot = (oldSlot.Width + newSlot.Width) / 4;
+        bool grew = newChannel.Width > oldChannel.Width;
+        return Observes(before, prior, expectedStock: grew) && Observes(after, next, expectedStock: !grew);
+
+        bool Observes(PrintableMesh mesh, PrintablePart[] recipe, bool expectedStock)
+        {
+            double channelZ = (recipe[1].Z + recipe[1].Height / 2 - 0.017) * scale;
+            double slotZ = (recipe[0].Height - 0.7) * scale;
+            Vector2 Point(double x, double z) => new((float)x - mesh.WorldCenter.X, (float)z);
+            Vector2[] rays = [Point(bore, channelZ), Point(-bore, channelZ), Point(slot, slotZ), Point(-slot, slotZ)];
+            return Hits(mesh.Stl, rays, ct, alongY: true).All(hit => hit == expectedStock);
+        }
+    }
+
     internal static bool PreservesExteriorBounds(PrintableMesh before, PrintableMesh after, CancellationToken ct)
     {
         if (before.WorldCenter != after.WorldCenter) return false;
@@ -103,7 +163,7 @@ internal static class PrintableBoreEvidence
         return Hits(mesh.Stl, rays, ct).All(hit => hit);
     }
 
-    private static bool[] Hits(byte[] stl, Vector2[] points, CancellationToken ct)
+    private static bool[] Hits(byte[] stl, Vector2[] points, CancellationToken ct, bool alongY = false)
     {
         var result = new bool[points.Length];
         int faces = BinaryPrimitives.ReadInt32LittleEndian(stl.AsSpan(80, 4));
@@ -111,7 +171,7 @@ internal static class PrintableBoreEvidence
         {
             if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
             int offset = 84 + 50 * i + 12;
-            Vector2 a = ReadXY(offset), b = ReadXY(offset + 12), c = ReadXY(offset + 24);
+            Vector2 a = ReadPlane(offset), b = ReadPlane(offset + 12), c = ReadPlane(offset + 24);
             float area = Cross(b - a, c - a);
             if (MathF.Abs(area) < 1e-8f) continue;
             for (int p = 0; p < points.Length; p++)
@@ -123,8 +183,8 @@ internal static class PrintableBoreEvidence
         }
         return result;
 
-        Vector2 ReadXY(int offset) => new(BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(offset, 4)),
-            BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(offset + 4, 4)));
+        Vector2 ReadPlane(int offset) => new(BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(offset, 4)),
+            BinaryPrimitives.ReadSingleLittleEndian(stl.AsSpan(offset + (alongY ? 8 : 4), 4)));
         static float Cross(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
     }
 }
