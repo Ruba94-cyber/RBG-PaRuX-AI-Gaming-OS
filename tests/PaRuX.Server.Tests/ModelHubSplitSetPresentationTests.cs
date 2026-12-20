@@ -324,7 +324,9 @@ public sealed class ModelHubSplitSetPresentationTests
         var wrong = new ModelQuantChoice
         {
             Complete = true, Quantization = exact.Quantization, SizeBytes = exact.SizeBytes,
-            SetName = "another", PartCount = 2, FilePaths = ["other-first.gguf", "other-second.gguf"]
+            SetName = "other-Q4_K_M", IsSplit = true, PartCount = 2,
+            FilePaths = ["other-Q4_K_M-00001-of-00002.gguf", "other-Q4_K_M-00002-of-00002.gguf"],
+            PartSizeBytes = [100, 100], PartSha256 = [new string('d', 64), new string('e', 64)]
         };
         repo.QuantChoices.Insert(0, wrong);
         Assert.Same(exact, ModelHubSplitSetPresentation.PickDiscoverySet([repo], model)?.Choice);
@@ -360,15 +362,25 @@ public sealed class ModelHubSplitSetPresentationTests
         Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], model));
     }
 
+    [Fact]
+    public void Matching_bytes_and_pins_do_not_certify_an_unnumbered_split_roster()
+    {
+        var (model, choice, repo) = PinnedListingFixture();
+        model.ProviderFiles[0].Path = choice.FilePaths[0] = "fixture-Q4_K_M.gguf";
+        model.ProviderFiles[1].Path = choice.FilePaths[1] = "another-part.gguf";
+        Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], model));
+    }
+
     private static (RecommendedModel Model, ModelQuantChoice Choice, ModelSearchResult Repo) PinnedListingFixture()
     {
         var (model, _, _, _) = PinnedRecommendationFixture();
         model.EstimatedSizeBytes = 200;
-        model.ProviderFiles.Add(new() { Path = "another-part.gguf", SizeBytes = 100, Sha256 = new string('c', 64) });
+        model.ProviderFiles[0].Path = "fixture-Q4_K_M-00001-of-00002.gguf";
+        model.ProviderFiles.Add(new() { Path = "fixture-Q4_K_M-00002-of-00002.gguf", SizeBytes = 100, Sha256 = new string('c', 64) });
         var choice = new ModelQuantChoice
         {
             Complete = true, IsSplit = true, Quantization = model.ChosenQuant!, SizeBytes = 200,
-            SetName = "fixture-set", PartCount = 2, FilePaths = model.ProviderFiles.Select(pin => pin.Path).ToList(),
+            SetName = "fixture-Q4_K_M", PartCount = 2, FilePaths = model.ProviderFiles.Select(pin => pin.Path).ToList(),
             PartSizeBytes = [100, 100], PartSha256 = model.ProviderFiles.Select(pin => (string?)pin.Sha256).ToList()
         };
         return (model, choice, new ModelSearchResult

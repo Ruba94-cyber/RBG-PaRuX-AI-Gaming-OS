@@ -1,3 +1,9 @@
+## 2026-12-20 — Exercise complete and invalid split-GGUF rosters
+
+Actual linked Onboarding, Model Hub Start and split-roster regression replay passed 311/311. The initial wider replay with the former fixture passed 308/310: its supposed valid split used unnumbered file names. The corrected fixture verifies both numbered positive controls and includes a separate unnumbered negative case with matching byte and hash metadata. The same 311 checks also passed on the original production sources with this fixture, confirming no production guard was relaxed. Two existing CS8602 warnings in neighboring Onboarding tests remain. Live publisher, split acquisition, runtime and WinUI remain NOT RUN.
+
+Base `f0fcf10`.
+
 ## 2026-12-20 — Require whole attested Corporate audit evidence
 
 Actual linked audit body parser, projection and view wiring passed 42/42 versus 32/42 on the exact original path. Corporate attested HTTP 200 audit reads require a whole JSON envelope without a Content-Range and reject an ambiguous or mismatched declared length before certifying evidence; latest, older and exact-entry use the same check. Existing audit access denials, same-Core/cursor fences and unbound legacy reads remain unchanged. Live Core attestation, actual audit records, WinUI and Windows remain NOT RUN.
