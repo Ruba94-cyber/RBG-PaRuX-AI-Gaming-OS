@@ -1,3 +1,9 @@
+## 2026-12-20 — Show the exact settled scheduled research receipt on reopening
+
+Production-linked journal, store, presenter and view wiring: 91 passed. The unchanged base passed 78 inherited checks and failed the new exact wiring check; the other 12 new tests require the new helper. The synthetic stopped-run journal reopen recovered that exact interruption without displaying another run's material as its output or dispatching a job. Real Windows UI, research, Gaming, and paired phone: NOT RUN.
+
+Integration range base `bbbcc7c`.
+
 ## 2026-12-20 — Compare both sides of one exact saved hunk
 
 Production-linked diff projection: 142 passed (132 inherited); exact desktop callback stand-ins: 9 passed. The UI clears retired or switched scope and refuses incomplete projection rather than truncating. Actual Windows native UI, live Git/worktree, editor and Apply: NOT RUN.

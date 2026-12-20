@@ -674,7 +674,8 @@ namespace PaRuX.Views
                     if (ReferenceEquals(openDialog, pick)) openDialog = null;
                 }
                 if (!IsCurrentVisit() || selected != ContentDialogResult.Primary || !CanReviewSelection()) return;
-                var revision = entries[list.SelectedIndex].Approval.Revision;
+                var selectedApproval = entries[list.SelectedIndex].Approval;
+                var revision = selectedApproval.Revision;
                 GoalResearchScheduleDetails details;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
                 {
@@ -683,9 +684,12 @@ namespace PaRuX.Views
                     deadline.Token.ThrowIfCancellationRequested();
                 }
                 if (!IsCurrentVisit()) return;
-                if (!GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(revision, details.Overview))
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer
+                    || !GoalResearchSavedCollectionPresenter.MatchesReviewedApproval(selectedApproval, details.Overview))
                     throw new InvalidOperationException(T("The reviewed schedule state could not be confirmed.", "Impossibile confermare lo stato della pianificazione selezionata."));
                 var overview = details.Overview;
+                var settledOpening = GoalResearchSavedCollectionPresenter.PresentSettledOpening(
+                    selectedApproval, details, PaRuX.Services.UiText.IsItalian);
                 var approval = overview.Approval;
                 var panel = new StackPanel { Spacing = 8 };
                 void Add(string value) => panel.Children.Add(new TextBlock
@@ -716,7 +720,7 @@ namespace PaRuX.Views
                             "Attiva ripete la ricerca e prepara bozze in locale senza chiedere ogni volta. Non pubblica nulla.")
                         : T("Enable allows the PC to search these exact sources on this schedule without asking again. It does not publish.",
                             "Attiva consente al PC di cercare su queste fonti all’orario previsto, senza chiedere ogni volta. Non pubblica nulla."));
-                if (overview.LastOutcome is { } outcome)
+                if (settledOpening is null && overview.LastOutcome is { } outcome)
                     Add(outcome switch
                     {
                         "collected" => T("Last run: sources collected.", "Ultima esecuzione: fonti raccolte."),
@@ -749,7 +753,18 @@ namespace PaRuX.Views
                             + (page.Truncated ? T(" (shortened)", " (estratto abbreviato)") : string.Empty)
                             + "\n" + PublicationCaption(page) + "\n" + page.Excerpt);
                 }
-                if (details.LastCollection is { } previousCollection)
+                void RenderExactRunResult(GoalResearchSavedCollectionPresenter.ExactRunResult result, bool bringIntoView)
+                {
+                    resultPanel.Children.Clear();
+                    AddSavedResultLine(resultPanel, result.Summary);
+                    if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
+                    resultPanel.Visibility = Visibility.Visible;
+                    if (bringIntoView) resultPanel.StartBringIntoView();
+                }
+                if (settledOpening is { } settled)
+                    RenderExactRunResult(settled.Result, bringIntoView: false);
+
+                if (details.LastCollection is { } previousCollection && previousCollection.RunId != settledOpening?.RunId)
                 {
                     // When a run is being watched, a contradictory collection naming that
                     // same active run is not previous saved evidence.
@@ -757,8 +772,11 @@ namespace PaRuX.Views
                     if (!activeCollection)
                     {
                         savedAtOpeningPanel.Visibility = Visibility.Visible;
-                        AddResultLine(T("Saved when this review opened (not a live result).",
-                            "Salvato all’apertura di questa revisione (non è un risultato in tempo reale)."));
+                        AddResultLine(settledOpening is not null
+                            ? T("Earlier saved evidence, not the result of the run above.",
+                                "Evidenze salvate in precedenza, non il risultato dell’esecuzione sopra.")
+                            : T("Saved when this review opened (not a live result).",
+                                "Salvato all’apertura di questa revisione (non è un risultato in tempo reale)."));
                         if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
                         {
                             AddResultLine(savedSources.Heading);
@@ -777,7 +795,7 @@ namespace PaRuX.Views
                             "Non è stato possibile confermare le fonti salvate per questa pianificazione."));
                     }
                 }
-                if (!IsCurrentVisit()) return;
+                if (!IsCurrentVisit() || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer) return;
                 var review = new ContentDialog
                 {
                     Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
@@ -956,13 +974,7 @@ namespace PaRuX.Views
                                     revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
                                     previouslyEnded: endedObserved));
                             if (exactResult is { } result)
-                            {
-                                resultPanel.Children.Clear();
-                                AddSavedResultLine(resultPanel, result.Summary);
-                                if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
-                                resultPanel.Visibility = Visibility.Visible;
-                                resultPanel.StartBringIntoView();
-                            }
+                                RenderExactRunResult(result, bringIntoView: true);
                             else
                             {
                                 // Retire only the exact-run panel. The separate opening observation

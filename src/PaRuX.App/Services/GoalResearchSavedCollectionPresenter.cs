@@ -19,7 +19,7 @@ internal static class GoalResearchSavedCollectionPresenter
         !string.IsNullOrEmpty(revision) && observed is { StateUnavailable: false, Approval: { } approval }
         && string.Equals(approval.Revision, revision, StringComparison.Ordinal);
 
-    private static bool MatchesReviewedApproval(GoalResearchScopeApproval reviewed, GoalResearchScheduleOverview? observed) =>
+    internal static bool MatchesReviewedApproval(GoalResearchScopeApproval reviewed, GoalResearchScheduleOverview? observed) =>
         observed is { Approval: { Scope: { ApprovedHosts: { } returnedHosts } current } approval }
         && MatchesAvailableRevision(reviewed.Revision, observed)
         && reviewed.Scope is { ApprovedHosts: { } hosts } scope
@@ -174,6 +174,21 @@ internal static class GoalResearchSavedCollectionPresenter
                 || ids.Any(id => id < 1 || id > evidence.Count) || ids.Distinct().Count() != ids.Count))
             return null;
         return draft;
+    }
+
+    internal readonly record struct SettledOpening(Guid RunId, ExactRunResult Result);
+
+    // Reopen only the terminal receipt in the already-loaded owner details.
+    // The collection can outlive a later run and is never the run identifier.
+    internal static SettledOpening? PresentSettledOpening(GoalResearchScopeApproval reviewed,
+        GoalResearchScheduleDetails? observed, bool italian)
+    {
+        if (observed?.Overview is not { Running: false, WaitingToResume: false, StopRequested: false,
+                ActiveRunId: null, LastSettledRunId: { } settled, LastOutcome: "interrupted" or "failed" or "collected" or "draft_ready" }
+            || settled == Guid.Empty || !MatchesReviewedApproval(reviewed, observed.Overview))
+            return null;
+        return PresentExactRunResult(reviewed, settled, observed, italian) is { Historical: false } result
+            ? new SettledOpening(settled, result) : null;
     }
 
     internal static ExactRunResult? PresentExactRunResult(GoalResearchScopeApproval reviewed, Guid runId,

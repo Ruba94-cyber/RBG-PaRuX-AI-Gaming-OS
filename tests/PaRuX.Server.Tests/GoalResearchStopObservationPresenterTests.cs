@@ -154,7 +154,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
-        int detailCheck = view.IndexOf("MatchesAvailableRevision(revision, details.Overview)", StringComparison.Ordinal);
+        int detailCheck = view.IndexOf("MatchesReviewedApproval(selectedApproval, details.Overview)", StringComparison.Ordinal);
         int controls = view.IndexOf("Title = T(\"Review recurring research", StringComparison.Ordinal);
         int mutation = view.IndexOf("SetGoalResearchScheduleReviewedAsync(reviewPeer, revision,", controls, StringComparison.Ordinal);
         int confirmation = view.IndexOf("MatchesAvailableRevision(revision, saved.Overview)", mutation, StringComparison.Ordinal);

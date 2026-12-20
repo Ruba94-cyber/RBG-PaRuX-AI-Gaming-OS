@@ -118,4 +118,63 @@ public sealed class GoalResearchExactRunWatchTests
         Assert.Equal(1, reads);
         Assert.Equal(1, publications);
     }
+    [Theory]
+    [InlineData("state-unavailable")]
+    [InlineData("active")]
+    [InlineData("dangling-active-id")]
+    [InlineData("parked")]
+    [InlineData("stop-pending")]
+    [InlineData("legacy")]
+    [InlineData("empty-id")]
+    [InlineData("unknown-outcome")]
+    [InlineData("other-revision")]
+    [InlineData("changed-scope")]
+    [InlineData("changed-approval-time")]
+    public void Reopened_run_requires_an_exact_current_terminal_receipt(string contradiction)
+    {
+        var overview = new GoalResearchScheduleOverview(Approval, false, null, false,
+            "interrupted", LastSettledRunId: Run);
+        overview = contradiction switch
+        {
+            "state-unavailable" => overview with { StateUnavailable = true },
+            "active" => overview with { Running = true, ActiveRunId = Other },
+            "dangling-active-id" => overview with { ActiveRunId = Other },
+            "parked" => overview with { WaitingToResume = true },
+            "stop-pending" => overview with { StopRequested = true },
+            "legacy" => overview with { LastSettledRunId = null },
+            "empty-id" => overview with { LastSettledRunId = Guid.Empty },
+            "unknown-outcome" => overview with { LastOutcome = "other" },
+            "other-revision" => overview with { Approval = Approval with { Revision = "other" } },
+            "changed-scope" => overview with { Approval = Approval with { Scope = Approval.Scope with { ApprovedHosts = ["other.example"] } } },
+            _ => overview with { Approval = Approval with { ApprovedUtc = Approval.ApprovedUtc.AddMinutes(1) } }
+        };
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentSettledOpening(Approval, new(overview, null), true));
+    }
+
+    [Fact]
+    public void Reopened_receipt_uses_the_existing_reviewed_details_before_live_run_controls()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int selected = view.IndexOf("var selectedApproval = entries[list.SelectedIndex].Approval;", StringComparison.Ordinal);
+        Assert.True(selected >= 0);
+        int details = view.IndexOf("GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token)", selected, StringComparison.Ordinal);
+        int visit = view.IndexOf("if (!IsCurrentVisit()) return;", details, StringComparison.Ordinal);
+        int peer = view.IndexOf("PaRuXServerController.TryReadReviewedCoreIdentity() != reviewPeer", visit, StringComparison.Ordinal);
+        int approval = view.IndexOf("MatchesReviewedApproval(selectedApproval, details.Overview)", peer, StringComparison.Ordinal);
+        int settled = view.IndexOf("PresentSettledOpening(", approval, StringComparison.Ordinal);
+        int render = view.IndexOf("RenderExactRunResult(settled.Result, bringIntoView: false);", settled, StringComparison.Ordinal);
+        int separated = view.IndexOf("previousCollection.RunId != settledOpening?.RunId", render, StringComparison.Ordinal);
+        int review = view.IndexOf("var review = new ContentDialog", separated, StringComparison.Ordinal);
+        Assert.True(details > selected && visit > details && peer > visit && approval > peer
+            && settled > approval && render > settled && separated > render && review > separated);
+        string exactPath = view[visit..review];
+        Assert.DoesNotContain("await ", exactPath);
+        Assert.DoesNotContain("StopGoalResearchRunReviewedAsync", exactPath);
+        Assert.DoesNotContain("SetGoalResearchScheduleReviewedAsync", exactPath);
+        Assert.Contains("Earlier saved evidence, not the result of the run above.", exactPath);
+    }
 }

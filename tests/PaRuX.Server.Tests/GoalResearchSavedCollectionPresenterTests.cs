@@ -66,8 +66,8 @@ public sealed class GoalResearchSavedCollectionPresenterTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
-        Assert.Contains("if (overview.LastOutcome is { } outcome)", source, StringComparison.Ordinal);
-        Assert.Contains("if (details.LastCollection is { } previousCollection)", source, StringComparison.Ordinal);
+        Assert.Contains("if (settledOpening is null && overview.LastOutcome is { } outcome)", source, StringComparison.Ordinal);
+        Assert.Contains("if (details.LastCollection is { } previousCollection && previousCollection.RunId != settledOpening?.RunId)", source, StringComparison.Ordinal);
         Assert.Contains("GoalResearchSavedCollectionPresenter.Present(details", source, StringComparison.Ordinal);
         Assert.Contains("if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);", source, StringComparison.Ordinal);
         Assert.Contains("GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(previousCollection, approval.Scope, allowEmpty: true)", source,
@@ -92,7 +92,13 @@ public sealed class GoalResearchSavedCollectionPresenterTests
         string statusCheck = view[begin..next];
         Assert.Contains("Workflows_ResearchSchedules_SavedAtOpening", view);
         Assert.Contains("Saved when this review opened (not a live result).", view);
-        Assert.Contains("RenderResultContent(collection, result.Draft, resultPanel)", statusCheck);
+        Assert.Contains("RenderExactRunResult(result, bringIntoView: true);", statusCheck);
+        int exactRender = view.IndexOf("void RenderExactRunResult", StringComparison.Ordinal);
+        int settledRender = view.IndexOf("if (settledOpening is { } settled)", exactRender, StringComparison.Ordinal);
+        Assert.True(exactRender >= 0 && settledRender > exactRender);
+        string exactPanel = view[exactRender..settledRender];
+        Assert.Contains("RenderResultContent(collection, result.Draft, resultPanel)", exactPanel);
+        Assert.DoesNotContain("savedAtOpeningPanel", exactPanel);
         Assert.Contains("resultPanel.Children.Clear();", statusCheck);
         Assert.DoesNotContain("savedAtOpeningPanel", statusCheck);
         Assert.DoesNotContain("AddResultLine(", statusCheck);
