@@ -1,3 +1,9 @@
+## 2026-12-20 — Reject late Playnite close observations before returning focus
+
+Actual linked production watcher, decision policy and xUnit passed 51/51 versus 47/51 on the exact original baseline. The newest accepted status must be timely; a delayed or regressing modern observation cannot settle on its own or by immediate replay. Timely legacy compatibility was exercised separately. No native Windows, Playnite, game, sleep/resume or foreground test was run.
+
+Base `abf6d41`.
+
 ## 2026-12-20 — Preserve unavailable text feeds in saved broad discovery
 
 Actual linked publisher, discovery service and persistence, shortlist, Desktop presenter and paging xUnit passed 113/113 versus 107/113 on the exact original baseline. Partial observations survive reload, a scoped success and a failed retry until broad recovery; bounded labels are tied to the exact broad stamp. No live provider, model download, promotion, native WinUI or inference run.

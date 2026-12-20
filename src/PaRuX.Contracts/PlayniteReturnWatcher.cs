@@ -49,7 +49,7 @@ public static class PlayniteReturnWatcher
 {
     // At the normal three-second polling cadence this permits ordinary
     // jitter but not a machine sleep or long stall between idle witnesses.
-    private static readonly TimeSpan DesktopReleaseObservationWindow = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan StatusObservationWindow = TimeSpan.FromSeconds(8);
     public static async Task<PlayniteReturnWatchOutcome> RunAsync(
         Func<CancellationToken, Task<PlayniteStatusDto?>> poll,
         Func<TimeSpan, CancellationToken, Task> delay,
@@ -72,8 +72,8 @@ public static class PlayniteReturnWatcher
         long? fullscreenBaseline = externalOwned ? null : baseline;
         clock ??= TimeProvider.System;
         (long Counter, long ObservedAt)? lastIdleDesktop = null;
-        bool InDesktopReleaseWindow(long from, long to) =>
-            to >= from && clock.GetElapsedTime(from, to) <= DesktopReleaseObservationWindow;
+        bool InObservationWindow(long from, long to) =>
+            to >= from && clock.GetElapsedTime(from, to) <= StatusObservationWindow;
         Guid? observationEpoch = null;
         long latestObservation = 0;
         bool desktopReleaseHandled = false;
@@ -122,19 +122,26 @@ public static class PlayniteReturnWatcher
                 bool legacyObservation = sequence == 0 && latestObservation == 0;
                 if (freshObservation) latestObservation = sequence;
 
-                if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
+                long now = clock.GetTimestamp();
+                bool timelyObservation = InObservationWindow(pollStartedAt, now);
+                if (!timelyObservation)
+                {
+                    // A suspended or stalled request can return pre-resume idle state.
+                    // Keep the modern sequence watermark, so a quick replay of this
+                    // same sample also cannot restore PaRuX or release support apps.
+                    lastIdleDesktop = null;
+                }
+                else if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
                     fullscreenBaseline is { } knownCounter)
                 {
-                    long now = clock.GetTimestamp();
                     long counter = session.PaRuXLaunchedClosedCounter;
-                    if (lastIdleDesktop is { } prior && (!InDesktopReleaseWindow(prior.ObservedAt, pollStartedAt)
-                        || !InDesktopReleaseWindow(prior.ObservedAt, now)))
+                    if (lastIdleDesktop is { } prior && (!InObservationWindow(prior.ObservedAt, pollStartedAt)
+                        || !InObservationWindow(prior.ObservedAt, now)))
                         lastIdleDesktop = null;
                     if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
                         session.LaunchedMode == PlayniteModes.Desktop && !PlayniteReturnWatchPolicy.HasActiveGame(session) &&
                         string.IsNullOrEmpty(session.GameProcessName) && session.ProcessObservationSequence > 0 &&
-                        session.ProcessObservationSequence >= latestObservation &&
-                        InDesktopReleaseWindow(pollStartedAt, now))
+                        session.ProcessObservationSequence >= latestObservation)
                     {
                         // Repeated reads of one Core result cannot confirm that no game
                         // has started since the first read. Keep waiting for a later tick.
@@ -151,7 +158,7 @@ public static class PlayniteReturnWatcher
                 // The live ownership counter can change between reads of the same
                 // process snapshot. Do not settle or move the close anchor until
                 // a new observation also covers the tracked game state.
-                if (freshObservation || legacyObservation)
+                if (timelyObservation && (freshObservation || legacyObservation))
                 {
                     baseline ??= status.Session.PaRuXLaunchedClosedCounter;
                     if (externalOwned) observedExternalRunning |= status.Session.PlayniteRunning || status.Component.Running;

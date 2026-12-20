@@ -309,6 +309,54 @@ public sealed class PlayniteConsoleReturnTests
     }
 
     [Theory]
+    [InlineData("stall", false, true)]
+    [InlineData("stall", false, false)]
+    [InlineData("stall", true, true)]
+    [InlineData("monotonic regression", false, true)]
+    public async Task A_late_close_and_its_replay_cannot_settle_until_a_new_recent_observation(
+        string timing, bool external, bool bringForward)
+    {
+        var before = Status(5, ownedAlive: !external, running: true);
+        before.Session.ProcessObservationSequence = 10;
+        var late = Status(6, returnPref: bringForward);
+        late.Session.ProcessObservationSequence = 11;
+        var runningGame = Status(6, games: 1, returnPref: bringForward);
+        runningGame.Session.ProcessObservationSequence = 12;
+        var final = Status(6, returnPref: bringForward);
+        final.Session.ProcessObservationSequence = 13;
+        var s = new Script(before, late, late, runningGame, final) { UseExplicitObservations = true };
+        var clock = new ReturnObservationClock { Ticks = TimeSpan.FromSeconds(60).Ticks };
+
+        var outcome = await PlayniteReturnWatcher.RunAsync(ct =>
+        {
+            if (s.Polls == 1) clock.Ticks += timing == "stall" ? TimeSpan.FromSeconds(40).Ticks : -1;
+            return s.Poll(ct);
+        }, (_, _) =>
+        {
+            clock.Ticks += TimeSpan.FromSeconds(3).Ticks;
+            return Task.CompletedTask;
+        }, () => false, s.Log.Add, 5, false, external, external, Line, TimeSpan.FromSeconds(3), clock: clock);
+
+        Assert.Equal(external || !bringForward ? PlayniteReturnWatchOutcome.SettledNoReturn
+            : PlayniteReturnWatchOutcome.Returned, outcome);
+        Assert.Equal(5, s.Polls);
+    }
+
+    [Fact]
+    public async Task The_inclusive_status_window_preserves_a_recent_legacy_close()
+    {
+        var s = new Script(Status(6)) { UseExplicitObservations = true };
+        var clock = new ReturnObservationClock();
+        var outcome = await PlayniteReturnWatcher.RunAsync(ct =>
+        {
+            clock.Ticks += TimeSpan.FromSeconds(8).Ticks;
+            return s.Poll(ct);
+        }, s.Delay, () => false, s.Log.Add, 5, true, false, false, Line, TimeSpan.FromSeconds(3), clock: clock);
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, outcome);
+        Assert.Equal(1, s.Polls);
+    }
+
+    [Theory]
     [InlineData(false, true, PlayniteReturnWatchOutcome.Returned)]
     [InlineData(false, false, PlayniteReturnWatchOutcome.SettledNoReturn)]
     [InlineData(true, true, PlayniteReturnWatchOutcome.SettledNoReturn)]
