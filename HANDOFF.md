@@ -1,3 +1,9 @@
+## 2026-12-20 — Require actual client-visible overlap to rank concurrent benchmark batches
+
+Actual transport compiled and exercised with inert handlers: 49 passed versus 46 on v16. The exact PowerShell scorer and report: 310 passed versus 286, with false nominal overlap reproduced on the unchanged base and intentional v17 contract changes. Independent client offsets do not observe server scheduling. No socket, provider, native device or benchmark competition: NOT RUN.
+
+Integration range base `2778b62`.
+
 ## 2026-12-20 — Keep Desktop paired imports on one Core and preserve concurrent local edits
 
 Production-linked exact reviewed read, privacy, and temporary SQLite transaction: 108 passed. The exact unchanged base passed 71 of 90 comparable checks; seven additional updated-version cases only compile with the new helper and other focused controls are documented in the artifact. The exact pre-read row and Core scope are rechecked near commit; no new startup, backup, requeue or attachment deletion. Real Android/Windows pairing and native peer transport: NOT RUN.

@@ -206,6 +206,103 @@ public static class PaRuXCompetitiveTargetFixture
             "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n" +
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
             "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
+
+    private sealed class SplitStream : MemoryStream
+    {
+        private readonly byte[] tail;
+        private readonly Task gate;
+        private int tailPosition;
+        public SplitStream(string head, string tail, Task gate) : base(Encoding.UTF8.GetBytes(head))
+        {
+            this.tail = Encoding.UTF8.GetBytes(tail);
+            this.gate = gate;
+        }
+
+        public override bool CanSeek => false;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            int headCount = base.Read(buffer.Span);
+            return headCount > 0 ? new ValueTask<int>(headCount) : ReadTailAsync(buffer, token);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
+            ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
+
+        private async ValueTask<int> ReadTailAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            await gate.WaitAsync(token);
+            int count = Math.Min(buffer.Length, tail.Length - tailPosition);
+            tail.AsMemory(tailPosition, count).CopyTo(buffer);
+            tailPosition += count;
+            return count;
+        }
+    }
+
+    private sealed class BatchOverlapFixture : HttpMessageHandler
+    {
+        private readonly string scenario;
+        private readonly TaskCompletionSource release =
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Requests;
+        public BatchOverlapFixture(string scenario) { this.scenario = scenario; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri.AbsoluteUri != "https://fixture.invalid/v1/chat/completions")
+                throw new InvalidOperationException("Unexpected fixture request.");
+            int slot = Interlocked.Increment(ref Requests);
+            if (slot > 1) release.TrySetResult();
+            HttpContent content;
+            if (slot > 1 || scenario == "sequential")
+                content = new StringContent(ExactFrames, Encoding.UTF8, "text/event-stream");
+            else
+            {
+                int boundary = scenario == "trailer-only"
+                    ? ExactFrames.IndexOf("data: {\"choices\":[],\"usage\":", StringComparison.Ordinal)
+                    : 0;
+                content = new StreamContent(new SplitStream(ExactFrames.Substring(0, boundary),
+                    ExactFrames.Substring(boundary), release.Task));
+                content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    public static bool ObservesActualClientBatchOverlap(string scenario, bool expectOverlap)
+    {
+        const string prompt = "Public fixture.";
+        const string body = "{\"model\":\"fixture\",\"stream\":true,\"stream_options\":{\"include_usage\":true},"
+            + "\"temperature\":0,\"max_tokens\":512,\"messages\":[{\"role\":\"user\",\"content\":\"Public fixture.\"}]}";
+        string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt))).ToLowerInvariant();
+        var prepared = PaRuXBenchmarkRequest.PrepareScheduled(body, prompt, digest, "fixture", 512);
+        var handler = new BatchOverlapFixture(scenario);
+        using var client = new HttpClient(handler);
+        var rows = PaRuXCompetitiveHttpBench.RunPrepared(client, "https://fixture.invalid/v1/chat/completions",
+            prepared, 2, 5, 40, "fixture", "1,2");
+        if (handler.Requests != 2 || rows.Length != 2 || !rows.All(HasComparableReceipt)) return false;
+
+        object Observation(PaRuXBenchResult row, string property) =>
+            typeof(PaRuXBenchResult).GetProperty(property)?.GetValue(row);
+        object batch = Observation(rows[0], "ClientBatchId");
+        object extent = Observation(rows[0], "ClientBatchElapsedTicks");
+        if (!(batch is string id) || string.IsNullOrEmpty(id) || !(extent is long elapsed) || elapsed <= 0 ||
+            !Equals(batch, Observation(rows[1], "ClientBatchId")) || !Equals(extent, Observation(rows[1], "ClientBatchElapsedTicks")))
+            return false;
+        long latest = 0, earliestEnd = elapsed;
+        foreach (var row in rows)
+        {
+            if (!(Observation(row, "ClientDispatchOffsetTicks") is long dispatch) ||
+                !(Observation(row, "ClientLastVisibleOffsetTicks") is long visibleEnd) ||
+                dispatch < 0 || visibleEnd <= dispatch || visibleEnd > elapsed)
+                return false;
+            latest = Math.Max(latest, dispatch);
+            earliestEnd = Math.Min(earliestEnd, visibleEnd);
+        }
+        return (latest < earliestEnd) == expectOverlap;
+    }
+
     private const int ResponseBudget = 4 * 1024 * 1024;
 
     private sealed class UnknownLengthProbeStream : MemoryStream
@@ -418,9 +515,9 @@ public static class PaRuXCompetitiveTargetFixture
         {
             var method = typeof(PaRuXCompetitiveHttpBench).GetMethod("RunOne",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-            var task = (Task<PaRuXBenchResult>)method.Invoke(null, new object[] {
-                client, target, "{}", timeoutSeconds, 40, "fixture", "1,2"
-            });
+            object[] args = { client, target, "{}", timeoutSeconds, 40, "fixture", "1,2" };
+            if (method.GetParameters().Length == 8) args = args.Append(Stopwatch.GetTimestamp()).ToArray();
+            var task = (Task<PaRuXBenchResult>)method.Invoke(null, args);
             var result = await task.ConfigureAwait(false);
             if (fixture.Requests != 1 || fixture.RequestedUri != target)
                 throw new InvalidOperationException("The benchmark did not use the single exact requested target.");
@@ -456,6 +553,9 @@ $cases = [ordered]@{
     'body length: duplicate' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('duplicate', $false)
     'body length: missing' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('missing', $true)
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
+    'the real scheduler records a genuinely common client work window' = [PaRuXCompetitiveTargetFixture]::ObservesActualClientBatchOverlap('overlapping', $true)
+    'completed asynchronous tasks alone do not witness concurrent work' = [PaRuXCompetitiveTargetFixture]::ObservesActualClientBatchOverlap('sequential', $false)
+    'an overlapping usage trailer is outside the visible-work interval' = [PaRuXCompetitiveTargetFixture]::ObservesActualClientBatchOverlap('trailer-only', $false)
     'single accepted output frame retains diagnostics without a prefix witness' = [PaRuXCompetitiveTargetFixture]::RetainsOnlyDiagnosticReceiptForSingleVisibleFrame()
     'declared oversized success body is never read' = [PaRuXCompetitiveTargetFixture]::DeclaredOversizeIsNeverRead()
     'unknown-length success remains comparable at the exact byte limit' = [PaRuXCompetitiveTargetFixture]::UnknownLengthHasExactEnd(0)

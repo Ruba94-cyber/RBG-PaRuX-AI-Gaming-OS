@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-ClientBatchOverlapIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -115,7 +115,8 @@ Check-Clock 'null and empty known output placeholders preserve ordinary content'
     'data: {"choices":[{"delta":{"content":"one","thinking":"","tool_calls":[]}}]}','') 4 4 $true
 Check-Clock 'oversized accumulated dispatch cannot certify timing' @(
     'data: ' + ('x' * 131072), 'data: x', '') -1 -1 $false
-if (-not $text.Contains('visibleFrames.ObserveLine(line, watch.ElapsedTicks)') -or
+if ((-not $text.Contains('visibleFrames.ObserveLine(line, Stopwatch.GetTimestamp() - requestOrigin)') -and
+    -not $text.Contains('visibleFrames.ObserveLine(line, watch.ElapsedTicks)')) -or
     -not $text.Contains('result.VisibleTimingComplete = visibleFrames.CanCertifyWinner')) { throw 'Transport is not using the visible dispatch clock.' }
 $clockChecks++
 
@@ -401,6 +402,8 @@ function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
         winnerComparable = $true; exactVisibleOutput = $true; firstVisiblePrefixUtf8Bytes = 1; winnerFinishReason = 'stop'; winnerTtftMs = $first;
         winnerPromptTokens = 8192; winnerCachedPromptTokens = 0; winnerCompletionTokens = 100; winnerDecodeTps = $decode
         winnerBatchMs = 100000.0 * $parallel / $batchRate; winnerBatchTps = $batchRate
+        clientBatchId = ('{0:x8}{1:x8}{2:x8}{3:x8}' -f $run, $parallel, [int]$better, [int]($phase -ceq 'warmup'))
+        clientBatchElapsedTicks = 1000L; clientDispatchOffsetTicks = (10L * $slot); clientLastVisibleOffsetTicks = 800L
     }
 }
 function Cohort([int]$runs = 2, [int]$parallel = 2) {
@@ -504,6 +507,57 @@ $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false -warmupCode 'not_requested' -measurementCode 'matched'
+
+$rows = @(Cohort)
+$rows[1].clientDispatchOffsetTicks = 801L
+$rows[1].clientLastVisibleOffsetTicks = 990L
+Check 'nominal same-round slots dispatched after all earlier visible output cannot win' $rows $false $true -measurementCode 'no_shared_client_visible_interval' -measurementStack 'PaRuX'
+$rows[1].clientDispatchOffsetTicks = 800L
+Check 'touching client clocks have no positive common window' $rows $false $true -measurementCode 'no_shared_client_visible_interval'
+$rows[1].clientDispatchOffsetTicks = 799L
+Check 'strictly positive all-slot client window is eligible' $rows $true $false -measurementCode 'matched'
+
+$rows = @(Cohort -parallel 4)
+$rows[0].clientLastVisibleOffsetTicks = 39L
+Check 'some early/late slots overlap but no all-four window' $rows $false $true -parallel 4 -measurementCode 'no_shared_client_visible_interval'
+
+$rows = @(Cohort)
+$rows[1].clientBatchId = $rows[2].clientBatchId
+Check 'a slot borrowed from another clock cannot complete a batch' $rows $false $true -measurementCode 'client_batch_overlap_unverified' -measurementStack 'PaRuX'
+$rows[1].clientBatchId = $rows[0].clientBatchId
+$rows[4].clientBatchId = $rows[0].clientBatchId
+$rows[5].clientBatchId = $rows[0].clientBatchId
+Check 'the same observed clock cannot attest two different stacks' $rows $false $true -measurementCode 'client_batch_overlap_unverified' -measurementStack 'Competitor'
+
+$rows = @(Cohort)
+$rows[1].clientBatchElapsedTicks = 1001L
+Check 'conflicting batch clock extent is unverified' $rows $false $true -measurementCode 'client_batch_overlap_unverified'
+$rows[1].clientBatchElapsedTicks = 1000L
+$rows[1].clientLastVisibleOffsetTicks = 1001L
+Check 'a visible timestamp outside its clock extent cannot qualify' $rows $false $true -measurementCode 'client_batch_overlap_unverified'
+$rows[1].clientLastVisibleOffsetTicks = '800'
+Check 'numeric strings do not certify a monotonic offset' $rows $false $true -measurementCode 'client_batch_overlap_unverified'
+$rows[1].clientLastVisibleOffsetTicks = $null
+Check 'unverified visible endpoint is not filled by reported EOF' $rows $false $true -measurementCode 'client_batch_overlap_unverified'
+foreach ($row in $rows) {
+    $row.PSObject.Properties.Remove('clientBatchId')
+    $row.PSObject.Properties.Remove('clientBatchElapsedTicks')
+    $row.PSObject.Properties.Remove('clientDispatchOffsetTicks')
+    $row.PSObject.Properties.Remove('clientLastVisibleOffsetTicks')
+}
+Check 'old multicall evidence remains diagnostic instead of a v17 win' $rows $false $true -measurementCode 'client_batch_overlap_unverified'
+$rows = @(Cohort -parallel 1)
+foreach ($row in $rows) {
+    $row.PSObject.Properties.Remove('clientBatchId')
+    $row.winnerBatchMs *= 3
+    $row.winnerBatchTps = Round3 (Get-WinnerBatchTps $row.winnerCompletionTokens $row.winnerBatchMs)
+}
+Check 'ordinary single-call cells do not require concurrent witness' $rows $true $false -parallel 1
+
+$rows = @(Cohort) + @(foreach($stack in @('PaRuX','Competitor')) { foreach($slot in 1..2) { Row $stack 1 $slot 2 'warmup' } })
+$rows[-1].clientDispatchOffsetTicks = 820L
+$rows[-1].clientLastVisibleOffsetTicks = 960L
+Check 'sequential warmup cannot qualify an otherwise valid measurement' $rows $false $true -WarmupRuns 1 -warmupCode 'no_shared_client_visible_interval' -measurementCode 'matched'
 
 $cacheRows = @(Cohort); foreach($row in $cacheRows) { $row.winnerCachedPromptTokens = 4096 }
 Check 'positive cache work matches for every measured slot' $cacheRows $true $false
@@ -703,6 +757,8 @@ function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512, $secondC
         [pscustomobject]@{
             Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
             PromptContentSha256=$defaultFixtureDigest
+            ClientBatchId=('a' * 32); ClientBatchElapsedTicks=1000L; ClientDispatchOffsetTicks=(10L * $sample)
+            ClientLastVisibleOffsetTicks=if ($proof) { 800L } else { $null }
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
             VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; VerifiedFirstVisiblePrefixUtf8Bytes=if ($proof) { 1 } else { $null }
@@ -720,6 +776,11 @@ if ($proofRows.Count -ne 2 -or -not $proofRows[0].winnerComparable -or -not $pro
     $proofRows[0].winnerDecodeTps -ne 1 -or $proofRows[0].winnerPromptTokens -ne 40 -or
     $proofRows[0].promptContentSha256 -cne $defaultFixtureDigest -or $proofRows[0].firstVisiblePrefixUtf8Bytes -ne 1) {
     throw 'The actual row/batch projection must use the exact stream counts for winner rates only.'
+}
+if ($text.Contains('clientBatchId=$r.ClientBatchId') -and ($proofRows[1].clientBatchId -cne ('a' * 32) -or
+    $proofRows[1].clientBatchElapsedTicks -cne 1000L -or $proofRows[1].clientDispatchOffsetTicks -cne 10L -or
+    $proofRows[1].clientLastVisibleOffsetTicks -cne 800L)) {
+    throw 'The actual row/batch projection did not retain the exact client clock bounds.'
 }
 $missingProofRows = @(Project-Batch $false)
 if ($missingProofRows.Count -ne 2 -or $missingProofRows[0].winnerComparable -or $missingProofRows[1].winnerComparable -or
@@ -849,13 +910,14 @@ function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses,
              $wire.requestEvidence.fileName -cne $rawCsvName -or $wire.requestEvidence.sha256 -cne $rawCsvSha256)) {
             throw 'The summary has no exact private sibling receipt binding.'
         }
-        if ($wire.schemaVersion -ne 16 -or
+        if ($wire.schemaVersion -ne 17 -or
+            $wire.fairness.concurrentBatchEvidence -cne 'independent-shared-client-dispatch-to-last-visible-interval' -or
             $wire.fairness.visiblePrefixEvidence -cne 'matched-first-nonterminal-visible-event-utf8-byte-count' -or
             $wire.fairness.samePromptBytes -ne ($observedCells.Count -gt 0 -and $unknown -eq 0) -or
             $wire.fairness.promptContentSchedule.Count -ne 1 -or
             $wire.fairness.promptContentSchedule[0].promptContentSha256 -cne $frozenPromptDigests[8192] -or
             $wire.fairness.promptContentEvidence -cne 'sha256-of-decoded-utf8-single-synthetic-user-message') {
-            throw 'The v16 report must specify the paired visible-prefix evidence and exact schedule without claiming provider input identity.'
+            throw 'The v17 report must specify client overlap, paired visible prefix and exact schedule without claiming provider execution or input identity.'
         }
         if ($pairingCode) {
             $observedPairing = $wire.fairness.PSObject.Properties['endpointPairingCode']
