@@ -74,6 +74,7 @@ internal static class CorporateAuditMiddleware
         ["PUT /api/v1/models/download-settings"] = "model.transfer.settings.request",
         // A stored routing choice is not proof of a launch or an inference result.
         ["POST /api/v1/chat/model-routing"] = "model.routing.selection.request",
+        ["POST /api/v1/chat/model-routing/reviewed-intent"] = "model.routing.reviewed_local.request",
         ["POST /api/v1/chat/model-routing/reviewed-local"] = "model.routing.reviewed_local.request",
         ["POST /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.request",
         ["DELETE /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.reset.request",

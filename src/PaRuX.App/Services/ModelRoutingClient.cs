@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -56,6 +57,51 @@ namespace PaRuX.Services
             return MediaCheckpointsClient.SendReviewedAsync<ChatRoutingPreferenceDto>(originalPeer,
                 "/api/v1/chat/model-routing/reviewed-local",
                 new { reviewed.FileName, reviewed.SizeBytes, LastWriteUtc = reviewed.LastWriteTimeUtc }, ct);
+        }
+
+        private const string ReviewedSelectionIntentRoute = "/api/v1/chat/model-routing/reviewed-intent";
+
+        // No network discovery, server startup, or unguarded old-Core fallback for this confirmation.
+        internal async Task<string> ReadReviewedSelectionIntentAsync(WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            RequireReviewedPeer(peer, ct);
+            var capture = await MediaCheckpointsClient.SendReviewedAsync<ReviewedChatSelectionIntent>(
+                peer, ReviewedSelectionIntentRoute, null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: CandidateManualChatReview.MaximumIntentObservationBytes, timeout: TimeSpan.FromSeconds(10),
+                readResponse: (response, token) => CandidateManualChatReview.ReadSelectionIntentReplyAsync<ReviewedChatSelectionIntent>(
+                    response, CandidateManualChatReview.MaximumIntentObservationBytes, token)).ConfigureAwait(false);
+            RequireReviewedPeer(peer, ct);
+            return ValidSelectionIntent(capture.Intent) ? capture.Intent
+                : throw new LocalAiException("Core did not confirm the routing preference review.");
+        }
+
+        internal async Task<ChatRoutingPreferenceDto> UseReviewedLocalModelWithIntentAsync(
+            DiscoverLocalFile reviewed, WorkflowQueueIdentity peer, string intent, CancellationToken ct)
+        {
+            RequireReviewedPeer(peer, ct);
+            if (!ValidSelectionIntent(intent)) throw new LocalAiException("The routing preference review is invalid.");
+            var receipt = await MediaCheckpointsClient.SendReviewedAsync<ReviewedChatSelectionReceipt>(
+                peer, ReviewedSelectionIntentRoute,
+                new ReviewedChatSelectionRequest(reviewed.FileName, reviewed.SizeBytes, reviewed.LastWriteTimeUtc, intent), ct,
+                maximumResponseBytes: CandidateManualChatReview.MaximumIntentWriteReceiptBytes, timeout: TimeSpan.FromSeconds(10),
+                readResponse: (response, token) => CandidateManualChatReview.ReadSelectionIntentReplyAsync<ReviewedChatSelectionReceipt>(
+                    response, CandidateManualChatReview.MaximumIntentWriteReceiptBytes, token)).ConfigureAwait(false);
+            if (!ValidSelectionIntent(receipt.Intent) || receipt.Intent == intent
+                || receipt.Intent[..32] != intent[..32] || receipt.Preference is null)
+                throw new LocalAiException("Core did not confirm this reviewed selection write.");
+            string current = await ReadReviewedSelectionIntentAsync(peer, ct).ConfigureAwait(false);
+            return current == receipt.Intent ? receipt.Preference
+                : throw new LocalAiException("The reviewed selection changed again. Check Chat.");
+        }
+
+        private static bool ValidSelectionIntent(string? value) => value is { Length: 64 }
+            && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
+        private static void RequireReviewedPeer(WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The Core that supplied this model inventory has changed.");
         }
 
         public Task<AutoRoutingTuningDto> GetAutoTuningAsync(CancellationToken ct) =>

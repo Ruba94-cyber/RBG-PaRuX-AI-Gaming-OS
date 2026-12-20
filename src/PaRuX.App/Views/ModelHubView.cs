@@ -3138,10 +3138,17 @@ namespace PaRuX.Views
             if (!CanUseReviewedComparison()) { Report(uncertain: false); return; }
             _discoverUseInFlight = true;
             trigger.IsEnabled = false;
+            using var lifetime = new CancellationTokenSource();
+            RoutedEventHandler cancel = (_, _) => lifetime.Cancel();
+            trigger.Unloaded += cancel;
+            bool capturedIntent = false;
             bool dispatched = false;
             string? displayedChecksum = CandidateManualChatReview.RecordedPublisherChecksum(reviewed, reviewed);
             try
             {
+                string intent = await ModelRoutingClient.Current.ReadReviewedSelectionIntentAsync(peer, lifetime.Token);
+                capturedIntent = true;
+                if (!IsCurrent() || !CanUseReviewedComparison()) { Report(uncertain: false); return; }
                 var confirm = new ContentDialog
                 {
                     Title = T("Use this exact file manually in Chat?", "Usare questo file esatto manualmente in Chat?"),
@@ -3190,8 +3197,8 @@ namespace PaRuX.Views
                 if (!IsCurrent() || !CanUseReviewedComparison()) { Report(uncertain: false); return; }
 
                 dispatched = true;
-                ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelAsync(
-                    reviewed.File.LocalFile, peer, CancellationToken.None);
+                ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelWithIntentAsync(
+                    reviewed.File.LocalFile, peer, intent, lifetime.Token);
                 if (!IsCurrent() || !CandidateManualChatReview.Confirms(reviewed, result))
                 {
                     Report(uncertain: true);
@@ -3204,9 +3211,16 @@ namespace PaRuX.Views
                 SettingsStore.Current.Save();
                 App.MainWin?.ShowChat();
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { Report(uncertain: dispatched); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!capturedIntent && IsCurrent())
+                    _status.Text = T("Could not verify the current Chat selection. Update Core if needed, or re-save the current choice in Chat and review again.",
+                        "Impossibile verificare la selezione della Chat. Aggiorna Core se necessario, oppure salva di nuovo la scelta attuale nella Chat e ripeti la verifica.");
+                else Report(uncertain: dispatched);
+            }
             finally
             {
+                trigger.Unloaded -= cancel;
                 _discoverUseInFlight = false;
                 if (trigger.IsLoaded && OwnsVisit()) trigger.IsEnabled = true;
             }

@@ -11,6 +11,8 @@ public sealed class CorporateModelRoutingAuditTests
 {
     [Theory]
     [InlineData("POST", "", "selection", "desktop", 200, "success http=200")]
+    [InlineData("POST", "/reviewed-intent", "reviewed_local", "desktop", 200, "success http=200")]
+    [InlineData("POST", "/reviewed-intent", "reviewed_local", "desktop", 409, "rejected http=409")]
     [InlineData("POST", "/reviewed-local", "reviewed_local", "desktop", 200, "success http=200")]
     [InlineData("POST", "/reviewed-local", "reviewed_local", "desktop", 409, "rejected http=409")]
     [InlineData("POST", "/reviewed-local", "reviewed_local", "device:fixture-private", 403, "denied http=403")]

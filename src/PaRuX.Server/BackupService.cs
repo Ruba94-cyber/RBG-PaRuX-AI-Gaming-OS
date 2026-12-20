@@ -856,7 +856,12 @@ public sealed class BackupService
                 EnsureEntryWithinCap(settingsEntry, MaximumJsonEntryBytes);
                 using var reader = new StreamReader(settingsEntry.Open());
                 settingsJson = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-                try { using JsonDocument _ = JsonDocument.Parse(settingsJson); }
+                try
+                {
+                    using JsonDocument document = JsonDocument.Parse(settingsJson);
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException("settings.json in this backup is not an object.");
+                }
                 catch (JsonException ex) { throw new InvalidDataException("settings.json in this backup is corrupt: " + ex.Message); }
             }
             if (manifest.Contents.TasksIncluded)
@@ -1074,9 +1079,7 @@ public sealed class BackupService
             // Rollback only: a settings file that did not exist before the failed restore must not survive it.
             if (!takeSnapshot && !manifest.Contents.SettingsIncluded)
                 RunStep("removal of app settings created by the failed restore", () =>
-                {
-                    if (File.Exists(ClientSettingsPath)) File.Delete(ClientSettingsPath);
-                });
+                    ChatRoutingPreferenceStore.RemoveSettingsAndRetireReviewedIntent(_clientRoot));
 
             if (importedModelProvenanceCount is int importedCount)
             {
@@ -1307,13 +1310,8 @@ public sealed class BackupService
         source.BackupDatabase(destination);
     }
 
-    private void ReplaceClientSettingsFile(string json)
-    {
-        Directory.CreateDirectory(_clientRoot);
-        string temp = ClientSettingsPath + ".import-tmp";
-        File.WriteAllText(temp, json);
-        File.Move(temp, ClientSettingsPath, overwrite: true);
-    }
+    private void ReplaceClientSettingsFile(string json) =>
+        ChatRoutingPreferenceStore.RestoreSettingsAndRetireReviewedIntent(json, _clientRoot);
 
     private static async Task WriteFileEntryAsync(ZipArchive archive, string entryName, string sourcePath, CancellationToken ct)
     {

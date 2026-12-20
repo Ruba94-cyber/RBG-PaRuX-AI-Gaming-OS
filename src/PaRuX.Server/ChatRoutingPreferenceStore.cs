@@ -21,13 +21,19 @@ public static class ChatRoutingPreferenceStore
         public string Mode { get; set; } = RouteMode.Auto;
         public string AutoProfile { get; set; } = AutoIntelligenceProfile.Balanced;
         public string? ManualModelFileName { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public Guid IntentGeneration { get; set; }
     }
 
     private static readonly object Gate = new();
+    private static string IntentCoreEpoch = Guid.NewGuid().ToString("N");
 
     // Explicit, reviewed owner intent is not implied by a restored/legacy
     // Manual basename. This bounded witness intentionally expires on restart.
-    internal sealed record ReviewedLocalSelection(string Root, string Directory, ReviewedLocalChatModel Review);
+    internal sealed record ReviewedLocalSelection(string Root, string Directory, ReviewedLocalChatModel Review)
+    {
+        internal Guid IntentGeneration { get; init; }
+    }
     private static ReviewedLocalSelection? _reviewedLocalSelection;
     internal sealed record ObservedAutomaticPreference(string Root, string Profile);
     private static ObservedAutomaticPreference? _observedAutomaticPreference;
@@ -191,7 +197,7 @@ public static class ChatRoutingPreferenceStore
             using var reader = new StreamReader(snapshot, detectEncodingFromByteOrderMarks: true);
             using var json = JsonDocument.Parse(reader.ReadToEnd(), new JsonDocumentOptions { MaxDepth = 8 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw InvalidSidecar();
-            bool sawMode = false, sawProfile = false, sawFile = false;
+            bool sawMode = false, sawProfile = false, sawFile = false, sawIntent = false;
             foreach (JsonProperty property in json.RootElement.EnumerateObject())
             {
                 string name = property.Name;
@@ -209,6 +215,13 @@ public static class ChatRoutingPreferenceStore
                 {
                     if (sawFile || name != nameof(Preference.ManualModelFileName)) throw InvalidSidecar();
                     sawFile = true;
+                }
+                else if (name.Equals(nameof(Preference.IntentGeneration), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (sawIntent || name != nameof(Preference.IntentGeneration) || property.Value.ValueKind != JsonValueKind.String
+                        || !property.Value.TryGetGuid(out Guid generation) || generation == Guid.Empty)
+                        throw InvalidSidecar();
+                    sawIntent = true;
                 }
             }
 
@@ -250,10 +263,69 @@ public static class ChatRoutingPreferenceStore
         }
     }
 
+    /// <summary>Observe only the current durable routing preference. The ticket is a CAS precondition,
+    /// not a file check, a grant to launch or a replacement for Desktop Owner authentication.</summary>
+    internal static string ReadReviewedSelectionIntent(string? root = null, CancellationToken ct = default)
+    {
+        using ManualSelectionGate.WriteLease read = ManualSelectionGate.AcquireWrite(root, ct);
+        lock (Gate) return ReadReviewedSelectionIntentUnsafe(root);
+    }
+
+    /// <summary>A portable backup may restore the same selector, but never a pending owner
+    /// checkpoint. Restore and rollback cross the same gate as the conditional selection.</summary>
+    internal static void RestoreSettingsAndRetireReviewedIntent(string json, string root) =>
+        RetireReviewedIntentAtSettingsCommit(root, () => RoutingBackupMirror.ReplaceRestoredSettings(json, root));
+
+    internal static void RemoveSettingsAndRetireReviewedIntent(string root) =>
+        RetireReviewedIntentAtSettingsCommit(root, () => RoutingBackupMirror.RemoveRestoredSettings(root));
+
+    private static void RetireReviewedIntentAtSettingsCommit(string root, Action replace)
+    {
+        using ManualSelectionGate.WriteLease write = ManualSelectionGate.AcquireWrite(root);
+        lock (Gate)
+        {
+            IntentCoreEpoch = Guid.NewGuid().ToString("N");
+            RetireReviewedSelection(root);
+            InvalidateReadCache();
+            replace();
+        }
+    }
+
+    private static string ReadReviewedSelectionIntentUnsafe(string? root)
+    {
+        Preference? sidecar = ReadStrictSidecar(root);
+        bool hasMirror = RoutingBackupMirror.TryReadPreference(root, out string? selector, out string profile,
+            out Guid mirrorGeneration, strictIntent: true);
+        if (hasMirror)
+        {
+            if (sidecar is null || SelectorFor(sidecar) != selector || sidecar.AutoProfile != profile
+                || mirrorGeneration == Guid.Empty || sidecar.IntentGeneration != mirrorGeneration)
+                throw new ReviewedLocalChatModelChangedException();
+        }
+        else if (sidecar is not null)
+        {
+            // The ordinary preference reader can recover a legacy pair; this operation does not repair it.
+            throw new ReviewedLocalChatModelChangedException();
+        }
+        return IntentCoreEpoch + (sidecar?.IntentGeneration ?? Guid.Empty).ToString("N");
+    }
+
+    internal static ReviewedChatSelectionReceipt ApplyReviewedSelectionIntent(ReviewedChatSelectionRequest request,
+        string? root = null, string? modelsDirectory = null, CancellationToken ct = default)
+    {
+        if (request.Intent is not { Length: 64 }) throw new InvalidDataException("A current reviewed selection intent is required.");
+        return SaveReviewedLocalModel(new(request.FileName, request.SizeBytes, request.LastWriteUtc),
+            root, modelsDirectory, ct, request.Intent);
+    }
+
     /// <summary>Refuses an outdated desktop inventory card before saving its manual selection.
     /// The open handle is a point-in-time metadata fence, not a byte hash or activation proof.</summary>
     internal static ChatRoutingPreferenceDto SetReviewedLocalModel(ReviewedLocalChatModel review,
-        string? root = null, string? modelsDirectory = null, CancellationToken ct = default)
+        string? root = null, string? modelsDirectory = null, CancellationToken ct = default) =>
+        SaveReviewedLocalModel(review, root, modelsDirectory, ct, null).Preference;
+
+    private static ReviewedChatSelectionReceipt SaveReviewedLocalModel(ReviewedLocalChatModel review,
+        string? root, string? modelsDirectory, CancellationToken ct, string? expectedIntent)
     {
         if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(review.FileName)
             || !review.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
@@ -270,6 +342,8 @@ public static class ChatRoutingPreferenceStore
         using ManualSelectionGate.WriteLease writeLease = ManualSelectionGate.AcquireWrite(root, ct);
         lock (Gate)
         {
+            if (expectedIntent is not null && ReadReviewedSelectionIntentUnsafe(root) != expectedIntent)
+                throw new ReviewedLocalChatModelChangedException();
             using FileStream held = OpenMatchingReviewedFile(review, directory, ct);
             ct.ThrowIfCancellationRequested();
             Preference updated = SetUnsafe(new SetChatRoutingPreferenceRequest
@@ -277,9 +351,12 @@ public static class ChatRoutingPreferenceStore
                 Mode = RouteMode.Manual,
                 ManualModelFileName = review.FileName
             }, root, modelsDirectory, LoadUnsafe(root));
+            string receipt = IntentCoreEpoch + updated.IntentGeneration.ToString("N");
+            if (expectedIntent is not null && ReadReviewedSelectionIntentUnsafe(root) != receipt)
+                throw new ReviewedLocalChatModelChangedException();
             _reviewedLocalSelection = new(Path.GetFullPath(root ?? DefaultRoot),
-                directory, review);
-            return ToDto(updated);
+                directory, review) { IntentGeneration = updated.IntentGeneration };
+            return new(receipt, ToDto(updated));
         }
     }
 
@@ -302,7 +379,9 @@ public static class ChatRoutingPreferenceStore
                 ct.ThrowIfCancellationRequested();
                 if (IsOrdinaryReviewedModelsDirectory(observed.Directory)
                     && ReadReviewedSidecar(root) is { } recorded && MatchesReviewedModel(recorded, observed)
-                    && RoutingBackupMirror.TryReadPreference(root, out string? selector, out _)
+                    && RoutingBackupMirror.TryReadPreference(root, out string? selector, out _,
+                        out Guid mirrorGeneration, strictIntent: true)
+                    && mirrorGeneration == observed.IntentGeneration
                     && selector == "parux-manual:" + observed.Review.FileName)
                 {
                     using FileStream held = OpenMatchingReviewedFile(observed.Review, observed.Directory, ct);
@@ -349,7 +428,8 @@ public static class ChatRoutingPreferenceStore
     }
 
     private static bool MatchesReviewedModel(Preference choice, ReviewedLocalSelection observed) =>
-        choice.Mode == RouteMode.Manual && choice.ManualModelFileName == observed.Review.FileName;
+        choice.Mode == RouteMode.Manual && choice.ManualModelFileName == observed.Review.FileName
+        && choice.IntentGeneration == observed.IntentGeneration;
 
     private static bool IsOrdinaryReviewedModelsDirectory(string directory)
     {
@@ -531,16 +611,15 @@ public static class ChatRoutingPreferenceStore
             Preference? mirrored = PreferenceFromMirror(mirroredSelector, mirroredAutoProfile);
             if (mirrored != null)
             {
-                // Keep a healthy reviewed selection on an ordinary read. If
-                // the sidecar needs recovery, the write must retire its witness
-                // even when a restored mirror names the same model again.
-                if (_reviewedLocalSelection is not { } observed
-                    || observed.Root != Path.GetFullPath(root ?? DefaultRoot)
-                    || !MatchesReviewedModel(mirrored, observed)
-                    || ReadReviewedSidecar(root) is not { } sidecar
-                    || !MatchesReviewedModel(sidecar, observed)
-                    || sidecar.AutoProfile != mirrored.AutoProfile)
+                // A genuine repair retires the prior intent; ordinary reads of a coherent
+                // preference must not manufacture a new owner action.
+                if (ReadReviewedSidecar(root) is not { } sidecar
+                    || SelectorFor(sidecar) != SelectorFor(mirrored)
+                    || sidecar.Mode != mirrored.Mode || sidecar.AutoProfile != mirrored.AutoProfile
+                    || sidecar.ManualModelFileName != mirrored.ManualModelFileName)
                     WriteSidecarUnsafe(mirrored, root);
+                else
+                    mirrored.IntentGeneration = sidecar.IntentGeneration;
                 return mirrored;
             }
         }
@@ -557,7 +636,8 @@ public static class ChatRoutingPreferenceStore
             loaded.Mode = loaded.Mode == RouteMode.Manual ? RouteMode.Manual : RouteMode.Auto;
             loaded.AutoProfile = AutoIntelligenceProfile.Normalize(loaded.AutoProfile);
             if (loaded.Mode != RouteMode.Manual) loaded.ManualModelFileName = null;
-            RoutingBackupMirror.WritePreference(SelectorFor(loaded), loaded.AutoProfile, root);
+            WriteSidecarUnsafe(loaded, root);
+            RoutingBackupMirror.WritePreference(SelectorFor(loaded), loaded.AutoProfile, root, loaded.IntentGeneration);
             return loaded;
         }
         catch
@@ -573,7 +653,7 @@ public static class ChatRoutingPreferenceStore
             RetireAutomaticPreference(Path.GetFullPath(root ?? DefaultRoot));
         _readCache = null;
         WriteSidecarUnsafe(value, root);
-        RoutingBackupMirror.WritePreference(SelectorFor(value), value.AutoProfile, root);
+        RoutingBackupMirror.WritePreference(SelectorFor(value), value.AutoProfile, root, value.IntentGeneration);
     }
 
     private static void RetireReviewedSelection(string? root)
@@ -585,6 +665,7 @@ public static class ChatRoutingPreferenceStore
     private static void WriteSidecarUnsafe(Preference value, string? root)
     {
         RetireReviewedSelection(root);
+        value.IntentGeneration = Guid.NewGuid();
         string path = FilePath(root);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temp = path + ".tmp";

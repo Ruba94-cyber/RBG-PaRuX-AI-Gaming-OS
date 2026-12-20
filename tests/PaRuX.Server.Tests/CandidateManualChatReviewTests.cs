@@ -104,16 +104,49 @@ public sealed class CandidateManualChatReviewTests
         int primary = action.IndexOf("decision != ContentDialogResult.Primary", consent, StringComparison.Ordinal);
         int recheck = action.IndexOf("if (!IsCurrent() || !CanUseReviewedComparison())", primary, StringComparison.Ordinal);
         Assert.True(primary > consent);
-        int post = action.IndexOf("UseReviewedLocalModelAsync(", recheck, StringComparison.Ordinal);
+        int capture = action.IndexOf("ReadReviewedSelectionIntentAsync(", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && capture < consent);
+        Assert.Contains("reviewed.File.LocalFile, peer, intent", action);
+        int post = action.IndexOf("UseReviewedLocalModelWithIntentAsync(", recheck, StringComparison.Ordinal);
         int receipt = action.IndexOf("CandidateManualChatReview.Confirms(reviewed, result)", post, StringComparison.Ordinal);
         int chat = action.IndexOf("ShowChat()", receipt, StringComparison.Ordinal);
         Assert.True(consent >= 0 && consent < recheck && recheck < post && post < receipt && receipt < chat);
         Assert.Contains("ContentDialogResult.Primary", action[consent..recheck]);
         Assert.Contains("reviewed.File.LocalFile, peer", action);
-        Assert.Equal(1, action.Split("UseReviewedLocalModelAsync(", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, action.Split("UseReviewedLocalModelWithIntentAsync(", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("PromoteCandidate", action);
         Assert.DoesNotContain("StartDownload", action);
         Assert.DoesNotContain("StartCandidateEvaluation", action);
+    }
+
+    [Fact]
+    public void Candidate_confirmation_is_bound_to_the_attested_intent_route_without_legacy_fallback()
+    {
+        const string endpoint = "/api/v1/chat/model-routing/reviewed-intent";
+        string client = Read("Services", "ModelRoutingClient.cs");
+        int begin = client.IndexOf("private const string ReviewedSelectionIntentRoute", StringComparison.Ordinal);
+        string transport = client[begin..client.IndexOf("public Task<AutoRoutingTuningDto>", begin, StringComparison.Ordinal)];
+        Assert.Contains(endpoint, transport);
+        Assert.Contains("TryReadReviewedCoreIdentity() != peer", transport);
+        Assert.Contains("receipt.Intent[..32] != intent[..32]", transport);
+        Assert.Contains("current == receipt.Intent", transport);
+        Assert.Contains("ReadSelectionIntentReplyAsync<ReviewedChatSelectionIntent>", transport);
+        Assert.Contains("ReadSelectionIntentReplyAsync<ReviewedChatSelectionReceipt>", transport);
+        Assert.Equal(2, transport.Split("readResponse:", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("UseReviewedLocalModelAsync(", transport);
+        Assert.DoesNotContain("EnsureRunningAsync", transport);
+        Assert.DoesNotContain("SetChatPreferenceAsync", transport);
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("GET", endpoint));
+        Assert.False(PairedDeviceEndpointPolicy.IsAllowed("POST", endpoint));
+        Assert.False(WebSessionEndpointPolicy.IsAllowed("GET", new Microsoft.AspNetCore.Http.PathString(endpoint)));
+        Assert.False(WebSessionEndpointPolicy.IsAllowed("POST", new Microsoft.AspNetCore.Http.PathString(endpoint)));
+        string view = Read("Views", "ModelHubView.cs");
+        int action = view.IndexOf("private async Task UseCandidateInChatAsync", StringComparison.Ordinal);
+        string dialog = view[action..view.IndexOf("private static bool TryCopyCandidatePublisherChecksum", action, StringComparison.Ordinal)];
+        Assert.Contains("trigger.Unloaded += cancel", dialog);
+        Assert.Contains("trigger.Unloaded -= cancel", dialog);
+        Assert.Contains("peer, intent, lifetime.Token", dialog);
+        Assert.DoesNotContain("UseReviewedLocalModelAsync(", dialog);
     }
 
     [Theory]

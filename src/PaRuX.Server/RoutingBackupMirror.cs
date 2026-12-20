@@ -95,23 +95,57 @@ public static class RoutingBackupMirror
         }
     }
 
-    public static bool TryReadPreference(string? root, out string? selector, out string autoProfile)
+    public static bool TryReadPreference(string? root, out string? selector, out string autoProfile) =>
+        TryReadPreference(root, out selector, out autoProfile, out _, strictIntent: false);
+
+    internal static bool TryReadPreference(string? root, out string? selector, out string autoProfile,
+        out Guid intentGeneration, bool strictIntent)
     {
         lock (Gate)
         {
-            (bool Success, string? Selector, string AutoProfile) result = WithSettingsFileLock(() =>
+            var result = WithSettingsFileLock<(bool Present, string? Selector, string Profile, Guid Generation)>(() =>
             {
-                JsonObject? settings = ReadObject(SettingsPath(root));
+                string path = SettingsPath(root);
+                JsonObject? settings = ReadObject(path);
+                if (strictIntent && settings is null && File.Exists(path))
+                    throw new InvalidDataException("The routing settings mirror is corrupt.");
+                Guid generation = Guid.Empty;
+                if (settings?.ContainsKey("ChatRoutingIntentGeneration") == true)
+                {
+                    if (!Guid.TryParseExact(ReadString(settings, "ChatRoutingIntentGeneration"), "N", out generation)
+                        || generation == Guid.Empty)
+                    {
+                        if (strictIntent) throw new InvalidDataException("The routing generation is invalid.");
+                        generation = Guid.Empty;
+                    }
+                }
                 if (!HasCurrentMirror(settings))
-                    return (false, (string?)null, AutoIntelligenceProfile.Balanced);
+                {
+                    if (strictIntent)
+                    {
+                        bool defaultVersion = settings?["ChatRoutingMirrorVersion"] is null
+                            || settings["ChatRoutingMirrorVersion"] is JsonValue version
+                                && version.TryGetValue<int>(out int value) && value == 0;
+                        if (!defaultVersion || generation != Guid.Empty)
+                            throw new InvalidDataException("The routing settings mirror is unavailable.");
+                    }
+                    return (false, null, AutoIntelligenceProfile.Balanced, generation);
+                }
                 string? storedSelector = ReadString(settings!, "ChatModelSelection");
-                string normalizedProfile = AutoIntelligenceProfile.Normalize(
-                    ReadString(settings!, "ChatRoutingAutoProfile"));
-                return (!string.IsNullOrWhiteSpace(storedSelector), storedSelector, normalizedProfile);
+                string? storedProfile = ReadString(settings!, "ChatRoutingAutoProfile");
+                if (strictIntent && generation == Guid.Empty && !settings!.ContainsKey("ChatModelSelection")
+                    && !settings.ContainsKey("ChatRoutingAutoProfile"))
+                    return (false, null, AutoIntelligenceProfile.Balanced, generation);
+                if (strictIntent && (string.IsNullOrWhiteSpace(storedSelector)
+                    || storedProfile is null || !AutoIntelligenceProfile.All.Contains(storedProfile)))
+                    throw new InvalidDataException("The routing settings mirror is invalid.");
+                return (!string.IsNullOrWhiteSpace(storedSelector), storedSelector,
+                    AutoIntelligenceProfile.Normalize(storedProfile), generation);
             });
             selector = result.Selector;
-            autoProfile = result.AutoProfile;
-            return result.Success;
+            autoProfile = result.Profile;
+            intentGeneration = result.Generation;
+            return result.Present;
         }
     }
 
@@ -150,7 +184,7 @@ public static class RoutingBackupMirror
         }
     }
 
-    public static void WritePreference(string selector, string autoProfile, string? root = null)
+    public static void WritePreference(string selector, string autoProfile, string? root = null, Guid intentGeneration = default)
     {
         if (string.IsNullOrWhiteSpace(selector)) return;
         string normalizedProfile = AutoIntelligenceProfile.Normalize(autoProfile);
@@ -163,10 +197,39 @@ public static class RoutingBackupMirror
                 settings["ChatRoutingMirrorVersion"] = CurrentVersion;
                 settings["ChatModelSelection"] = selector;
                 settings["ChatRoutingAutoProfile"] = normalizedProfile;
+                if (intentGeneration == Guid.Empty) settings.Remove("ChatRoutingIntentGeneration");
+                else settings["ChatRoutingIntentGeneration"] = intentGeneration.ToString("N");
                 WriteObject(path, settings);
                 return true;
             });
         }
+    }
+
+    internal static void ReplaceRestoredSettings(string json, string root)
+    {
+        // Backup exports settings.json but never the routing sidecar. Retire
+        // imported generation values even when the archive happens to contain
+        // the same selection and generation currently shown in a dialog.
+        var settings = JsonNode.Parse(json) as JsonObject
+            ?? throw new InvalidDataException("Restored settings are not an object.");
+        if (!settings.ContainsKey("ChatRoutingMirrorVersion"))
+            settings["ChatRoutingMirrorVersion"] = CurrentVersion;
+        settings["ChatRoutingIntentGeneration"] = Guid.NewGuid().ToString("N");
+        lock (Gate) WithSettingsFileLock(() =>
+        {
+            WriteObject(SettingsPath(root), settings);
+            return true;
+        });
+    }
+
+    internal static void RemoveRestoredSettings(string root)
+    {
+        lock (Gate) WithSettingsFileLock(() =>
+        {
+            string path = SettingsPath(root);
+            if (File.Exists(path)) File.Delete(path);
+            return true;
+        });
     }
 
     public static void WriteTuning(AutoRoutingTuningDto tuning, string? root = null)

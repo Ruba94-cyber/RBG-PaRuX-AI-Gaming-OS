@@ -121,6 +121,7 @@ namespace PaRuX.Services
         {
             target.ChatRoutingMirrorVersion = source.ChatRoutingMirrorVersion;
             target.ChatModelSelection = source.ChatModelSelection;
+            target.ChatRoutingIntentGeneration = source.ChatRoutingIntentGeneration;
             target.ChatRoutingAutoProfile = source.ChatRoutingAutoProfile;
             target.ChatAutoMinimumCapabilityRatio = source.ChatAutoMinimumCapabilityRatio;
             target.ChatAutoComplexityFloorBoost = source.ChatAutoComplexityFloorBoost;

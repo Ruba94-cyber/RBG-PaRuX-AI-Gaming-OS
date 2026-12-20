@@ -87,6 +87,24 @@ public static class MobileControlEndpoints
             catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
         }).RequireDesktopOwner();
 
+        app.MapGet("/api/v1/chat/model-routing/reviewed-intent", (HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            try { return Results.Ok(new ReviewedChatSelectionIntent(ChatRoutingPreferenceStore.ReadReviewedSelectionIntent(ct: ct))); }
+            catch (ReviewedLocalChatModelChangedException) { return Results.Conflict(new { error = "reviewed_selection_changed" }); }
+            catch (ManualSelectionGateBusyException exception) { return Results.Conflict(new { error = exception.Code }); }
+            catch (InvalidDataException) { return Results.Conflict(new { error = "reviewed_selection_unreadable" }); }
+        }).RequireDesktopOwner();
+
+        app.MapPost("/api/v1/chat/model-routing/reviewed-intent", (ReviewedChatSelectionRequest request, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            try { return Results.Ok(ChatRoutingPreferenceStore.ApplyReviewedSelectionIntent(request, ct: ct)); }
+            catch (ReviewedLocalChatModelChangedException) { return Results.Conflict(new { error = "reviewed_selection_changed" }); }
+            catch (ManualSelectionGateBusyException exception) { return Results.Conflict(new { error = exception.Code }); }
+            catch (InvalidDataException) { return Results.BadRequest(new { error = "reviewed_selection_unavailable" }); }
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v1/chat/model-routing/tuning", () =>
             Results.Ok(AutoRoutingTuningStore.Get()));
 

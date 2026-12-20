@@ -29,6 +29,11 @@ public sealed class SetChatRoutingPreferenceRequest
     public string? ManualModelFileName { get; set; }
 }
 
+/// <summary>Opaque precondition from the exact Core and durable preference. Never file or launch proof.</summary>
+public sealed record ReviewedChatSelectionIntent(string Intent);
+public sealed record ReviewedChatSelectionRequest(string FileName, long SizeBytes, DateTime LastWriteUtc, string Intent);
+public sealed record ReviewedChatSelectionReceipt(string Intent, ChatRoutingPreferenceDto Preference);
+
 /// <summary>V1 scopes only a normalized text route role and a published AUTO profile.</summary>
 public static class ScopedRouteMode
 {

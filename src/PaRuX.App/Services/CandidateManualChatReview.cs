@@ -50,6 +50,52 @@ internal static class CandidateManualChatReview
         && result.ManualModelFileName == review.File.LocalFile.FileName
         && result.Selector == "parux-manual:" + review.File.LocalFile.FileName;
 
+    private static readonly JsonSerializerOptions IntentWire = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        MaxDepth = 4
+    };
+
+    internal const int MaximumIntentObservationBytes = 512;
+    internal const int MaximumIntentWriteReceiptBytes = 2048;
+
+    internal static async Task<T> ReadSelectionIntentReplyAsync<T>(HttpResponseMessage response, int maximumBytes,
+        CancellationToken ct) where T : class
+    {
+        static InvalidDataException Unconfirmed() => new("Core did not confirm the reviewed Chat selection intent.");
+        ct.ThrowIfCancellationRequested();
+        HttpContent content = response.Content;
+        if (response.StatusCode != HttpStatusCode.OK
+            || response.Headers.NonValidated.Contains("Content-Range")
+            || response.Headers.NonValidated.Contains("Content-Length")
+            || content.Headers.NonValidated.Contains("Content-Range")
+            || content.Headers.NonValidated.Contains("Content-Encoding")
+            || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            throw Unconfirmed();
+
+        long? expectedBytes = null;
+        if (content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths))
+        {
+            if (lengths.Count != 1
+                || !long.TryParse(lengths.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out long declared)
+                || declared <= 0 || declared > maximumBytes) throw Unconfirmed();
+            expectedBytes = declared;
+        }
+
+        using Stream stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        byte[] bytes = new byte[maximumBytes + 1];
+        int actual = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (actual == 0 || actual > maximumBytes || (expectedBytes is long length && actual != length))
+            throw Unconfirmed();
+        T result = JsonSerializer.Deserialize<T>(bytes.AsSpan(0, actual), IntentWire) ?? throw Unconfirmed();
+        ct.ThrowIfCancellationRequested();
+        return result;
+    }
+
     internal const int MaximumFileCheckResponseBytes = 128;
 
     internal static async Task<string> ReadFileCheckReplyAsync(HttpResponseMessage response, CancellationToken ct)
