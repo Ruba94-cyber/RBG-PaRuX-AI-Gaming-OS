@@ -60,7 +60,7 @@ namespace PaRuX.Views
 
         private PlayniteStatusDto? _status;
         private PlayniteInstallPlanDto? _plan;
-        private string _streamingState = string.Empty;
+        private ReviewedStreamingRecovery? _streamingReview;
         private readonly PlayniteLauncherTvObservation _tvObservation = new();
         private int _tick;
         private int _focusEpoch;
@@ -481,10 +481,8 @@ namespace PaRuX.Views
                     return;
                 }
                 // Streaming state is read only; a slower read of the TV runs every few ticks so the list stays calm.
-                var s = await PlayniteClient.Current.GetStreamingStatusAsync(_lifetime.Token);
+                var streamingReview = await ReviewedStreamingRecovery.ReadAsync(_lifetime.Token);
                 if (!IsCurrent()) return;
-                string streamingState = s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
-                    (s.Value.TryGetProperty("state", out JsonElement st) || s.Value.TryGetProperty("State", out st)) ? st.GetString() ?? string.Empty : string.Empty;
                 var selection = CurrentTvSelection();
                 bool selectionChanged = _tvObservation.UpdateSelection(selection);
                 bool scheduled = _tick++ % 4 == 0;
@@ -516,7 +514,7 @@ namespace PaRuX.Views
                 // Commit the bundle together. A late timer or earlier explicit
                 // refresh must not overwrite a newer Detect/action readback.
                 _status = status.Value;
-                _streamingState = streamingState;
+                _streamingReview = streamingReview?.OwnsCurrentCore() == true ? streamingReview : null;
                 if (preferenceReadback) Render(preferenceReadback: true);
                 else Render();
             }
@@ -616,8 +614,22 @@ namespace PaRuX.Views
             if (_tvObservation.ModeDetailForSelection(chosenTvs, T) is { } observedMode)
                 tvStatus += " · " + observedMode;
             Row("Tv", tvState == "connected" ? "ok" : tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), tvStatus);
-            bool streamOn = _streamingState is "active" or "Active" or "running" or "Running" or "started";
-            Row("Streaming", streamOn ? "ok" : "off", T("Streaming", "Streaming"), string.IsNullOrEmpty(_streamingState) ? T("not available", "non disponibile") : _streamingState);
+            var streaming = _streamingReview?.Observation;
+            bool streamOn = streaming?.State == "Active";
+            bool canStopStreaming = streaming?.CanStop == true;
+            bool needsCleanup = !streamOn && canStopStreaming;
+            string streamingText = needsCleanup
+                ? T("cleanup pending", "ripristino in sospeso")
+                : streaming?.State switch
+                {
+                    "Active" => T("active", "attivo"),
+                    "Idle" => T("off", "disattivato"),
+                    "Starting" => T("starting", "avvio in corso"),
+                    "Stopping" => T("stopping", "arresto in corso"),
+                    "Failed" => T("not confirmed", "non confermato"),
+                    _ => T("not available", "non disponibile")
+                };
+            Row("Streaming", streamOn ? "ok" : needsCleanup ? "warn" : "off", T("Streaming", "Streaming"), streamingText);
             bool padOn = SettingsStore.Current.Data.PadActions?.Enabled ?? true;
             Row("Pad", padOn ? "ok" : "off", T("Controller buttons", "Pulsanti del controller"), padOn ? T("on (any pad)", "attivi (qualsiasi pad)") : T("off", "spenti"));
             if (!string.IsNullOrEmpty(se.LastError)) Row("Error", "warn", T("Last problem", "Ultimo problema"), se.LastError);
@@ -626,12 +638,15 @@ namespace PaRuX.Views
             // discard it synchronously when a status refresh hides or disables it.
             bool canSwitch = PlayniteLauncherAvailability.ReviewSwitch(st) is not null;
             bool lostFocus = LosesHomeFocus(available.ShowSetup, available.FullscreenDetected,
-                available.DesktopDetected, canSwitch, streamOn);
+                available.DesktopDetected, canSwitch, canStopStreaming);
             UpdateSetupCopy(available.IsPartial);
             _setup.Visibility = available.ShowSetup ? Visibility.Visible : Visibility.Collapsed;
             _skip.Content = available.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
             _switch.Visibility = canSwitch ? Visibility.Visible : Visibility.Collapsed;
-            _stopStreaming.Visibility = streamOn ? Visibility.Visible : Visibility.Collapsed;
+            _stopStreaming.Content = needsCleanup
+                ? T("Retry streaming cleanup", "Riprova il ripristino dello streaming")
+                : T("Stop streaming and restore the display", "Ferma lo streaming e ripristina lo schermo");
+            _stopStreaming.Visibility = canStopStreaming ? Visibility.Visible : Visibility.Collapsed;
             if (_message.Text.StartsWith(T("Looking at", "Controllo"), StringComparison.Ordinal))
                 SetMessage(!anyMode
                     ? T("No Playnite mode is available. You can look again, choose a folder, install the official release or skip Playnite.",
@@ -834,12 +849,39 @@ namespace PaRuX.Views
             if (IsCurrent()) await RefreshAsync();
         }
 
+        private async Task StopReviewedStreamingAsync()
+        {
+            if (_busy || _disposed || App.IsShuttingDown || _page != Page.Home
+                || _streamingReview is not { Observation.CanStop: true } review) return;
+            int visit = _focusEpoch;
+            var root = Root.XamlRoot;
+            bool OwnsView() => !_disposed && !App.IsShuttingDown && _page == Page.Home
+                && _focusEpoch == visit && root is not null && ReferenceEquals(Root.XamlRoot, root);
+            if (!OwnsView()) return;
+            SetBusy(true);
+            SetMessage(T("Checking streaming recovery…", "Verifica del ripristino dello streaming…"));
+            try
+            {
+                var outcome = await review.StopAsync(OwnsView, _lifetime.Token);
+                if (!OwnsView()) return;
+                SetMessage(outcome is { IsClear: true }
+                    ? T("Streaming is off. No restoration remains recorded.", "Streaming disattivato. Non risultano ripristini in sospeso.")
+                    : outcome is { CanStop: true }
+                    ? T("Cleanup is still pending. Review the current status before retrying.", "Il ripristino è ancora in sospeso. Controlla lo stato prima di riprovare.")
+                    : T("Streaming cleanup was not confirmed. Check its current status before retrying.", "Ripristino dello streaming non confermato. Controlla lo stato prima di riprovare."));
+            }
+            catch (OperationCanceledException) { }
+            finally { if (!_disposed) SetBusy(false); }
+            if (OwnsView()) await RefreshAsync();
+        }
+
         private async Task StreamingAsync(bool start, bool fromRequest)
         {
+            if (!start) { await StopReviewedStreamingAsync(); return; }
             if (_busy) return;
             Show(Page.Home);
             SetBusy(true);
-            SetMessage(start ? T("Starting streaming mode...", "Avvio la modalità streaming...") : T("Stopping streaming mode and restoring the display...", "Fermo la modalità streaming e ripristino lo schermo..."));
+            SetMessage(T("Starting streaming mode...", "Avvio la modalità streaming..."));
             try
             {
                 // Same saved choice as Settings > Streaming: screen, mode and the owner's consent (off by default = no display change).
@@ -847,8 +889,7 @@ namespace PaRuX.Views
                 StreamingDisplayMode? mode = StreamingDisplayMode.Options.FirstOrDefault(o => o.Kind == data.StreamingModeKind && o.Value == data.StreamingModeValue);
                 StreamingStartChoice choice = StreamingDisplayChoice.Build(data.ConsoleTvs,
                     string.IsNullOrWhiteSpace(data.StreamingScreenStableId) ? null : data.StreamingScreenStableId, mode, data.StreamingDisplayConsent);
-                var result = start ? await PlayniteClient.Current.StartStreamingAsync(false, choice, choice.AllowDisplayChange, _lifetime.Token)
-                                   : await PlayniteClient.Current.StopStreamingAsync(_lifetime.Token);
+                var result = await PlayniteClient.Current.StartStreamingAsync(false, choice, choice.AllowDisplayChange, _lifetime.Token);
                 string text = result.Error ?? T("Streaming mode updated.", "Modalità streaming aggiornata.");
                 if (result.Succeeded && result.Value.ValueKind == JsonValueKind.Object && result.Value.TryGetProperty("message", out JsonElement m) && m.GetString() is { Length: > 0 } msg) text = msg;
                 SetMessage(text);

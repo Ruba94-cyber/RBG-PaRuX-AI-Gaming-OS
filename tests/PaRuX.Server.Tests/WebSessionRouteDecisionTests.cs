@@ -81,6 +81,8 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
     [InlineData("DELETE", "/api/v1/rag/sources/abc")]
     [InlineData("POST", "/api/v1/autopilot/runs/abc/approve")]
     [InlineData("GET", "/api/v1/conversations/a/b")]
+    [InlineData("GET", "/api/v1/gaming/streaming/recovery-reviewed")]
+    [InlineData("POST", "/api/v1/gaming/streaming/recovery-reviewed")]
     public void Policy_denies_everything_not_listed(string method, string path) =>
         Assert.False(WebSessionEndpointPolicy.IsAllowed(method, new PathString(path)));
 

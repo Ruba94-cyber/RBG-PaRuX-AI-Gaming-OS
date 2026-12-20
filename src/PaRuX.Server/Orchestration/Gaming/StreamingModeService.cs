@@ -61,6 +61,7 @@ internal sealed class StreamingModeService
     private readonly TimeSpan _stepTimeout;
     private readonly object _gate = new();
     private readonly List<StreamingStep> _steps = new();
+    private Guid _recoveryRevision = Guid.NewGuid();
     private StreamingState _state = StreamingState.Idle;
     private string _message = "Streaming mode is off.";
     private OwnedProcessHandle? _owned;
@@ -153,6 +154,14 @@ internal sealed class StreamingModeService
         }
     }
 
+    internal StreamingRecoveryObservation ObserveRecovery()
+    {
+        lock (_gate)
+            return new(_recoveryRevision, _state.ToString(),
+                _recovering || _pendingRestore is not null || _journal.Pending(JournalOwner).Count > 0,
+                _owned is not null, _recovering);
+    }
+
     /// <summary>Call at app start: restores display changes a crashed streaming session left behind.</summary>
     public DisplayRecoveryReport RecoverAfterCrash()
     {
@@ -162,6 +171,7 @@ internal sealed class StreamingModeService
                 _pendingApply != null || _pendingRestore != null || _owned != null)
                 return new DisplayRecoveryReport(0, 0, 1, false);
             _recovering = true;
+            _recoveryRevision = Guid.NewGuid();
         }
         try
         {
@@ -175,7 +185,14 @@ internal sealed class StreamingModeService
             }
             return report;
         }
-        finally { lock (_gate) _recovering = false; }
+        finally
+        {
+            lock (_gate)
+            {
+                _recovering = false;
+                _recoveryRevision = Guid.NewGuid();
+            }
+        }
     }
 
     public async Task<StreamingStatus> StartAsync(StreamingStartRequest request, CancellationToken ct)
@@ -189,6 +206,7 @@ internal sealed class StreamingModeService
             if (_pendingApply != null || _pendingRestore != null || _owned != null ||
                 _journal.Pending(JournalOwner).Count > 0)
                 throw new InvalidOperationException("A previous session still has pending recovery. Use Stop before starting again.");
+            _recoveryRevision = Guid.NewGuid();
             _state = StreamingState.Starting; _steps.Clear(); _owned = null; _message = "Starting streaming mode.";
         }
         try
@@ -284,20 +302,41 @@ internal sealed class StreamingModeService
     /// <summary>Stops streaming mode and restores what this session changed. Restore is bounded and ignores caller cancellation.</summary>
     public async Task<StreamingStatus> StopAsync()
     {
+        BeginStop(null);
+        await FinishStopAsync().ConfigureAwait(false);
+        return Status();
+    }
+
+    internal async Task<StreamingRecoveryObservation> StopReviewedAsync(Guid review)
+    {
+        BeginStop(review);
+        return await FinishStopAsync().ConfigureAwait(false);
+    }
+
+    private void BeginStop(Guid? review)
+    {
         lock (_gate)
         {
             if (_recovering || _state is StreamingState.Starting or StreamingState.Stopping)
                 throw new InvalidOperationException("A streaming start, stop or recovery is still in progress.");
+            if (review is { } exact && (exact != _recoveryRevision || !ObserveRecovery().CanStop))
+                throw new InvalidOperationException("The reviewed streaming recovery is no longer available.");
+            _recoveryRevision = Guid.NewGuid();
             _state = StreamingState.Stopping; _message = "Stopping streaming mode.";
         }
+    }
+
+    private async Task<StreamingRecoveryObservation> FinishStopAsync()
+    {
         bool clean = await RollbackAsync().ConfigureAwait(false);
         lock (_gate)
         {
             _state = clean ? StreamingState.Idle : StreamingState.Failed;
             _message = clean ? "Streaming mode is off; no recorded display restoration is pending."
                 : "Streaming mode stopped, but display restoration or session cleanup was not confirmed. Review recovery before retrying.";
+            // Snapshot before another Start, Stop or crash recovery can acquire this gate.
+            return ObserveRecovery();
         }
-        return Status();
     }
 
     private async Task<StreamingStatus> FailAsync(string message, string step, StreamingStepOutcome outcome)

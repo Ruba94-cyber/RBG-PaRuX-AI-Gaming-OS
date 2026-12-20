@@ -1,3 +1,9 @@
+## 2026-12-20 — Review streaming cleanup from Playnite
+
+Targeted streaming service/ASP.NET checks: 27 passed, including malformed body refusal and per-route request-limit metadata; Launcher callback checks: 19 passed; browser policy checks: 3 passed. Real Kestrel oversized-request enforcement, Windows, Playnite, Sunshine, HDR and controller acceptance: NOT RUN.
+
+Integration range base `46af7b3`.
+
 ## 2026-12-20 — Keep runtime rollback on the exact reviewed Core
 
 Actual extracted production Desktop callback/client replay passed 17/17 versus 5/17 on the original code; linked existing and added tests passed 54/54. A fresh exact same-Core managed component, installed logical selector and incumbent check precedes the single approved request. Retired, unsupported or ambiguous status does not fall back, retry, or claim a runtime is running; success needs typed acknowledgement and unique matching same-Core configured inventory. Existing maintenance serialization is not an atomic inventory compare-and-set and the selector does not attest file bytes. Actual native Windows/WinUI runtime rollback, download and signed installer lifecycle remain NOT RUN.

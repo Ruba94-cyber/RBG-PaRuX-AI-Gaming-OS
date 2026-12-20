@@ -599,6 +599,8 @@ DENY POST /api/v1/gaming/sign-in-apps/run
 DENY POST /api/v1/gaming/sign-in-apps/shell-state
 DENY POST /api/v1/gaming/sign-in-apps/trigger
 DENY POST /api/v1/gaming/streaming/start
+DENY GET /api/v1/gaming/streaming/recovery-reviewed
+DENY POST /api/v1/gaming/streaming/recovery-reviewed
 DENY POST /api/v1/gaming/streaming/stop
 DENY POST /api/v1/gaming/support-apps/install
 DENY POST /api/v1/gaming/support-apps/remove

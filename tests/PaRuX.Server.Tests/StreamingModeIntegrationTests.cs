@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -506,16 +508,19 @@ public sealed class StreamingEndpointsContractTests : IAsyncLifetime
     private WebApplication _app = null!;
     private HttpClient _client = null!;
     private StreamingModeService _service = null!;
-    private int _starts;
+    private int _starts, _stops;
+    private bool _canStop = true;
+    private readonly Display _display = new();
     private bool _gaming, _displayPending;
     private string _dir = Path.Combine(Path.GetTempPath(), "parux-stream-api-" + Guid.NewGuid().ToString("N"));
 
     private sealed class Host : IStreamingHost
     {
         public Action? OnStart;
+        public Func<bool>? OnStop;
         public SunshineProbe ProbeSunshine() => new(true, false);
         public Task<OwnedProcessHandle> StartSunshineAsync(CancellationToken ct) { OnStart?.Invoke(); return Task.FromResult(new OwnedProcessHandle(9, DateTime.UtcNow)); }
-        public Task<bool> StopOwnedSunshineAsync(OwnedProcessHandle h, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> StopOwnedSunshineAsync(OwnedProcessHandle h, CancellationToken ct) => Task.FromResult(OnStop?.Invoke() ?? true);
     }
 
     private sealed class Display : IStreamingDisplayController
@@ -523,13 +528,21 @@ public sealed class StreamingEndpointsContractTests : IAsyncLifetime
         public string Value = "1920,1080,60,32,0,0";
         public string? Read(string id, DisplayChangeKind k) => Value;
         public bool Apply(string id, DisplayChangeKind k, string v) { Value = v; return true; }
-        public RestoreOutcome Restore(DisplayJournalEntry e) { Value = e.PreviousValue; return RestoreOutcome.Restored; }
+        public bool CanRestore = true;
+        public int Restores;
+        public RestoreOutcome Restore(DisplayJournalEntry e)
+        {
+            Restores++;
+            if (!CanRestore) return RestoreOutcome.Failed;
+            Value = e.PreviousValue;
+            return RestoreOutcome.Restored;
+        }
     }
 
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(_dir);
-        _service = new StreamingModeService(new Host { OnStart = () => _starts++ }, new Display(),
+        _service = new StreamingModeService(new Host { OnStart = () => _starts++, OnStop = () => { _stops++; return _canStop; } }, _display,
             new DisplayChangeJournal(Path.Combine(_dir, "j.json")), TimeSpan.FromSeconds(2));
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -571,6 +584,9 @@ public sealed class StreamingEndpointsContractTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, owner,
             new { allowStartSunshine = true, allowDisplayChange = false })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Post, StreamingEndpoints.StopRoute, owner)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, StreamingRecoveryObservation.Route, owner)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Post, StreamingRecoveryObservation.Route, owner,
+            new StreamingRecoveryRequest(Guid.NewGuid()))).StatusCode);
         Assert.Equal(0, _starts);
         Assert.Equal(StreamingState.Idle, _service.Status().State);
     }
@@ -669,6 +685,148 @@ public sealed class StreamingEndpointsContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Reviewed_stop_is_single_use_and_keeps_real_retained_cleanup_reachable()
+    {
+        async Task<StreamingRecoveryObservation> Read()
+        {
+            using var response = await Send(HttpMethod.Get, StreamingRecoveryObservation.Route, "desktop");
+            Assert.True(response.Headers.CacheControl?.NoStore == true);
+            return (await response.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        }
+        var idle = await Read();
+        Assert.False(idle.CanStop);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(idle.Revision))).StatusCode);
+
+        using var started = await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, "desktop",
+            new { allowStartSunshine = true, allowDisplayChange = false });
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        var active = await Read();
+        Assert.True(active.CanStop);
+        Assert.NotEqual(idle.Revision, active.Revision);
+        _gaming = true;
+        _canStop = false;
+        using var first = await Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(active.Revision));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(first.Headers.CacheControl?.NoStore == true);
+        var pending = (await first.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        Assert.Equal("Failed", pending.State);
+        Assert.True(pending.OwnedCleanupPending);
+        Assert.True(pending.CanStop);
+        Assert.False(pending.IsClear);
+        Assert.Equal(pending, await Read());
+        Assert.Equal(1, _stops);
+
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(active.Revision))).StatusCode);
+        Assert.Equal(1, _stops);
+        _canStop = true;
+        HttpResponseMessage[] concurrent = await Task.WhenAll(
+            Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(pending.Revision)),
+            Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(pending.Revision)));
+        using var success = Assert.Single(concurrent, reply => reply.StatusCode == HttpStatusCode.OK);
+        using var superseded = Assert.Single(concurrent, reply => reply.StatusCode == HttpStatusCode.Conflict);
+        var result = (await success.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        Assert.True(result.IsClear);
+        Assert.NotEqual(pending.Revision, result.Revision);
+        Assert.Equal(result, await Read());
+        Assert.Equal(2, _stops);
+    }
+
+    [Fact]
+    public async Task Reviewed_retry_retains_the_exact_display_journal_until_synthetic_restore_succeeds()
+    {
+        const string previous = "1920,1080,60,32,0,0";
+        using var start = await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, "desktop",
+            new { allowStartSunshine = true, allowDisplayChange = true,
+                display = new { displayId = "D1", kind = "Resolution", value = "3840x2160" } });
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        Assert.NotEqual(previous, _display.Value);
+
+        async Task<StreamingRecoveryObservation> Read()
+        {
+            using var response = await Send(HttpMethod.Get, StreamingRecoveryObservation.Route, "desktop");
+            return (await response.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        }
+        var active = await Read();
+        _display.CanRestore = false;
+        using var first = await Send(HttpMethod.Post, StreamingRecoveryObservation.Route,
+            "desktop", new StreamingRecoveryRequest(active.Revision));
+        var pending = (await first.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        Assert.True(pending.CanStop);
+        Assert.True(pending.DisplayRestorePending);
+        Assert.False(pending.OwnedCleanupPending);
+        Assert.False(pending.IsClear);
+
+        var journal = new DisplayChangeJournal(Path.Combine(_dir, "j.json"));
+        var entry = Assert.Single(journal.Pending(StreamingModeService.JournalOwner));
+        Assert.Equal(previous, entry.PreviousValue);
+        Assert.Equal(1, _display.Restores);
+        _display.CanRestore = true;
+        using var second = await Send(HttpMethod.Post, StreamingRecoveryObservation.Route,
+            "desktop", new StreamingRecoveryRequest(pending.Revision));
+        var finished = (await second.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        Assert.True(finished.IsClear);
+        Assert.Equal(previous, _display.Value);
+        Assert.Equal(2, _display.Restores);
+        Assert.Empty(journal.Pending(StreamingModeService.JournalOwner));
+    }
+
+    [Fact]
+    public void Only_the_reviewed_stop_post_has_the_small_recovery_body_bound()
+    {
+        var endpoints = ((IEndpointRouteBuilder)_app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();
+        var matching = endpoints.Where(endpoint => endpoint.RoutePattern.RawText == StreamingRecoveryObservation.Route).ToArray();
+        var post = Assert.Single(matching, endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST") == true);
+        var get = Assert.Single(matching, endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET") == true);
+        Assert.Equal(128, post.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize);
+        Assert.Null(get.Metadata.GetMetadata<IRequestSizeLimitMetadata>());
+        var legacy = Assert.Single(endpoints, endpoint => endpoint.RoutePattern.RawText == StreamingEndpoints.StopRoute);
+        Assert.Null(legacy.Metadata.GetMetadata<IRequestSizeLimitMetadata>());
+    }
+
+    [Theory]
+    [InlineData("{\"revision\":\"{id}\",\"revision\":\"{id}\"}")]
+    [InlineData("{\"revision\":\"{id}\",\"anotherField\":false}")]
+    [InlineData("{\"Revision\":\"{id}\"}")]
+    [InlineData("{\"revision\":false}")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("{")]
+    public async Task Malformed_review_with_active_scope_is_a_400_and_does_not_stop(string shape)
+    {
+        using var start = await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, "desktop",
+            new { allowStartSunshine = true, allowDisplayChange = false });
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var active = _service.ObserveRecovery();
+        using var request = new HttpRequestMessage(HttpMethod.Post, StreamingRecoveryObservation.Route)
+        {
+            Content = new StringContent(shape.Replace("{id}", active.Revision.ToString("D"), StringComparison.Ordinal),
+                System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.Add("X-Owner", "desktop");
+        using var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(active, _service.ObserveRecovery());
+        Assert.Equal(0, _stops);
+    }
+
+    [Fact]
+    public async Task Failed_start_without_retained_cleanup_never_offers_a_reviewed_retry()
+    {
+        using var failed = await Send(HttpMethod.Post, StreamingEndpoints.StartRoute, "desktop",
+            new { allowStartSunshine = false, allowDisplayChange = false });
+        Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        using var status = await Send(HttpMethod.Get, StreamingRecoveryObservation.Route, "desktop");
+        var observed = (await status.Content.ReadFromJsonAsync<StreamingRecoveryObservation>())!;
+        Assert.Equal("Failed", observed.State);
+        Assert.False(observed.CanStop);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await Send(HttpMethod.Post, StreamingRecoveryObservation.Route, "desktop", new StreamingRecoveryRequest(observed.Revision))).StatusCode);
+        Assert.Equal(0, _stops);
+    }
+
+    [Fact]
     public async Task Sunshine_not_running_without_consent_fails_honestly_with_409_and_starts_nothing()
     {
         // The fake host reports Sunshine installed and not running; without consent PaRuX must not start it.
@@ -690,6 +848,8 @@ public sealed class StreamingEndpointsSecurityTests : IClassFixture<ApiSecurityT
     [InlineData("GET", "/api/v1/gaming/streaming")]
     [InlineData("POST", "/api/v1/gaming/streaming/start")]
     [InlineData("POST", "/api/v1/gaming/streaming/stop")]
+    [InlineData("GET", StreamingRecoveryObservation.Route)]
+    [InlineData("POST", StreamingRecoveryObservation.Route)]
     public async Task Streaming_routes_require_authentication_in_the_real_app(string method, string path)
     {
         using var client = _factory.CreateClient();

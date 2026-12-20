@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
@@ -25,6 +28,7 @@ internal static class StreamingEndpoints
     internal const string StatusRoute = "/api/v1/gaming/streaming";
     internal const string StartRoute = "/api/v1/gaming/streaming/start";
     internal const string StopRoute = "/api/v1/gaming/streaming/stop";
+    internal const int MaximumReviewedStopBodyBytes = 128;
 
     internal static void Map(IEndpointRouteBuilder app, Func<bool> gamingActive, Func<bool> displayChangePending)
     {
@@ -52,6 +56,25 @@ internal static class StreamingEndpoints
             }
             catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
         }).RequireDesktopOwner();
+
+        app.MapGet(StreamingRecoveryObservation.Route, (HttpContext context, StreamingModeService streaming) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(streaming.ObserveRecovery());
+        }).RequireDesktopOwner();
+        app.MapPost(StreamingRecoveryObservation.Route,
+            async (JsonElement? review, HttpContext context, StreamingModeService streaming) =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                if (review is not { ValueKind: JsonValueKind.Object } body) return Results.BadRequest();
+                Guid revision = Guid.Empty;
+                foreach (var field in body.EnumerateObject())
+                    if (!field.NameEquals("revision") || revision != Guid.Empty || field.Value.ValueKind != JsonValueKind.String
+                        || !field.Value.TryGetGuid(out revision) || revision == Guid.Empty) return Results.BadRequest();
+                if (revision == Guid.Empty) return Results.BadRequest();
+                try { return Results.Ok(await streaming.StopReviewedAsync(revision)); }
+                catch (InvalidOperationException) { return Results.Conflict(); }
+            }).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(MaximumReviewedStopBodyBytes));
 
         // Stop is always allowed (it only undoes what PaRuX did), including while Gaming.
         app.MapPost(StopRoute, async (StreamingModeService streaming) =>
