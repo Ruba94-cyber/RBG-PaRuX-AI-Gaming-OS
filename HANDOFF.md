@@ -1,3 +1,9 @@
+## 2026-12-20 — Stage protected Corporate local account lifecycle
+
+Actual linked Corporate registry, staged vault, SQLite, existing Desktop Owner predicate and standard Identity password verification passed 62/62 in disposable Linux state (38 existing cases also passed on the exact original path, which had no vault). Fixtures cover disabled enrollment, reopen, reviewed role/status, revocation generation and credential reset, transactional failure and competing writers, refusal before publication, and revocation after bounded audit rotation with explicit discarded counts. The staged production factory requires Windows Corporate mode, trusted installation identity and a verified private directory; no route, UI or default activation was added. Registry reads check retained audit geometry; audit review validates the selected sealed records. Native Windows DPAPI/ACL, trusted installation bootstrap, backup exclusion, human login and actual session enforcement remain open; no independent same-user rollback anchor or full Corporate acceptance is claimed.
+
+Integration range base `60df6cd`.
+
 ## 2026-12-20 — Bind single-scene animation to the tracked storyboard clip
 
 Actual linked same-chat scene projection, exact dispatch source checks, staged file and SQLite repository compare-and-save passed 55/55; the exact original production path passed 37/39 comparable cases with two targeted routing failures (16 additional cases depend on the new proof contract). The explicit single-scene command now uses the saved still and motion and the same managed clip receipt and publication gate as the batch route. A competing retained revision refuses publication and removes only the owned staged test file. Ordinary video and standalone pinned-image routing are preserved. Live Core, WinUI, GPU, actual media jobs, visual continuity and resident Diffusers video remain NOT RUN.

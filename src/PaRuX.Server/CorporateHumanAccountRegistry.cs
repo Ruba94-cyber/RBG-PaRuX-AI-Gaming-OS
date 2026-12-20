@@ -57,6 +57,16 @@ internal sealed class CorporateHumanAccountRegistry
         return new(installationId!, revision, byId);
     }
 
+    internal CorporateHumanAccountRegistry? EnrollDisabled(string? expectedInstallationId, long expectedRevision,
+        string accountId, string displayName, CorporateHumanRole role)
+    {
+        if (!string.Equals(InstallationId, expectedInstallationId, StringComparison.Ordinal)
+            || Revision != expectedRevision || Revision == long.MaxValue || _accounts.Count >= MaximumAccounts)
+            return null;
+        return TryCreate(InstallationId, Revision + 1,
+            [.. _accounts.Values, new CorporateHumanAccount(accountId, displayName, role, false, 1)]);
+    }
+
     internal (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt)? RevokeSessions(
         string? expectedInstallationId, long expectedRevision, string? accountId, long expectedGeneration)
     {
