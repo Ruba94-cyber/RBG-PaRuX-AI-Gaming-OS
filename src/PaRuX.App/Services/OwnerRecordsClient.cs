@@ -53,6 +53,25 @@ namespace PaRuX.Services
             return review.IsDisplayable() ? review : null;
         }
 
+        internal async Task<CorporateNamedAccountSetup> ReviewOrConfirmCorporateNamedSetupAtPeerAsync(
+            WorkflowQueueIdentity peer, string step, string? review, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            if (!CorporateNamedAccountSetup.IsStep(step)
+                || (review is not null && !CorporateNamedAccountSetup.IsReview(review)))
+                throw new LocalAiException("Invalid local account setup request.");
+            var reply = await ReadAuditAsync<CorporateNamedAccountSetup>(HttpMethod.Post, CorporateNamedAccountSetup.Route,
+                new CorporateNamedAccountSetupCommand(step, review), ct, CorporateNamedAccountSetup.MaximumBytes,
+                peer: peer).ConfigureAwait(false);
+            bool valid = reply.State switch
+            {
+                CorporateNamedAccountSetup.Changed or CorporateNamedAccountSetup.Unavailable => reply.Review is null,
+                CorporateNamedAccountSetup.Published => review is not null && reply.Review is null,
+                _ => review is null && reply.State == step && CorporateNamedAccountSetup.IsReview(reply.Review)
+            };
+            return valid ? reply : throw new LocalAiException("Invalid local account setup response.");
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.

@@ -92,6 +92,76 @@ public sealed partial class SettingsView
                     "Impostazioni degli account salvate su questo PC. L’accesso non è stato verificato."),
                 _ => unavailable
             };
+            async Task SetupAsync(Button action, bool installation)
+            {
+                if (!action.IsEnabled || !button.IsEnabled || VisibleRoot() is not { } root
+                    || !Owns() || PaRuXServerController.TryReadReviewedCoreIdentity() != peer || !Owns()) return;
+                action.IsEnabled = button.IsEnabled = false;
+                string step = installation ? CorporateNamedAccountSetup.Installation : CorporateNamedAccountSetup.EmptyVault;
+                bool Current() => Owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && Owns();
+                try
+                {
+                    var proposed = await OwnerRecordsClient.Current.ReviewOrConfirmCorporateNamedSetupAtPeerAsync(
+                        peer, step, null, visit.Token);
+                    if (!Current()) return;
+                    if (proposed.State != step || proposed.Review is not string nonce)
+                    {
+                        status.Text = T("Setup could not be reviewed. Check local accounts again.",
+                            "Impossibile verificare la configurazione. Controlla di nuovo gli account locali.");
+                        return;
+                    }
+                    var dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = installation ? T("Prepare this local installation?", "Preparare questa installazione locale?")
+                            : T("Create an empty local account store?", "Creare un archivio locale vuoto?"),
+                        Content = installation
+                            ? T("This creates a protected local installation identity, not an account store. No account or login will be enabled.",
+                                "Verrà creata un’identità locale protetta, non un archivio. Non verranno abilitati account né accessi.")
+                            : T("This creates an empty store for the verified local installation. No account, password or login will be enabled.",
+                                "Verrà creato un archivio vuoto per l’installazione locale verificata. Non verranno abilitati account, password né accessi."),
+                        PrimaryButtonText = T("Confirm setup", "Conferma configurazione"),
+                        CloseButtonText = T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                    var confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmCorporateNamedSetupAtPeerAsync(
+                        peer, step, nonce, visit.Token);
+                    if (!Current()) return;
+                    list.Children.Clear();
+                    status.Text = confirmed.State == CorporateNamedAccountSetup.Published
+                        ? T("Setup confirmed. Review local accounts again to see the next state.",
+                            "Configurazione confermata. Verifica di nuovo gli account locali per vedere lo stato aggiornato.")
+                        : T("Setup was not confirmed. Review local accounts again before taking another action.",
+                            "Configurazione non confermata. Verifica di nuovo gli account locali prima di procedere.");
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (Owns())
+                    {
+                        list.Children.Clear();
+                        status.Text = T("Setup could not be confirmed. Review local accounts again; nothing was retried.",
+                            "Impossibile confermare la configurazione. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
+                    }
+                }
+                finally
+                {
+                    if (Owns()) action.IsEnabled = button.IsEnabled = true;
+                }
+            }
+
+            if (review.State is CorporateNamedAccountReview.Unconfigured or CorporateNamedAccountReview.BootstrapReady)
+            {
+                bool installation = review.State == CorporateNamedAccountReview.Unconfigured;
+                var setup = new Button
+                {
+                    Content = installation ? T("Review local installation setup", "Verifica la preparazione locale")
+                        : T("Review empty account store setup", "Verifica la creazione dell’archivio vuoto")
+                };
+                AutomationProperties.SetAutomationId(setup, "Settings_CorporateNamedAccounts_Setup");
+                setup.Click += async (_, _) => await SetupAsync(setup, installation);
+                list.Children.Add(setup);
+            }
             foreach (CorporateNamedAccountRow account in review.Accounts)
             {
                 string name = account.DisplayName ?? T("Name withheld", "Nome non mostrato");

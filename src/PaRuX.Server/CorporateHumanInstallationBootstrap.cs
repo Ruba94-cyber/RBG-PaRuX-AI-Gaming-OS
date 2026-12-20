@@ -14,7 +14,7 @@ internal sealed record CorporateHumanInstallationStatus(CorporateHumanInstallati
     CorporateHumanAccountRegistry? Accounts = null);
 
 /// <summary>Staged owner-only trust root for a local Windows Corporate installation. This
-/// never initializes accounts, enables their authority, registers a route or migrates a moved folder.</summary>
+/// can prepare an empty vault, but never enables account authority or migrates a moved folder.</summary>
 internal sealed class CorporateHumanInstallationBootstrap
 {
     internal const string LocalFolder = "corporate-humans";
@@ -113,21 +113,22 @@ internal sealed class CorporateHumanInstallationBootstrap
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
-    internal CorporateHumanSetupOutcome PublishReviewedSetup(HttpContext owner, SetupReview review)
+    internal CorporateHumanSetupOutcome PublishReviewedSetup(HttpContext owner, SetupReview review,
+        Func<bool>? stillConfigured = null)
     {
         FileStream? latch = null;
         string? ownedStage = null;
         try
         {
             if (AuthorizedOwner(owner) is null) return CorporateHumanSetupOutcome.Denied;
-            if (!ReferenceEquals(review.Issuer, this) || !review.TakeOnce() || !MatchesReview(owner, review))
+            if (!ReferenceEquals(review.Issuer, this) || !review.TakeOnce() || !(stillConfigured?.Invoke() ?? true) || !MatchesReview(owner, review))
                 return CorporateHumanSetupOutcome.ReviewChanged;
 
             // The lock is created only on an explicit confirmed publication. The
             // file can remain after a crash; the handle, not the file, owns admission.
             string lockPath = Path.Combine(_server, SetupLockFile);
             latch = OpenSetupLatch(lockPath);
-            if (!ObserveFile(lockPath) || !MatchesReview(owner, review)
+            if (!ObserveFile(lockPath) || !(stillConfigured?.Invoke() ?? true) || !MatchesReview(owner, review)
                 || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Missing)
                 return CorporateHumanSetupOutcome.ReviewChanged;
 
@@ -157,7 +158,7 @@ internal sealed class CorporateHumanInstallationBootstrap
                 || ReadAnchor(stage, review.Owner) != id || ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary)
                 return CorporateHumanSetupOutcome.Unavailable;
 
-            if (!MatchesReview(owner, review)
+            if (!(stillConfigured?.Invoke() ?? true) || !MatchesReview(owner, review)
                 || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Missing)
                 return CorporateHumanSetupOutcome.ReviewChanged;
             Directory.Move(stage, _root);
@@ -171,6 +172,74 @@ internal sealed class CorporateHumanInstallationBootstrap
             latch?.Dispose();
         }
     }
+
+    internal bool SameConfiguredRoots(CorporateHumanInstallationBootstrap? other)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return other is not null && string.Equals(_package, other._package, comparison)
+            && string.Equals(_server, other._server, comparison);
+    }
+
+    internal sealed record VaultSetupReview(CorporateHumanInstallationBootstrap Issuer, string Owner, string Installation,
+        DateTime PackageCreated, DateTime ServerCreated, DateTime RootCreated, DateTime VaultCreated, long ReviewedAt)
+    {
+        private int _consumed;
+        internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
+    }
+
+    internal VaultSetupReview? ReviewEmptyVaultSetup(HttpContext owner)
+    {
+        try
+        {
+            string? identity = AuthorizedOwner(owner);
+            if (identity is null || !TryObserveRoots(out var package, out var server)
+                || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Ordinary
+                || ReadAnchor(_root, identity) is not string installation) return null;
+            string vault = Path.Combine(_root, VaultFolder);
+            if (ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary) return null;
+            string path = Path.Combine(vault, CorporateHumanAccountVault.FileName);
+            if (ObserveFile(path) || ObserveFile(path + "-journal") || ObserveFile(path + "-wal") || ObserveFile(path + "-shm"))
+                return null;
+            return new(this, identity, installation, package, server,
+                WindowsCreation(_root), WindowsCreation(vault), _clock.GetTimestamp());
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal CorporateHumanSetupOutcome InitializeReviewedEmptyVault(HttpContext owner, VaultSetupReview review,
+        Func<bool>? stillConfigured = null)
+    {
+        try
+        {
+            if (AuthorizedOwner(owner) is null) return CorporateHumanSetupOutcome.Denied;
+            if (!ReferenceEquals(review.Issuer, this) || !review.TakeOnce()) return CorporateHumanSetupOutcome.ReviewChanged;
+            string vault = Path.Combine(_root, VaultFolder);
+            bool Matches()
+            {
+                long now = _clock.GetTimestamp();
+                return now >= review.ReviewedAt && _clock.GetElapsedTime(review.ReviewedAt, now) <= ReviewLifetime
+                    && (stillConfigured?.Invoke() ?? true) && AuthorizedOwner(owner) == review.Owner
+                    && TryObserveRoots(out var package, out var server)
+                    && package == review.PackageCreated && server == review.ServerCreated
+                    && ObserveDirectory(_root, requiredPrivate: true) == DirectoryObservation.Ordinary
+                    && WindowsCreation(_root) == review.RootCreated && ReadAnchor(_root, review.Owner) == review.Installation
+                    && ObserveDirectory(vault, requiredPrivate: true) == DirectoryObservation.Ordinary
+                    && WindowsCreation(vault) == review.VaultCreated;
+            }
+            if (!Matches()) return CorporateHumanSetupOutcome.ReviewChanged;
+            var scoped = new CorporateHumanAccountVault(vault, review.Installation, _protector, Matches, _clock);
+            return scoped.Initialize(owner) switch
+            {
+                CorporateHumanVaultOutcome.Applied => CorporateHumanSetupOutcome.Published,
+                CorporateHumanVaultOutcome.ReviewChanged or CorporateHumanVaultOutcome.Denied => CorporateHumanSetupOutcome.ReviewChanged,
+                _ => CorporateHumanSetupOutcome.Unavailable
+            };
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return CorporateHumanSetupOutcome.Unavailable; }
+    }
+
+    private static DateTime WindowsCreation(string path) =>
+        OperatingSystem.IsWindows() ? Directory.GetCreationTimeUtc(path) : default;
 
     internal CorporateHumanInstallationStatus ReviewAccounts(HttpContext owner)
     {
@@ -236,7 +305,7 @@ internal sealed class CorporateHumanInstallationBootstrap
 
     private string? AuthorizedOwner(HttpContext context)
     {
-        if (!_corporate() || !DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return null;
+        if (context.RequestAborted.IsCancellationRequested || !_corporate() || !DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return null;
         string? owner = _readOwner();
         return owner is { Length: > 0 and <= 256 } && !owner.Any(char.IsControl) ? owner : null;
     }

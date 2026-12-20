@@ -1,3 +1,9 @@
+## 2026-12-20 — Confirm protected Corporate account setup in Settings
+
+Actual linked in-process owner route, protected fixture roots, sealed SQLite transactions, archive regressions and exact Settings consent replay passed 135/135. Explicit independent owner confirmations publish the installation identity then initialize an empty vault on the same attested Core, with bounded single-use review and no path, password, login, account writes, permission changes outside staged state or retries. Denied, changed, expired and replayed requests and cancellation before final moves did not publish. Existing account and archive boundaries remained intact; the empty audit does not invent an account or event. Native WinUI, peer attestation, Windows DPAPI/ACL, physical provisioning and account sessions remain NOT RUN.
+
+Integration range base `b6d28d0`.
+
 ## 2026-12-20 — Recover an exact completed storyboard clip after interruption
 
 Actual linked in-process owner route, strict raw transport framing, exact peer retirement, reopened SQLite and persisted Core journal, held MP4 inspection and Story guard replay passed 96/96. Three composite Linux FFmpeg fixtures verify that an existing completed scoped job can supply the exact saved scene clip followed by reordered silent/narrated exports; a competing durable update or changed journal witness blocks adoption. The explicit current-chat action checks the same saved still, clip scope, revision and job; Core is already running and connected-socket attestation is mandatory before the owner token is used. It neither restarts work nor probes arbitrary jobs. Physical Windows TCP ownership, WinUI, model/character rendering, GPU and managed codec/runtime remain NOT RUN.

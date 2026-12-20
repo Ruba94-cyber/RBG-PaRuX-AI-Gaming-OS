@@ -159,6 +159,250 @@ public sealed class CorporateNamedAccountReviewTests
         Assert.Contains("MaximumResponseBytes, peer: peer", reader);
         Assert.Contains("review.IsDisplayable()", reader);
         Assert.DoesNotContain("EnsureRunning", reader);
+        Assert.Contains("HttpMethod.Post, CorporateNamedAccountSetup.Route", reader);
+        Assert.Contains("CorporateNamedAccountSetup.MaximumBytes,", reader);
+        Assert.DoesNotContain("allowExplicitRetry: true", reader);
+        Assert.Contains("await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()", named);
+        Assert.Contains("peer, step, nonce, visit.Token", named);
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", named);
+
+    }
+
+    [Theory]
+    [InlineData("browser", "127.0.0.1", true)]
+    [InlineData("paired", "127.0.0.1", true)]
+    [InlineData("api-key", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public async Task Setup_never_consults_the_installation_for_a_denied_principal(string? principal, string remote, bool corporate)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => throw new InvalidOperationException());
+        var context = Principal(principal, remote);
+        Assert.Equal(403, (await Setup(app, Command("installation", null), context)).Status);
+        Assert.Equal(403, (await Setup(app, Command("installation", new string('A', 32)), context)).Status);
+    }
+
+    [Theory]
+    [InlineData("""{"step":"installation"}""")]
+    [InlineData("""{"step":"installation","review":null,"review":null}""")]
+    [InlineData("""{"step":"installation","step":"installation","review":null}""")]
+    [InlineData("""{"step":"installation","review":null,"path":"fixture"}""")]
+    [InlineData("""{"step":"installation","review":""}""")]
+    [InlineData("""{"step":"installation","review":42}""")]
+    [InlineData("""{"step":"enroll","review":null}""")]
+    [InlineData("""{"Step":"installation","review":null}""")]
+    public async Task Setup_requires_an_exact_shape_before_storage_access(string command)
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => throw new InvalidOperationException());
+        Assert.Equal(400, (await Setup(app, command)).Status);
+        Assert.Equal(400, (await Setup(app, command.PadRight(257))).Status);
+    }
+
+    [Fact]
+    public async Task Separately_reviewed_actions_create_only_anchor_then_empty_reopened_vault()
+    {
+        using var sandbox = new Sandbox();
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        var owner = Principal("desktop");
+        Assert.Equal("unavailable", Parse(await Setup(app, Command("empty-vault", null))).State);
+        var installation = Parse(await Setup(app, Command("installation", null)));
+        Assert.True(CorporateNamedAccountSetup.IsReview(installation.Review));
+        Assert.False(Directory.Exists(sandbox.Root));
+        Assert.Equal("review-changed", Parse(await Setup(app, Command("empty-vault", installation.Review))).State);
+        Assert.Equal("published", Parse(await Setup(app, Command("installation", installation.Review))).State);
+        Assert.Equal("review-changed", Parse(await Setup(app, Command("installation", installation.Review))).State);
+        AssertReview((await Read(app, owner)).Body, CorporateNamedAccountReview.BootstrapReady);
+        Assert.False(File.Exists(sandbox.Database));
+
+        var vault = Parse(await Setup(app, Command("empty-vault", null)));
+        Assert.True(CorporateNamedAccountSetup.IsReview(vault.Review));
+        Assert.False(File.Exists(sandbox.Database));
+        Assert.Equal("published", Parse(await Setup(app, Command("empty-vault", vault.Review))).State);
+        Assert.Equal("review-changed", Parse(await Setup(app, Command("empty-vault", vault.Review))).State);
+        Assert.Equal("unavailable", Parse(await Setup(app, Command("empty-vault", null))).State);
+        var reopened = sandbox.Open().ReviewAccounts(owner);
+        Assert.Equal(CorporateHumanInstallationState.ReviewedAccounts, reopened.State);
+        Assert.Empty(reopened.Accounts!.Accounts);
+        var audit = new CorporateHumanAccountVault(sandbox.Vault, sandbox.InstallationId(), sandbox.Protector, () => true)
+            .ReadOwnerAudit(owner, 10)!;
+        Assert.Equal(0, audit.ThroughRevision);
+        Assert.Empty(audit.Entries);
+        Assert.Equal(0, audit.EarlierEventsNotRetained);
+        var reply = await Read(app, owner);
+        AssertReview(reply.Body, CorporateNamedAccountReview.Reviewed);
+        Assert.DoesNotContain(sandbox.InstallationId(), reply.Body);
+        Assert.DoesNotContain(sandbox.Server, reply.Body);
+    }
+
+    [Fact]
+    public async Task Monotonic_expiry_supersession_changed_owner_and_retired_requests_do_not_publish()
+    {
+        using var sandbox = new Sandbox();
+        var clock = new SetupClock();
+        string ownerId = "fixture-owner";
+        bool corporate = true;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => corporate, () => new(sandbox.Package, sandbox.Server,
+            sandbox.Protector, () => corporate, () => ownerId), clock);
+        async Task<string?> Review() => Parse(await Setup(app, Command("installation", null))).Review;
+        async Task<string> Confirm(string? nonce) => Parse(await Setup(app, Command("installation", nonce))).State;
+        string? expired = await Review();
+        clock.Advance();
+        Assert.Equal("review-changed", await Confirm(expired));
+        string? old = await Review();
+        string? current = await Review();
+        Assert.NotEqual(old, current);
+        Assert.Equal("review-changed", await Confirm(old));
+        using var aborted = new CancellationTokenSource();
+        aborted.Cancel();
+        var retired = Principal("desktop");
+        retired.RequestAborted = aborted.Token;
+        Assert.Equal(403, (await Setup(app, Command("installation", current), retired)).Status);
+        corporate = false;
+        Assert.Equal(403, (await Setup(app, Command("installation", current))).Status);
+        corporate = true;
+        Assert.Equal("review-changed", await Confirm(current));
+        string? wrongOwner = await Review();
+        ownerId = "second-fixture-owner";
+        Assert.Equal("review-changed", await Confirm(wrongOwner));
+        Assert.False(Directory.Exists(sandbox.Root));
+        Assert.Equal("published", await Confirm(await Review()));
+    }
+
+    [Fact]
+    public async Task Changed_local_configuration_or_conflicting_sidecar_never_creates_a_vault()
+    {
+        using var first = new Sandbox();
+        using var second = new Sandbox();
+        Sandbox selected = first;
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => selected.Open());
+        var reviewed = Parse(await Setup(app, Command("installation", null)));
+        selected = second;
+        Assert.Equal("review-changed", Parse(await Setup(app, Command("installation", reviewed.Review))).State);
+        Assert.False(Directory.Exists(first.Root));
+        Assert.False(Directory.Exists(second.Root));
+        selected = first;
+        reviewed = Parse(await Setup(app, Command("installation", null)));
+        Assert.Equal("published", Parse(await Setup(app, Command("installation", reviewed.Review))).State);
+        var vault = Parse(await Setup(app, Command("empty-vault", null)));
+        string conflict = first.Database + "-journal";
+        File.WriteAllText(conflict, "fixture");
+        Assert.True(LocalFileProtection.RestrictToCurrentUser(conflict));
+        Assert.Equal("review-changed", Parse(await Setup(app, Command("empty-vault", vault.Review))).State);
+        Assert.False(File.Exists(first.Database));
+        Assert.Equal("fixture", File.ReadAllText(conflict));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task One_confirmation_can_stage_storage_and_a_retired_publication_cannot_move_it_live(
+        bool retire, bool emptyVault)
+    {
+        using var sandbox = new Sandbox();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var abort = new CancellationTokenSource();
+        bool arm = !emptyVault;
+        var protection = new PausedProtection(sandbox.Protector, () =>
+        {
+            if (!arm) return;
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+        });
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () =>
+            new(sandbox.Package, sandbox.Server, protection, () => true, () => "fixture-owner"));
+        if (emptyVault)
+        {
+            var installation = Parse(await Setup(app, Command("installation", null)));
+            Assert.Equal("published", Parse(await Setup(app, Command("installation", installation.Review))).State);
+            arm = true;
+        }
+        string step = emptyVault ? "empty-vault" : "installation";
+        var firstReview = Parse(await Setup(app, Command(step, null)));
+        var context = Principal("desktop");
+        context.RequestAborted = abort.Token;
+        var inFlight = Task.Run(() => Setup(app, Command(step, firstReview.Review), context));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Equal("review-changed", Parse(await Setup(app, Command(step, firstReview.Review))).State);
+            Assert.Equal("review-changed", Parse(await Setup(app, Command(step, null))).State);
+            Assert.False(emptyVault ? File.Exists(sandbox.Database) : Directory.Exists(sandbox.Root));
+            if (retire) abort.Cancel();
+        }
+        finally { release.Set(); }
+        var result = await inFlight;
+        Assert.Equal(!retire, emptyVault ? File.Exists(sandbox.Database) : Directory.Exists(sandbox.Root));
+        if (retire)
+        {
+            Assert.Equal(403, result.Status);
+            arm = false;
+            var newReview = Parse(await Setup(app, Command(step, null)));
+            Assert.Equal("published", Parse(await Setup(app, Command(step, newReview.Review))).State);
+        }
+        else Assert.Equal("published", Parse(result).State);
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox.Server, "*.init-*"));
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox.Vault, "*.init"));
+    }
+
+    private sealed class PausedProtection(ISecretProtector inner, Action pause) : ISecretProtector
+    {
+        public string Description => inner.Description;
+        public string Protect(string purpose, string plaintext)
+        {
+            pause();
+            return inner.Protect(purpose, plaintext);
+        }
+        public string? Unprotect(string purpose, string blob) => inner.Unprotect(purpose, blob);
+    }
+
+    private sealed class SetupClock : TimeProvider
+    {
+        private long _time;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _time;
+        internal void Advance() => _time += TimeSpan.FromMinutes(3).Ticks;
+    }
+
+    private static string Command(string step, string? review) => JsonSerializer.Serialize(new { step, review });
+
+    private static CorporateNamedAccountSetup Parse((int Status, string Body) reply)
+    {
+        Assert.Equal(200, reply.Status);
+        using var json = JsonDocument.Parse(reply.Body);
+        Assert.Equal(new[] { "state", "review" }, json.RootElement.EnumerateObject().Select(field => field.Name));
+        return JsonSerializer.Deserialize<CorporateNamedAccountSetup>(reply.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    private static RouteEndpoint Route(WebApplication app, string path) =>
+        Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>(),
+            endpoint => endpoint.RoutePattern.RawText == path);
+
+    private static async Task<(int Status, string Body)> Setup(WebApplication app, string payload, HttpContext? context = null)
+    {
+        context ??= Principal("desktop");
+        var route = Route(app, CorporateNamedAccountSetup.Route);
+        Assert.Equal(new[] { "POST" }, route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
+        Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
+        await using var body = new MemoryStream();
+        await using var request = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(payload));
+        context.Request.Path = CorporateNamedAccountSetup.Route;
+        context.Request.Method = HttpMethods.Post;
+        context.Request.ContentType = "application/json";
+        context.Request.Body = request; // Also tests bounds without a Content-Length header.
+        context.SetEndpoint(route);
+        context.RequestServices = app.Services;
+        context.Response.Body = body;
+        await route.RequestDelegate!(context);
+        return (context.Response.StatusCode, System.Text.Encoding.UTF8.GetString(body.ToArray()));
     }
 
     private static void AssertReview(string body, string expectedState)
@@ -170,7 +414,7 @@ public sealed class CorporateNamedAccountReviewTests
 
     private static async Task<(int Status, string Body, string Cache)> Read(WebApplication app, HttpContext context)
     {
-        var route = Assert.Single(((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>());
+        var route = Route(app, CorporateNamedAccountReview.Route);
         Assert.Equal(CorporateNamedAccountReview.Route, route.RoutePattern.RawText);
         Assert.Equal(new[] { "GET" }, route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods);
         Assert.NotNull(route.Metadata.GetMetadata<PaRuX.Server.Gateway.DesktopOwnerOnlyMarker>());
