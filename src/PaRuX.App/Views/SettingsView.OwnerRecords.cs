@@ -35,6 +35,7 @@ namespace PaRuX.Views
         private AuditHistoryCursor? _auditEarlierCursor;
         private WorkflowQueueIdentity? _auditEarlierPeer;
         private AuditHistoryCategory? _auditEarlierCategory;
+        private string _auditEarlierUtcFilter = string.Empty;
         private Expander? _auditCategoryExpander;
         private TextBlock? _auditCategoryText;
         private AuditVerifiedCategorySummary? _auditCategorySummary;
@@ -902,6 +903,7 @@ namespace PaRuX.Views
             _auditEarlierCursor = null;
             _auditEarlierPeer = null;
             _auditEarlierCategory = null;
+            _auditEarlierUtcFilter = string.Empty;
             SetAuditCategorySummary(null);
             if (_auditEarlierButton is { } button)
             {
@@ -974,7 +976,7 @@ namespace PaRuX.Views
                 "Inserisci il numero esatto mostrato dopo #. Cancella il campo per vedere tutte le voci della categoria selezionata."));
             panel.Children.Add(entryNumber);
             string utcDayLabel = T("UTC date or range on this page", "Data o intervallo UTC in questa pagina");
-            var utcDay = new TextBox { Header = utcDayLabel, MaxLength = 32 };
+            var utcDay = new TextBox { Header = utcDayLabel, MaxLength = 32, Text = _auditEarlierUtcFilter };
             AutomationProperties.SetName(utcDay, utcDayLabel);
             AutomationProperties.SetAutomationId(utcDay, "Settings_AuditLog_Earlier_UtcDay");
             AutomationProperties.SetHelpText(utcDay, T(
@@ -1047,8 +1049,12 @@ namespace PaRuX.Views
 
             void RefreshRowsAndCopy()
             {
-                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy) || !panel.Children.Contains(entryNumber)
+                if (!OwnsAuditVisit(visit) || !ReferenceEquals(panel, _auditEarlierPanel)
+                    || !panel.Children.Contains(copy) || !panel.Children.Contains(entryNumber)
                     || !panel.Children.Contains(utcDay)) return;
+                // Keep the UTC range while paging this reviewed checkpoint. Exact numbers
+                // remain page-local; the separate older-entry lookup does not use this filter.
+                _auditEarlierUtcFilter = utcDay.Text;
                 ShowRows();
                 copyStatus.Text = string.Empty;
                 copy.IsEnabled = filter.SelectedIndex >= 0 && filter.SelectedIndex <= categories.Count

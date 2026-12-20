@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep the UTC audit filter while paging the reviewed checkpoint
+
+Actual linked audit projection and exact earlier-page/reset handler replay passed 56/56 versus 54/56 on the exact original production baseline. The original discarded the UTC range on paging; the revised path retains it, clears it for a new review, and ignores detached controls. Two stale source contracts now check the stronger existing peer-bound review and snapshot publication ordering; no cases are skipped. Inert controls only; no real records, clipboard, Core or Windows were exercised.
+
+Base `d04fd74`.
+
 ## 2026-12-20 — Keep contradictory backup rollback receipts unconfirmed
 
 Actual linked restore transport, response policy, dialog presenter and focused xUnit passed 139/139 versus 132/139 on the exact original baseline. The previous presenter confirmed rollback despite contradictory success or restored stores and malformed, duplicate or case-aliased completion metadata. Fixed results give the existing reconciliation guidance without a retry. Inert HTTP only; no real Core, archive restore, native Windows or user data was used.

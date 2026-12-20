@@ -76,6 +76,27 @@ public sealed class CorporateAuditReadDenialWiringTests
         Assert.Contains("allowExplicitRetry: true, peer: peer);", client);
     }
 
+    [Fact]
+    public void Earlier_audit_keeps_the_utc_filter_only_within_the_same_review_visit()
+    {
+        string view = Source("Views", "SettingsView.OwnerRecords.cs");
+        int reset = view.IndexOf("private void ResetEarlierAudit()", StringComparison.Ordinal);
+        int start = view.IndexOf("private void ShowEarlierAuditPage(", StringComparison.Ordinal);
+        Assert.True(reset >= 0 && start > reset);
+        Assert.Contains("_auditEarlierUtcFilter = string.Empty;", view[reset..start]);
+        string page = view[start..view.IndexOf("private string InvalidAuditFilters()", start, StringComparison.Ordinal)];
+        Assert.Contains("new TextBox { Header = utcDayLabel, MaxLength = 32, Text = _auditEarlierUtcFilter }", page);
+        Assert.Contains("new TextBox { Header = entryLabel, MaxLength = 64 };", page);
+        int refresh = page.IndexOf("void RefreshRowsAndCopy()", StringComparison.Ordinal);
+        Assert.True(refresh >= 0);
+        string update = page[refresh..];
+        int ownership = update.IndexOf("!OwnsAuditVisit(visit) || !ReferenceEquals(panel, _auditEarlierPanel)", StringComparison.Ordinal);
+        int membership = update.IndexOf("!panel.Children.Contains(utcDay)) return;", StringComparison.Ordinal);
+        int remember = update.IndexOf("_auditEarlierUtcFilter = utcDay.Text;", StringComparison.Ordinal);
+        Assert.True(ownership >= 0 && membership > ownership && remember > membership);
+        Assert.Contains("ShowRows();", update[remember..]);
+    }
+
     internal static string Source(string folder, string file)
     {
         string? dir = AppContext.BaseDirectory;

@@ -76,14 +76,22 @@ public sealed class CorporateAuditRecentSnapshotShapeTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int from = view.IndexOf("private async Task VerifyAuditAsync()", StringComparison.Ordinal);
-        int guard = view.IndexOf("if (!ActivityLogReviewWindow.MatchesRecentSnapshot(snapshot))", from, StringComparison.Ordinal);
-        Assert.True(from >= 0 && guard > from);
-        int rows = view.IndexOf("ShowAuditRows(snapshot.Recent", from, StringComparison.Ordinal);
-        int cursor = view.IndexOf("ShowEarlierAuditCursor(AuditHistoryCursor.FromLatest(snapshot));", from, StringComparison.Ordinal);
-        int totals = view.IndexOf("SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));", from, StringComparison.Ordinal);
-        Assert.True(rows > guard && cursor > guard && totals > guard);
-        Assert.Contains("ClearAuditRows();", view[guard..rows], StringComparison.Ordinal);
-        Assert.Contains("return;", view[guard..rows], StringComparison.Ordinal);
+        Assert.True(from >= 0);
+        string verify = view[from..];
+        int pinnedRead = verify.IndexOf("ReviewRecentAuditAtPeerAsync(peer, ActivityLogReviewWindow.Limit, ct)", StringComparison.Ordinal);
+        int own = verify.IndexOf("if (!OwnsAuditVisit(visit) || snapshot is null) return;", StringComparison.Ordinal);
+        int guard = verify.IndexOf("if (!ActivityLogReviewWindow.MatchesRecentSnapshot(snapshot))", StringComparison.Ordinal);
+        int rows = verify.IndexOf("if (v.Intact) ShowAuditRows(snapshot.Recent", StringComparison.Ordinal);
+        int generation = verify.IndexOf("if (earlierGeneration == _auditEarlierGeneration", StringComparison.Ordinal);
+        int cursorBasis = verify.IndexOf("AuditHistoryCursor? earlier = AuditHistoryCursor.FromLatest(snapshot);", StringComparison.Ordinal);
+        int cursor = verify.IndexOf("ShowEarlierAuditCursor(corporate && peer is null ? null : earlier);", StringComparison.Ordinal);
+        int totals = verify.IndexOf("SetAuditCategorySummary(AuditVerifiedCategorySummary.FromLatest(snapshot));", StringComparison.Ordinal);
+        int verdict = verify.IndexOf("_auditStatus.Text = !v.Intact", StringComparison.Ordinal);
+        Assert.True(pinnedRead >= 0 && own > pinnedRead && guard > own && rows > guard
+            && generation > rows && cursorBasis > generation && cursor > cursorBasis && totals > cursor && verdict > totals);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() != peer", verify[own..guard], StringComparison.Ordinal);
+        Assert.Contains("ClearAuditRows();", verify[guard..rows], StringComparison.Ordinal);
+        Assert.Contains("return;", verify[guard..rows], StringComparison.Ordinal);
     }
 
     internal static AuditReviewedSnapshot Snapshot(int count, bool checkpointed = true)
