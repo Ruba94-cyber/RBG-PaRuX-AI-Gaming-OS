@@ -1,3 +1,9 @@
+## 2026-12-20 — Retire the exact named-account session with its card
+
+Exact extracted Desktop callbacks: 12 passed versus 6 on the unchanged base. Selected production-linked ASP.NET and disposable SQLite regressions: 25 passed. The one bounded End has no retry or remote-success claim, never contacts a replacement Core and does not duplicate explicit sign-out. Real named account, app shutdown and native WinUI: NOT RUN.
+
+Integration range base `3060969`.
+
 ## 2026-12-20 — Preserve separate verified and manual Music composition
 
 Production-linked admission, transport, owner gate and lane regressions: 40 passed (11 inherited); three Windows-only cases were not run. The verified managed file and ordinary parent are held across local admission without a per-song full rehash. No fallback from reviewed to manual; existing ordinary Chat and v1 are preserved. Native WinUI, Windows handle behavior, ComfyUI/ACE-Step, GPU and actual generation: NOT RUN.

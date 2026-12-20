@@ -13,13 +13,39 @@ public sealed partial class SettingsView
 {
     private readonly AuditReviewVisit _namedAccountVisit = new();
     private NamedDesktopSession? _namedDesktopSession;
+    private StackPanel? _namedAccountSection;
+    private Action? _retireNamedAccountSection;
 
-    private void RetireNamedDesktopSession()
+    private void RetireNamedDesktopSession(bool endOnPeer = false)
     {
         var retired = _namedDesktopSession;
         _namedDesktopSession = null;
         retired?.RetireOperations();
-        retired?.CloseHistory?.Invoke();
+        try { retired?.CloseHistory?.Invoke(); }
+        finally
+        {
+            if (endOnPeer && retired is not null)
+                _ = EndRetiredNamedDesktopSessionAsync(retired.Peer, retired.Capability);
+        }
+    }
+
+    private static async Task EndRetiredNamedDesktopSessionAsync(WorkflowQueueIdentity peer, string capability)
+    {
+        // The view token has already retired. End only its exact capability on the
+        // attested peer, never a current account selected after the view changed.
+        try
+        {
+            if (!CorporateNamedHumanSignIn.IsCapability(capability)
+                || PaRuXServerController.TryReadReviewedCoreIdentity() != peer) return;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            _ = await OwnerRecordsClient.Current.CheckOrEndNamedHumanAtPeerAsync(
+                peer, CorporateNamedHumanSignIn.End, capability, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // No retry or UI success: an unknown End must remain unconfirmed.
+            // Core's process-local expiry still applies.
+        }
     }
 
     // Per card and attested peer, never reflected into ordinary settings or app sessions.
@@ -55,11 +81,16 @@ public sealed partial class SettingsView
         section.Children.Add(button);
         var sessionControls = new StackPanel();
         section.Children.Add(sessionControls);
+        _retireNamedAccountSection?.Invoke();
+        bool firstSection = _namedAccountSection is null;
+        _namedAccountSection = section;
+        _retireNamedAccountSection = Retire;
 
         void Retire()
         {
+            if (!ReferenceEquals(_namedAccountSection, section)) return;
             _namedAccountVisit.Retire();
-            RetireNamedDesktopSession();
+            RetireNamedDesktopSession(endOnPeer: true);
             sessionControls.Children.Clear();
             list.Children.Clear();
             status.Text = T("Not reviewed in this visit.", "Non verificati in questa visita.");
@@ -71,11 +102,14 @@ public sealed partial class SettingsView
         {
             if (section.Visibility != Visibility.Visible) Retire();
         });
-        Unloaded += (_, _) => Retire();
-        RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        if (firstSection)
         {
-            if (Visibility != Visibility.Visible) Retire();
-        });
+            Unloaded += (_, _) => _retireNamedAccountSection?.Invoke();
+            RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) _retireNamedAccountSection?.Invoke();
+            });
+        }
         button.Click += async (_, _) => await ReviewCorporateNamedAccountsAsync(section, list, status, button, sessionControls);
         Retire();
         return section;
@@ -83,12 +117,13 @@ public sealed partial class SettingsView
 
     private async Task ReviewCorporateNamedAccountsAsync(StackPanel section, StackPanel list, TextBlock status, Button button, StackPanel sessionControls)
     {
-        XamlRoot? VisibleRoot() => CorporateMode.IsActive && IsLoaded && Visibility == Visibility.Visible
+        XamlRoot? VisibleRoot() => ReferenceEquals(_namedAccountSection, section)
+            && CorporateMode.IsActive && IsLoaded && Visibility == Visibility.Visible
             && XamlRoot is { } root && section.IsLoaded && section.Visibility == Visibility.Visible
             && ReferenceEquals(section.XamlRoot, root) ? root : null;
 
         if (!button.IsEnabled || _namedAccountVisit.Begin(VisibleRoot()) is not { } visit) return;
-        RetireNamedDesktopSession();
+        RetireNamedDesktopSession(endOnPeer: true);
         sessionControls.Children.Clear();
         bool Owns() => _namedAccountVisit.Owns(visit, VisibleRoot());
         string unavailable = T("Could not verify local accounts with the same running Core.",
@@ -332,8 +367,15 @@ public sealed partial class SettingsView
             var operation = OwnerRecordsClient.Current.BeginNamedHumanAtPeerAsync(peer, selection, name, secret, visit.Token);
             secret = string.Empty;
             var result = await operation;
-            if (!Current()) return;
-            if (result.State != CorporateNamedHumanSignIn.SignedIn || result.Capability is not string capability)
+            bool accepted = result.State == CorporateNamedHumanSignIn.SignedIn
+                && result.Capability is string issued && CorporateNamedHumanSignIn.IsCapability(issued);
+            if (!Current() || _namedDesktopSession is not null)
+            {
+                if (accepted)
+                    _ = EndRetiredNamedDesktopSessionAsync(peer, result.Capability!);
+                return;
+            }
+            if (!accepted || result.Capability is not string capability)
             {
                 status.Text = NamedSignInUnavailable();
                 return;

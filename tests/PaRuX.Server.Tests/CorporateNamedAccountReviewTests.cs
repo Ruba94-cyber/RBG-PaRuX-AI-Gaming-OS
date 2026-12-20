@@ -146,6 +146,11 @@ public sealed partial class CorporateNamedAccountReviewTests
         Assert.Contains("section.Unloaded += (_, _) => Retire();", named);
         Assert.Contains("if (section.Visibility != Visibility.Visible) Retire();", named);
         Assert.Contains("_namedAccountVisit.Retire();", named);
+        Assert.Contains("RetireNamedDesktopSession(endOnPeer: true);", named);
+        Assert.Contains("EndRetiredNamedDesktopSessionAsync(retired.Peer, retired.Capability)", named);
+        Assert.Contains("EndRetiredNamedDesktopSessionAsync(peer, result.Capability!)", named);
+        Assert.Contains("new CancellationTokenSource(TimeSpan.FromSeconds(2))", named);
+        Assert.Contains("CorporateNamedHumanSignIn.End, capability, timeout.Token", named);
         Assert.Contains("ReadIfCurrentAsync(visit, VisibleRoot", named);
         int check = named.IndexOf("PaRuXServerController.TryReadReviewedCoreIdentity() != peer", StringComparison.Ordinal);
         int mutation = named.IndexOf("list.Children.Add(Line", StringComparison.Ordinal);
