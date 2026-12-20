@@ -312,8 +312,25 @@ namespace PaRuX.Services
             {
                 using var document = JsonDocument.Parse(json);
                 if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+                bool sawSuccess = false, sawRestored = false;
                 foreach (JsonProperty property in document.RootElement.EnumerateObject())
                 {
+                    // A well-formed rollback sentence is not proof when the
+                    // same envelope also claims completion or restored stores.
+                    if (string.Equals(property.Name, "success", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (sawSuccess || !property.NameEquals("success")
+                            || property.Value.ValueKind != JsonValueKind.False) return false;
+                        sawSuccess = true;
+                        continue;
+                    }
+                    if (string.Equals(property.Name, "restored", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (sawRestored || !property.NameEquals("restored")
+                            || property.Value.ValueKind != JsonValueKind.Null) return false;
+                        sawRestored = true;
+                        continue;
+                    }
                     if (!string.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)) continue;
                     if (!property.NameEquals("error") || message is not null
                         || property.Value.ValueKind != JsonValueKind.String) return false;

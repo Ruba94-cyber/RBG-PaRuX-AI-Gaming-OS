@@ -202,6 +202,41 @@ public sealed class BackupRestoreUnconfirmedTests
         }
     }
 
+    [Theory]
+    [InlineData("\"success\":true", false)]
+    [InlineData("\"success\":\"false\"", false)]
+    [InlineData("\"Success\":false", false)]
+    [InlineData("\"success\":false,\"success\":false", false)]
+    [InlineData("\"restored\":{\"conversationCount\":1}", false)]
+    [InlineData("\"Restored\":null", false)]
+    [InlineData("\"restored\":null,\"restored\":null", false)]
+    [InlineData("\"success\":false,\"restored\":null", true)]
+    public async Task Server_error_cannot_confirm_rollback_with_conflicting_completion_metadata(string metadata, bool confirmed)
+    {
+        const string archive = "pre-restore-20261210T135959123Z.zip";
+        string reported = "Rolled back automatically using the pre-restore snapshot. Pre-restore archive: "
+            + PrivateText + "/" + archive;
+        string envelope = "{\"error\":" + JsonSerializer.Serialize(reported) + "," + metadata + "}";
+        using var handler = new RestoreHandler(() => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            { Content = new StringContent(envelope) });
+        using var transport = new HttpMessageInvoker(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1/api/v2/backup/import");
+
+        var failure = await Assert.ThrowsAsync<BackupRestoreServerFailureException>(
+            () => BackupClient.SendImportForReceiptAsync(transport, request, CancellationToken.None));
+        var decision = BackupRestoreDecisionPresenter.PresentServerFailure(failure, italian: false);
+
+        Assert.Equal(1, handler.Attempts);
+        Assert.Equal(confirmed ? "Restore rolled back" : "Restore unconfirmed", decision.Title);
+        Assert.DoesNotContain(PrivateText, decision.Body);
+        if (confirmed) Assert.Contains(archive, decision.Body);
+        else
+        {
+            Assert.DoesNotContain(archive, decision.Body);
+            Assert.Contains("Do not re-import", decision.Body);
+        }
+    }
+
     private sealed class RestoreHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
     {
         public int Attempts { get; private set; }

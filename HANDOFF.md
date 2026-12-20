@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep contradictory backup rollback receipts unconfirmed
+
+Actual linked restore transport, response policy, dialog presenter and focused xUnit passed 139/139 versus 132/139 on the exact original baseline. The previous presenter confirmed rollback despite contradictory success or restored stores and malformed, duplicate or case-aliased completion metadata. Fixed results give the existing reconciliation guidance without a retry. Inert HTTP only; no real Core, archive restore, native Windows or user data was used.
+
+Base `06b76f4`.
+
 ## 2026-12-20 — Block MSI upgrade evidence before reading an unqualified report
 
 Actual offline Windows package collector passed 74/74 Python tests. All four new subcases failed on the exact original collector: without a distinct prior MSI identity the collector opened a supplied upgrade report or misreported a missing file as FAIL. The collector now blocks the lane without opening the report, while the independent clean and Corporate lanes remain available. No installer, native Windows acceptance or real package was run.
