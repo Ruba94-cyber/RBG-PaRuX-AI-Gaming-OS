@@ -223,6 +223,76 @@ public sealed class BackupSafetySnapshotPublicationTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root));
     }
 
+    [Fact]
+    public async Task Verified_snapshot_rewinds_the_same_read_handle_for_ZIP_consumption()
+    {
+        byte[] expected = FixtureZip("published");
+        int split = expected.Length / 2;
+        BackupRollbackSnapshot evidence = await BackupService.PublishPreRestoreSnapshotAsync(Final, Guid.NewGuid(),
+            async (stream, ct) =>
+            {
+                stream.Write(expected, 0, split);
+                await stream.WriteAsync(expected.AsMemory(split), ct);
+            }, true, () => { }, default);
+
+        Assert.Equal(expected.LongLength, evidence.CompressedLength);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(expected)), evidence.Sha256);
+        await using FileStream held = await evidence.OpenVerifiedAsync(Final, true, default);
+        Assert.Equal(0, held.Position);
+        using var archive = new ZipArchive(held, ZipArchiveMode.Read, leaveOpen: true);
+        using var contents = new StreamReader(Assert.Single(archive.Entries).Open());
+        Assert.Equal("published", await contents.ReadToEndAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Same_path_and_length_cannot_authorize_changed_or_valid_alternate_ZIP(bool structurallyValid)
+    {
+        byte[] original = FixtureZip("published");
+        byte[] changed = structurallyValid ? FixtureZip("alternate")
+            : Enumerable.Repeat((byte)0, original.Length).ToArray();
+        Assert.Equal(original.Length, changed.Length);
+        BackupRollbackSnapshot evidence = await BackupService.PublishPreRestoreSnapshotAsync(
+            Final, Guid.NewGuid(), original, true, () => { }, default);
+
+        // A separate local operation can replace the content before automatic
+        // recovery opens it. A valid ZIP and the same visible name are not evidence.
+        await File.WriteAllBytesAsync(Final, changed);
+        if (structurallyValid)
+        {
+            using ZipArchive other = ZipFile.OpenRead(Final);
+            using var contents = new StreamReader(Assert.Single(other.Entries).Open());
+            Assert.Equal("alternate", await contents.ReadToEndAsync());
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => evidence.OpenVerifiedAsync(Final, true, default));
+        Assert.Equal(changed, File.ReadAllBytes(Final));
+    }
+
+    [Fact]
+    public async Task A_missing_or_cancelled_snapshot_cannot_yield_an_open_verified_handle()
+    {
+        BackupRollbackSnapshot evidence = await BackupService.PublishPreRestoreSnapshotAsync(
+            Final, Guid.NewGuid(), Snapshot, true, () => { }, default);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => evidence.OpenVerifiedAsync(Final, true, new CancellationToken(true)));
+        File.Delete(Final);
+        await Assert.ThrowsAnyAsync<IOException>(() => evidence.OpenVerifiedAsync(Final, true, default));
+    }
+
+    private static byte[] FixtureZip(string text)
+    {
+        using var output = new MemoryStream();
+        using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            ZipArchiveEntry entry = zip.CreateEntry("synthetic.txt", CompressionLevel.NoCompression);
+            entry.LastWriteTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write(text);
+        }
+        return output.ToArray();
+    }
+
     private string Stage(Guid nonce) => Final + "." + nonce.ToString("N") + ".tmp";
 
     private Task PublishStream(Guid nonce, Func<Stream, CancellationToken, Task> writer, CancellationToken ct = default) =>

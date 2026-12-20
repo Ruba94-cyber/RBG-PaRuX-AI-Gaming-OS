@@ -1,3 +1,9 @@
+## 2026-12-20 — Verify the exact private snapshot before automatic backup rollback
+
+Actual linked BackupService and SQLite recovery replays passed 8/8 versus 7/8 on the original code. Publication, held verification and Settings reporting passed 49/49 on three consecutive runs. The exact compressed size and digest are captured during staging, then verified on the same open stream passed to rollback. Same-size switched or structurally valid alternate copies cannot be used. The existing no-overwrite publication is additionally serialized inside this Core only. This is not a cross-process or Windows atomicity claim. Native Windows sharing, ACLs and real user backups or restores remain NOT RUN.
+
+Integration range base `212ebcc`.
+
 ## 2026-12-20 — Choose exact files for Simple saved model comparisons
 
 Actual linked Simple Model Hub callback and exact review replay passed 46/46 versus 34/46 on the exact original path. Selection includes a candidate outside the original top two, preserving explicit order, current publisher pins and same attested Core through read and display. Empty, duplicate or superseded selection, changed catalogue or Core and retired views cannot publish stale results. The completed-run comparison remains bound to its one accepted job. No selection, launch, download, evaluation or AUTO authority is created by this read. Native WinUI, daemon/socket and model benchmark remain NOT RUN.

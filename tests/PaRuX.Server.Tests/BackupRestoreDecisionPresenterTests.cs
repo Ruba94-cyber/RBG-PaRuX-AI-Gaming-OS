@@ -179,6 +179,7 @@ namespace PaRuX.Server.Tests
         [Theory]
         [InlineData("Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: orchestrator.db, Memory (memory.db).", "Automatic rollback was partial")]
         [InlineData("AUTOMATIC ROLLBACK ALSO FAILED (Copy did not complete). Some parts may hold restored content; restore the pre-restore archive manually.", "Automatic rollback also failed")]
+        [InlineData("AUTOMATIC ROLLBACK ALSO FAILED (The original safety snapshot could not be verified.). Some parts may hold restored content; use only a known-good backup for manual recovery.", "Automatic rollback also failed")]
         [InlineData("No corrective outcome was returned.", "Automatic rollback was not confirmed")]
         [InlineData("Detail mentioned Rolled back automatically: without a confirmed outcome.", "Automatic rollback was not confirmed")]
         public void Archive_reference_does_not_certify_a_complete_rollback(string outcome, string expected)

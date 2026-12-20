@@ -842,6 +842,34 @@ public sealed class BackupResilienceTests : IDisposable
     }
 
     [Fact]
+    public async Task An_independent_valid_archive_never_serves_as_the_automatic_rollback_snapshot()
+    {
+        (Instance app, byte[] portable) = await PrepareDivergedAsync();
+        using (app)
+        {
+            string? snapshot = null;
+            app.Backups.PreRestoreSnapshotObserver = path => snapshot = path;
+            app.Backups.CommitStepObserver = label =>
+            {
+                if (label != "the server's conversation history") return;
+                Assert.NotNull(snapshot);
+                // Supply a structurally valid but different archive at the
+                // same location via an independent disposable-fixture operation.
+                File.WriteAllBytes(snapshot, portable);
+                throw new IOException("Synthetic store commit failure.");
+            };
+
+            IOException error = await Assert.ThrowsAsync<IOException>(
+                () => app.Backups.ImportAsync(new MemoryStream(portable), CancellationToken.None));
+
+            Assert.Contains("AUTOMATIC ROLLBACK ALSO FAILED", error.Message);
+            Assert.Contains("The original safety snapshot could not be verified", error.Message);
+            Assert.DoesNotContain("Rolled back automatically", error.Message);
+            Assert.Equal(portable, File.ReadAllBytes(snapshot!));
+        }
+    }
+
+    [Fact]
     public async Task Pre_restore_snapshots_are_retained_up_to_the_limit()
     {
         (Instance app, byte[] zip) = await PrepareDivergedAsync();

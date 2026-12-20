@@ -1,7 +1,10 @@
+using System.Security.Cryptography;
+
 namespace PaRuX.Server;
 
 /// <summary>Sequential ZIP output budget. Owns neither the staging file nor its publication.</summary>
-internal sealed class BoundedBackupArchiveWriter(Stream destination, long limit, CancellationToken operationToken) : Stream
+internal sealed class BoundedBackupArchiveWriter(Stream destination, long limit, CancellationToken operationToken,
+    IncrementalHash? writtenHash = null) : Stream
 {
     private long _written;
 
@@ -30,6 +33,7 @@ internal sealed class BoundedBackupArchiveWriter(Stream destination, long limit,
     {
         Admit(buffer.Length, CancellationToken.None);
         destination.Write(buffer);
+        writtenHash?.AppendData(buffer);
         _written += buffer.Length;
     }
 
@@ -40,6 +44,7 @@ internal sealed class BoundedBackupArchiveWriter(Stream destination, long limit,
     {
         Admit(buffer.Length, ct);
         await destination.WriteAsync(buffer, ct).ConfigureAwait(false);
+        writtenHash?.AppendData(buffer.Span);
         _written += buffer.Length;
     }
 }

@@ -279,11 +279,14 @@ namespace PaRuX.Services
                 return RollbackOutcome.Complete;
 
             const string failedStart = "AUTOMATIC ROLLBACK ALSO FAILED (";
-            const string failedEnd = "). Some parts may hold restored content; restore the pre-restore archive manually.";
+            const string legacyFailedEnd = "). Some parts may hold restored content; restore the pre-restore archive manually.";
+            const string failedEnd = "). Some parts may hold restored content; use only a known-good backup for manual recovery.";
             int failed = outcome.LastIndexOf(failedStart, StringComparison.Ordinal);
-            if (failed >= 0 && outcome.Length >= failed + failedStart.Length + failedEnd.Length
-                && outcome.EndsWith(failedEnd, StringComparison.Ordinal))
+            if (failed >= 0 && (EndsWithFailure(failedEnd) || EndsWithFailure(legacyFailedEnd)))
                 return RollbackOutcome.Failed;
+
+            bool EndsWithFailure(string ending) => outcome.Length >= failed + failedStart.Length + ending.Length
+                && outcome.EndsWith(ending, StringComparison.Ordinal);
 
             const string partialStart = "Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: ";
             int partial = outcome.LastIndexOf(partialStart, StringComparison.Ordinal);
@@ -363,7 +366,7 @@ namespace PaRuX.Services
             BackupDialogDecision decision = outcome switch
             {
                 RollbackOutcome.Partial => RestoreFailed("Automatic rollback was partial. Stores missing from the safety snapshot could not be rolled back."),
-                RollbackOutcome.Failed => RestoreFailed("Automatic rollback also failed. Some data may still contain restored changes."),
+                RollbackOutcome.Failed => RestoreFailed("Automatic rollback also failed. Some data may still contain restored changes. Use only a known-good backup for manual recovery."),
                 _ => RestoreFailed("Automatic rollback was not confirmed. The archive reference alone does not confirm that your data was reverted.")
             };
             return string.IsNullOrWhiteSpace(archive) ? decision : decision with
