@@ -293,26 +293,31 @@ namespace PaRuX.Services
         public static string DescribeGpu(ResourceSnapshot snapshot, bool italian = false)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
+            string T(string en, string it) => italian ? it : en;
             if (snapshot.GpuInventoryConflict)
-                return "GPU observations disagree; current adapter and VRAM use not confirmed";
+                return T("GPU observations disagree; current adapter and VRAM use not confirmed",
+                    "Le rilevazioni GPU sono discordanti; adattatore attuale e utilizzo della VRAM non confermati");
             if (!snapshot.GpuAvailable)
                 return ConfirmsNoPhysicalAdapter(snapshot.CoreHardware)
                     && snapshot.CoreHardware?.AcceleratorProfile?.GpuPresent != true
-                    ? "No GPU detected; CPU/RAM fallback"
-                    : italian ? "Rilevamento GPU non disponibile; adattatore e utilizzo della VRAM non confermati"
-                        : "GPU detection unavailable; adapter and VRAM use not confirmed";
+                    ? T("No GPU detected; CPU/RAM fallback", "Nessuna GPU rilevata; uso di CPU e RAM")
+                    : T("GPU detection unavailable; adapter and VRAM use not confirmed",
+                        "Rilevamento GPU non disponibile; adattatore e utilizzo della VRAM non confermati");
+
+            var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
             string name = string.IsNullOrWhiteSpace(snapshot.GpuName) ? "GPU" : snapshot.GpuName;
             string memory = snapshot.GpuMemoryIsShared
                 ? snapshot.SharedGpuMemoryLimitMb > 0
-                    ? "up to " + snapshot.SharedGpuMemoryLimitMb.ToString("N0") + " MB shared system RAM (not VRAM)"
-                    : "shared system RAM (capacity unknown)"
+                    ? T("up to ", "fino a ") + snapshot.SharedGpuMemoryLimitMb.ToString("N0", culture)
+                        + T(" MiB shared system RAM (not VRAM)", " MiB di RAM di sistema condivisa (non VRAM)")
+                    : T("shared system RAM (capacity unknown)", "RAM di sistema condivisa (capacità sconosciuta)")
                 : snapshot.VramTotalMb > 0
-                    ? snapshot.VramTotalMb.ToString("N0") + " MB dedicated VRAM"
-                    : "GPU memory capacity unknown";
+                    ? snapshot.VramTotalMb.ToString("N0", culture) + T(" MiB dedicated VRAM", " MiB di VRAM dedicata")
+                    : T("GPU memory capacity unknown", "Capacità della memoria GPU sconosciuta");
             string eligibility = snapshot.GpuBackendEligible == false
-                ? " · no eligible local GPU backend; CPU fallback"
+                ? T(" · no eligible local GPU backend; CPU fallback", " · nessun backend GPU locale idoneo; uso della CPU")
                 : snapshot.GpuBackendEligible == null
-                    ? " · backend eligibility not confirmed"
+                    ? T(" · backend eligibility not confirmed", " · idoneità del backend non confermata")
                     : string.Empty;
             return name + " · " + memory + eligibility;
         }
@@ -324,7 +329,7 @@ namespace PaRuX.Services
             var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
             if (snapshot.GpuUsageMeasured && !snapshot.GpuMemoryIsShared)
                 return snapshot.VramUsedMb.ToString("N0", culture)
-                    + (italian ? " MB usati · " : " MB used · ")
+                    + (italian ? " MiB usati · " : " MiB used · ")
                     + snapshot.GpuUtilizationPercent.ToString(culture)
                     + (italian ? "% di utilizzo" : "% util");
             if (SelectedWindowsDedicatedUsage(snapshot) is int used)

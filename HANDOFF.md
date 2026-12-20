@@ -1,3 +1,9 @@
+## 2026-12-20 — Keep Desktop GPU capacity and live usage distinct in both locales
+
+Actual linked resource mapper, GPU topology and model fit xUnit passed 74/74 versus 67/74 on the exact original baseline. The Settings Diagnostics presentation distinguishes shared RAM, dedicated capacity, absent or contradictory inventory, and independently measured usage in both locales. No WinUI, DXGI, NVIDIA probe or real GPU was run.
+
+Base `84ec1c4`.
+
 ## 2026-12-20 — Require an exact receipt for research run Stop
 
 Actual linked Stop receipt reader and exact reviewed Desktop route and peer source checks passed 21/21 xUnit cases. The original source failed the new comparable exact route-wiring contract. Same-run, exact status, bounded length, malformed range, duplicate members and cancellation during body read were covered. No live Core, traffic, workflow dispatch, Windows or actual run mutation was tested.

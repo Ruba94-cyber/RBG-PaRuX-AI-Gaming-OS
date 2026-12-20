@@ -561,14 +561,68 @@ public sealed class ResourceHardwareSnapshotMapperTests
     }
 
     [Fact]
-    public void Nvidia_usage_and_utilization_are_still_shown_unchanged()
+    public void Nvidia_usage_and_utilization_use_explicit_locale_and_binary_units()
     {
         var state = new ResourceSnapshot();
         var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Selected GPU, 1024, 6144, 41");
         Assert.NotNull(cli);
         cli.PopulateStandalone(state);
         ResourceHardwareSnapshotMapper.Apply(state, NvidiaInventory(), cli);
-        Assert.Equal("1,024 MB used · 41% util", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+        Assert.Equal("1,024 MiB used · 41% util", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, false));
+        Assert.Equal("1.024 MiB usati · 41% di utilizzo", ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, true));
+    }
+
+    [Theory]
+    [InlineData("discrete", "Fixture GPU · 6.144 MiB di VRAM dedicata",
+        "Fixture GPU · 6,144 MiB dedicated VRAM")]
+    [InlineData("shared", "Fixture Radeon 780M · fino a 8.192 MiB di RAM di sistema condivisa (non VRAM) · idoneità del backend non confermata",
+        "Fixture Radeon 780M · up to 8,192 MiB shared system RAM (not VRAM) · backend eligibility not confirmed")]
+    [InlineData("shared unknown", "Fixture Radeon 780M · RAM di sistema condivisa (capacità sconosciuta) · idoneità del backend non confermata",
+        "Fixture Radeon 780M · shared system RAM (capacity unknown) · backend eligibility not confirmed")]
+    [InlineData("memory unknown", "Fixture GPU · Capacità della memoria GPU sconosciuta · nessun backend GPU locale idoneo; uso della CPU",
+        "Fixture GPU · GPU memory capacity unknown · no eligible local GPU backend; CPU fallback")]
+    [InlineData("conflict", "Le rilevazioni GPU sono discordanti; adattatore attuale e utilizzo della VRAM non confermati",
+        "GPU observations disagree; current adapter and VRAM use not confirmed")]
+    [InlineData("none", "Nessuna GPU rilevata; uso di CPU e RAM", "No GPU detected; CPU/RAM fallback")]
+    [InlineData("unavailable", "Rilevamento GPU non disponibile; adattatore e utilizzo della VRAM non confermati",
+        "GPU detection unavailable; adapter and VRAM use not confirmed")]
+    public void Diagnostics_capacity_text_uses_the_selected_locale_without_promoting_usage(
+        string scenario, string italian, string english)
+    {
+        var state = new ResourceSnapshot();
+        if (scenario == "conflict")
+        {
+            var sample = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Fixture GPU, 1024, 6144, 41")!;
+            sample.PopulateStandalone(state);
+        }
+        var status = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = scenario != "unavailable",
+            GpuInventorySource = scenario == "unavailable" ? "unavailable" : "dxgi"
+        };
+        if (scenario is "discrete" or "memory unknown")
+            status.AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                AdapterName = "Fixture GPU",
+                GpuPresent = true,
+                AcceleratorEligible = scenario != "memory unknown",
+                DedicatedVideoMemoryBytes = scenario == "discrete" ? 6 * GiB : 0,
+            };
+        if (scenario is "shared" or "shared unknown")
+        {
+            status.GpuAdapters.Add(new()
+            {
+                VendorId = 0x1002,
+                Name = "Fixture Radeon 780M",
+                DedicatedVideoMemoryBytes = 512 * MiB,
+                SharedSystemMemoryBytes = scenario == "shared" ? 8 * GiB : 0,
+            });
+        }
+        ResourceHardwareSnapshotMapper.Apply(state, status);
+        Assert.Equal(italian, ResourceHardwareSnapshotMapper.DescribeGpu(state, true));
+        Assert.Equal(english, ResourceHardwareSnapshotMapper.DescribeGpu(state, false));
+        Assert.Equal(state.GpuAvailable ? "utilizzo in tempo reale non disponibile" : "",
+            ResourceHardwareSnapshotMapper.DescribeDedicatedUsage(state, true));
     }
 
     private static RuntimeManagerHardwareStatus VulkanInventory(string vendor, int usedMib)
