@@ -189,6 +189,38 @@ public sealed class SimpleTrendingReviewTests
     }
 
     [Theory]
+    [InlineData("ambiguous-before", 0)]
+    [InlineData("pin-before", 0)]
+    [InlineData("ambiguous-during", 1)]
+    [InlineData("pin-during", 1)]
+    public async Task Previously_offered_third_file_cannot_rebind_to_ambiguous_or_replaced_evidence(
+        string scenario, int expectedReads)
+    {
+        var (catalog, rows) = Fixture();
+        var offered = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        var selected = Assert.IsType<SimpleTrendingReview>(offered.Select([2]));
+        ModelDiscoveryCandidate target = catalog.Candidates.Single(row => row.Key == selected.ReviewedAt(0)!.File.CandidateKey);
+        void Change()
+        {
+            if (scenario.StartsWith("ambiguous", StringComparison.Ordinal)) catalog.Candidates.Add(target);
+            else target.DeclaredSha256 = new('d', 64);
+        }
+        if (expectedReads == 0) Change();
+        int reads = 0;
+        var response = await selected.CompareAsync(true, () => selected.Matches(catalog, Now, rows.GetValueOrDefault),
+            (_, _) =>
+            {
+                reads++;
+                Change();
+                return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                    [], null, null, null, null));
+            }, italian: false, default);
+        Assert.Null(response);
+        Assert.Equal(expectedReads, reads);
+    }
+
+    [Theory]
     [InlineData("expired")]
     [InlineData("failed")]
     [InlineData("missing")]

@@ -64,11 +64,11 @@ public sealed partial class ModelHubView
         bool OwnsCompletedStatus() => completed is null || ReferenceEquals(completed, _simpleEvaluationComparison)
             && completed.Receipt == _simpleEvaluationReceipt && completed.Receipt.Peer == peer;
         if (!OwnsCompletedStatus()) return;
-        var review = completed is null
-            ? SimpleTrendingReview.Capture(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview)
+        var offered = completed is null
+            ? SimpleTrendingReview.CaptureBatchOptions(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview)
             : SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, peer,
                 completed.File, GetCandidateManualChatReview);
-        if (review is null)
+        if (offered is null)
         {
             result.Text = completed is null
                 ? T("No current installed Standard shortlist from Trending. No comparison was made.",
@@ -81,10 +81,11 @@ public sealed partial class ModelHubView
         using var operation = new CancellationTokenSource();
         _simpleTrendingOperation = operation;
         bool OwnsOperation() => OwnsStart() && ReferenceEquals(operation, _simpleTrendingOperation);
-        bool ReviewCurrent() => OwnsOperation() && OwnsCompletedStatus() && !_refreshBusy && !_catalogStale
-            && _refreshGeneration == observedGeneration && TryGetShortlistInventoryPeer() == review.Peer
-            && PaRuXServerController.TryReadReviewedCoreIdentity() == review.Peer
-            && review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
+        SimpleTrendingReview? selectedReview = null;
+        bool ReviewCurrent() => selectedReview is not null && OwnsOperation() && OwnsCompletedStatus() && !_refreshBusy && !_catalogStale
+            && _refreshGeneration == observedGeneration && TryGetShortlistInventoryPeer() == selectedReview.Peer
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == selectedReview.Peer
+            && selectedReview.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
 
         string unavailable = T("Comparison unavailable: the reviewed models or conditions changed.",
             "Confronto non disponibile: i modelli o le condizioni esaminati sono cambiati.");
@@ -94,24 +95,32 @@ public sealed partial class ModelHubView
             {
                 XamlRoot = root,
                 Title = T("Compare existing local measurements", "Confronta misure locali esistenti"),
-                Content = new TextBlock
-                {
-                    Text = string.Join("\n", review.Labels) + "\n" + review.ObservedUtc.ToString("u")
-                        + (completed is null ? string.Empty
-                            : "\n" + T("Evaluation completed: ", "Valutazione completata: ") + completed.CompletedUtc.ToString("u")
-                            + "\n" + T("Publisher revision: ", "Revisione del publisher: ") + completed.File.File.Revision)
-                        + "\n\n"
-                        + T("Compare these exact installed files against the currently verified reference. This does not start an evaluation, choose a model for Chat, download anything or change routing.",
-                            "Confronta questi file installati con il riferimento verificato al momento. Non avvia valutazioni, non sceglie un modello per la chat, non scarica nulla e non cambia l’instradamento."),
-                    TextWrapping = TextWrapping.Wrap
-                },
                 PrimaryButtonText = T("Compare", "Confronta"),
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_SavedTrendingReview");
+            Func<SimpleTrendingReview?> reviewedSelection;
+            string description = T("Compare the selected exact installed files against the currently verified reference. This does not start an evaluation, choose a model for Chat, download anything or change routing.",
+                "Confronta i file installati selezionati con il riferimento verificato al momento. Non avvia valutazioni, non sceglie un modello per la chat, non scarica nulla e non cambia l’instradamento.");
+            if (completed is null)
+                reviewedSelection = BuildSavedTrendingPicker(dialog, offered, description);
+            else
+            {
+                dialog.Content = new TextBlock
+                {
+                    Text = string.Join("\n", offered.Labels) + "\n" + offered.ObservedUtc.ToString("u")
+                        + "\n" + T("Evaluation completed: ", "Valutazione completata: ") + completed.CompletedUtc.ToString("u")
+                        + "\n" + T("Publisher revision: ", "Revisione del publisher: ") + completed.File.File.Revision
+                        + "\n\n" + description,
+                    TextWrapping = TextWrapping.Wrap
+                };
+                reviewedSelection = () => offered;
+            }
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsOperation()) return;
-            if (!ReviewCurrent()) { result.Text = unavailable; return; }
+            var review = reviewedSelection();
+            selectedReview = review;
+            if (review is null || !ReviewCurrent()) { result.Text = unavailable; return; }
             result.Text = T("Checking existing measurements…", "Verifica delle misure esistenti…");
             Task<CandidateMeasuredShortlistRead> ReadComparison(
                 IReadOnlyList<CandidateUtilityComparisonRequest> requests,
@@ -121,7 +130,7 @@ public sealed partial class ModelHubView
                 ? await review.CompareAsync(true, ReviewCurrent, ReadComparison, StartItalian, operation.Token)
                 : await completed.CompareAsync(true, review, ReviewCurrent,
                     ct => ReadSimpleEvaluationStatusAsync(completed.Receipt, ct), ReadComparison, StartItalian, operation.Token);
-            if (OwnsOperation()) result.Text = summary ?? unavailable;
+            if (OwnsOperation()) result.Text = ReviewCurrent() && summary is not null ? summary : unavailable;
         }
         catch (Exception)
         {
@@ -132,4 +141,66 @@ public sealed partial class ModelHubView
             if (ReferenceEquals(_simpleTrendingOperation, operation)) _simpleTrendingOperation = null;
         }
     }
+
+    private Func<SimpleTrendingReview?> BuildSavedTrendingPicker(ContentDialog dialog, SimpleTrendingReview offered, string description)
+    {
+        string[] labels = offered.Labels.ToArray();
+        var first = new ComboBox
+        {
+            Header = T("First file", "Primo file"), ItemsSource = labels,
+            SelectedIndex = labels.Length == 1 ? 0 : -1,
+            MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        var second = new ComboBox
+        {
+            Header = T("Second file (optional)", "Secondo file (facoltativo)"),
+            ItemsSource = new[] { T("No second file", "Nessun secondo file") }.Concat(labels).ToArray(),
+            SelectedIndex = 0, MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetAutomationId(first, "ModelHub_Start_SavedTrendingFirstFile");
+        AutomationProperties.SetAutomationId(second, "ModelHub_Start_SavedTrendingSecondFile");
+        var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var panel = new StackPanel
+        {
+            Spacing = 6,
+            Children = { new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap }, first }
+        };
+        if (labels.Length > 1) panel.Children.Add(second);
+        panel.Children.Add(details);
+        dialog.Content = panel;
+
+        (int First, int Second) CurrentIndices() => (first.SelectedIndex, second.SelectedIndex);
+        SimpleTrendingReview? ReadSelection((int First, int Second) indices) => indices.First >= 0 && indices.Second >= 0
+            ? offered.Select(indices.Second == 0 ? [indices.First] : [indices.First, indices.Second - 1])
+            : null;
+
+        string Pin(GeneralChatCandidateReview row) => row.File.RepoId + " · " + row.File.LocalFile.FileName
+            + "\n" + T("Publisher revision: ", "Revisione del publisher: ") + row.File.Revision + "\nSHA-256: " + row.File.Sha256;
+        void Update()
+        {
+            var selected = ReadSelection(CurrentIndices());
+            dialog.IsPrimaryButtonEnabled = selected is not null;
+            details.Text = selected?.ReviewedAt(0) is { } one
+                ? Pin(one) + (selected.ReviewedAt(1) is { } two ? "\n\n" + Pin(two) : string.Empty)
+                    + "\n\n" + offered.ObservedUtc.ToString("u")
+                : T("Choose one file, or two different files.", "Scegli un file oppure due file diversi.");
+        }
+        (int First, int Second)? confirmed = null;
+        void SelectionChanged()
+        {
+            confirmed = null; // A later selection, even A → B → A, needs a fresh click.
+            Update();
+        }
+        first.SelectionChanged += (_, _) => SelectionChanged();
+        second.SelectionChanged += (_, _) => SelectionChanged();
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            var indices = CurrentIndices();
+            confirmed = ReadSelection(indices) is not null ? indices : null;
+            args.Cancel = confirmed is null;
+        };
+        Update();
+        return () => confirmed is { } indices && indices == CurrentIndices() ? ReadSelection(indices) : null;
+    }
+
 }

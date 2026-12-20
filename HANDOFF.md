@@ -1,3 +1,9 @@
+## 2026-12-20 — Choose exact files for Simple saved model comparisons
+
+Actual linked Simple Model Hub callback and exact review replay passed 46/46 versus 34/46 on the exact original path. Selection includes a candidate outside the original top two, preserving explicit order, current publisher pins and same attested Core through read and display. Empty, duplicate or superseded selection, changed catalogue or Core and retired views cannot publish stale results. The completed-run comparison remains bound to its one accepted job. No selection, launch, download, evaluation or AUTO authority is created by this read. Native WinUI, daemon/socket and model benchmark remain NOT RUN.
+
+Integration range base `212ebcc`.
+
 ## 2026-12-20 — Require comparable per-repetition cache evidence before ranking candidates
 
 Actual linked persisted candidate store, evaluator, shortlist and desktop formatter replays passed 161/161 versus 152/161 on the original code; bounded PowerShell observer fixtures passed 241/241. Explicit zero pairs and coherent equal positive reuse fractions remain comparable. Missing counts or positive denominators cannot establish parity, and a known mismatch stays a mismatch. Unknown cache evidence is an unmeasured refusal only: no winning speed, recommendation approval or actionable rerun. No inference, Windows physical performance, launch, download or AUTO authority was exercised.
