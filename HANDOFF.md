@@ -1,3 +1,9 @@
+## 2026-12-20 — Expose exact resident context through Ollama model status
+
+Actual linked resident parser, scope and wire-row replays passed 42/42; the original regression pack passed 25/25, and the comparable new baseline passed 38/41. The single existing context observation requires exact current process, model path, matching reported alias when supplied, a valid bounded whole JSON response and consistent model-specific per-slot value. Incomplete optional proof leaves an otherwise admitted resident row without a number; contradictory model path retains the existing rejection. See [Ollama running models](https://docs.ollama.com/api/ps) and [llama.cpp server properties](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#get-props-get-server-global-properties). Real client, runtime and Windows remain NOT RUN.
+
+Integration range base `d0e7f2f`.
+
 ## 2026-12-20 — Bind Anthropic input counting to the verified resident model
 
 Actual linked tokenizer and exact old/new handler replays passed 147/147 versus 145/147 on the original code. The old route could ask local-default and reject a different explicitly selected model at the wrong ceiling. The new route uses the exact assigned current single resident listener, keeps the structured payload, and requires bounded coherent props only from the same listener for a hard limit. Absent or stale proof gives an existing labelled estimate without any other model request or load. Malformed input remains rejected. See [Anthropic token counting](https://platform.claude.com/docs/en/build-with-claude/token-counting) and [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md). Local exact rendering is not hosted billing; actual client/runtime/WinUI and Windows remain NOT RUN.

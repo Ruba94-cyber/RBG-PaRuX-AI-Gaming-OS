@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -8,7 +10,9 @@ internal static class OllamaOwnedTextResidency
 {
     internal const int MaximumPropsBytes = 64 * 1024;
 
-    internal static Task<string?> ReadAsync(LocalAiProcessManager process, CancellationToken ct) =>
+    internal sealed record Observation(string ModelPath, int? ContextLength);
+
+    internal static Task<Observation?> ReadAsync(LocalAiProcessManager process, CancellationToken ct) =>
         ReadObservedAsync(process.GetVerifiedCurrentTextLaunchBinding,
             () => LocalAiPaths.TextPort, process.GetActiveTextModelPath,
             (launch, port) => !process.GamingActive && !HotModelPoolCatalog.IsActive
@@ -17,10 +21,10 @@ internal static class OllamaOwnedTextResidency
                 && ManagedRuntimeCredentials.TryGetForPort(port, out _),
             ReadOwnedPropsAsync, ct);
 
-    internal static async Task<string?> ReadObservedAsync(
+    internal static async Task<Observation?> ReadObservedAsync(
         Func<TextLaunchBinding?> readLaunch, Func<int> readPort, Func<string> readMarker,
         Func<TextLaunchBinding, int, bool> isOwned,
-        Func<TextLaunchBinding, int, string, CancellationToken, Task<bool>> readAwake, CancellationToken ct)
+        Func<TextLaunchBinding, int, string, CancellationToken, Task<Observation?>> readAwake, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         TextLaunchBinding? launch = readLaunch();
@@ -33,17 +37,23 @@ internal static class OllamaOwnedTextResidency
             && PathsEqual(path, readMarker());
         bool IsCurrent() => SameBindingAndModel() && isOwned(launch, port) && SameBindingAndModel();
         if (port is < 1 or > 65535 || !IsCurrent()) return null;
-        if (!await readAwake(launch, port, path, ct).ConfigureAwait(false)) return null;
+        Observation? observed = await readAwake(launch, port, path, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return IsCurrent() ? path : null;
+        return observed is not null && PathsEqual(path, observed.ModelPath) && IsCurrent() ? observed : null;
     }
 
-    private static Task<bool> ReadOwnedPropsAsync(TextLaunchBinding launch, int port, string path, CancellationToken ct) =>
-        ReadOwnedStatusAsync(launch, port, "/props",
-            (stream, token) => ReadAwakePropsAsync(stream, path, token), false, ct);
+    private static Task<Observation?> ReadOwnedPropsAsync(TextLaunchBinding launch, int port, string path, CancellationToken ct) =>
+        ReadOwnedStatusAsync<Observation?>(launch, port, "/props",
+            (response, stream, token) => ReadPropsResponseAsync(response, stream, path,
+                launch.Descriptor?.ModelAlias, token), null, ct);
 
-    internal static async Task<T> ReadOwnedStatusAsync<T>(TextLaunchBinding launch, int port, string route,
-        Func<Stream, CancellationToken, Task<T>> read, T unavailable, CancellationToken ct)
+    internal static Task<T> ReadOwnedStatusAsync<T>(TextLaunchBinding launch, int port, string route,
+        Func<Stream, CancellationToken, Task<T>> read, T unavailable, CancellationToken ct) =>
+        ReadOwnedStatusAsync(launch, port, route, (_, stream, token) => read(stream, token), unavailable, ct);
+
+    private static async Task<T> ReadOwnedStatusAsync<T>(TextLaunchBinding launch, int port, string route,
+        Func<HttpResponseMessage, Stream, CancellationToken, Task<T>> read,
+        T unavailable, CancellationToken ct)
     {
         if (route is not ("/props" or "/models")) return unavailable;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -67,7 +77,7 @@ internal static class OllamaOwnedTextResidency
                     return unavailable;
                 using Stream content = await response.Content.ReadAsStreamAsync(deadline).ConfigureAwait(false);
                 deadline.ThrowIfCancellationRequested();
-                return await read(content, deadline).ConfigureAwait(false);
+                return await read(response, content, deadline).ConfigureAwait(false);
             }, unavailable, ct, budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -86,7 +96,28 @@ internal static class OllamaOwnedTextResidency
         return deadline.IsCancellationRequested ? unavailable : result;
     }
 
-    internal static async Task<bool> ReadAwakePropsAsync(Stream content, string expectedModelPath, CancellationToken ct)
+    internal static Task<Observation?> ReadPropsResponseAsync(HttpResponseMessage response, Stream content,
+        string expectedModelPath, string? expectedAlias, CancellationToken ct)
+    {
+        bool canReportContext = response.StatusCode == HttpStatusCode.OK
+            && !response.Headers.NonValidated.Contains("Content-Range") && !response.Content.Headers.Contains("Content-Range")
+            && !response.Content.Headers.Contains("Content-Encoding")
+            && response.Content.Headers.ContentType?.MediaType is string mediaType
+            && mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase);
+        long? expectedBytes = null;
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Length", out var lengths))
+        {
+            string[] values = lengths.ToArray();
+            if (values.Length != 1 || !long.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture,
+                out long declared) || declared is < 0 or > MaximumPropsBytes)
+                canReportContext = false;
+            else expectedBytes = declared;
+        }
+        return ReadAwakePropsAsync(content, expectedModelPath, ct, expectedAlias, canReportContext, expectedBytes);
+    }
+
+    internal static async Task<Observation?> ReadAwakePropsAsync(Stream content, string expectedModelPath, CancellationToken ct,
+        string? expectedAlias = null, bool canReportContext = false, long? expectedBytes = null)
     {
         try
         {
@@ -96,13 +127,37 @@ internal static class OllamaOwnedTextResidency
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("is_sleeping", out JsonElement sleeping) || sleeping.ValueKind != JsonValueKind.False)
-                return false;
-            return !root.TryGetProperty("model_path", out JsonElement model)
-                || model.ValueKind == JsonValueKind.String && PathsEqual(expectedModelPath, model.GetString());
+                return null;
+            bool explicitPath = root.TryGetProperty("model_path", out JsonElement model);
+            if (explicitPath && (model.ValueKind != JsonValueKind.String || !PathsEqual(expectedModelPath, model.GetString())))
+                return null;
+
+            // /props contains a per-slot n_ctx even with several slots in one single-model
+            // process. Never substitute the requested launch value, a sum, or a router row.
+            if (!canReportContext || !explicitPath || expectedBytes is long bytes && bytes != bounded.BytesRead
+                || HasCaseAlias(root, "is_sleeping") || HasCaseAlias(root, "model_path")
+                || HasCaseAlias(root, "model_alias") || HasCaseAlias(root, "default_generation_settings")
+                || HasCaseAlias(root, "n_ctx")
+                || root.TryGetProperty("model_alias", out JsonElement alias)
+                    && (string.IsNullOrEmpty(expectedAlias) || alias.ValueKind != JsonValueKind.String
+                        || !StringComparer.Ordinal.Equals(alias.GetString(), expectedAlias))
+                || !root.TryGetProperty("default_generation_settings", out JsonElement settings)
+                || settings.ValueKind != JsonValueKind.Object || HasCaseAlias(settings, "n_ctx")
+                || !settings.TryGetProperty("n_ctx", out JsonElement context) || context.ValueKind != JsonValueKind.Number
+                || !context.TryGetInt32(out int perSlot) || perSlot <= 0
+                || root.TryGetProperty("n_ctx", out JsonElement direct)
+                    && (direct.ValueKind != JsonValueKind.Number || !direct.TryGetInt32(out int directCount)
+                        || directCount != perSlot))
+                return new(expectedModelPath, null);
+            return new(expectedModelPath, perSlot);
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException)
-        { return false; }
+        { return null; }
     }
+
+    private static bool HasCaseAlias(JsonElement element, string canonical) =>
+        element.EnumerateObject().Any(property => !property.NameEquals(canonical)
+            && StringComparer.OrdinalIgnoreCase.Equals(property.Name, canonical));
 
     internal static bool PathsEqual(string expected, string? observed)
     {

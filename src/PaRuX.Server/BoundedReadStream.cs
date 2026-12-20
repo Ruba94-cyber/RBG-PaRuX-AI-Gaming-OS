@@ -17,6 +17,8 @@ internal sealed class BoundedReadStream : Stream
         _maximumBytes = maximumBytes;
     }
 
+    internal long BytesRead => _bytesRead;
+
     public override bool CanRead => !_disposed && _inner.CanRead;
     public override bool CanSeek => false;
     public override bool CanWrite => false;

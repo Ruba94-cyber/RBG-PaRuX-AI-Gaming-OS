@@ -70,9 +70,9 @@ public static class OllamaCompatibilityEndpoints
                     await OllamaOwnedHotPoolResidency.ReadAsync(process, router, ct).ConfigureAwait(false);
                 return Results.Ok(new { models = loaded.Select(entry => DescribeRunningModel(entry.Alias, entry.ModelPath)).ToArray() });
             }
-            string? resident = await OllamaOwnedTextResidency.ReadAsync(process, ct).ConfigureAwait(false);
+            var resident = await OllamaOwnedTextResidency.ReadAsync(process, ct).ConfigureAwait(false);
             IReadOnlyDictionary<string, object>[] models = resident is null
-                ? [] : [DescribeRunningModel("local-default", resident)];
+                ? [] : [DescribeRunningModel("local-default", resident.ModelPath, resident.ContextLength)];
             return Results.Ok(new { models });
         });
 
@@ -1568,7 +1568,7 @@ public static class OllamaCompatibilityEndpoints
         catch (JsonException) { return string.Empty; }
     }
 
-    internal static IReadOnlyDictionary<string, object> DescribeRunningModel(string alias, string modelPath)
+    internal static IReadOnlyDictionary<string, object> DescribeRunningModel(string alias, string modelPath, int? contextLength = null)
     {
         // The catalog selects a route, not a content hash, expiration lease or measured
         // per-model VRAM value. Ollama clients can represent those optional fields as unknown.
@@ -1579,6 +1579,7 @@ public static class OllamaCompatibilityEndpoints
             ["model"] = alias,
             ["details"] = OllamaShowDetails.ForConfiguredRoute(modelPath, usesOnnxEmbedding: false).ToSparseListDetails()
         };
+        if (contextLength is > 0) metadata["context_length"] = contextLength.Value;
         try { metadata["size"] = new FileInfo(modelPath).Length; }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

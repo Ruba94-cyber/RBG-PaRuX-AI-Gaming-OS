@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
+using System.Net;
 using System.Text;
+using System.Text.Json;
 using PaRuX.Server;
 using Xunit;
 
@@ -18,6 +20,7 @@ public sealed class OllamaOwnedTextResidencyTests
     [InlineData("launch-replaced-after-awake", false, 1)]
     [InlineData("listener-replaced-after-awake", false, 1)]
     [InlineData("marker-replaced-after-awake", false, 1)]
+    [InlineData("foreign-body-model", false, 1)]
     public async Task Ps_reports_only_the_same_observed_owned_awake_single_model(string scenario, bool expected, int reads)
     {
         string path = Path.GetFullPath("fixture.gguf");
@@ -31,7 +34,7 @@ public sealed class OllamaOwnedTextResidencyTests
         string marker = scenario == "missing-marker" ? ""
             : scenario == "foreign-marker" ? Path.GetFullPath("another.gguf") : path;
         int observations = 0;
-        string? resident = await OllamaOwnedTextResidency.ReadObservedAsync(
+        var resident = await OllamaOwnedTextResidency.ReadObservedAsync(
             () => launch, () => 6189, () => marker, (_, _) => owned,
             (observed, port, model, _) =>
             {
@@ -43,10 +46,12 @@ public sealed class OllamaOwnedTextResidencyTests
                     launch = new(new ExpectedPeerIdentity(42, 7, "fixture"), descriptor);
                 if (scenario == "listener-replaced-after-awake") owned = false;
                 if (scenario == "marker-replaced-after-awake") marker = Path.GetFullPath("another.gguf");
-                return Task.FromResult(scenario != "asleep");
+                return Task.FromResult<OllamaOwnedTextResidency.Observation?>(scenario == "asleep" ? null
+                    : new(scenario == "foreign-body-model" ? Path.GetFullPath("other.gguf") : model, 4096));
             }, CancellationToken.None);
 
-        Assert.Equal(expected ? path : null, resident);
+        Assert.Equal(expected ? path : null, resident?.ModelPath);
+        Assert.Equal(expected ? 4096 : (int?)null, resident?.ContextLength);
         Assert.Equal(reads, observations);
     }
 
@@ -64,7 +69,7 @@ public sealed class OllamaOwnedTextResidencyTests
     {
         using var content = new MemoryStream(Encoding.UTF8.GetBytes(json));
         Assert.Equal(expected, await OllamaOwnedTextResidency.ReadAwakePropsAsync(content,
-            Path.GetFullPath("fixture.gguf"), CancellationToken.None));
+            Path.GetFullPath("fixture.gguf"), CancellationToken.None) is not null);
     }
 
     [Fact]
@@ -73,12 +78,78 @@ public sealed class OllamaOwnedTextResidencyTests
         string path = Path.GetFullPath("fixture.gguf");
         using var good = new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
             new { is_sleeping = false, model_path = path }));
-        Assert.True(await OllamaOwnedTextResidency.ReadAwakePropsAsync(good, path, CancellationToken.None));
+        Assert.NotNull(await OllamaOwnedTextResidency.ReadAwakePropsAsync(good, path, CancellationToken.None));
 
         using var oversized = new MemoryStream(Encoding.UTF8.GetBytes("""{"is_sleeping":false,"padding":""" + '"'
             + new string('x', OllamaOwnedTextResidency.MaximumPropsBytes) + "\"}"));
-        Assert.False(await OllamaOwnedTextResidency.ReadAwakePropsAsync(oversized, path, CancellationToken.None));
+        Assert.Null(await OllamaOwnedTextResidency.ReadAwakePropsAsync(oversized, path, CancellationToken.None));
     }
+    [Theory]
+    [InlineData("normal", true, 8192)]
+    [InlineData("matching-content-length", true, 8192)]
+    [InlineData("matching-alias", true, 8192)]
+    [InlineData("foreign-alias", true, null)]
+    [InlineData("unknown-alias", true, null)]
+    [InlineData("no-path", true, null)]
+    [InlineData("foreign-path", false, null)]
+    [InlineData("no-context", true, null)]
+    [InlineData("zero-context", true, null)]
+    [InlineData("string-context", true, null)]
+    [InlineData("conflicting-context", true, null)]
+    [InlineData("case-alias", true, null)]
+    [InlineData("ranged", true, null)]
+    [InlineData("partial", true, null)]
+    [InlineData("contradictory-content-length", true, null)]
+    [InlineData("wrong-media-type", true, null)]
+    public async Task Resident_row_projects_only_the_same_whole_props_per_slot_context(
+        string scenario, bool resident, int? expected)
+    {
+        string path = Path.GetFullPath("fixture.gguf");
+        var props = new Dictionary<string, object?>
+        {
+            ["is_sleeping"] = false,
+            ["model_path"] = path,
+            ["total_slots"] = 4,
+            ["default_generation_settings"] = new { n_ctx = 8192 }
+        };
+        switch (scenario)
+        {
+            case "matching-alias":
+            case "unknown-alias": props["model_alias"] = "bound"; break;
+            case "foreign-alias": props["model_alias"] = "other"; break;
+            case "no-path": props.Remove("model_path"); break;
+            case "foreign-path": props["model_path"] = Path.GetFullPath("different.gguf"); break;
+            case "no-context": props.Remove("default_generation_settings"); break;
+            case "zero-context": props["default_generation_settings"] = new { n_ctx = 0 }; break;
+            case "string-context": props["default_generation_settings"] = new { n_ctx = "8192" }; break;
+            case "conflicting-context": props["n_ctx"] = 32768; break;
+            case "case-alias": props["Default_generation_settings"] = new { n_ctx = 32768 }; break;
+        }
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(props);
+        using var content = new MemoryStream(bytes);
+        using var response = new HttpResponseMessage(scenario == "partial" ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+        {
+            Content = new StreamContent(content)
+        };
+        response.Content.Headers.ContentType = new(scenario == "wrong-media-type" ? "text/html" : "application/json");
+        if (scenario == "ranged") response.Content.Headers.ContentRange = new(0, bytes.Length - 1, bytes.Length * 2);
+        if (scenario == "matching-content-length") response.Content.Headers.ContentLength = bytes.Length;
+        if (scenario == "contradictory-content-length") response.Content.Headers.ContentLength = bytes.Length - 1;
+        string? alias = scenario == "unknown-alias" ? null : "bound";
+
+        var observation = await OllamaOwnedTextResidency.ReadPropsResponseAsync(response, content, path, alias,
+            CancellationToken.None);
+        Assert.Equal(resident, observation is not null);
+        if (observation is null) return;
+        var row = OllamaCompatibilityEndpoints.DescribeRunningModel("local-default", observation.ModelPath,
+            observation.ContextLength);
+        Assert.Equal("local-default", row["model"]);
+        if (expected is int exact)
+            Assert.Equal(exact, row["context_length"]);
+        else
+            Assert.False(row.ContainsKey("context_length"));
+    }
+
     [Theory]
     [InlineData("timely", true, 1)]
     [InlineData("expired-before-read", false, 0)]
