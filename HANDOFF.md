@@ -1,3 +1,9 @@
+## 2026-12-20 — Use the selected single Vulkan device when estimating model fit
+
+The existing Vulkan launch plan selects one device and does not request multi-GPU splitting. Model Hub and startup estimates now match that lane without changing automation, download review, or actual launch. Exact client estimator, advisory rendering and Startup tests passed 87 versus 82 on unchanged production, including AMD and Intel, external sibling and zero live headroom controls. Existing CUDA and legacy paths retain their supported behavior. Real Windows DXGI/PDH, AMD, Intel, eGPU, UI and model loading remain NOT RUN.
+
+Integration range base `f32317b`.
+
 ## 2026-12-20 — Wait for a full quiet window after a long foreground inference
 
 Existing bounded Busy probes can enter one deferred same-cycle episode, following actual coordinator activity without polling or taking a lease. An exact continuous ten-minute interval is consumed atomically with the first and only cleanup admission. Exact owner, Gaming and shutdown retirement remain closed. Entire Server semantic validation used an unrelated offline JS signature stub. The actual compiled production coordinator and timer passed 124 fake-clock checks versus 113 on exact unchanged source. Windows process exit, ComfyUI/assistant inference, GPU and recovered VRAM remain NOT RUN.

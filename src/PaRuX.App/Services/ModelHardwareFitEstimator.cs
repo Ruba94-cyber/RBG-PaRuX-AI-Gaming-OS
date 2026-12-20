@@ -245,12 +245,15 @@ namespace PaRuX.Services
 
             string basis = kvBytes.HasValue ? "measured-kv-cache" : "file-size-heuristic";
             long? reducedContextThatFits = null;
-            List<GpuAdapterStatus> adapters = (hardware.GpuAdapters ?? new List<GpuAdapterStatus>())
-                .Where(adapter => adapter is { IsSoftware: false, DedicatedVideoMemoryBytes: > 0 })
-                .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
-                .ToList();
-
             RuntimeAcceleratorProfile? accelerator = hardware.AcceleratorProfile;
+            bool selectedSingleVulkan = accelerator is
+                { GpuPresent: true, AcceleratorEligible: true, Backend: "text-vulkan" };
+            List<GpuAdapterStatus> adapters = selectedSingleVulkan ? []
+                : (hardware.GpuAdapters ?? new List<GpuAdapterStatus>())
+                    .Where(adapter => adapter is { IsSoftware: false, DedicatedVideoMemoryBytes: > 0 })
+                    .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
+                    .ToList();
+
             long physicalRamBudget = CalculateUsableSystemRam(hardware.RamTotalBytes);
             long usableRam = accelerator?.UsableSystemRamBytes is long profileUsableRam
                 ? Math.Max(0, profileUsableRam)
@@ -274,13 +277,19 @@ namespace PaRuX.Services
                 // The server's normalized adapter/backend choice is authoritative. Do not
                 // independently choose a different GPU in the client or turn an ineligible
                 // physical adapter into an installed execution backend.
-                preferred = accelerator.AcceleratorEligible
-                    ? adapters.FirstOrDefault(adapter => string.Equals(
-                        adapter.Name, accelerator.AdapterName, StringComparison.OrdinalIgnoreCase))
-                    : null;
-                acceleratorAdapters = accelerator.AcceleratorEligible
+                preferred = selectedSingleVulkan
+                    // Only expose a physical index when the existing exact
+                    // Windows adapter matcher can substantiate it. The
+                    // normalized profile still supplies capacity, not live VRAM.
+                    ? ResourceHardwareSnapshotMapper.MatchSelectedWindowsVulkanAdapter(
+                        ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware), accelerator)
+                    : accelerator.AcceleratorEligible
+                        ? adapters.FirstOrDefault(adapter => string.Equals(
+                            adapter.Name, accelerator.AdapterName, StringComparison.OrdinalIgnoreCase))
+                        : null;
+                acceleratorAdapters = accelerator.AcceleratorEligible && !selectedSingleVulkan
                     ? adapters.Where(adapter => accelerator.Vendor == VendorName(adapter.VendorId)).ToList()
-                    : new List<GpuAdapterStatus>();
+                    : [];
                 preferredBytes = !accelerator.AcceleratorEligible
                     ? 0
                     : sharedMemoryPrimary
@@ -306,9 +315,11 @@ namespace PaRuX.Services
                 preferredBytes = hardware.VramTotalMib * MiB;
             }
 
-            // A split estimate needs one complete, internally coherent inventory. A UMA
-            // reservation cannot count as another device's independent dedicated capacity.
-            var independent = sharedMemoryPrimary ? default
+            // The managed Vulkan launcher chooses one device and returns before
+            // the CUDA split branch. Inventory is not evidence that this backend
+            // offers a split; for the selected Vulkan profile use only its pool.
+            // UMA remains inside system RAM, never a separate capacity pool.
+            var independent = sharedMemoryPrimary || selectedSingleVulkan ? default
                 : IndependentDedicatedCapacity(hardware, acceleratorAdapters);
             long totalDedicated = sharedMemoryPrimary ? 0
                 : Math.Max(preferred is not null && GpuMemoryTopology.IsSharedMemoryPrimary(preferred)
@@ -428,7 +439,9 @@ namespace PaRuX.Services
                 return Build(
                     ModelHardwareFitTier.PartialOffload,
                     "Partial GPU + RAM offload",
-                    "One GPU cannot hold the estimated footprint comfortably, but conservative host RAM capacity appears sufficient for the remainder. Performance will depend strongly on the actual offload split and memory bandwidth.",
+                    selectedSingleVulkan
+                        ? "Only the selected Vulkan adapter and conservative host RAM are included. Offload may fit; actual launch, speed and current VRAM availability are not verified."
+                        : "One GPU cannot hold the estimated footprint comfortably, but conservative host RAM capacity appears sufficient for the remainder. Performance will depend strongly on the actual offload split and memory bandwidth.",
                     false);
             }
 

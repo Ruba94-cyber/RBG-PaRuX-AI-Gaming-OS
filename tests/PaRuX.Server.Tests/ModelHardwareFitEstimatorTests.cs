@@ -42,7 +42,12 @@ public sealed class ModelHardwareFitEstimatorTests
             case "offload-short":
             case "multi-gpu":
                 hardware.AcceleratorProfile.AcceleratorEligible = true;
-                hardware.AcceleratorProfile.Backend = "text-vulkan";
+                hardware.AcceleratorProfile.Backend = scenario == "multi-gpu" ? "text-cuda" : "text-vulkan";
+                if (scenario == "multi-gpu")
+                {
+                    hardware.AcceleratorProfile.Vendor = "nvidia";
+                    foreach (var card in hardware.GpuAdapters) card.VendorId = 0x10de;
+                }
                 hardware.AcceleratorProfile.DedicatedVideoMemoryBytes =
                     (scenario is "dedicated-fits" or "dedicated-zero" ? 16 : 4) * GiB;
                 if (scenario == "offload-short") hardware.RamAvailableBytes = GiB;
@@ -405,7 +410,8 @@ public sealed class ModelHardwareFitEstimatorTests
     [InlineData("negative-capacity", false)]
     public void Split_estimate_requires_complete_distinct_discrete_rows(string scenario, bool canSplit)
     {
-        var hardware = MixedHardware(0x1002, "amd", secondIsUma: false);
+        var hardware = MixedHardware(0x10de, "nvidia", secondIsUma: false);
+        hardware.AcceleratorProfile!.Backend = "text-cuda";
         switch (scenario)
         {
             case "complete": hardware.GpuAdapters[1].Name = hardware.GpuAdapters[0].Name; break;
@@ -420,6 +426,68 @@ public sealed class ModelHardwareFitEstimatorTests
         Assert.Equal(canSplit ? ModelHardwareFitTier.MultiGpuSplitPossible : ModelHardwareFitTier.PartialOffload, fit.Tier);
         Assert.Equal((canSplit ? 16 : 8) * GiB, fit.TotalDedicatedGpuBytes);
         Assert.Equal(8 * GiB, fit.PreferredGpuDedicatedBytes);
+    }
+
+    [Theory]
+    [InlineData(0x1002u, "amd", 9, ModelHardwareFitTier.PartialOffload, ModelFitVerdict.Tight)]
+    [InlineData(0x8086u, "intel", 9, ModelHardwareFitTier.PartialOffload, ModelFitVerdict.Tight)]
+    [InlineData(0x1002u, "amd", 2, ModelHardwareFitTier.NotRecommended, ModelFitVerdict.Big)]
+    [InlineData(0x8086u, "intel", 0, ModelHardwareFitTier.NotRecommended, ModelFitVerdict.Big)]
+    public void Selected_vulkan_does_not_offer_an_unavailable_split_or_borrow_other_adapters(
+        uint vendor, string name, int availableRamGiB, ModelHardwareFitTier expected, ModelFitVerdict guided)
+    {
+        var hardware = MixedHardware(vendor, name, secondIsUma: false);
+        hardware.GpuInventorySource = hardware.AcceleratorProfile!.InventorySource = "dxgi";
+        hardware.GpuAdapters[0].Name = hardware.AcceleratorProfile.AdapterName = "Selected 8 GiB adapter";
+        hardware.GpuAdapters[1].Name = "Separate external adapter";
+        hardware.RamAvailableBytes = availableRamGiB * GiB;
+        hardware.VramFreeMib = 8 * 1024; // not selected-adapter live headroom
+
+        var fit = ModelHardwareFitEstimator.Estimate(11 * GiB, hardware);
+        Assert.Equal(expected, fit.Tier);
+        Assert.False(fit.RequiresExplicitMultiGpuSplit);
+        Assert.Equal(0, fit.PreferredGpuIndex);
+        Assert.Equal("Selected 8 GiB adapter", fit.PreferredGpuName);
+        Assert.Equal(8 * GiB, fit.TotalDedicatedGpuBytes);
+        Assert.Equal(8 * GiB, fit.PreferredGpuDedicatedBytes);
+        Assert.Equal(guided, ModelHardwareFitEstimator.EstimateForOnboarding(11 * GiB, hardware));
+        if (expected == ModelHardwareFitTier.PartialOffload)
+            Assert.Contains("actual launch, speed and current VRAM availability are not verified", fit.Detail);
+    }
+
+    [Theory]
+    [InlineData(0x1002u, "amd")]
+    [InlineData(0x8086u, "intel")]
+    public void Selected_vulkan_with_exhausted_dedicated_headroom_does_not_borrow_its_sibling(uint vendor, string name)
+    {
+        var now = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+        var hardware = MixedHardware(vendor, name, secondIsUma: false);
+        hardware.GpuInventorySource = hardware.AcceleratorProfile!.InventorySource = "dxgi";
+        hardware.AcceleratorProfile.DedicatedHeadroom = new(0, now);
+        hardware.RamAvailableBytes = 3 * GiB;
+        hardware.VramFreeMib = 8 * 1024;
+
+        var fit = Assert.IsType<ModelHardwareFitEstimate>(
+            ModelHardwareFitEstimator.EstimateWithObservedDedicatedBudget(4 * GiB, hardware, now, out var observed));
+        Assert.Equal(0, observed!.RemainingBudgetBytes);
+        Assert.Equal(ModelHardwareFitTier.NotRecommended, fit.Tier);
+        Assert.False(fit.RequiresExplicitMultiGpuSplit);
+        Assert.Equal(0, fit.TotalDedicatedGpuBytes);
+        Assert.Equal(ModelFitVerdict.Big, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware, now));
+    }
+
+    [Fact]
+    public void Ambiguous_same_name_vulkan_adapters_do_not_guess_a_physical_index()
+    {
+        var hardware = MixedHardware(0x8086, "intel", secondIsUma: false);
+        hardware.GpuInventorySource = hardware.AcceleratorProfile!.InventorySource = "dxgi";
+        hardware.GpuAdapters[1].Name = hardware.GpuAdapters[0].Name;
+
+        var fit = ModelHardwareFitEstimator.Estimate(11 * GiB, hardware);
+
+        Assert.Null(fit.PreferredGpuIndex);
+        Assert.Equal(8 * GiB, fit.TotalDedicatedGpuBytes);
+        Assert.Equal(ModelHardwareFitTier.PartialOffload, fit.Tier);
     }
 
     private static RuntimeManagerHardwareStatus MixedHardware(uint vendor, string name, bool secondIsUma)
