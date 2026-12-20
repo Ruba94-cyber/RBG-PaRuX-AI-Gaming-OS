@@ -1,3 +1,9 @@
+## 2026-12-20 — Find saved storyboard scenes by partial title in normal Chat
+
+Actual linked bilingual text/storyboard parser, projection and dispatch source checks passed 164/164; on the exact original production baseline 152/157 comparable cases passed (five expected failures; seven additional cases require the new projection). Search is read-only and bound to the exact saved board in the current chat; titles preserve spelling and current positions. There is no new fixed control, media read, persistent search result or generation. Live history, native WinUI, inference and media remain NOT RUN.
+
+Base `e591b8f`.
+
 ## 2026-12-20 — Recheck discovery age before explaining starter refusal
 
 Actual linked recommendation presenter and source contracts passed 92/92 versus 87/92 on the exact original production baseline. Empty Chat and Onboarding reuse the inclusive 24-hour UTC discovery predicate before telling the user which constraint ruled out the cohort. Stale or invalid observations instead offer the existing metadata refresh guidance; installed advice, admissions, consent, downloads and AUTO are unchanged. Native WinUI, Hugging Face calls and hardware inference remain NOT RUN.

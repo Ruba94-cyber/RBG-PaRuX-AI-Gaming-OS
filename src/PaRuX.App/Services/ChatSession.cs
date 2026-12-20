@@ -638,6 +638,16 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.IsStoryboardTitleSearchCommand(character.Prompt)
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Find scenes in their saved storyboard chat without attachments or a one-time skill.",
+                        "Cerca le scene nella chat salvata dello storyboard, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsStoryboardProgressCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -908,6 +918,35 @@ namespace PaRuX.Services
                 requireSavedStoryDispatch: requireSavedStoryDispatch);
         }
 
+        private void SearchSavedStoryboardTitles(Conversation owner, long visit,
+            ChatCharacterReferencePolicy.Storyboard? board, string fragment)
+        {
+            bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+                && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+            lock (_persistGate)
+            {
+                if (!Current()) return;
+                var checkpoint = board is null || fragment.Length == 0 ? null
+                    : HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+                if (!Current()) return;
+                if (board is null || checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                    || ChatCharacterReferencePolicy.FindSavedStoryboardSceneTitles(owner, checkpoint.Conversation, board, fragment) is not { } matches)
+                {
+                    if (Current()) RecordStoryNotice(T("Open the exact saved storyboard and put part of a scene title in quotes.",
+                        "Apri lo storyboard salvato e racchiudi tra virgolette parte del titolo di una scena."),
+                        error: true, persist: false);
+                    return;
+                }
+                if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)?.Identity != checkpoint.Identity
+                    || !Current() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return;
+                RecordStoryNotice(matches.Length == 0
+                    ? T("No scene titles match in this saved storyboard.", "Nessun titolo corrisponde in questo storyboard salvato.")
+                    : T("Matching saved scene titles:", "Titoli delle scene salvate corrispondenti:") + "\n"
+                        + string.Join("\n", matches.Select(row => $"{row.Number}. {row.Title}")),
+                    persist: false);
+            }
+        }
+
         private async Task SendCharacterStoryAsync(string prompt, IReadOnlyList<ChatAttachment>? input)
         {
             var command = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
@@ -944,6 +983,11 @@ namespace PaRuX.Services
                 or ChatCharacterReferencePolicy.CompareNamedStoryboardScenes)
             {
                 ReviewSavedStoryboardScenePair(boardOwner, boardVisit, board, command);
+                return;
+            }
+            if (command.Operation == ChatCharacterReferencePolicy.FindStoryboardScenes)
+            {
+                SearchSavedStoryboardTitles(boardOwner, boardVisit, board, command.Text);
                 return;
             }
             if (command.Operation == ChatCharacterReferencePolicy.ShowStoryboardProgress)

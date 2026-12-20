@@ -156,6 +156,9 @@ internal static class ChatCharacterReferencePolicy
         if (TryQuotedStoryboardTitleFollowUp(trimmed, "find text storyboard scenes with title containing",
             "trova scene dello storyboard testuale con titolo contenente", FindTextStoryboardScenes) is { } findTitles)
             return (Story, findTitles);
+        if (TryQuotedStoryboardTitleFollowUp(trimmed, "find storyboard scenes with title containing",
+            "trova scene dello storyboard con titolo contenente", FindStoryboardScenes) is { } findStoryTitles)
+            return (Story, findStoryTitles);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if ((TryNamedStoryboardScenePairFollowUp(trimmed) ?? TryStoryboardScenePairFollowUp(trimmed)) is { } pairInspection) return (Story, pairInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
@@ -917,6 +920,10 @@ internal static class ChatCharacterReferencePolicy
 
     private const string NamedSceneInspection = "show-scene-title";
     internal const string FindTextStoryboardScenes = "find-text-scene-titles";
+    internal const string FindStoryboardScenes = "find-scene-titles";
+
+    internal static bool IsStoryboardTitleSearchCommand(string command) => HasCommandPrefix(command, FindStoryboardScenes);
+
 
     internal static bool IsNamedStoryboardSceneInspection(string command) =>
         command.StartsWith(NamedSceneInspection, StringComparison.OrdinalIgnoreCase)
@@ -1920,10 +1927,10 @@ internal static class ChatCharacterReferencePolicy
         }
         if (command is NamedSceneEdit or NamedSceneStillEdit or NamedSceneMotionEdit or NamedSceneTitleEdit)
             return input.Any(char.IsControl) ? new("invalid", string.Empty) : ParseNamedStoryboardSceneEdit(value, command);
-        if (command is NamedSceneInspection or FindTextStoryboardScenes)
+        if (command is NamedSceneInspection or FindTextStoryboardScenes or FindStoryboardScenes)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string namedTitle)
                 ? new(command, namedTitle)
-                : new(command == FindTextStoryboardScenes ? command : "invalid", string.Empty);
+                : new(command == NamedSceneInspection ? "invalid" : command, string.Empty);
         if (command == "show-scenes" && !input.Any(char.IsControl))
         {
             string[] range = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -2797,6 +2804,14 @@ internal static class ChatCharacterReferencePolicy
         return ParseScene("pending", fields) is { } parsed && parsed.Title == current.Title
             && parsed.Still == current.Still && parsed.Motion == command.Text
             ? command with { Operation = "edit", Number = number, Text = fields } : null;
+    }
+
+    internal static (int Number, string Title)[]? FindSavedStoryboardSceneTitles(
+        Conversation owner, Conversation persisted, Storyboard board, string fragment)
+    {
+        if (!MatchesNamedSceneEditCheckpoint(owner, persisted, board)
+            || FindSceneTitleOrdinals(board, fragment) is not { } ordinals) return null;
+        return ordinals.Select(number => (number, board.Scenes[number - 1].Title)).ToArray();
     }
 
     internal static bool MatchesNamedSceneEditCheckpoint(Conversation owner, Conversation? saved, Storyboard reviewed) =>

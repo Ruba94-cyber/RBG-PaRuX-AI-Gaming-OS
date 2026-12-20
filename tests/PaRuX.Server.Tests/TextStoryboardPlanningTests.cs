@@ -148,7 +148,7 @@ public sealed class TextStoryboardPlanningTests
         int begin = source.IndexOf("private void SearchSavedTextStoryboardTitles", StringComparison.Ordinal);
         Assert.True(begin >= 0);
         string body = source[begin..source.IndexOf("private void ShowSavedTextStoryboardOutline", begin, StringComparison.Ordinal)];
-        Assert.Contains("command.Operation == FindTextStoryboardScenes", source[..begin]);
+        Assert.Contains("command.Operation is FindTextStoryboardScenes or FindStoryboardScenes", source[..begin]);
         Assert.Contains("ConversationRevision == visit && !owner.IsIncognito", body);
         Assert.Contains("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", body);
         Assert.Contains("?.Identity != checkpoint.Identity", body);

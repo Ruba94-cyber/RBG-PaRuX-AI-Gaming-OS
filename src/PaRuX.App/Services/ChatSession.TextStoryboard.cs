@@ -24,7 +24,7 @@ public sealed partial class ChatSession
             return true;
         }
 
-        if (command.Operation == FindTextStoryboardScenes)
+        if (command.Operation is FindTextStoryboardScenes or FindStoryboardScenes)
         {
             if (plan is null || command.Text.Length == 0)
                 RecordStoryNotice(T("Open a saved text-only storyboard and put part of a scene title in quotes.",
