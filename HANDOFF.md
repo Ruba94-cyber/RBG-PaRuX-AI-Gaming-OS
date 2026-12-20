@@ -1,3 +1,9 @@
+## 2026-12-20 — Show reviewed named local accounts in Corporate Settings
+
+Actual linked Corporate registry/vault, in-process ASP.NET owner route, strict display-only projection and exact Settings handler replay passed 87/87 (62 existing cases plus the new route, wire and visit cases). An explicit owner-only read checks the running attested Core, local Corporate state and current Settings visit before display; browser, paired, API key, remote and non-Corporate sessions do not read account storage. The UI shows only permitted names, saved roles/status and setup state. No IDs, enrollment, credentials, login, account writes, Core startup or fallback. The route was absent on the original production path. Native peer attestation, WinUI readability, Windows DPAPI/ACL and human sessions remain NOT RUN.
+
+Integration range base `a32a087`.
+
 ## 2026-12-20 — Bind staged Corporate accounts to their local installation
 
 Actual linked stable package resolution, sealed machine-local anchor, SQLite, existing Desktop Owner predicate, ZIP admission and actual export writer helpers passed 95/95. On the exact original backup paths alongside the new bootstrap test side, 87/95 passed. Reviewed setup leaves an existing anchor intact, uses an independently protected stable ID, does not call lazy data-root setup or auto-initialize accounts, and coordinates first lock creation with explicit owner and SYSTEM Windows ACLs. Existing lock and unprotected or changed scope fail closed. Internal owner account metadata readback requires the exact local identity. Exact private anchor and vault members are refused by writer, HTTP ZIP admission and direct restore; unrelated similarly named old members remain compatible. Native DPAPI/ACL, full end-to-end backup/export/restore, exposed owner UI/routes, human login and actual session enforcement remain open. No default activation or change to device/session authority.

@@ -89,6 +89,7 @@ namespace PaRuX.Views
 
             // Corporate Lite is offline by construction: no webhooks and no Steam (the Core refuses them too).
             bool corporate = PaRuX.Contracts.CorporateMode.IsActive;
+            if (corporate) SettingsContentPanel.Children.Add(BuildCorporateNamedAccountsSection());
             StackPanel webhooks = OwnerSection("Privacy & Network", T("WEBHOOKS", "WEBHOOK"),
                 T("Send a signed message to an address you choose when something in the activity log happens. Off until you add one. An address outside your network needs the Internet switch on.",
                   "Invia un messaggio firmato a un indirizzo che scegli quando succede qualcosa nel registro. Spenti finché non ne aggiungi uno. Un indirizzo fuori dalla tua rete richiede l'interruttore Internet acceso."),

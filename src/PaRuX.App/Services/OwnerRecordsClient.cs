@@ -42,6 +42,17 @@ namespace PaRuX.Services
             AuditHistoryCursor cursor, CancellationToken ct) => ReadAuditAsync<AuditVerifiedHistoryPage>(HttpMethod.Post,
                 "/api/v2/audit/snapshot/earlier", cursor, ct, 64 * 1024, allowExplicitRetry: true, peer: peer);
 
+        internal async Task<CorporateNamedAccountReview?> ReviewCorporateNamedAccountsAtPeerAsync(WorkflowQueueIdentity peer,
+            CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            // Share the established attested owner transport, never generic
+            // bootstrap discovery, ordinary roles or an older Core fallback.
+            var review = await ReadAuditAsync<CorporateNamedAccountReview>(HttpMethod.Get, CorporateNamedAccountReview.Route,
+                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+            return review.IsDisplayable() ? review : null;
+        }
+
         private static void RequireAuditPeer(WorkflowQueueIdentity? peer, CancellationToken ct)
         {
             if (peer is null) return; // Unpinned legacy owner records retain their existing behavior.
