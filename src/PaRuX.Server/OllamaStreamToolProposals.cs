@@ -27,7 +27,9 @@ internal sealed class OllamaStreamToolProposals(HashSet<string> offeredNames)
 
     internal JsonArray? Complete()
     {
-        if (_finish == "stop" && _calls.Count == 0) return null;
+        // An offered tool does not mean one was called. A token-limited text
+        // reply is a normal native completion, but length cannot seal proposals.
+        if (_finish is "stop" or "length" && _calls.Count == 0) return null;
         if (_finish != "tool_calls" || _calls.Count == 0) throw Invalid();
         var buffered = new JsonArray();
         for (int i = 0; i < _calls.Count; i++)
@@ -75,7 +77,7 @@ internal sealed class OllamaStreamToolProposals(HashSet<string> offeredNames)
             RequireCanonicalFields(choice, ChoiceFields);
             if (choice.TryGetProperty("index", out JsonElement index) && !IsIndex(index, 0)) throw Invalid();
             (string? reason, bool invalidReason) = OllamaStreamTranslator.ReadFinishReason(choice);
-            if (invalidReason || reason is not (null or "tool_calls" or "stop")) throw Invalid();
+            if (invalidReason || reason is not (null or "tool_calls" or "stop" or "length")) throw Invalid();
             if (choice.TryGetProperty("delta", out JsonElement delta))
             {
                 if (delta.ValueKind != JsonValueKind.Object) throw Invalid();

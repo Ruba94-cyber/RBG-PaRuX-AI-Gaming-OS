@@ -1,3 +1,9 @@
+## 2026-12-20 — Preserve Ollama length without admitting incomplete proposals
+
+Linked production parser, SSE pump and in-memory ASP.NET transport: 367 passed versus 364 on the unchanged exact base. The documented native done reason and upstream mapping are in https://github.com/ollama/ollama/blob/main/docs/openapi.yaml and https://github.com/ollama/ollama/blob/main/llm/llama_server.go. No real SDK, model process or Windows inference: NOT RUN.
+
+Integration range base `01f96a2`.
+
 ## 2026-12-20 — Recover a completed storyboard clip after further chat
 
 Linked production policy, SQLite, Core receipt and synthetic MP4 checks: 149 passed versus 146 at baseline. Ordinary generation stays tail-bound; no privacy, output retention or routing authority change. Native WinUI, Windows handle behavior, actual renderers and GPU: NOT RUN.

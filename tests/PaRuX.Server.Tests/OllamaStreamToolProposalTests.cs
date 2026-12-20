@@ -187,6 +187,53 @@ public sealed class OllamaStreamToolProposalTests
         Assert.Contains("weather", Encoding.UTF8.GetString(output.ToArray()));
     }
 
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("length")]
+    public async Task Offered_tools_do_not_require_a_call_for_a_fully_dispatched_text_turn(string reason)
+    {
+        using var output = new MemoryStream();
+        using var translator = New(output);
+        string finish = """{"choices":[{"index":0,"delta":{},"finish_reason":"$reason"}]}"""
+            .Replace("$reason", reason, StringComparison.Ordinal);
+        await Feed(Dispatch("""{"choices":[{"index":0,"delta":{"content":"visible text","tool_calls":[]}}]}""")
+            + Dispatch(finish)
+            + Dispatch("""{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}""") + Done, translator);
+        await translator.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var text = JsonDocument.Parse(lines[0]);
+        Assert.False(text.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("visible text", text.RootElement.GetProperty("message").GetProperty("content").GetString());
+        using var terminal = JsonDocument.Parse(lines[1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal(reason, terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(12, terminal.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(3, terminal.RootElement.GetProperty("eval_count").GetInt32());
+        Assert.DoesNotContain("tool_calls", string.Join('\n', lines));
+    }
+
+    [Theory]
+    [InlineData(false, "data: [DONE]\n\n")]
+    [InlineData(true, "data: [DONE]\n\n")]
+    [InlineData(false, "data: [DONE]\n")]
+    [InlineData(false, "")]
+    public async Task Length_does_not_confirm_unsealed_proposals_or_an_undispatched_terminator(bool completeArguments, string done)
+    {
+        using var output = new MemoryStream();
+        using var translator = New(output);
+        const string length = """{"choices":[{"delta":{},"finish_reason":"length"}]}""";
+        string beforeTerminal = done == Done
+            ? completeArguments
+                ? Dispatch(First) + Dispatch(Last.Replace(",\"finish_reason\":\"tool_calls\"", "", StringComparison.Ordinal))
+                : Dispatch(First)
+            : Dispatch("""{"choices":[{"delta":{"content":"visible text"}}]}""");
+        await Assert.ThrowsAsync<IOException>(() => Feed(beforeTerminal + Dispatch(length) + done, translator));
+        await Assert.ThrowsAsync<IOException>(() => translator.WriteDoneAsync(CancellationToken.None));
+        Assert.DoesNotContain("tool_calls", Encoding.UTF8.GetString(output.ToArray()));
+        Assert.DoesNotContain("\"done\":true", Encoding.UTF8.GetString(output.ToArray()));
+    }
+
     private sealed class ObservedOutput : MemoryStream
     {
         internal int Flushes { get; private set; }

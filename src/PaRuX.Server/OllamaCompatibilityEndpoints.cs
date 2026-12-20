@@ -1332,6 +1332,8 @@ public static class OllamaCompatibilityEndpoints
         if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)
             || (doneReason == "tool_calls" && !hasToolCalls))
             throw new OllamaCompatibilityException("local model returned incomplete or malformed tool calls");
+        if (doneReason == "length" && hasToolCalls)
+            throw new OllamaCompatibilityException("local model reached the token limit without confirming its tool calls");
         if (generate && hasToolCalls)
             throw new OllamaCompatibilityException("local model returned tool calls that cannot be represented by /api/generate");
         // An explicit empty text is valid (for example an immediate stop). Missing

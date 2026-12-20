@@ -473,6 +473,49 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.False(payload.RootElement.TryGetProperty("message", out _));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Offered_tools_over_http_preserve_length_only_without_unconfirmed_proposals(bool stream, bool proposes)
+    {
+        string item = """[{"id":"fixture_call","index":0,"type":"function","function":{"name":"weather","arguments":"{}"}}]""";
+        string request = """{"model":"parux-main","stream":$stream,"think":false,"options":{"num_predict":3},"messages":[{"role":"user","content":"Weather"}],"tools":[{"function":{"name":"weather"}}]}"""
+            .Replace("$stream", stream ? "true" : "false", StringComparison.Ordinal);
+        string output = proposes ? """{"content":"","tool_calls":$calls}""".Replace("$calls", item, StringComparison.Ordinal)
+            : """{"content":"limited text"}""";
+        string providerBody = stream
+            ? "data: " + """{"choices":[{"delta":$output,"finish_reason":"length"}]}""".Replace("$output", output, StringComparison.Ordinal)
+                + "\n\ndata: [DONE]\n\n"
+            : """{"choices":[{"message":$output,"finish_reason":"length"}]}""".Replace("$output", output, StringComparison.Ordinal);
+        using var provider = new RecordingProviderHandler(providerBody, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var factory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using var client = CreateAuthenticatedClient(factory);
+        using var response = await client.PostAsync("/api/chat", JsonBody(request));
+        string wire = await response.Content.ReadAsStringAsync();
+        if (proposes)
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+            Assert.Contains("\"error\"", wire);
+            Assert.DoesNotContain("fixture_call", wire);
+            Assert.DoesNotContain("\"tool_calls\"", wire);
+            Assert.DoesNotContain("\"done\":true", wire);
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] frames = wire.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using var terminal = JsonDocument.Parse(frames[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("length", terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Contains("limited text", wire);
+        Assert.DoesNotContain("\"tool_calls\"", wire);
+        using var forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.Equal(3, forwarded.RootElement.GetProperty("max_tokens").GetInt32());
+    }
+
     [Fact]
     public async Task Buffered_chat_translates_vision_schema_tools_and_returns_tool_usage_over_http()
     {
