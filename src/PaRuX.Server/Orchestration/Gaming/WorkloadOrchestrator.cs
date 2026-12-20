@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming.Providers;
+using PaRuX.Server.Orchestration.Gaming.Playnite;
 
 namespace PaRuX.Server.Orchestration.Gaming;
 
@@ -36,7 +37,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
     // triggers carry the version they observed so stale async checks cannot restart Gaming.
     private long _transitionVersion;
     // The watcher may retry only the restore phase of its exact released session.
-    private (long ObservedVersion, long RecoveryVersion)? _playniteAiRestoreRetry;
+    private (long ObservedVersion, long RecoveryVersion, bool Deferred)? _playniteAiRestoreRetry;
     // User-initiated Return to AI must not immediately re-enter on the same held trigger.
     private bool _automaticTriggersNeedReset;
 
@@ -365,7 +366,8 @@ public sealed class WorkloadOrchestrator : BackgroundService
         {
             lock (_stateGate)
                 return _state == "GamingLocal" &&
-                    string.Equals(_activeTriggerId, PlayniteGameTrigger, StringComparison.Ordinal)
+                    string.Equals(_activeTriggerId, PlayniteGameTrigger, StringComparison.Ordinal) &&
+                    _playniteAiRestoreRetry is not { Deferred: true }
                     ? _transitionVersion
                     : null;
         }
@@ -374,6 +376,25 @@ public sealed class WorkloadOrchestrator : BackgroundService
     /// <summary>Only the exact observed Playnite session may be closed by a process-exit notification.</summary>
     internal Task<bool> ExitPlayniteGameSessionAsync(long observedVersion, CancellationToken ct) =>
         ExitObservedGameSessionAfterProcessExitAsync(observedVersion, ct, playniteExit: true);
+
+    internal async Task<PlayniteRestoreOutcome> ExitPlayniteGameSessionWithFreshIdleAsync(
+        long observedVersion, Func<bool> confirmIdle, CancellationToken ct)
+    {
+        bool deferred = false;
+        bool restored = await ExitObservedGameSessionAfterProcessExitAsync(observedVersion, ct, playniteExit: true,
+            confirmIdle, () => deferred = true).ConfigureAwait(false);
+        return restored ? PlayniteRestoreOutcome.Restored
+            : deferred ? PlayniteRestoreOutcome.Deferred : PlayniteRestoreOutcome.Failed;
+    }
+
+    /// <summary>A pending return obligation is not an active owned game.</summary>
+    internal bool HasDeferredPlayniteRestore(long version)
+    {
+        lock (_stateGate)
+            return (_state is "GamingLocal" or "Error") && _activeTriggerId == PlayniteGameTrigger
+                && _playniteAiRestoreRetry is { Deferred: true } retry
+                && retry.ObservedVersion == version && retry.RecoveryVersion == _transitionVersion;
+    }
 
     internal long? ActiveManualGameSessionVersion
     {
@@ -409,9 +430,9 @@ public sealed class WorkloadOrchestrator : BackgroundService
         ExitObservedGameSessionAfterProcessExitAsync(observedVersion, ct, playniteExit: false);
 
     private async Task<bool> ExitObservedGameSessionAfterProcessExitAsync(long observedVersion, CancellationToken ct,
-        bool playniteExit)
+        bool playniteExit, Func<bool>? confirmIdle = null, Action? onDeferred = null)
     {
-        bool restored = await TransitionToAiAsync(userInitiated: false, ct, observedVersion, playniteExit)
+        bool restored = await TransitionToAiAsync(userInitiated: false, ct, observedVersion, playniteExit, confirmIdle, onDeferred)
             .ConfigureAwait(false);
         VerifiedGameReturnSignal? notice = null;
         lock (_stateGate)
@@ -674,7 +695,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
     }
 
     private async Task<bool> TransitionToAiAsync(bool userInitiated, CancellationToken ct,
-        long? observedVersion = null, bool playniteExit = false)
+        long? observedVersion = null, bool playniteExit = false, Func<bool>? confirmIdle = null, Action? onDeferred = null)
     {
         // Invalidate outstanding automatic trigger checks immediately, before waiting
         // for any in-flight Gaming entry to complete.
@@ -689,12 +710,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
         }
 
         await _transitionGate.WaitAsync(ct).ConfigureAwait(false);
-        try { return await TransitionToAiCoreAsync(userInitiated, ct, observedVersion, playniteExit).ConfigureAwait(false); }
+        try { return await TransitionToAiCoreAsync(userInitiated, ct, observedVersion, playniteExit, confirmIdle, onDeferred).ConfigureAwait(false); }
         finally { _transitionGate.Release(); }
     }
 
     private async Task<bool> TransitionToAiCoreAsync(bool userInitiated, CancellationToken ct,
-        long? observedVersion, bool playniteExit)
+        long? observedVersion, bool playniteExit, Func<bool>? confirmIdle, Action? onDeferred)
     {
         GamingProfileDto profile;
         bool restoreOnly;
@@ -702,9 +723,10 @@ public sealed class WorkloadOrchestrator : BackgroundService
         lock (_stateGate)
         {
             if (playniteExit && _activeTriggerId != PlayniteGameTrigger) return false;
-            restoreOnly = playniteExit && _state == "Error" &&
-                _playniteAiRestoreRetry is { } retry && retry.ObservedVersion == observedVersion &&
-                retry.RecoveryVersion == _transitionVersion;
+            restoreOnly = playniteExit && _playniteAiRestoreRetry is { } retry && retry.ObservedVersion == observedVersion
+                && retry.RecoveryVersion == _transitionVersion
+                && (retry.Deferred ? (_state is "GamingLocal" or "Error") && confirmIdle is not null : _state == "Error");
+            if (playniteExit && _playniteAiRestoreRetry is { Deferred: true } && !restoreOnly) return false;
             // An automatic exit is valid only for the session actually observed, except for
             // the restore-only retry after both providers confirmed their stop.
             if (!restoreOnly && observedVersion.HasValue &&
@@ -723,6 +745,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
             profile = _activeProfile ?? _profileStore.GetActiveOrDefault();
         }
 
+        bool OwnsPlayniteRestore()
+        {
+            lock (_stateGate)
+                return _transitionVersion == recoveryVersion && _activeTriggerId == PlayniteGameTrigger;
+        }
+
         bool restoringResources = false;
         try
         {
@@ -732,8 +760,30 @@ public sealed class WorkloadOrchestrator : BackgroundService
             // 4. Restore AI resources
             lock (_stateGate) SetState("RestoringAi");
             restoringResources = true;
-            await RestoreAiResourcesAsync(ct, userInitiated || profile.RestoreAiOnExit, profile.RestoreAiOnExit).ConfigureAwait(false);
+            bool confirmed = await RestoreAiResourcesCoreAsync(ct, userInitiated || profile.RestoreAiOnExit,
+                profile.RestoreAiOnExit, confirmIdle is null ? null : () =>
+                    !ct.IsCancellationRequested && OwnsPlayniteRestore() && confirmIdle()
+                    && OwnsPlayniteRestore() && !ct.IsCancellationRequested).ConfigureAwait(false);
             restoringResources = false;
+            if (!confirmed)
+            {
+                bool hardOffStillPresent = _runtime.GamingMode;
+                lock (_stateGate)
+                {
+                    if (_transitionVersion == recoveryVersion && _activeTriggerId == PlayniteGameTrigger &&
+                        observedVersion is long prior)
+                    {
+                        // Both existing provider stops completed. Do not replay
+                        // them, reopen AI or lend this obligation to a new game.
+                        _playniteAiRestoreRetry = (prior, recoveryVersion, true);
+                        // A prior failed GameStop may already have removed
+                        // the marker; never label that recovery as hard-off.
+                        SetState(hardOffStillPresent ? "GamingLocal" : "Error");
+                        onDeferred?.Invoke();
+                    }
+                }
+                return false;
+            }
 
             lock (_stateGate)
             {
@@ -759,7 +809,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
             {
                 if (restoringResources && playniteExit && observedVersion is long originalVersion &&
                     _transitionVersion == recoveryVersion && _activeTriggerId == PlayniteGameTrigger)
-                    _playniteAiRestoreRetry = (originalVersion, recoveryVersion);
+                    _playniteAiRestoreRetry = (originalVersion, recoveryVersion, false);
                 _lastErrorMessage = RestoreErrorPrefix + ex.Message;
                 SetState("Error");
             }
@@ -947,13 +997,20 @@ public sealed class WorkloadOrchestrator : BackgroundService
     /// stays stopped and loads lazily on the user's next request. Nothing is ever downloaded,
     /// benchmarked or tuned here.
     /// </summary>
-    public async Task RestoreAiResourcesAsync(CancellationToken ct, bool reloadRuntime = true, bool resumePausedWork = false)
+    public async Task RestoreAiResourcesAsync(CancellationToken ct, bool reloadRuntime = true, bool resumePausedWork = false) =>
+        _ = await RestoreAiResourcesCoreAsync(ct, reloadRuntime, resumePausedWork, null).ConfigureAwait(false);
+
+    private async Task<bool> RestoreAiResourcesCoreAsync(CancellationToken ct, bool reloadRuntime, bool resumePausedWork,
+        Func<bool>? confirmIdle)
     {
         const string mediaStillDraining =
             "PaRuX media work is still cleaning up. Retry Return to AI before resuming paused work.";
         if (!_jobs.CanReopenAfterGaming)
             throw new InvalidOperationException(mediaStillDraining);
 
+        // GameStop removes the hard-off marker inside EndGamingAsync, before
+        // SetGamingState below. A Playnite veto must precede that first operation.
+        if (confirmIdle?.Invoke() == false) return false;
         bool stopped = await (EndGamingForTests?.Invoke(ct) ?? _runtime.EndGamingAsync(ct)).ConfigureAwait(false);
         if (!stopped)
             throw new InvalidOperationException(
@@ -986,6 +1043,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 catch (Exception ex) { _logger?.LogWarning(ex, "Could not resume work paused for Gaming"); }
             }
         }
+        return true;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

@@ -26,6 +26,7 @@ internal sealed record PlayniteTrackerResult(
     TrackedProcess? Primary)
 {
     internal TrackedProcess? ControllerCandidate { get; init; }
+    internal bool RestoreEvidenceIncomplete { get; init; }
 }
 
 /// <summary>
@@ -158,13 +159,22 @@ internal sealed class PlayniteGameSessionTracker
         }
 
         // Playnite roots (identity checked against the located installation when we know it).
+        bool restoreEvidenceIncomplete = false;
         var roots = new Dictionary<int, DateTime>();
         foreach (ProcEntry e in table)
         {
             if (!PlayniteNames.Contains(BaseName(e.Name))) continue;
             ProcDetail? d = Detail(e.Pid);
-            if (d is null) continue;
-            if (installFolder is not null && d.Path is not null && !PlayniteLocator.IsInFolder(d.Path, installFolder)) continue;
+            if (d is null || d.StartUtc == default)
+            {
+                restoreEvidenceIncomplete = true;
+                if (d is null) continue;
+            }
+            if (installFolder is not null)
+            {
+                if (d.Path is null) restoreEvidenceIncomplete = true;
+                else if (!PlayniteLocator.IsInFolder(d.Path, installFolder)) continue;
+            }
             roots[e.Pid] = d.StartUtc;
         }
 
@@ -200,6 +210,7 @@ internal sealed class PlayniteGameSessionTracker
                 ProcDetail? d = Detail(e.Pid);
                 if (d is null)
                 {
+                    restoreEvidenceIncomplete = true;
                     if (ownedPlaynite is { } exactOwner && ownedRoot == exactOwner && !LauncherNames.Contains(name))
                         unresolvedOwnedControllerWindow = true;
                     continue; // never track an unreadable child; judge it again on the next sample
@@ -208,7 +219,12 @@ internal sealed class PlayniteGameSessionTracker
                     : parentTracked ? parentProc!.StartUtc : Detail(e.ParentPid)?.StartUtc;
                 // A launcher may be briefly unreadable. Do not invent its start
                 // time or reject the child permanently; retry on the next sample.
-                if (parentStart is not { } knownParentStart) continue;
+                if (parentStart is not { } knownParentStart)
+                {
+                    restoreEvidenceIncomplete = true;
+                    continue;
+                }
+                if (d.StartUtc == default || knownParentStart == default) restoreEvidenceIncomplete = true;
                 // Started before its "parent": that id was reused, so this is not a child.
                 if (knownParentStart - d.StartUtc > TimeSpan.FromSeconds(2)) { rejected.Add(e.Pid); continue; }
 
@@ -230,6 +246,7 @@ internal sealed class PlayniteGameSessionTracker
                             _agedWindowless[e.Pid] = d.StartUtc;
                             rejected.Add(e.Pid);
                         }
+                        else restoreEvidenceIncomplete = true;
                         continue;
                     }
                 }
@@ -321,8 +338,26 @@ internal sealed class PlayniteGameSessionTracker
         }
         return new PlayniteTrackerResult(ev, _active, roots.Count > 0, game, primary)
         {
-            ControllerCandidate = controllerCandidate
+            ControllerCandidate = controllerCandidate,
+            RestoreEvidenceIncomplete = restoreEvidenceIncomplete
         };
+    }
+
+    /// <summary>One read-only veto after the watcher has already observed an
+    /// empty game cohort. Inspect using the same classification, without
+    /// advancing live debounces, controller state, or process ownership.</summary>
+    internal bool ConfirmRestoreIdle(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime,
+        Func<int, ProcDetail?> identify, string? installFolder, (int Pid, DateTime StartUtc)? ownedPlaynite)
+    {
+        if (_tracked.Count != 0 || _active || table.Count is < 1 or > 32_768) return false;
+        var seen = new HashSet<int>();
+        foreach (ProcEntry entry in table)
+            if (entry is null || entry.Pid < 0 || entry.ParentPid < 0 || string.IsNullOrWhiteSpace(entry.Name)
+                || !seen.Add(entry.Pid)) return false;
+        var detached = new PlayniteGameSessionTracker(_selfPid, _startDebounce, _endGrace);
+        foreach (var entry in _agedWindowless) detached._agedWindowless.Add(entry.Key, entry.Value);
+        PlayniteTrackerResult sample = detached.Sample(table, nowUtc, observationTime, identify, installFolder, ownedPlaynite);
+        return !sample.RestoreEvidenceIncomplete && sample.Game.Count == 0;
     }
 
     /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>

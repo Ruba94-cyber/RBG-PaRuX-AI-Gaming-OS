@@ -4,13 +4,16 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.Orchestration.Gaming.Playnite;
 
+internal enum PlayniteRestoreOutcome { Restored, Failed, Deferred }
+
 /// <summary>What the Playnite session signal may ask of the AI side. Implemented over <see cref="WorkloadOrchestrator"/>.</summary>
 internal interface IPlayniteYieldTarget
 {
     string CurrentState { get; }
     long? ActiveSessionVersion { get; }
     Task<long?> EnterAsync(CancellationToken ct);
-    Task<bool> ExitAsync(long version, CancellationToken ct);
+    Task<PlayniteRestoreOutcome> ExitAsync(long version, Func<bool> confirmIdle, CancellationToken ct);
+    bool HasDeferredRestore(long version);
     void RegisterOwnedGame(int pid, DateTime startUtc, string imagePath, long version);
     void ClearOwnedGame(long version);
 }
@@ -22,7 +25,9 @@ internal sealed class OrchestratorYieldTarget : IPlayniteYieldTarget
     public string CurrentState => _orchestrator.CurrentState;
     public long? ActiveSessionVersion => _orchestrator.ActivePlayniteGameSessionVersion;
     public Task<long?> EnterAsync(CancellationToken ct) => _orchestrator.EnterPlayniteGameSessionAsync(ct);
-    public Task<bool> ExitAsync(long version, CancellationToken ct) => _orchestrator.ExitPlayniteGameSessionAsync(version, ct);
+    public Task<PlayniteRestoreOutcome> ExitAsync(long version, Func<bool> confirmIdle, CancellationToken ct) =>
+        _orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version, confirmIdle, ct);
+    public bool HasDeferredRestore(long version) => _orchestrator.HasDeferredPlayniteRestore(version);
     public void RegisterOwnedGame(int pid, DateTime startUtc, string imagePath, long version) =>
         _orchestrator.RegisterOwnedGameProcess(new WorkloadOrchestrator.OwnedGameProcess(pid, startUtc, imagePath, version));
     public void ClearOwnedGame(long version) => _orchestrator.ClearOwnedGameProcess(version);
@@ -40,6 +45,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     internal static readonly TimeSpan[] Backoff = { TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5) };
     internal static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan DetectCache = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan RestoreObservationBudget = TimeSpan.FromSeconds(2);
 
     private readonly PlayniteSettingsStore _settings;
     private readonly PlayniteLocator _locator;
@@ -282,7 +288,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 break;
         }
 
-        await DriveAsync(result, elapsed, ct).ConfigureAwait(false);
+        await DriveAsync(result, elapsed, component.Folder, ct).ConfigureAwait(false);
         if (!ct.IsCancellationRequested) ObserveControllerSession(result, allowYield);
         else lock (_gate) _padRetry = null;
     }
@@ -417,6 +423,14 @@ internal sealed class PlayniteSessionService : BackgroundService
             _attempts = 0;
             _exitAttempts = 0;
             bool wasRestoring = _pendingExit;
+            if (wasRestoring && _drivenVersion is { } deferred && _target.HasDeferredRestore(deferred))
+            {
+                // Keep the old pending restore only. A successor neither
+                // becomes owned nor acquires controller/pause authority.
+                _pendingYield = false;
+                _state = "restore-deferred";
+                return;
+            }
             _pendingExit = false;
             if (wasRestoring && _drivenVersion is { } held && _target.ActiveSessionVersion == held)
             {
@@ -470,7 +484,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
     }
 
-    private async Task DriveAsync(PlayniteTrackerResult result, TimeSpan elapsed, CancellationToken ct)
+    private async Task DriveAsync(PlayniteTrackerResult result, TimeSpan elapsed, string? installFolder, CancellationToken ct)
     {
         bool tryEnter, tryExit;
         long? version;
@@ -489,12 +503,12 @@ internal sealed class PlayniteSessionService : BackgroundService
             // A replacement may be present before its start debounce finishes.
             // Keep the existing yield while the tracker judges that candidate;
             // it can still hand off on Start or resume this retry if the candidate disappears.
-            tryExit = _pendingExit && result.Game.Count == 0 && elapsed >= _nextExitAttempt;
+            tryExit = _pendingExit && !result.GameActive && result.Game.Count == 0 && elapsed >= _nextExitAttempt;
         }
 
         if (tryEnter && _settings.Get() is { AiYieldEnabled: true, Skipped: false })
             await TryEnterAsync(result, ct).ConfigureAwait(false);
-        if (tryExit && version is { } v) await TryExitAsync(v, ct).ConfigureAwait(false);
+        if (tryExit && version is { } v) await TryExitAsync(v, installFolder, ct).ConfigureAwait(false);
     }
 
     private async Task TryEnterAsync(PlayniteTrackerResult result, CancellationToken ct)
@@ -558,20 +572,35 @@ internal sealed class PlayniteSessionService : BackgroundService
         _target.RegisterOwnedGame(game.Pid, game.StartUtc, path, version);
     }
 
-    private async Task TryExitAsync(long version, CancellationToken ct)
+    private async Task TryExitAsync(long version, string? installFolder, CancellationToken ct)
     {
         lock (_gate) _exitAttempts++;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(AttemptTimeout);
-        bool ok = false;
+        PlayniteRestoreOutcome outcome = PlayniteRestoreOutcome.Failed;
         string? failure = null;
-        try { ok = await _target.ExitAsync(version, timeout.Token).ConfigureAwait(false); }
+        try
+        {
+            outcome = await _target.ExitAsync(version, () => ConfirmRestoreIdle(installFolder, timeout.Token),
+                timeout.Token).ConfigureAwait(false);
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { failure = "Restoring AI timed out."; }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { failure = "Restoring AI failed: " + ex.GetType().Name; }
 
         lock (_gate)
         {
+            if (outcome == PlayniteRestoreOutcome.Deferred)
+            {
+                // No AI transition was attempted. Preserve the exact pending
+                // cleanup and don't count this observation as a failed restore.
+                _exitAttempts--;
+                _state = "restore-deferred";
+                _lastError = null;
+                _nextExitAttempt = _elapsedClock() + Backoff[1];
+                return;
+            }
+            bool ok = outcome == PlayniteRestoreOutcome.Restored;
             // The version moved on (the owner returned to AI by hand, or a newer session began): nothing is left to restore.
             if (!ok && _target.ActiveSessionVersion != version && _target.CurrentState == "AiReady") ok = true;
             if (ok)
@@ -592,6 +621,32 @@ internal sealed class PlayniteSessionService : BackgroundService
             }
             else _nextExitAttempt = RetryAfterFailure(_exitAttempts);
         }
+    }
+
+    private bool ConfirmRestoreIdle(string? installFolder, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return false;
+        try
+        {
+            TimeSpan began = _elapsedClock();
+            bool Fresh()
+            {
+                TimeSpan now = _elapsedClock();
+                return !ct.IsCancellationRequested && now >= began && now - began < RestoreObservationBudget;
+            }
+
+            var owner = _launcher.OwnedIdentity;
+            var capture = _source.Capture();
+            // The synchronous snapshot cannot be interrupted. A late capture
+            // never authorizes reopening and does not spawn another probe.
+            return Fresh() && capture is not null &&
+                _tracker.ConfirmRestoreIdle(capture, _clock(), _elapsedClock(),
+                    pid => Fresh() ? _source.Identify(pid) : null, installFolder, owner)
+                && _launcher.OwnedIdentity == owner && Fresh();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException
+            or System.ComponentModel.Win32Exception or OperationCanceledException)
+        { return false; }
     }
 
     // A slow failed transition must not consume the backoff for its own retry.

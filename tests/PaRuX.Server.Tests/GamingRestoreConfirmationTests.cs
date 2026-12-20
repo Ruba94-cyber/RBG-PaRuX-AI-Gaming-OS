@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming;
 using PaRuX.Server.Orchestration.Gaming.Providers;
+using PaRuX.Server.Orchestration.Gaming.Playnite;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -156,6 +157,128 @@ public sealed class GamingRestoreConfirmationTests
         finally { temp.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("candidate")]
+    [InlineData("unknown")]
+    [InlineData("idle")]
+    [InlineData("manual")]
+    [InlineData("prior-stop-removed-marker")]
+    public async Task Fresh_owned_restore_veto_runs_after_provider_stop_and_before_game_stop(string late)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-playnite-fresh-return-");
+        try
+        {
+            using var stateScope = LocalAiPaths.UseStateDirForTests(temp.FullName);
+            string marker = LocalAiPaths.GameMarkerFile;
+            Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+            File.WriteAllText(marker, "{}");
+            var profiles = new GamingProfileStore(Path.Combine(temp.FullName, "profiles.json"));
+            var profile = new GamingProfileDto
+            {
+                Name = "Fresh return fixture", SessionType = "local", LauncherProvider = "recording",
+                InputProvider = "recording", QuickResumePolicy = "off", RestoreAiOnExit = false
+            };
+            profiles.Save(profile);
+            var provider = new RecordingProvider(true);
+            bool manual = late == "manual";
+            string trigger = manual ? "manual-game" : WorkloadOrchestrator.PlayniteGameTrigger;
+            GamingSessionRecord.Save(new GamingSessionRecord(profile.Id, trigger, provider.Id, provider.Id, DateTime.UtcNow));
+            var process = new LocalAiProcessManager();
+            using var gpu = process.OverrideVramMibForTests(0);
+            var runtime = new LocalRuntimeService(new FixtureHost(), process, new ExternalTextProviderService());
+            runtime.SetGamingState(true);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            int probes = 0, ends = 0;
+            bool? idle = true;
+            provider.BeforeLauncherStopFinishes = async () =>
+            {
+                // Yield beyond the initial exit observation. The synthetic
+                // process observer can change while the provider stop waits.
+                await Task.Yield();
+                idle = late switch { "candidate" => false, "unknown" => null, _ => true };
+            };
+            using var orchestrator = new WorkloadOrchestrator(
+                runtime, process, new MediaJobService(null!), new SpeechService(runtime), profiles,
+                inputProviders: new IInputProvider[] { provider }, launcherProviders: new IGameLauncherProvider[] { provider },
+                runtimeHealthCheck: _ => Task.FromResult(true),
+                restoreRuntimeToReady: _ => Task.CompletedTask)
+            {
+                EndGamingForTests = _ => { ends++; File.Delete(marker); return Task.FromResult(true); }
+            };
+            orchestrator.ReconcileWithPersistedRuntimeState();
+            long version = (manual ? orchestrator.ActiveManualGameSessionVersion : orchestrator.ActivePlayniteGameSessionVersion)!.Value;
+            bool ConfirmIdle()
+            {
+                probes++;
+                Assert.Equal((1, 1), (provider.InputStops, provider.LauncherStops));
+                return idle == true;
+            }
+
+            var result = await orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version, ConfirmIdle, deadline.Token);
+            if (manual)
+            {
+                Assert.Equal(PlayniteRestoreOutcome.Failed, result);
+                Assert.Equal((0, 0), (provider.InputStops, provider.LauncherStops));
+                Assert.Equal(0, probes);
+                Assert.True(await orchestrator.ExitManualGameSessionAfterProcessExitAsync(version, deadline.Token));
+                Assert.Equal(0, probes);
+                Assert.Equal(1, ends);
+                return;
+            }
+
+            if (late == "prior-stop-removed-marker")
+            {
+                Assert.Equal(PlayniteRestoreOutcome.Failed, result);
+                Assert.Equal(1, ends);
+                Assert.Equal("Error", orchestrator.CurrentState);
+                Assert.False(File.Exists(marker));
+                idle = false;
+                Assert.Equal(PlayniteRestoreOutcome.Deferred,
+                    await orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version, ConfirmIdle, deadline.Token));
+                Assert.Equal("Error", orchestrator.CurrentState);
+                Assert.True(orchestrator.HasDeferredPlayniteRestore(version));
+                Assert.Equal(1, ends);
+                Assert.Equal((1, 1), (provider.InputStops, provider.LauncherStops));
+                idle = true;
+                Assert.Equal(PlayniteRestoreOutcome.Restored,
+                    await orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version, ConfirmIdle, deadline.Token));
+                Assert.Equal(2, ends);
+                Assert.Equal(3, probes);
+                Assert.Equal((1, 1), (provider.InputStops, provider.LauncherStops));
+                return;
+            }
+
+            Assert.Equal(1, probes);
+            if (late == "idle")
+            {
+                Assert.Equal(PlayniteRestoreOutcome.Restored, result);
+                Assert.Equal(1, ends);
+                Assert.Equal("AiReady", orchestrator.CurrentState);
+                return;
+            }
+
+            Assert.Equal(PlayniteRestoreOutcome.Deferred, result);
+            Assert.Equal(0, ends);
+            Assert.True(File.Exists(marker));
+            Assert.True(runtime.GamingCancellationToken.IsCancellationRequested);
+            Assert.NotNull(GamingSessionRecord.Load());
+            Assert.Null(orchestrator.ActivePlayniteGameSessionVersion);
+            Assert.True(orchestrator.HasDeferredPlayniteRestore(version));
+            Assert.Equal(PlayniteRestoreOutcome.Failed,
+                await orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version + 1, ConfirmIdle, deadline.Token));
+            Assert.Equal(1, probes);
+            idle = true;
+            Assert.Equal(PlayniteRestoreOutcome.Restored,
+                await orchestrator.ExitPlayniteGameSessionWithFreshIdleAsync(version, ConfirmIdle, deadline.Token));
+            Assert.Equal((1, 1), (provider.InputStops, provider.LauncherStops));
+            Assert.Equal(2, probes);
+            Assert.Equal(1, ends);
+            Assert.Equal("AiReady", orchestrator.CurrentState);
+            Assert.Null(GamingSessionRecord.Load());
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
     private sealed class RecordingProvider(bool confirmLauncherStop) : IInputProvider, IGameLauncherProvider
     {
         public string Id => "recording";
@@ -164,6 +287,7 @@ public sealed class GamingRestoreConfirmationTests
         public string? ExecutablePath => null;
         public int InputStops { get; private set; }
         public int LauncherStops { get; private set; }
+        internal Func<Task>? BeforeLauncherStopFinishes { get; set; }
         public Task<bool> StartAsync(GamingProfileDto profile, CancellationToken ct) =>
             throw new InvalidOperationException("The fixture never starts input.");
         public Task<bool> LaunchAsync(GamingProfileDto profile, CancellationToken ct) =>
@@ -173,10 +297,11 @@ public sealed class GamingRestoreConfirmationTests
             InputStops++;
             return Task.FromResult(true);
         }
-        Task<bool> IGameLauncherProvider.StopAsync(GamingProfileDto profile, CancellationToken ct)
+        async Task<bool> IGameLauncherProvider.StopAsync(GamingProfileDto profile, CancellationToken ct)
         {
             LauncherStops++;
-            return Task.FromResult(confirmLauncherStop);
+            if (BeforeLauncherStopFinishes is { } before) await before();
+            return confirmLauncherStop;
         }
     }
 

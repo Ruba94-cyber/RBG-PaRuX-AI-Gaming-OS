@@ -1,3 +1,9 @@
+## 2026-12-20 — Defer automatic AI return when the owned Playnite exit is no longer clear
+
+Production-linked watcher and detached process classifier: 135 passed versus 132 inherited; exact extracted orchestrator/provider/first-GameStop boundary: 7 passed versus 2. A late observation cannot authorize a restore; this is not atomic Windows process proof. Manual return authority remains unchanged. Actual Windows, Playnite, GameStop, GPU reload and FPS: NOT RUN.
+
+Integration range base `1d02320`.
+
 ## 2026-12-20 — Do not publish an impossible exact Ollama prompt-token count
 
 Existing bridge translator, buffered and NDJSON callbacks with inert provider replies: 150 passed. Four actual boundary cases reproduced false prompt/cache zero on the unchanged base, with legitimate-zero controls preserved. No model or provider contacted. Native Windows/full chain and inference: NOT RUN.

@@ -297,6 +297,7 @@ namespace PaRuX.Views
             "yielding" => T("freeing the graphics card", "libero la scheda video"),
             "yielded" => T("game running, AI stopped", "gioco in corso, IA ferma"),
             "restoring" => T("restoring AI", "ripristino l'IA"),
+            "restore-deferred" => T("AI restore waiting for game exit confirmation", "Ripristino IA in attesa di conferma della chiusura del gioco"),
             "user-override" => T("you returned to AI during the game", "sei tornato all'IA durante il gioco"),
             "failed" => T("failed (see the problem below)", "non riuscito (vedi il problema sotto)"),
             "disabled" when s.TrackedProcessCount > 0 =>

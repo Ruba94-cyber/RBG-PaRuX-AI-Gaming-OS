@@ -14,6 +14,9 @@ internal sealed class FakeYieldTarget : IPlayniteYieldTarget
     public bool EnterThrows;
     public Action? OnEntered;
     public Func<Task>? OnEnterFailure, OnExitFailure;
+    public Action? BeforeFreshRestoreProbe;
+    public long? DeferredVersion;
+    public int OpenedAi;
     public List<(int Pid, long Version)> Registered = new();
     public List<long> Cleared = new();
 
@@ -33,18 +36,32 @@ internal sealed class FakeYieldTarget : IPlayniteYieldTarget
         return NextVersion;
     }
 
-    public async Task<bool> ExitAsync(long version, CancellationToken ct)
+    public bool HasDeferredRestore(long version) => DeferredVersion == version;
+
+    public async Task<PlayniteRestoreOutcome> ExitAsync(long version, Func<bool> confirmIdle, CancellationToken ct)
     {
         ExitCalls++;
         if (ExitFailures > 0)
         {
             ExitFailures--;
             if (OnExitFailure is { } fail) await fail();
-            return false;
+            return PlayniteRestoreOutcome.Failed;
         }
+        if (BeforeFreshRestoreProbe is { } before)
+        {
+            before();
+            if (!confirmIdle())
+            {
+                DeferredVersion = version;
+                ActiveSessionVersion = null;
+                return PlayniteRestoreOutcome.Deferred;
+            }
+        }
+        OpenedAi++;
+        DeferredVersion = null;
         CurrentState = "AiReady";
         ActiveSessionVersion = null;
-        return true;
+        return PlayniteRestoreOutcome.Restored;
     }
 
     public void RegisterOwnedGame(int pid, DateTime startUtc, string imagePath, long version) => Registered.Add((pid, version));
@@ -971,6 +988,45 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         _world.Remove(200);
         await Run(31, 80);
         Assert.Equal(3, _target.ExitCalls);
+        Assert.Equal("idle", _service.GetSession().State);
+    }
+
+    [Theory]
+    [InlineData("candidate")]
+    [InlineData("unreadable")]
+    [InlineData("idle")]
+    public async Task The_late_restore_probe_never_opens_ai_on_a_new_or_unconfirmed_game(string observation)
+    {
+        _world.Add(200, 100, "first-game.exe", 10);
+        await Run(10, 30);
+        long ownedVersion = Assert.IsType<long>(_target.ActiveSessionVersion);
+        _world.Remove(200);
+        _target.BeforeFreshRestoreProbe = () =>
+        {
+            if (_target.ExitCalls != 1 || observation == "idle") return;
+            _world.Add(201, 100, "second-game.exe", 39);
+            if (observation == "unreadable") _world.UnreadablePid = 201;
+        };
+        await Run(31, 39);
+
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Equal(observation == "idle" ? 1 : 0, _target.OpenedAi);
+        if (observation == "idle") return;
+        Assert.Equal("restore-deferred", _service.GetSession().State);
+        Assert.Equal(ownedVersion, _target.DeferredVersion);
+        Assert.Null(_target.ActiveSessionVersion);
+        Assert.False(_service.GameRunning); // the detached observation did not publish or advance the live debounce
+
+        _world.UnreadablePid = null;
+        await Run(40, 50);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Empty(_target.Registered);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(1, _target.EnterCalls);
+        _world.Remove(201);
+        await Run(51, 65);
+        Assert.Equal(2, _target.ExitCalls);
+        Assert.Equal(1, _target.OpenedAi);
         Assert.Equal("idle", _service.GetSession().State);
     }
 
