@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
@@ -85,11 +86,11 @@ public static class OllamaCompatibilityEndpoints
         });
 
         app.MapPost("/api/embed", async (
-            HttpRequest request, HttpResponse response, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct) =>
+            HttpRequest request, HttpResponse response, CancellationToken ct) =>
         {
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return Results.Empty;
-            return HandleEmbed(body, embeddingsApi, ct);
+            return HandleEmbedWith(body, () => request.HttpContext.RequestServices.GetRequiredService<LocalApiEmbeddingsService>(), ct);
         });
     }
 
@@ -166,6 +167,7 @@ public static class OllamaCompatibilityEndpoints
         },
         embeddings = true,
         embed = true,
+        embed_empty_batch = true,
         embed_truncate = true,
         embed_dimensions = new[] { EmbeddingService.Dimensions },
         ps = true,
@@ -380,10 +382,20 @@ public static class OllamaCompatibilityEndpoints
         return translated;
     }
 
-    internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default)
+    internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default) =>
+        HandleEmbedWith(body, () => embeddingsApi, ct);
+
+    private static IResult HandleEmbedWith(string body, Func<LocalApiEmbeddingsService> resolveEmbeddings, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input, out bool truncate) is IResult rejected) return rejected;
+
+        // An explicitly empty modern batch needs no inference or residency
+        // changes. All request validation, including the exact model alias,
+        // has already succeeded. Do not materialize the embedding service.
+        ct.ThrowIfCancellationRequested();
+        if (input is JsonArray { Count: 0 })
+            return Results.Ok(new { model = LocalApiEmbeddingsService.ModelId, embeddings = Array.Empty<float[]>() });
 
         var openAiRequest = new JsonObject
         {
@@ -391,7 +403,7 @@ public static class OllamaCompatibilityEndpoints
             ["input"] = input!.DeepClone()
         };
 
-        LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
+        LocalApiCompletionResult result = resolveEmbeddings().CreateEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
         ct.ThrowIfCancellationRequested();
         if (result.StatusCode != StatusCodes.Status200OK)
         {

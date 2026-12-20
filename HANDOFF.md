@@ -1,3 +1,9 @@
+## 2026-12-20 — Accept a valid empty Ollama embedding batch without starting a model
+
+The actual mapped modern Ollama embed endpoint returns the model alias and an empty embeddings array for an explicitly empty validated input array. It neither instantiates the embedding service nor reports unavailable metrics; malformed, cancelled or unsupported requests remain rejected and nonempty, legacy and OpenAI handling are unchanged. The response shape matches the upstream Ollama v0.13.5 handler and optional metric fields: https://github.com/ollama/ollama/blob/v0.13.5/server/routes.go and https://github.com/ollama/ollama/blob/v0.13.5/api/types.go#L2980. Exact mapped ASP.NET and adapter with inert runtime: 93 passed, versus 81/93 comparable on the original. Real SDK/socket, ONNX and Windows acceptance: NOT RUN.
+
+Integration range base `4a124f7`.
+
 ## 2026-12-20 — Compare complete managed GGUF sets with current publisher metadata
 
 Update Manager adds an explicit cancellable whole-set check for exactly admitted managed GGUF rows. The desktop-owner advisory and the held comparison bind the full ordered group, including each shard's exact publisher pin, size and observed local stamp. A replaced same-size later shard cannot borrow first-shard approval. The check is single-flight, sequential and bounded; the same attested Core, original Internet consent and Gaming gates apply. Exact current Standard publisher metadata and the immutable tree must match the layout and complete pins. Changed-byte counts and unchanged bytes are read-only; there is no download, staging, installation, promotion or recommendation. Actual linked Core and disposable held files with inert publisher replies: 41 passed (19 inherited). Extracted desktop callback and strict transport: nine passed. Native Windows, real publisher calls, actual inference and whole-set update installation: NOT RUN.
