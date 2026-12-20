@@ -791,6 +791,10 @@ public sealed class BackupService
             using ZipArchive archive = reviewedStage is null ? OpenArchiveOrThrow(zipTemp)
                 : new ZipArchive(reviewedStage, ZipArchiveMode.Read, leaveOpen: true);
 
+            // Also protect direct restore callers that do not arrive through the HTTP guard.
+            foreach (ZipArchiveEntry entry in archive.Entries)
+                CorporateHumanInstallationBootstrap.RequirePortableBackupMember(entry.FullName);
+
             BackupManifest manifest = await ReadManifestAsync(archive, ct).ConfigureAwait(false);
             ValidateFormatVersion(manifest);
 
@@ -1313,6 +1317,7 @@ public sealed class BackupService
 
     private static async Task WriteFileEntryAsync(ZipArchive archive, string entryName, string sourcePath, CancellationToken ct)
     {
+        CorporateHumanInstallationBootstrap.RequirePortableBackupMember(entryName);
         ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         await using Stream entryStream = entry.Open();
         await using FileStream source = File.OpenRead(sourcePath);
@@ -1321,6 +1326,7 @@ public sealed class BackupService
 
     private static async Task WriteJsonEntryAsync<T>(ZipArchive archive, string entryName, T value, CancellationToken ct)
     {
+        CorporateHumanInstallationBootstrap.RequirePortableBackupMember(entryName);
         ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
         await using Stream entryStream = entry.Open();
         await JsonSerializer.SerializeAsync(entryStream, value, JsonOptions, ct).ConfigureAwait(false);

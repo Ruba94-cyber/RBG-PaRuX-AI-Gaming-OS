@@ -52,6 +52,10 @@ public static class PaRuXDataRoot
         }
     }
 
+    /// <summary>Observe only a location already selected by startup. Does not
+    /// trigger portable folder discovery or creation.</summary>
+    internal static string? ReadResolvedPath() => Volatile.Read(ref _resolved);
+
     public static string Combine(params string[] parts)
     {
         string[] all = new string[parts.Length + 1];

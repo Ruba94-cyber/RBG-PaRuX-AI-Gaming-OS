@@ -212,6 +212,8 @@ public sealed class BackupImportGuardMiddleware
                     || !names.Add(name))
                     throw new InvalidDataException("Backup archive contains an invalid or duplicate entry name.");
 
+                CorporateHumanInstallationBootstrap.RequirePortableBackupMember(name);
+
                 long entryLimit = string.Equals(name, "manifest.json", StringComparison.OrdinalIgnoreCase)
                     ? MaximumManifestBytes : MaximumSingleEntryBytes;
                 if (entry.Length < 0 || entry.Length > entryLimit)

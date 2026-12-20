@@ -346,7 +346,7 @@ internal sealed class CorporateHumanAccountVault
                 || new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable)) throw NewUnavailable();
         }
         if (CorporatePackagePathObservation.InspectDirectoryChain(_directory) != DirectoryObservation.Ordinary
-            || !Private(_directory, directory: true)) throw NewUnavailable();
+            || !IsPrivateLocalPath(_directory, directory: true)) throw NewUnavailable();
     }
 
     private bool ObserveFile(string path)
@@ -355,7 +355,7 @@ internal sealed class CorporateHumanAccountVault
         try { attributes = File.GetAttributes(path); }
         catch (FileNotFoundException) { return false; }
         if ((attributes & (CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) != 0
-            || !Private(path) || new FileInfo(path).Length > MaximumFileBytes) throw NewUnavailable();
+            || !IsPrivateLocalPath(path) || new FileInfo(path).Length > MaximumFileBytes) throw NewUnavailable();
         return true;
     }
 
@@ -380,7 +380,7 @@ internal sealed class CorporateHumanAccountVault
         catch { db.Dispose(); throw; }
     }
 
-    private static bool Private(string path, bool directory = false)
+    internal static bool IsPrivateLocalPath(string path, bool directory = false)
     {
         if (OperatingSystem.IsWindows())
         {

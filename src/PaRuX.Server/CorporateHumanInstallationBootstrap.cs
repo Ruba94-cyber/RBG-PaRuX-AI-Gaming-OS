@@ -1,0 +1,347 @@
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
+
+namespace PaRuX.Server;
+
+internal enum CorporateHumanInstallationState { Denied, Unconfigured, BootstrapReady, ReviewedAccounts, ProtectedLocationRequired, IdentityOrLocationUnconfirmed, Unavailable }
+internal enum CorporateHumanSetupOutcome { Published, Denied, ReviewChanged, Unavailable }
+
+internal sealed record CorporateHumanInstallationStatus(CorporateHumanInstallationState State,
+    CorporateHumanAccountRegistry? Accounts = null);
+
+/// <summary>Staged owner-only trust root for a local Windows Corporate installation. This
+/// never initializes accounts, enables their authority, registers a route or migrates a moved folder.</summary>
+internal sealed class CorporateHumanInstallationBootstrap
+{
+    internal const string LocalFolder = "corporate-humans";
+    internal const string AnchorFile = "corporate-human-installation.v1";
+    internal const string SetupLockFile = "corporate-human-installation.lock";
+    internal const string VaultFolder = "vault";
+    private const int MaximumAnchorBytes = 8192;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly TimeSpan ReviewLifetime = TimeSpan.FromMinutes(5);
+
+    private readonly string _package;
+    private readonly string _server;
+    private readonly string _root;
+    private readonly ISecretProtector _protector;
+    private readonly Func<bool> _corporate;
+    private readonly Func<string?> _readOwner;
+    private readonly TimeProvider _clock;
+
+    internal sealed class SetupReview
+    {
+        private int _consumed;
+        internal SetupReview(CorporateHumanInstallationBootstrap issuer, string owner,
+            DateTime packageCreatedUtc, DateTime serverCreatedUtc, long reviewedAt) =>
+            (Issuer, Owner, PackageCreatedUtc, ServerCreatedUtc, ReviewedAt) =
+                (issuer, owner, packageCreatedUtc, serverCreatedUtc, reviewedAt);
+        internal CorporateHumanInstallationBootstrap Issuer { get; }
+        internal string Owner { get; }
+        internal DateTime PackageCreatedUtc { get; }
+        internal DateTime ServerCreatedUtc { get; }
+        internal long ReviewedAt { get; }
+        internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
+    }
+
+    /// <summary>Only the current Windows process can choose its configured local roots.
+    /// No request or settings field can supply alternate paths or a user identity.</summary>
+    internal static CorporateHumanInstallationBootstrap? ForCurrentWindowsInstallation()
+    {
+        if (!OperatingSystem.IsWindows() || !CorporateMode.IsActive) return null;
+        try
+        {
+            if (PaRuXDataRoot.ReadResolvedPath() is not string configuredData) return null;
+            string server = Path.Combine(configuredData, "server");
+            if (FindStablePackageParent(AppContext.BaseDirectory, server) is not string package) return null;
+            return new(package, server, new DpapiSecretProtector(), () => CorporateMode.IsActive, ReadCurrentWindowsOwner);
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal static string? FindStablePackageParent(string runningBinaryDirectory, string configuredServerDirectory)
+    {
+        // The product's read-only Corporate marker resolver identifies its
+        // actual persistent PaRuXData. Bind its owning directory, never
+        // the binary folder (which may change on a package update).
+        string? data = PaRuXDataRoot.FindCorporatePortableDataRoot(runningBinaryDirectory);
+        string? package = data is null ? null : Path.GetDirectoryName(data);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return package is not null && string.Equals(Normalize(Path.Combine(data!, "server")),
+            Normalize(configuredServerDirectory), comparison) ? package : null;
+    }
+
+    internal static bool IsMachineLocalBackupMember(string name) =>
+        string.Equals(name, AnchorFile, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, SetupLockFile, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, CorporateHumanAccountVault.FileName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, CorporateHumanAccountVault.FileName + "-wal", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, CorporateHumanAccountVault.FileName + "-shm", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, CorporateHumanAccountVault.FileName + "-journal", StringComparison.OrdinalIgnoreCase);
+
+    internal static void RequirePortableBackupMember(string name)
+    {
+        if (IsMachineLocalBackupMember(name))
+            throw new InvalidDataException("Corporate local account identity and credentials are not portable backup entries.");
+    }
+
+    internal CorporateHumanInstallationBootstrap(string packageDirectory, string serverDirectory,
+        ISecretProtector protector, Func<bool> corporate, Func<string?> readOwner, TimeProvider? clock = null)
+    {
+        _package = Normalize(packageDirectory);
+        _server = Normalize(serverDirectory);
+        _root = Path.Combine(_server, LocalFolder);
+        _protector = protector;
+        _corporate = corporate;
+        _readOwner = readOwner;
+        _clock = clock ?? TimeProvider.System;
+    }
+
+    internal SetupReview? ReviewSetup(HttpContext owner)
+    {
+        try
+        {
+            string? identity = AuthorizedOwner(owner);
+            if (identity is null || !TryObserveRoots(out DateTime package, out DateTime server)
+                || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Missing) return null;
+            return new(this, identity, package, server, _clock.GetTimestamp());
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal CorporateHumanSetupOutcome PublishReviewedSetup(HttpContext owner, SetupReview review)
+    {
+        FileStream? latch = null;
+        string? ownedStage = null;
+        try
+        {
+            if (AuthorizedOwner(owner) is null) return CorporateHumanSetupOutcome.Denied;
+            if (!ReferenceEquals(review.Issuer, this) || !review.TakeOnce() || !MatchesReview(owner, review))
+                return CorporateHumanSetupOutcome.ReviewChanged;
+
+            // The lock is created only on an explicit confirmed publication. The
+            // file can remain after a crash; the handle, not the file, owns admission.
+            string lockPath = Path.Combine(_server, SetupLockFile);
+            latch = OpenSetupLatch(lockPath);
+            if (!ObserveFile(lockPath) || !MatchesReview(owner, review)
+                || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Missing)
+                return CorporateHumanSetupOutcome.ReviewChanged;
+
+            string stage = Path.Combine(_server, LocalFolder + ".init-" + Guid.NewGuid().ToString("N"));
+            if (ObserveDirectory(stage, requiredPrivate: false) != DirectoryObservation.Missing)
+                return CorporateHumanSetupOutcome.Unavailable;
+            Directory.CreateDirectory(stage);
+            ownedStage = stage;
+            RestrictNewDirectory(stage);
+            string vault = Path.Combine(stage, VaultFolder);
+            Directory.CreateDirectory(vault);
+            RestrictNewDirectory(vault);
+            string id = Guid.NewGuid().ToString("N");
+            // DPAPI purpose includes the final binding, not the temporary name.
+            string blob = _protector.Protect(Purpose(review.Owner), id);
+            byte[] bytes = StrictUtf8.GetBytes(blob);
+            if (bytes.Length is 0 or > MaximumAnchorBytes) return CorporateHumanSetupOutcome.Unavailable;
+            string stagedAnchor = Path.Combine(stage, AnchorFile);
+            var anchorOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) anchorOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var file = new FileStream(stagedAnchor, anchorOptions))
+            {
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            if (!LocalFileProtection.RestrictToCurrentUser(stagedAnchor) || !ObserveFile(stagedAnchor)
+                || ReadAnchor(stage, review.Owner) != id || ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary)
+                return CorporateHumanSetupOutcome.Unavailable;
+
+            if (!MatchesReview(owner, review)
+                || ObserveDirectory(_root, requiredPrivate: true) != DirectoryObservation.Missing)
+                return CorporateHumanSetupOutcome.ReviewChanged;
+            Directory.Move(stage, _root);
+            ownedStage = null;
+            return CorporateHumanSetupOutcome.Published;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return CorporateHumanSetupOutcome.Unavailable; }
+        finally
+        {
+            if (ownedStage is not null) RemoveOwnedStage(ownedStage);
+            latch?.Dispose();
+        }
+    }
+
+    internal CorporateHumanInstallationStatus ReviewAccounts(HttpContext owner)
+    {
+        try
+        {
+            string? identity = AuthorizedOwner(owner);
+            if (identity is null) return new(CorporateHumanInstallationState.Denied);
+            if (!TryObserveRoots(out _, out _))
+                return new(CorporateHumanInstallationState.ProtectedLocationRequired);
+            DirectoryObservation status = ObserveDirectory(_root, requiredPrivate: true);
+            if (status == DirectoryObservation.Missing) return new(CorporateHumanInstallationState.Unconfigured);
+            if (status != DirectoryObservation.Ordinary || ReadAnchor(_root, identity) is not string installationId)
+                return new(CorporateHumanInstallationState.IdentityOrLocationUnconfirmed);
+            string vault = Path.Combine(_root, VaultFolder);
+            if (ObserveDirectory(vault, requiredPrivate: true) != DirectoryObservation.Ordinary)
+                return new(CorporateHumanInstallationState.IdentityOrLocationUnconfirmed);
+            bool StillMatches() => AuthorizedOwner(owner) == identity && TryObserveRoots(out _, out _)
+                && ObserveDirectory(_root, requiredPrivate: true) == DirectoryObservation.Ordinary
+                && ReadAnchor(_root, identity) == installationId
+                && ObserveDirectory(vault, requiredPrivate: true) == DirectoryObservation.Ordinary;
+            string database = Path.Combine(vault, CorporateHumanAccountVault.FileName);
+            if (!ObserveFile(database))
+            {
+                if (ObserveFile(database + "-journal") || ObserveFile(database + "-wal") || ObserveFile(database + "-shm"))
+                    return new(CorporateHumanInstallationState.IdentityOrLocationUnconfirmed);
+                return new(StillMatches() ? CorporateHumanInstallationState.BootstrapReady : CorporateHumanInstallationState.Unavailable);
+            }
+            // Do not export the bound vault or any privileged method. The
+            // staged read's scope is checked again by the existing vault gate.
+            var scoped = new CorporateHumanAccountVault(vault, installationId, _protector, StillMatches, _clock);
+            var registry = scoped.ReadReviewedAccounts(owner);
+            return registry is null ? new(CorporateHumanInstallationState.Unavailable)
+                : new(CorporateHumanInstallationState.ReviewedAccounts, registry);
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return new(CorporateHumanInstallationState.Unavailable); }
+    }
+
+    private bool MatchesReview(HttpContext owner, SetupReview review)
+    {
+        long now = _clock.GetTimestamp();
+        if (now < review.ReviewedAt || _clock.GetElapsedTime(review.ReviewedAt, now) > ReviewLifetime
+            || AuthorizedOwner(owner) != review.Owner || !TryObserveRoots(out DateTime package, out DateTime server))
+            return false;
+        return package == review.PackageCreatedUtc && server == review.ServerCreatedUtc;
+    }
+
+    private bool TryObserveRoots(out DateTime package, out DateTime server)
+    {
+        package = server = default;
+        if (!IsLocalDrive(_package) || !IsLocalDrive(_server)
+            || ObserveDirectory(_package, requiredPrivate: false) != DirectoryObservation.Ordinary
+            || ObserveDirectory(_server, requiredPrivate: true) != DirectoryObservation.Ordinary)
+            return false;
+        // Creation time is an extra Windows replacement check, not a held directory handle.
+        if (OperatingSystem.IsWindows())
+        {
+            package = Directory.GetCreationTimeUtc(_package);
+            server = Directory.GetCreationTimeUtc(_server);
+            if (package <= DateTime.UnixEpoch || server <= DateTime.UnixEpoch) return false;
+        }
+        return true;
+    }
+
+    private string? AuthorizedOwner(HttpContext context)
+    {
+        if (!_corporate() || !DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return null;
+        string? owner = _readOwner();
+        return owner is { Length: > 0 and <= 256 } && !owner.Any(char.IsControl) ? owner : null;
+    }
+
+    private string? ReadAnchor(string root, string owner)
+    {
+        string anchor = Path.Combine(root, AnchorFile);
+        try
+        {
+            if (!ObserveFile(anchor)) return null;
+            using var stream = new FileStream(anchor, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > MaximumAnchorBytes) return null;
+            byte[] bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1) return null;
+            string? id = _protector.Unprotect(Purpose(owner), StrictUtf8.GetString(bytes));
+            return CorporateHumanAccountRegistry.TryCreate(id, 0, []) is null ? null : id;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    private string Purpose(string owner) => "parux.corporate-human-installation.v1\0" + owner + "\0"
+        + (OperatingSystem.IsWindows() ? _package.ToUpperInvariant() : _package) + "\0"
+        + (OperatingSystem.IsWindows() ? _server.ToUpperInvariant() : _server);
+
+    private static DirectoryObservation ObserveDirectory(string path, bool requiredPrivate)
+    {
+        DirectoryObservation result = CorporatePackagePathObservation.InspectDirectoryChain(path);
+        return result == DirectoryObservation.Ordinary && requiredPrivate
+            && !CorporateHumanAccountVault.IsPrivateLocalPath(path, directory: true) ? DirectoryObservation.Unconfirmed : result;
+    }
+
+    private static bool ObserveFile(string path)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return false; }
+        if ((attributes & (CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) != 0
+            || !CorporateHumanAccountVault.IsPrivateLocalPath(path))
+            throw new InvalidDataException("Corporate local installation storage is unconfirmed.");
+        return true;
+    }
+
+    private static bool IsLocalDrive(string path) => !OperatingSystem.IsWindows()
+        || PaRuXDataRoot.IsLocalWindowsPath(path, root => new DriveInfo(root).DriveType);
+
+    private static FileStream OpenSetupLatch(string path)
+    {
+        if (ObserveFile(path))
+            return new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        if (!OperatingSystem.IsWindows())
+            return new(path, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+            });
+
+        // A protected directory is not proof its owner rules inherit onto
+        // new files. Install the private ACEs in the atomic CreateNew itself.
+        using var identity = WindowsIdentity.GetCurrent();
+        SecurityIdentifier me = identity.User ?? throw new UnauthorizedAccessException("Corporate local owner unavailable.");
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var acl = new FileSecurity();
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (SecurityIdentifier sid in new[] { me, system })
+            acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.None,
+            4096, FileOptions.None, acl);
+    }
+
+    private static void RestrictNewDirectory(string path)
+    {
+        if (ObserveDirectory(path, requiredPrivate: false) != DirectoryObservation.Ordinary
+            || !LocalFileProtection.RestrictToCurrentUser(path)
+            || ObserveDirectory(path, requiredPrivate: true) != DirectoryObservation.Ordinary)
+            throw new InvalidDataException("Corporate local installation storage could not be protected.");
+    }
+
+    private static string Normalize(string path) => Path.IsPathFullyQualified(path)
+        ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))
+        : throw new ArgumentException("Corporate local installation path must be absolute.");
+
+    private void RemoveOwnedStage(string stage)
+    {
+        try
+        {
+            if (ObserveDirectory(_server, requiredPrivate: true) != DirectoryObservation.Ordinary
+                || ObserveDirectory(stage, requiredPrivate: true) != DirectoryObservation.Ordinary) return;
+            string anchor = Path.Combine(stage, AnchorFile);
+            if (ObserveFile(anchor)) File.Delete(anchor);
+            string vault = Path.Combine(stage, VaultFolder);
+            if (ObserveDirectory(vault, requiredPrivate: true) == DirectoryObservation.Ordinary) Directory.Delete(vault);
+            Directory.Delete(stage); // Never recursively delete an unexpected item.
+        }
+        catch (Exception ex) when (Unavailable(ex)) { }
+    }
+
+    private static string? ReadCurrentWindowsOwner()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User?.Value;
+    }
+
+    private static bool Unavailable(Exception error) => error is IOException or UnauthorizedAccessException
+        or InvalidDataException or CryptographicException or NotSupportedException or ArgumentException
+        or System.Security.SecurityException;
+}
