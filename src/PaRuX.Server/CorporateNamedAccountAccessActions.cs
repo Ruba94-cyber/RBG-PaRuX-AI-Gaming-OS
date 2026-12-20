@@ -70,6 +70,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             {
                 selection = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 _snapshot = new(selection, clock.GetTimestamp(), issuer, new(registry.InstallationId, registry.Revision));
+                context.Response.Headers[CorporateNamedAccountAccess.RenameCapabilityHeader] = "1";
             }
             return Results.Ok(new CorporateNamedAccountAccessSnapshot(projection, selection));
         }
@@ -280,9 +281,9 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
 
     private static async Task<object?> ReadExactAsync(HttpRequest request, CancellationToken token)
     {
-        if (!request.HasJsonContentType() || request.ContentLength is > CorporateNamedAccountAccess.MaximumRequestBytes)
+        if (!request.HasJsonContentType() || request.ContentLength is > CorporateNamedAccountAccess.MaximumRenameRequestBytes)
             return null;
-        byte[] data = new byte[CorporateNamedAccountAccess.MaximumRequestBytes + 1];
+        byte[] data = new byte[CorporateNamedAccountAccess.MaximumRenameRequestBytes + 1];
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
@@ -297,13 +298,16 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             if (length == data.Length) return null;
             using var document = JsonDocument.Parse(data.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 2 });
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            bool needsRenameLimit = length > CorporateNamedAccountAccess.MaximumRequestBytes;
             if (document.RootElement.TryGetProperty("checkReceipt", out _))
             {
+                if (needsRenameLimit) return null;
                 var check = document.RootElement.Deserialize<CorporateNamedAccessReceiptRequest>(Wire);
                 return CorporateNamedAccountSetup.IsReview(check?.CheckReceipt) ? check : null;
             }
             if (document.RootElement.TryGetProperty("review", out _))
             {
+                if (needsRenameLimit) return null;
                 if (document.RootElement.TryGetProperty("password", out _))
                 {
                     var recovery = document.RootElement.Deserialize<CorporateNamedCredentialConfirmation>(Wire);
@@ -313,7 +317,8 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
                 return CorporateNamedAccountSetup.IsReview(confirm?.Review) ? confirm : null;
             }
             var proposal = document.RootElement.Deserialize<CorporateNamedAccessProposal>(Wire);
-            return proposal is not null && proposal.IsValid() ? proposal : null;
+            return proposal is not null && proposal.IsValid()
+                && (!needsRenameLimit || proposal.Action == CorporateNamedAccountAccess.Rename) ? proposal : null;
         }
         catch (Exception ex) when (ex is JsonException or IOException or OperationCanceledException or InvalidOperationException)
         {

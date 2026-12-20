@@ -1093,6 +1093,138 @@ public sealed partial class CorporateNamedAccountReviewTests
         Assert.Equal(5, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
     }
 
+    [Fact]
+    public async Task Named_rename_keeps_identity_and_verifier_across_reload_and_revokes_only_that_human()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = InitEnrollmentVault(sandbox);
+        const string currentName = "Fixture A";
+        const string renamed = "Fixture B";
+        const string siblingName = "Fixture C";
+        var first = PromoteNamed(vault, sandbox, currentName);
+        var sibling = EnableNamed(vault, sandbox, siblingName);
+        string verifier = ReadSyntheticVerifier(sandbox, first.Id);
+        await using var core = WebApplication.CreateBuilder().Build();
+        core.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string firstSession = HumanReply(await SignInFromList(core, currentName)).Capability!;
+        string siblingSession = HumanReply(await SignInFromList(core, siblingName)).Capability!;
+        Assert.Equal("active", HumanReply(await Human(core, SessionCommand("status", firstSession))).State);
+        var snapshotContext = Principal("desktop");
+        var snapshot = await AccessSnapshot(core, snapshotContext);
+        Assert.Equal("no-store", snapshot.Cache);
+        Assert.Equal("1", snapshotContext.Response.Headers["X-PaRuX-Named-Rename"].ToString());
+        using var body = JsonDocument.Parse(snapshot.Body);
+        Assert.Equal(new[] { "review", "selection" }, body.RootElement.EnumerateObject().Select(p => p.Name));
+        string selected = body.RootElement.GetProperty("selection").GetString()!;
+        string proposed = RenameProposal(selected, currentName, renamed, "operator", enabled: true);
+        var unauthorized = Principal("device:fixture");
+        Assert.Equal(403, (await AccessSnapshot(core, unauthorized)).Status);
+        Assert.False(unauthorized.Response.Headers.ContainsKey("X-PaRuX-Named-Rename"));
+        Assert.Equal(403, (await Post(core, CorporateNamedAccountAccess.Route, proposed, Principal("device:fixture"))).Status);
+        var review = await Act(core, proposed);
+        Assert.Equal("ready", review.State);
+        string confirm = AccessConfirm(review.Review!);
+        Assert.Equal(403, (await Post(core, CorporateNamedAccountAccess.Route, confirm, Principal("web:fixture"))).Status);
+        var responses = await Task.WhenAll(Act(core, confirm), Act(core, confirm));
+        Assert.Single(responses, response => response.State == "applied");
+        Assert.Single(responses, response => response.State is "review-changed" or "busy");
+        Assert.Equal("unavailable", HumanReply(await Human(core, SessionCommand("status", firstSession))).State);
+        Assert.Equal("active", HumanReply(await Human(core, SessionCommand("status", siblingSession))).State);
+
+        var after = sandbox.Open().ReviewAccounts(owner).Accounts!;
+        Assert.Equal(6, after.Revision);
+        Assert.Equal(first with { DisplayName = renamed, SessionGeneration = first.SessionGeneration + 1 }, after.Accounts[first.Id]);
+        Assert.Equal(sibling, after.Accounts[sibling.Id]);
+        Assert.Equal(verifier, ReadSyntheticVerifier(sandbox, first.Id));
+        var entry = vault.ReadOwnerAudit(owner, 10)!.Entries[0];
+        Assert.Equal("RenameAccount", entry.Action.ToString());
+        Assert.Equal(first.Id, entry.AccountId);
+
+        await using var restarted = WebApplication.CreateBuilder().Build();
+        restarted.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(restarted, currentName)).State);
+        var newSession = HumanReply(await SignInFromList(restarted, renamed));
+        Assert.Equal("signed-in", newSession.State);
+        var ownHistory = await OwnHistory(restarted, OwnCommand(newSession.Capability!));
+        Assert.Equal("account-renamed", HistoryReply(ownHistory).Events[0].Action);
+        var ownerHistory = new CorporateNamedOwnerHistoryRequest(Guid.NewGuid(), await AccessSelection(restarted), renamed, "operator", true);
+        var ownerReply = await Post(restarted, CorporateNamedOwnerHistory.Route,
+            JsonSerializer.Serialize(ownerHistory, new JsonSerializerOptions(JsonSerializerDefaults.Web)), owner);
+        Assert.Equal(200, ownerReply.Status);
+        Assert.Contains("account-renamed", ownerReply.Body);
+        foreach (string value in new[] { first.Id, currentName, renamed, siblingName, verifier, newSession.Capability! })
+        {
+            Assert.DoesNotContain(value, ownHistory.Body);
+            Assert.DoesNotContain(value, ownerReply.Body);
+        }
+    }
+
+    [Fact]
+    public async Task Named_rename_rejects_duplicate_and_stale_reviews_but_keeps_disabled_account_disabled()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = InitEnrollmentVault(sandbox);
+        string install = sandbox.InstallationId();
+        var first = vault.Enroll(owner, new(install, 0), "Fixture A", CorporateHumanRole.Viewer, "synthetic fixture credential").Account!;
+        _ = vault.Enroll(owner, new(install, 1), "Fixture B", CorporateHumanRole.Operator, "synthetic sibling credential");
+        var clock = new SetupClock();
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        var duplicate = await Act(app, RenameProposal(await AccessSelection(app), "Fixture A", "fixture b"));
+        Assert.Equal("review-changed", duplicate.State);
+        Assert.Null(duplicate.Review);
+
+        string stale = await AccessSelection(app);
+        var proposed = await Act(app, RenameProposal(stale, "Fixture A", "Fixture C"));
+        Assert.Equal("ready", proposed.State);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(install, 2), first.Id, first.SessionGeneration).Outcome);
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(proposed.Review!))).State);
+        var elapsed = await Act(app, RenameProposal(await AccessSelection(app), "Fixture A", "Fixture D"));
+        Assert.Equal("ready", elapsed.State);
+        clock.Advance();
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(elapsed.Review!))).State);
+
+        var fresh = await Act(app, RenameProposal(await AccessSelection(app), "Fixture A", "fixture a"));
+        Assert.Equal("ready", fresh.State);
+        await Assert.ThrowsAsync<IOException>(() => Post(app, CorporateNamedAccountAccess.Route,
+            AccessConfirm(fresh.Review!), owner, dropReply: true));
+        Assert.Equal("review-changed", (await Act(app, AccessConfirm(fresh.Review!))).State);
+        Assert.Equal("applied", (await Act(app, JsonSerializer.Serialize(new { checkReceipt = fresh.Review }))).State);
+        var saved = vault.ReadReviewedAccounts(owner)!;
+        Assert.Equal(4, saved.Revision);
+        Assert.Equal(first with { DisplayName = "fixture a", SessionGeneration = first.SessionGeneration + 2 }, saved.Accounts[first.Id]);
+        Assert.False(saved.Accounts[first.Id].Enabled);
+    }
+
+    [Fact]
+    public async Task Named_rename_only_extends_the_bounded_proposal_for_two_safe_escaped_names()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = InitEnrollmentVault(sandbox);
+        string old = new('漢', 80), renamed = new('字', 80);
+        _ = vault.Enroll(owner, new(sandbox.InstallationId(), 0), old, CorporateHumanRole.Viewer, "synthetic fixture credential");
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open);
+        string selection = await AccessSelection(app);
+        string exact = RenameProposal(selection, old, renamed);
+        Assert.True(exact.Length > CorporateNamedAccountAccess.MaximumRequestBytes);
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route, exact.PadRight(2049), null)).Status);
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route,
+            AccessProposal(selection, name: old).PadRight(CorporateNamedAccountAccess.MaximumRequestBytes + 1), null)).Status);
+        Assert.Equal(400, (await Post(app, CorporateNamedAccountAccess.Route,
+            exact.Insert(exact.Length - 1, ",\"newName\":\"duplicate\""), null)).Status);
+        Assert.Equal("ready", (await Act(app, exact)).State);
+        var ordinary = new CorporateNamedAccessProposal(selection, old, "viewer", false, CorporateNamedAccountAccess.Revoke, null, null);
+        Assert.DoesNotContain("newName", JsonSerializer.Serialize(ordinary, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    private static string RenameProposal(string selection, string name, string newName, string role = "viewer", bool enabled = false) =>
+        JsonSerializer.Serialize(new { selection, name, currentRole = role, currentEnabled = enabled,
+            action = "rename-account", newRole = (string?)null, newEnabled = (bool?)null, newName });
+
     private static string AccessConfirm(string review) => JsonSerializer.Serialize(new { review });
     private static async Task<CorporateNamedAccountSetup> Act(WebApplication app, string payload) =>
         Parse(await Post(app, CorporateNamedAccountAccess.Route, payload, null));

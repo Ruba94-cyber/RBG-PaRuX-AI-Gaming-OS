@@ -1,3 +1,9 @@
+## 2026-12-20 — Review Corporate local account renames without replacing their identity
+
+The existing guarded owner review supports a local account rename only on a capable attested Core. The same account keeps its verifier, role and enabled state; previous sessions for that identity are invalidated. Audit reports a fixed action with neither name. Actual disposable SQLite and mapped ASP.NET checks passed 51/51 versus 48/51 on the exact baseline, with 22 isolated Desktop callback and 8 exact header checks. Windows DPAPI, WinUI and real accounts remain NOT RUN.
+
+Integration range base `3fc0589`.
+
 ## 2026-12-20 — Resume interrupted coding index updates with the current file content
 
 The ordinary semantic index retry hashes an already pending live path despite unchanged apparent metadata. The replay verifies exact changed declaration, cancellation, unchanged neighbor and saved IDs, a later zero-hash no-op, independently fresh graph parity, and existing interrupted-removal cases. Actual SQLite and Roslyn-linked checks passed 94/94 versus 92/94 on the exact baseline; native worker, UI and 50,000-file workload remain NOT RUN.

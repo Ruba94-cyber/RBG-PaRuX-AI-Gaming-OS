@@ -293,6 +293,8 @@ public sealed partial class SettingsView
                     AddAction(T("Review saved access", "Verifica accesso salvato"), CorporateNamedAccountAccess.Change);
                     AddAction(T("Review session revocation", "Verifica revoca sessioni"), CorporateNamedAccountAccess.Revoke);
                     AddAction(T("Review password recovery", "Verifica recupero password"), CorporateNamedAccountAccess.Recover);
+                    if (snapshot.RenameSupported)
+                        AddAction(T("Review account rename", "Verifica rinomina account"), CorporateNamedAccountAccess.Rename);
                     var history = new Button { Content = T("Review recorded owner changes", "Verifica le modifiche registrate del proprietario") };
                     AutomationProperties.SetName(history, $"{history.Content}: {name}");
                     history.Click += async (_, _) => await ShowNamedOwnerHistoryAsync(button, status, VisibleRoot, Owns,
@@ -473,6 +475,7 @@ public sealed partial class SettingsView
                     CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
                     CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
                     CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                    CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
                     _ => T("Credential replaced", "Credenziale sostituita")
                 };
                 string role = row.SavedRole == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
@@ -544,6 +547,7 @@ public sealed partial class SettingsView
                     CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
                     CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
                     CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                    CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
                     _ => T("Credential replaced", "Credenziale sostituita")
                 };
                 entries.Children.Add(Line($"{row.EventUtc.ToLocalTime():g} · {label}"));
@@ -793,8 +797,12 @@ public sealed partial class SettingsView
             : T("Disabled in the store", "Disabilitato nell’archivio");
         bool revokeOnly = action == CorporateNamedAccountAccess.Revoke;
         bool recovering = action == CorporateNamedAccountAccess.Recover;
+        bool renaming = action == CorporateNamedAccountAccess.Rename;
         string? submittedReview = null;
-        string AppliedMessage() => recovering
+        string AppliedMessage() => renaming
+            ? T("Account renamed and prior session authorization revoked. Review local accounts again to sign in with the new name.",
+                "Account rinominato e autorizzazione delle sessioni precedenti revocata. Verifica di nuovo gli account locali per accedere con il nuovo nome.")
+            : recovering
             ? T("Password replaced and prior session authorization revoked. Saved status did not change; no new sign-in was performed.",
                 "Password sostituita e autorizzazione delle sessioni precedenti revocata. Lo stato salvato non cambia; non è stato effettuato un nuovo login.")
             : revokeOnly
@@ -836,6 +844,7 @@ public sealed partial class SettingsView
         }
         string? role = null;
         bool? enabled = null;
+        string? replacementName = null;
         try
         {
             if (action == CorporateNamedAccountAccess.Change)
@@ -869,8 +878,26 @@ public sealed partial class SettingsView
                 }
             }
 
+            if (renaming)
+            {
+                var replacement = new TextBox { Header = T("New name used to sign in", "Nuovo nome per accedere"), MaxLength = 80, Text = name };
+                var select = new ContentDialog
+                {
+                    XamlRoot = root, Title = T("Review account rename", "Verifica rinomina account"),
+                    Content = replacement, PrimaryButtonText = T("Review change", "Verifica modifica"),
+                    CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+                };
+                if (await select.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                replacementName = CorporateNamedAccountEnrollment.NormalizeDisplayName(replacement.Text);
+                if (replacementName is null || replacementName == name)
+                {
+                    status.Text = T("Enter a different valid account name.", "Inserisci un nome account valido e diverso.");
+                    return;
+                }
+            }
+
             var request = new CorporateNamedAccessProposal(selection, name, account.Role, account.Enabled,
-                action, role, enabled);
+                action, role, enabled, replacementName);
             if (!Current()) return;
             var reviewed = await OwnerRecordsClient.Current.ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
                 peer, request, null, visit.Token);
@@ -896,17 +923,21 @@ public sealed partial class SettingsView
             }
             else
             {
-                string detail = revokeOnly
+                string detail = renaming
+                    ? T("The same account keeps its password, saved role and status. Prior sessions will no longer be valid. This does not sign in the account.",
+                        "Lo stesso account conserva password, ruolo e stato salvato. Le sessioni precedenti non saranno più valide. L’account non verrà autenticato.")
+                    : revokeOnly
                     ? T("This invalidates prior session authorization. Saved role and status will not change. This does not sign in the account.",
                         "Verrà invalidata l’autorizzazione delle sessioni precedenti. Ruolo e stato salvati non cambieranno. L’account non viene autenticato.")
                     : T("This saves the role and status and invalidates prior session authorization. It does not sign in the account.",
                         "Verranno salvati ruolo e stato e invalidata l’autorizzazione delle sessioni precedenti. L’account non verrà autenticato.");
                 string current = $"{Role(account.Role)} · {Saved(account.Enabled)}";
-                string changes = revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
+                string changes = renaming ? $"{current}{Environment.NewLine}→ {replacementName}" : revokeOnly ? current : $"{current}{Environment.NewLine}→ {Role(role!)} · {Saved(enabled!.Value)}";
                 var confirmation = new ContentDialog
                 {
                     XamlRoot = root,
-                    Title = revokeOnly ? T("Revoke authorization for prior sessions?", "Revocare l’autorizzazione delle sessioni precedenti?")
+                    Title = renaming ? T("Save this account name?", "Salvare questo nome account?")
+                        : revokeOnly ? T("Revoke authorization for prior sessions?", "Revocare l’autorizzazione delle sessioni precedenti?")
                         : T("Save this account access change?", "Salvare questa modifica di accesso?"),
                     Content = new TextBlock { Text = string.Join(Environment.NewLine, name, changes, string.Empty, detail), TextWrapping = TextWrapping.Wrap },
                     PrimaryButtonText = revokeOnly ? T("Confirm revocation", "Conferma revoca") : T("Confirm change", "Conferma modifica"),
@@ -935,7 +966,7 @@ public sealed partial class SettingsView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (owns()) OfferResultCheck();
+            if (renaming ? Current() : owns()) OfferResultCheck();
         }
         finally
         {

@@ -375,7 +375,8 @@ internal sealed class CorporateHumanInstallationBootstrap
     }
 
     internal sealed class AccessReview(CorporateHumanInstallationBootstrap issuer, CorporateHumanReviewStamp stamp,
-        CorporateHumanAccount account, string action, CorporateHumanRole? newRole, bool? newEnabled, Func<HttpContext, bool> matches)
+        CorporateHumanAccount account, string action, CorporateHumanRole? newRole, bool? newEnabled, string? newName,
+        Func<HttpContext, bool> matches)
     {
         private int _consumed;
         internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
@@ -384,6 +385,7 @@ internal sealed class CorporateHumanInstallationBootstrap
         internal string Action { get; } = action;
         internal CorporateHumanRole? NewRole { get; } = newRole;
         internal bool? NewEnabled { get; } = newEnabled;
+        internal string? NewName { get; } = newName;
         internal Func<HttpContext, bool> Binding => matches;
         internal bool Matches(HttpContext owner) => matches(owner);
         internal bool TakeOnce() => Interlocked.Exchange(ref _consumed, 1) == 0;
@@ -399,9 +401,10 @@ internal sealed class CorporateHumanInstallationBootstrap
             var account = registry.Accounts.Values.SingleOrDefault(row => string.Equals(row.DisplayName, proposal.Name, StringComparison.Ordinal));
             static CorporateHumanRole Role(string value) =>
                 value == CorporateNamedAccountReview.Viewer ? CorporateHumanRole.Viewer : CorporateHumanRole.Operator;
-            if (account is null || account.Role != Role(proposal.CurrentRole) || account.Enabled != proposal.CurrentEnabled) return null;
+            if (account is null || account.Role != Role(proposal.CurrentRole) || account.Enabled != proposal.CurrentEnabled
+                || proposal.NewName is { } name && !registry.CanRename(account, name)) return null;
             return new(this, new(registry.InstallationId, registry.Revision), account, proposal.Action,
-                proposal.NewRole is { } role ? Role(role) : null, proposal.NewEnabled, matches);
+                proposal.NewRole is { } role ? Role(role) : null, proposal.NewEnabled, proposal.NewName, matches);
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
@@ -426,6 +429,8 @@ internal sealed class CorporateHumanInstallationBootstrap
             {
                 CorporateNamedAccountAccess.Change when replacement is null && review.NewRole is { } role && review.NewEnabled is { } enabled
                     => scoped.ChangeAccess(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, role, enabled).Outcome,
+                CorporateNamedAccountAccess.Rename when replacement is null && review.NewName is { } name
+                    => scoped.Rename(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration, name).Outcome,
                 CorporateNamedAccountAccess.Revoke when replacement is null
                     => scoped.Revoke(owner, review.Stamp, review.Account.Id, review.Account.SessionGeneration).Outcome,
                 CorporateNamedAccountAccess.Recover when replacement is not null

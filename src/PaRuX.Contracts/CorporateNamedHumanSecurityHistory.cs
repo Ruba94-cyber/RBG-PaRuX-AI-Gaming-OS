@@ -10,9 +10,10 @@ public sealed record CorporateNamedHumanSecurityEvent(string Action, DateTimeOff
     internal const string AccessChanged = "access-changed";
     internal const string SessionsRevoked = "sessions-revoked";
     internal const string CredentialReset = "credential-reset";
+    internal const string Renamed = "account-renamed";
 
     internal bool IsDisplayable() => EventUtc.Offset == TimeSpan.Zero
-        && Action is Enrolled or AccessChanged or SessionsRevoked or CredentialReset;
+        && Action is Enrolled or AccessChanged or SessionsRevoked or CredentialReset or Renamed;
 
     public override string ToString() => nameof(CorporateNamedHumanSecurityEvent);
 }

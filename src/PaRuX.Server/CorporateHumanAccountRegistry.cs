@@ -90,6 +90,21 @@ internal sealed class CorporateHumanAccountRegistry
         return InvalidateSessions(account with { Role = role, Enabled = enabled });
     }
 
+    internal (CorporateHumanAccountRegistry Registry, CorporateSessionRevocation Receipt)? Rename(
+        string? expectedInstallationId, long expectedRevision, string? accountId, long expectedGeneration, string newName)
+    {
+        if (ReviewedAccount(expectedInstallationId, expectedRevision, accountId, expectedGeneration) is not { } account
+            || !CanRename(account, newName))
+            return null;
+
+        return InvalidateSessions(account with { DisplayName = newName });
+    }
+
+    internal bool CanRename(CorporateHumanAccount account, string newName) =>
+        IsCanonicalDisplayName(newName) && !string.Equals(account.DisplayName, newName, StringComparison.Ordinal)
+        && !_accounts.Values.Any(row => row.Id != account.Id
+            && string.Equals(row.DisplayName, newName, StringComparison.OrdinalIgnoreCase));
+
     private CorporateHumanAccount? ReviewedAccount(string? expectedInstallationId, long expectedRevision,
         string? accountId, long expectedGeneration) =>
         string.Equals(InstallationId, expectedInstallationId, StringComparison.Ordinal)

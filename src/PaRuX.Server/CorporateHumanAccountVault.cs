@@ -12,7 +12,7 @@ using PaRuX.Server.Knowledge;
 namespace PaRuX.Server;
 
 internal enum CorporateHumanVaultOutcome { Applied, Denied, ReviewChanged, InvalidCredential, Unavailable }
-internal enum CorporateHumanAuditAction { EnrollDisabled = 1, ChangeAccess, RevokeSessions, ResetCredential }
+internal enum CorporateHumanAuditAction { EnrollDisabled = 1, ChangeAccess, RevokeSessions, ResetCredential, RenameAccount }
 
 /// <summary>Internal admission witness only; transport identities and user-facing account rows cannot mint it.</summary>
 internal sealed class CorporateHumanCredentialWitness(string installation, string accountId, CorporateHumanRole role, long generation)
@@ -285,6 +285,7 @@ internal sealed class CorporateHumanAccountVault
         CorporateHumanAuditAction.ChangeAccess => CorporateNamedHumanSecurityEvent.AccessChanged,
         CorporateHumanAuditAction.RevokeSessions => CorporateNamedHumanSecurityEvent.SessionsRevoked,
         CorporateHumanAuditAction.ResetCredential => CorporateNamedHumanSecurityEvent.CredentialReset,
+        CorporateHumanAuditAction.RenameAccount => CorporateNamedHumanSecurityEvent.Renamed,
         _ => throw NewUnavailable()
     };
 
@@ -360,6 +361,17 @@ internal sealed class CorporateHumanAccountVault
         Commit(owner, review, CorporateHumanAuditAction.ChangeAccess, state =>
         {
             var next = state.Registry.ChangeAccess(_installationId, review.RegistryRevision, accountId, generation, role, enabled);
+            return next is null ? Rejected(CorporateHumanVaultOutcome.ReviewChanged)
+                : Accepted(state with { Registry = next.Value.Registry }, accountId);
+        });
+
+    // The existing verifier remains indexed by the immutable account ID. The
+    // new name does not replace a credential, role or saved enabled state.
+    internal CorporateHumanVaultResult Rename(HttpContext owner, CorporateHumanReviewStamp review, string accountId,
+        long generation, string newName) =>
+        Commit(owner, review, CorporateHumanAuditAction.RenameAccount, state =>
+        {
+            var next = state.Registry.Rename(_installationId, review.RegistryRevision, accountId, generation, newName);
             return next is null ? Rejected(CorporateHumanVaultOutcome.ReviewChanged)
                 : Accepted(state with { Registry = next.Value.Registry }, accountId);
         });

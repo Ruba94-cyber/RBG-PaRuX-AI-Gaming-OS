@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -101,10 +102,18 @@ namespace PaRuX.Services
             WorkflowQueueIdentity peer, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(peer);
+            bool canRename = false;
             var view = await ReadAuditAsync<CorporateNamedAccountAccessSnapshot>(HttpMethod.Get, CorporateNamedAccountAccess.Route,
-                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
-            return view.IsDisplayable() ? view : null;
+                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer, observeHeaders: response =>
+                    canRename = HasNamedAccountRenameCapability(response)).ConfigureAwait(false);
+            return view.IsDisplayable()
+                ? view with { RenameSupported = canRename && view.Selection is not null } : null;
         }
+
+        private static bool HasNamedAccountRenameCapability(HttpResponseMessage response) =>
+            response.Headers.CacheControl?.NoStore == true
+            && response.Headers.TryGetValues(CorporateNamedAccountAccess.RenameCapabilityHeader, out var values)
+            && values.SequenceEqual(new[] { "1" }, StringComparer.Ordinal);
 
         internal async Task<CorporateNamedAccountAccess> ReviewOrConfirmNamedCorporateAccessAtPeerAsync(
             WorkflowQueueIdentity peer, CorporateNamedAccessProposal? proposal, string? review, CancellationToken ct)
@@ -272,7 +281,7 @@ namespace PaRuX.Services
 
         private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
             CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false, WorkflowQueueIdentity? peer = null,
-            bool requireNoStore = false)
+            bool requireNoStore = false, Action<HttpResponseMessage>? observeHeaders = null)
         {
             RequireAuditPeer(peer, ct);
             using HttpClient? owned = peer is null ? null : CreateAuditPeerClient(peer);
@@ -304,7 +313,9 @@ namespace PaRuX.Services
                     result = await response.Content.ReadFromJsonAsync<T>(cancellationToken: readToken).ConfigureAwait(false);
                 }
                 RequireAuditPeer(peer, readToken);
-                return result ?? throw new LocalAiException("Local audit response unavailable.");
+                if (result is null) throw new LocalAiException("Local audit response unavailable.");
+                observeHeaders?.Invoke(response);
+                return result;
             }
             catch (OperationCanceledException ex) when (allowExplicitRetry && !ct.IsCancellationRequested
                 && (readToken.IsCancellationRequested || ex.InnerException is TimeoutException))
