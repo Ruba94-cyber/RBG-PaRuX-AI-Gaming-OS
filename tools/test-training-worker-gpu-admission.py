@@ -13,11 +13,26 @@ SERVICE = (REPO / "src/PaRuX.Server/TrainingLabService.cs").read_text(encoding="
 WORKER = SERVICE.split('private const string TrainScriptSource = """\n', 1)[1].split('\n""";', 1)[0]
 TREE = ast.parse(WORKER)
 RESOLVE = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "resolve_multi_gpu")
+REFUSAL = next((node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                and node.name == "refuse_gpu_batch"), None)
+RECONCILE = next((node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "reconcile_visible_cuda_batch"), None)
 MODEL_KWARGS = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and
                     node.name == "apply_device_map_kwargs")
 EXPLICIT_SINGLE = next(node for node in TREE.body if isinstance(node, ast.Assign) and
                        isinstance(node.targets[0], ast.Name) and node.targets[0].id == "explicit_single_gpu")
 PARSE_RANKS = next(node for node in TREE.body if isinstance(node, ast.Try))
+
+
+GIB = 1024**3
+MIB = 1024**2
+
+
+def worker_config(batch=4, accumulation=1, **values):
+    # Exact C# thresholds at 1,024 tokens: 4 * (640 MiB + n * 128 MiB).
+    return dict(batch_size=batch, gradient_accumulation_steps=accumulation,
+                cuda_batch_budget=dict(version=1, one_bytes=3072 * MIB,
+                                       two_bytes=3584 * MIB, four_bytes=4608 * MIB), **values)
 
 
 class InertCuda:
@@ -38,19 +53,29 @@ class InertCuda:
 
     def get_device_properties(self, index):
         self.calls.append(("properties", index))
-        return SimpleNamespace(total_memory=self.sizes[index])
+        size = self.sizes[index]
+        if isinstance(size, Exception):
+            raise size
+        return SimpleNamespace(total_memory=size)
 
 
 class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
     def resolve(self, cuda, strategy, expected=None, env=None, cfg=None):
         namespace = dict(
             os=SimpleNamespace(environ={} if env is None else env),
-            cfg={} if cfg is None else cfg,
+            sys=SimpleNamespace(stderr=io.StringIO()),
+            cfg=worker_config() if cfg is None else cfg,
             gpu_expected_count=expected,
             multi_gpu_strategy=strategy,
         )
         with contextlib.redirect_stdout(io.StringIO()):
-            exec(compile(ast.Module(body=[EXPLICIT_SINGLE, PARSE_RANKS, RESOLVE], type_ignores=[]), "<worker>", "exec"), namespace)
+            definitions = [EXPLICIT_SINGLE, PARSE_RANKS]
+            if REFUSAL is not None:
+                definitions.append(REFUSAL)
+            if RECONCILE is not None:
+                definitions.append(RECONCILE)
+            definitions.append(RESOLVE)
+            exec(compile(ast.Module(body=definitions, type_ignores=[]), "<worker>", "exec"), namespace)
             namespace["is_main_process"] = namespace["global_rank"] == 0
             return namespace["resolve_multi_gpu"](SimpleNamespace(cuda=cuda))
 
@@ -113,14 +138,14 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
     def test_ddp_binds_each_valid_rank(self):
         for rank in (0, 1):
             with self.subTest(rank=rank):
-                cuda = InertCuda((1, 1))
+                cuda = InertCuda((8 * GIB, 16 * GIB))
                 self.assertEqual(
                     self.resolve(cuda, "data-parallel", 2, {
                         "RANK": str(rank), "LOCAL_RANK": str(rank), "WORLD_SIZE": "2",
                     }),
                     ("data-parallel", {"": rank}, None, {"ddp_find_unused_parameters": False}),
                 )
-                self.assertEqual(cuda.calls, ["count", ("set", rank)])
+                self.assertEqual(cuda.calls, ["count", ("properties", 0), ("properties", 1), ("set", rank)])
 
     def test_single_does_not_require_gpu_or_plan_count(self):
         cuda = InertCuda(available=False)
@@ -134,9 +159,9 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"explicit GPU selection needs exactly one visible CUDA device"):
                     self.resolve(cuda, "single", cfg={"gpu_device_ids": [0]})
                 self.assertEqual(cuda.calls, ["count"] if available else [])
-        cuda = InertCuda((1,))
-        self.assertEqual(self.resolve(cuda, "single", cfg={"gpu_device_ids": [3]}), ("single", None, None, {}))
-        self.assertEqual(cuda.calls, ["count"])
+        cuda = InertCuda((8 * GIB,))
+        self.assertEqual(self.resolve(cuda, "single", cfg=worker_config(gpu_device_ids=[3])), ("single", None, None, {}))
+        self.assertEqual(cuda.calls, ["count", ("properties", 0)])
 
     def test_single_with_legacy_missing_or_empty_selectors_may_use_cpu(self):
         for config in ({}, {"gpu_device_ids": None}, {"gpu_device_ids": []}):
@@ -144,6 +169,137 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
                 cuda = InertCuda(available=False)
                 self.assertEqual(self.resolve(cuda, "single", cfg=config), ("single", None, None, {}))
                 self.assertEqual(cuda.calls, [])
+
+    def test_explicit_worker_bounds_batch_and_preserves_samples_per_step(self):
+        for size, planned, expected in ((4 * GIB, 4, 2), (3 * GIB, 4, 1), (4608 * MIB, 4, 4),
+                                        (24 * GIB, 1, 1)):
+            with self.subTest(size=size, planned=planned):
+                cuda = InertCuda((size,))
+                cfg = worker_config(planned, 4 // planned, gpu_device_ids=[7])
+                self.assertEqual(self.resolve(cuda, "single", cfg=cfg), ("single", None, None, {}))
+                self.assertEqual(cuda.calls, ["count", ("properties", 0)])  # Only visible ordinal 0, not physical id 7.
+                self.assertEqual(cfg["batch_size"], expected)
+                self.assertEqual(cfg["batch_size"] * cfg["gradient_accumulation_steps"], 4)
+
+    def test_ddp_rejects_batch_above_minimum_on_each_rank_without_mutation(self):
+        for sizes in ((4 * GIB, 24 * GIB), (24 * GIB, 4 * GIB)):
+            for rank in (0, 1):
+                with self.subTest(sizes=sizes, rank=rank):
+                    cuda = InertCuda(sizes)
+                    cfg = worker_config()
+                    with self.assertRaisesRegex(RuntimeError, "cannot retain the admitted common data-parallel batch"):
+                        self.resolve(cuda, "data-parallel", 2, {
+                            "RANK": str(rank), "LOCAL_RANK": str(rank), "WORLD_SIZE": "2",
+                        }, cfg=cfg)
+                    self.assertEqual((cfg["batch_size"], cfg["gradient_accumulation_steps"]), (4, 1))
+                    self.assertEqual(cuda.calls, ["count", ("properties", 0), ("properties", 1)])
+
+    def test_disagreeing_ddp_rank_does_not_rewrite_the_shared_optimizer_shape(self):
+        shape = (4, 1)
+        for rank, sizes in ((0, (16 * GIB, 16 * GIB)), (1, (4 * GIB, 16 * GIB))):
+            with self.subTest(rank=rank):
+                cfg = worker_config(*shape)
+                cuda = InertCuda(sizes)
+                env = {"RANK": str(rank), "LOCAL_RANK": str(rank), "WORLD_SIZE": "2"}
+                if rank == 0:
+                    self.resolve(cuda, "data-parallel", 2, env, cfg=cfg)
+                    self.assertEqual(cuda.calls[-1], ("set", rank))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "admitted common data-parallel batch"):
+                        self.resolve(cuda, "data-parallel", 2, env, cfg=cfg)
+                    self.assertNotIn(("set", rank), cuda.calls)
+                self.assertEqual((cfg["batch_size"], cfg["gradient_accumulation_steps"]), shape)
+
+    def test_exact_split_reuses_one_snapshot_for_batch_and_placement(self):
+        cuda = InertCuda((24 * GIB, 4 * GIB))
+        cfg = worker_config()
+        result = self.resolve(cuda, "device-map-auto", 2, cfg=cfg)
+        self.assertEqual(result[2], {0: "22118MiB", 1: "3686MiB"})
+        self.assertEqual(cfg["batch_size"], 2)
+        self.assertEqual(cuda.calls, ["count", ("properties", 0), ("properties", 1)])
+
+    def test_invalid_or_inadequate_capacity_never_mints_a_new_shape(self):
+        for size, reason in ((None, "Invalid memory budget"), (True, "Invalid memory budget"),
+                             (2**80, "Invalid memory budget"), (3 * GIB - 1, "below the one-sample batch"),
+                             (OSError("private driver exception fixture"), "Memory properties unavailable")):
+            with self.subTest(size=size):
+                cfg = worker_config()
+                cuda = InertCuda((24 * GIB, size))
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.resolve(cuda, "data-parallel", 2, {"RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "2"}, cfg=cfg)
+                self.assertEqual(cuda.calls, ["count", ("properties", 0), ("properties", 1)])
+                self.assertEqual((cfg["batch_size"], cfg["gradient_accumulation_steps"]), (4, 1))
+
+    def test_legacy_or_malformed_cuda_policy_does_not_get_a_guessed_cap(self):
+        for policy in (None, {}, {"version": 2, "one_bytes": 1, "two_bytes": 2, "four_bytes": 4},
+                       {"version": 1, "one_bytes": True, "two_bytes": 2, "four_bytes": 4},
+                       {"version": 1, "one_bytes": 300, "two_bytes": 200, "four_bytes": 400}):
+            with self.subTest(policy=policy):
+                cfg = worker_config(gpu_device_ids=[0])
+                cfg["cuda_batch_budget"] = policy
+                with self.assertRaisesRegex(RuntimeError, "Worker batch policy"):
+                    self.resolve(InertCuda((16 * GIB,)), "single", cfg=cfg)
+                self.assertEqual(cfg["batch_size"], 4)
+
+    def test_kto_does_not_replace_the_required_physical_batch_with_accumulation(self):
+        cfg = worker_config(4, 4, gpu_device_ids=[0], method="kto")
+        with self.assertRaisesRegex(RuntimeError, "KTO requires four physical samples"):
+            self.resolve(InertCuda((4 * GIB,)), "single", cfg=cfg)
+        self.assertEqual((cfg["batch_size"], cfg["gradient_accumulation_steps"]), (4, 4))
+        self.resolve(InertCuda((8 * GIB,)), "single", cfg=cfg)
+        self.assertEqual((cfg["batch_size"], cfg["gradient_accumulation_steps"]), (4, 4))
+
+    def test_recovery_refuses_a_new_shape_but_does_not_change_compatible_resume(self):
+        cfg = worker_config(gpu_device_ids=[0], resume_checkpoint="synthetic-checkpoint")
+        with self.assertRaisesRegex(RuntimeError, "checkpoint needs its previous batch shape"):
+            self.resolve(InertCuda((4 * GIB,)), "single", cfg=cfg)
+        self.assertEqual(cfg["batch_size"], 4)
+        self.resolve(InertCuda((8 * GIB,)), "single", cfg=cfg)
+        self.assertEqual(cfg["batch_size"], 4)
+
+    def test_real_worker_branches_refuse_before_model_or_data_dependencies(self):
+        branch = next(node for node in TREE.body if isinstance(node, ast.If)
+                      and ast.unparse(node.test) == "method == 'tts-sft'")
+        definitions = [EXPLICIT_SINGLE, PARSE_RANKS]
+        if REFUSAL is not None:
+            definitions.append(REFUSAL)
+        if RECONCILE is not None:
+            definitions.append(RECONCILE)
+        definitions.extend((RESOLVE, branch))
+        cases = (("tts-sft", "single"), ("embedding-ft", "single"), ("sft", "single"), ("sft", "data-parallel"))
+        for method, strategy in cases:
+            with self.subTest(method=method, strategy=strategy):
+                ddp = strategy == "data-parallel"
+                cuda = InertCuda((16 * GIB, 4 * GIB) if ddp else (3 * GIB - 1,))
+                imports = []
+
+                def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+                    imports.append(name)
+                    if name != "torch":
+                        raise AssertionError(f"Data or model dependency was imported before the GPU batch gate: {name}")
+                    return SimpleNamespace(cuda=cuda)
+
+                errors = io.StringIO()
+                namespace = dict(__builtins__=dict(vars(__import__("builtins")), __import__=fake_import),
+                                 sys=SimpleNamespace(stderr=errors),
+                                 method=method, cfg=worker_config(gpu_device_ids=[0, 1] if ddp else [0]),
+                                 multi_gpu_strategy=strategy, gpu_expected_count=2 if ddp else 1,
+                                 os=SimpleNamespace(environ={"RANK": "1", "LOCAL_RANK": "1", "WORLD_SIZE": "2"} if ddp else {}),
+                                 is_main_process=not ddp)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(RuntimeError, "common data-parallel batch" if ddp else "below the one-sample batch"):
+                        exec(compile(ast.Module(body=definitions, type_ignores=[]), "<worker>", "exec"), namespace)
+                self.assertEqual(imports, ["torch"])
+                self.assertNotIn(("set", 1), cuda.calls)
+                code = "ddp_common_shape_unavailable" if ddp else "below_minimum"
+                self.assertEqual(errors.getvalue(), f"[PaRuX GPU batch refusal] {code}\n")
+
+    def test_single_auto_does_not_adapt_using_gpu_inventory(self):
+        cfg = worker_config(4)
+        cuda = InertCuda((4 * GIB,))
+        self.assertEqual(self.resolve(cuda, "single", cfg=cfg), ("single", None, None, {}))
+        self.assertEqual(cuda.calls, ["count"])
+        self.assertEqual(cfg["batch_size"], 4)
 
     def model_placement(self, loader, kwargs, device_map, max_memory):
         namespace = {}
@@ -208,6 +364,8 @@ class TrainingWorkerGpuAdmissionTests(unittest.TestCase):
         self.assertEqual(calls, ["stub"])
         self.assertIn("gpu_expected_count = gpuPlan.DeviceCount,", SERVICE)
         self.assertIn("gpu_device_ids = gpuPlan.ExplicitDeviceIds,", SERVICE)
+        self.assertIn("cuda_batch_budget = workerBatchBudget,", SERVICE)
+        self.assertIn("TrainingBatchShapePolicy.VisibleVramBatchThresholds(request.MaxSequenceLength)", SERVICE)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,9 @@ public sealed class TrainingLabService
         public readonly string? RuntimeFingerprint;
         public Process? Process;
         public bool RunClaimed;
+        public int WorkerProgressAtLaunch;
+        public string? WorkerGpuBatchRefusal;
+        public bool WorkerGpuBatchRefusalAmbiguous;
         public readonly RecentOutputBuffer RecentOutput = new();
 
         public Entry(
@@ -1119,6 +1122,16 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             }
         }
 
+        var workerThresholds = TrainingBatchShapePolicy.VisibleVramBatchThresholds(request.MaxSequenceLength);
+        var workerBatchBudget = RequiresCudaWorkerInventory(gpuPlan.Strategy, gpuPlan.ExplicitDeviceIds)
+            ? new
+            {
+                version = 1,
+                one_bytes = workerThresholds.One,
+                two_bytes = workerThresholds.Two,
+                four_bytes = workerThresholds.Four
+            }
+            : null;
         var config = new
         {
             train_jsonl = Path.GetFullPath(request.TrainJsonlPath),
@@ -1147,6 +1160,7 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
             multi_gpu_strategy = gpuPlan.Strategy,
             gpu_device_ids = gpuPlan.ExplicitDeviceIds,
             gpu_expected_count = gpuPlan.DeviceCount,
+            cuda_batch_budget = workerBatchBudget,
             checkpoint_steps = Math.Clamp(Math.Min(request.MaxSteps, 50), 1, 50),
             resume_checkpoint = resumeCheckpoint
         };
@@ -1165,6 +1179,9 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                 {
                     if (!process.Start()) throw new InvalidOperationException("The training process did not start.");
                     entry.Process = process;
+                    entry.WorkerProgressAtLaunch = entry.Status.CurrentStep;
+                    entry.WorkerGpuBatchRefusal = null;
+                    entry.WorkerGpuBatchRefusalAmbiguous = false;
                 },
                 resumeCheckpoint == null
                     ? "Starting " + entry.Status.Method
@@ -1216,9 +1233,18 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
                 {
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Failed";
-                    string baseError = "Training process exited with code " + process.ExitCode + ".";
-                    string? tail = entry.RecentOutput.Tail();
-                    entry.Status.Error ??= tail == null ? baseError : baseError + "\nLast output:\n" + tail;
+                    if (entry.Status.CurrentStep == entry.WorkerProgressAtLaunch && !entry.WorkerGpuBatchRefusalAmbiguous
+                        && entry.WorkerGpuBatchRefusal is { } refusal)
+                    {
+                        entry.Status.Stage = "Training GPU batch admission failed";
+                        entry.Status.Error = refusal;
+                    }
+                    else
+                    {
+                        string baseError = "Training process exited with code " + process.ExitCode + ".";
+                        string? tail = entry.RecentOutput.Tail();
+                        entry.Status.Error ??= tail == null ? baseError : baseError + "\nLast output:\n" + tail;
+                    }
                 }
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
@@ -1339,11 +1365,41 @@ print("PARUX_ENGINE_PROBE " + json.dumps(payload))
         }
     }
 
+    internal static string? ReadWorkerGpuBatchRefusal(string line) => line switch
+    {
+        "[PaRuX GPU batch refusal] policy_unverified" or "[PaRuX GPU batch refusal] plan_invalid" =>
+            "The worker could not verify the admitted training batch policy. Review the training plan before retrying.",
+        "[PaRuX GPU batch refusal] cuda_unverified" =>
+            "The worker could not verify its visible CUDA device count or capacity. Review the selected devices.",
+        "[PaRuX GPU batch refusal] below_minimum" =>
+            "The worker reported CUDA capacity below the one-sample batch estimate. Review the selected devices or sequence length.",
+        "[PaRuX GPU batch refusal] kto_physical_batch" =>
+            "The visible CUDA capacity did not satisfy the KTO four-sample physical batch estimate. Review the selected devices or sequence length.",
+        "[PaRuX GPU batch refusal] resume_shape_changed" =>
+            "The worker would need a different batch shape. The checkpoint was not loaded. Review recovery before resuming.",
+        "[PaRuX GPU batch refusal] ddp_common_shape_unavailable" =>
+            "A worker could not retain the admitted common data-parallel batch. Review the selected devices or sequence length.",
+        _ => null
+    };
+
     private async Task PumpAsync(StreamReader reader, Entry entry)
     {
         while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
         {
             if (!string.IsNullOrWhiteSpace(line)) entry.RecentOutput.Record(line);
+            if (ReadWorkerGpuBatchRefusal(line) is { } refusal)
+            {
+                lock (entry.Gate)
+                {
+                    if (!IsTerminal(entry.Status.Status) && entry.Status.CurrentStep == entry.WorkerProgressAtLaunch)
+                    {
+                        if (entry.WorkerGpuBatchRefusal is { } observed && observed != refusal)
+                            entry.WorkerGpuBatchRefusalAmbiguous = true;
+                        entry.WorkerGpuBatchRefusal = refusal;
+                    }
+                }
+                continue;
+            }
             TrainingMetricsParser.Sample sample = TrainingMetricsParser.Parse(line);
             if (sample.HasAnything)
             {
@@ -1611,8 +1667,51 @@ except (TypeError, ValueError) as exc:
 is_main_process = (global_rank == 0)
 os.makedirs(out_dir, exist_ok=True)
 
+def refuse_gpu_batch(code, message):
+    # A fixed verdict survives torchrun's subsequent wrapper/traceback output.
+    print(f"[PaRuX GPU batch refusal] {code}", file=sys.stderr, flush=True)
+    raise RuntimeError(f"[PaRuX GPU batch] {message}") from None
+
+def reconcile_visible_cuda_batch(cfg, capacity_bytes, conservative_resume, common_ddp_shape):
+    budget = cfg.get("cuda_batch_budget")
+    if type(budget) is not dict or set(budget) != {"version", "one_bytes", "two_bytes", "four_bytes"}:
+        refuse_gpu_batch("policy_unverified", "Worker batch policy is unverified. Review this training job.")
+    version, one, two, four = (budget[k] for k in ("version", "one_bytes", "two_bytes", "four_bytes"))
+    if (type(version) is not int or version != 1
+        or any(type(n) is not int for n in (one, two, four)) or not (0 < one < two < four <= 2**63 - 1)):
+        refuse_gpu_batch("policy_unverified", "Worker batch policy is invalid. Review this training job.")
+    batch, accumulation = cfg.get("batch_size"), cfg.get("gradient_accumulation_steps")
+    if type(batch) is not int or batch not in (1, 2, 4) or type(accumulation) is not int or not (1 <= accumulation <= 4):
+        refuse_gpu_batch("plan_invalid", "Planned batch shape is invalid. Review this training job.")
+    if capacity_bytes < one:
+        refuse_gpu_batch("below_minimum", "Visible CUDA capacity is below the one-sample batch estimate.")
+    worker_cap = 4 if capacity_bytes >= four else 2 if capacity_bytes >= two else 1
+    admitted = min(batch, worker_cap)
+    if cfg.get("method") == "kto" and admitted < 4:
+        refuse_gpu_batch("kto_physical_batch", "KTO requires four physical samples on every visible training GPU.")
+    if admitted == batch:
+        return
+    if conservative_resume:
+        refuse_gpu_batch("resume_shape_changed", "The checkpoint needs its previous batch shape. Review recovery before resuming.")
+    if common_ddp_shape:
+        # Without a cross-rank rendezvous, independent capacity observations
+        # cannot safely change DDP's shared gradient synchronization schedule.
+        refuse_gpu_batch("ddp_common_shape_unavailable", "This rank cannot retain the admitted common data-parallel batch. Review the GPU plan.")
+    # All allowed micro-batches divide one another. Keep identical samples per
+    # optimizer step without increasing the single worker's micro-batch.
+    cfg["batch_size"] = admitted
+    cfg["gradient_accumulation_steps"] = accumulation * (batch // admitted)
+
 def resolve_multi_gpu(torch_mod):
-    visible_gpus = torch_mod.cuda.device_count() if torch_mod.cuda.is_available() else 0
+    requires_visible_cuda = explicit_single_gpu or multi_gpu_strategy in ("device-map-auto", "data-parallel")
+    try:
+        visible_gpus = torch_mod.cuda.device_count() if torch_mod.cuda.is_available() else 0
+    except Exception:
+        if requires_visible_cuda:
+            refuse_gpu_batch("cuda_unverified", "Visible CUDA device count is unavailable.")
+        raise
+    if requires_visible_cuda and (type(visible_gpus) is not int or not (0 <= visible_gpus <= 64)):
+        refuse_gpu_batch("cuda_unverified", "Visible CUDA device count is unverified.")
     if is_main_process:
         print(
             f"[PaRuX Multi-GPU] strategy={multi_gpu_strategy} visible_gpus={visible_gpus} "
@@ -1633,18 +1732,6 @@ def resolve_multi_gpu(torch_mod):
                 f"[PaRuX Multi-GPU] {multi_gpu_strategy}: admitted {gpu_expected_count} CUDA devices, "
                 f"but torch.cuda.device_count()={visible_gpus}. Check GPU visibility and restart the training job."
             )
-    if multi_gpu_strategy == "device-map-auto":
-        # CUDA's visible ordinals are not the DXGI inventory order. Use this process's devices.
-        max_mem = {}
-        for i in range(visible_gpus):
-            total_bytes = torch_mod.cuda.get_device_properties(i).total_memory
-            if type(total_bytes) is not int or total_bytes < 1024 ** 2:
-                raise RuntimeError(f"[PaRuX Multi-GPU] Invalid memory budget for visible CUDA device {i}.")
-            budget_mib = (total_bytes * 9) // (10 * 1024 ** 2)
-            if budget_mib < 1:
-                raise RuntimeError(f"[PaRuX Multi-GPU] Insufficient memory budget for visible CUDA device {i}.")
-            max_mem[i] = f"{budget_mib}MiB"
-        return "device-map-auto", "auto", max_mem, {}
     if multi_gpu_strategy == "data-parallel":
         # The launcher admits a single-node torchrun group, not a multi-node job.
         if world_size != gpu_expected_count or not (0 <= local_rank < world_size) or global_rank != local_rank:
@@ -1652,6 +1739,37 @@ def resolve_multi_gpu(torch_mod):
                 f"[PaRuX Multi-GPU] data-parallel: expected a single-node world of {gpu_expected_count}; "
                 f"got WORLD_SIZE={world_size}, RANK={global_rank}, LOCAL_RANK={local_rank}."
             )
+
+    max_mem = {}
+    if requires_visible_cuda:
+        # CUDA's visible ordinals are not the DXGI order. Each rank checks the
+        # minimum across its entire admitted visible set, not just its own size.
+        visible_capacities = []
+        for i in range(visible_gpus):
+            try:
+                total_bytes = torch_mod.cuda.get_device_properties(i).total_memory
+            except Exception:
+                refuse_gpu_batch("cuda_unverified", f"Memory properties unavailable for visible CUDA device {i}.")
+            if type(total_bytes) is not int or not (1024 ** 2 <= total_bytes <= 2**63 - 1):
+                refuse_gpu_batch("cuda_unverified", f"Invalid memory budget for visible CUDA device {i}.")
+            visible_capacities.append(total_bytes)
+            if multi_gpu_strategy == "device-map-auto":
+                budget_mib = (total_bytes * 9) // (10 * 1024 ** 2)
+                if budget_mib < 1:
+                    refuse_gpu_batch("cuda_unverified", f"Insufficient memory budget for visible CUDA device {i}.")
+                max_mem[i] = f"{budget_mib}MiB"
+        # Never apply a new shape speculatively to a checkpoint. Do not start
+        # reading training examples or loading model data until this gate runs.
+        before = cfg.get("batch_size")
+        reconcile_visible_cuda_batch(cfg, min(visible_capacities), bool(cfg.get("resume_checkpoint")),
+                                     multi_gpu_strategy == "data-parallel")
+        if is_main_process and before != cfg["batch_size"]:
+            print(f"[PaRuX GPU batch] Adjusted physical batch to {cfg['batch_size']} and accumulation "
+                f"to {cfg['gradient_accumulation_steps']} from visible CUDA capacity; effective batch unchanged.", flush=True)
+
+    if multi_gpu_strategy == "device-map-auto":
+        return "device-map-auto", "auto", max_mem, {}
+    if multi_gpu_strategy == "data-parallel":
         torch_mod.cuda.set_device(local_rank)
         return "data-parallel", {"": local_rank}, None, {"ddp_find_unused_parameters": False}
     return "single", None, None, {}

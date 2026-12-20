@@ -9,6 +9,18 @@ public static class TrainingBatchShapePolicy
 {
     public const int DefaultEffectiveBatch = 4;
 
+    private const long BaseFootprintBytes = 640L * 1024 * 1024;
+    private const long BytesPerSequenceToken = 128L * 1024 * 1024 / 1024;
+
+    /// <summary>Exact thresholds for the already admitted GPU batch heuristic. The worker may
+    /// lower a tentative batch using its visible CUDA capacities; these are not free-VRAM limits.</summary>
+    public static (long One, long Two, long Four) VisibleVramBatchThresholds(int sequenceLength)
+    {
+        long perSequence = BytesPerSequenceToken * Math.Max(1, sequenceLength);
+        long Minimum(int samples) => 4 * (BaseFootprintBytes + samples * perSequence);
+        return (Minimum(1), Minimum(2), Minimum(4));
+    }
+
     /// <summary>
     /// The baseline was measured with Unsloth on a 16 GiB RTX 5080 at 1,024
     /// tokens (approx. 0.56 GiB for 1 sample, 0.93 GiB for 4).
@@ -18,8 +30,7 @@ public static class TrainingBatchShapePolicy
         int maxSequenceLength, long totalVramBytes)
     {
         if (totalVramBytes <= 0) return (1, DefaultEffectiveBatch);
-        const double BaseFootprintBytes = 640d * 1024 * 1024;
-        double perSequenceBytes = 128d * 1024 * 1024 * Math.Max(1, maxSequenceLength) / 1024d;
+        double perSequenceBytes = BytesPerSequenceToken * Math.Max(1, maxSequenceLength);
         double usableBytes = totalVramBytes * 0.25 - BaseFootprintBytes;
         int affordable = usableBytes <= 0 ? 1 : (int)Math.Floor(usableBytes / perSequenceBytes);
         int microBatch = Math.Clamp(affordable, 1, DefaultEffectiveBatch);

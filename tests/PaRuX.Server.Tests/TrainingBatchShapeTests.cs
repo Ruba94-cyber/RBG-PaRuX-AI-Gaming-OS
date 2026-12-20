@@ -1,4 +1,5 @@
 using PaRuX.Server;
+using PaRuX.Intelligence;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -65,5 +66,35 @@ public sealed class TrainingBatchShapeTests
 
         Assert.True(longMicro <= shortMicro,
             $"A {32768}-token sequence asked for a larger micro-batch ({longMicro}) than a 1,024-token one ({shortMicro}).");
+    }
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1024)]
+    [InlineData(2048)]
+    [InlineData(32768)]
+    public void Worker_thresholds_derive_from_the_current_core_policy_without_rounding_up(int sequenceLength)
+    {
+        var threshold = TrainingBatchShapePolicy.VisibleVramBatchThresholds(sequenceLength);
+        Assert.True(threshold.One < threshold.Two && threshold.Two < threshold.Four);
+        Assert.Equal(1, TrainingBatchShapePolicy.Plan(sequenceLength, threshold.One).MicroBatch);
+        Assert.Equal(1, TrainingBatchShapePolicy.Plan(sequenceLength, threshold.Two - 1).MicroBatch);
+        Assert.Equal(2, TrainingBatchShapePolicy.Plan(sequenceLength, threshold.Two).MicroBatch);
+        Assert.Equal(2, TrainingBatchShapePolicy.Plan(sequenceLength, threshold.Four - 1).MicroBatch);
+        Assert.Equal(4, TrainingBatchShapePolicy.Plan(sequenceLength, threshold.Four).MicroBatch);
+    }
+    [Theory]
+    [InlineData("[PaRuX GPU batch refusal] cuda_unverified", "visible CUDA device count or capacity")]
+    [InlineData("[PaRuX GPU batch refusal] below_minimum", "below the one-sample batch estimate")]
+    [InlineData("[PaRuX GPU batch refusal] ddp_common_shape_unavailable", "common data-parallel batch")]
+    [InlineData("[PaRuX GPU batch refusal] resume_shape_changed", "checkpoint was not loaded")]
+    [InlineData("[PaRuX GPU batch refusal] kto_physical_batch", "KTO four-sample")]
+    [InlineData("[PaRuX GPU batch refusal] policy_unverified", "could not verify")]
+    [InlineData("[PaRuX GPU batch refusal] cuda_unverified /fixture/private-path", null)]
+    [InlineData("RuntimeError: [PaRuX GPU batch refusal] cuda_unverified", null)]
+    public void The_worker_reason_is_bounded_and_not_a_raw_traceback(string line, string? text)
+    {
+        string? refusal = TrainingLabService.ReadWorkerGpuBatchRefusal(line);
+        if (text is null) Assert.Null(refusal);
+        else Assert.Contains(text, refusal!, StringComparison.Ordinal);
     }
 }

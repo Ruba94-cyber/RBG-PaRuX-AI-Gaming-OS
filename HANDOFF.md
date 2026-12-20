@@ -1,3 +1,9 @@
+## 2026-12-20 — Check the admitted training batch against visible CUDA capacity
+
+Actual embedded Python worker replay passed 24/24 (14/14 inherited on the original code) and linked C# threshold and refusal-marker checks passed 20/20 (8/8 inherited). Exact configured CUDA devices are not reselected; process-visible total capacity is only a conservative tier input, not measured free VRAM. A single-process plan can only downshift while preserving effective batch; incompatible resume/KTO, invalid capacities or insufficient common DDP capacity refuse before model/dataset I/O. DDP never reshapes each rank; physical all-rank stop and topology are not attested. See [PyTorch CUDA device properties](https://docs.pytorch.org/docs/stable/generated/torch.cuda.get_device_properties.html). Actual Torch/Unsloth, model/data/checkpoint, Windows, hardware and DDP remain NOT RUN.
+
+Integration range base `1f84292`.
+
 ## 2026-12-20 — Verify automatic Vision only on the already-running Standard model
 
 Actual linked Vision service, private exact argv and owned binding, and Character caption handler replay passed 86/86 with controlled loopback/process fixtures and disposable files; the inherited exact baseline checks passed 5/5. Ordinary automatic helper and auto-caption use only the already-running exact Standard Vision model with verified model, projector, alias, port and current assignment. A missing or retired runtime yields guidance, no request and no invented caption. Whole response limits, exact choice, strict typed JSON and no raw errors are enforced. The existing direct Vision route is unchanged. Neutral fallback remains only inside an explicitly requested local training dataset, not represented as an observation. No new Start, Stop, temporary runtime restore, real sockets, inference, Windows, WinUI or training were exercised.
