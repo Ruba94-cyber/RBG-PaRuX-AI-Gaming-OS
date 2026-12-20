@@ -51,6 +51,9 @@ namespace PaRuX.Views
         private readonly HashSet<string> _startInFlight = new HashSet<string>(StringComparer.Ordinal);
         private DispatcherTimer? _startPoll;
         private CancellationTokenSource? _startEngineReview;
+        private CancellationTokenSource? _startRecommendationRequest;
+        private StackPanel? _startRecommendationPanel;
+        private TextBlock? _startRecommendationStatus;
         private RoleProfilePanel? _roleProfilePanel;
 
         private UIElement BuildStartPanel()
@@ -88,6 +91,7 @@ namespace PaRuX.Views
             else
             {
                 panel.Children.Add(intro);
+                panel.Children.Add(BuildStartRecommendationRefresh());
             }
 
             AutomationProperties.SetAutomationId(_startSummary, "ModelHub_Start_Summary");
@@ -139,6 +143,94 @@ namespace PaRuX.Views
             };
             RenderStart(ModelHubStartPresenter.Build(BuildStartInputs(null, false), it));
             return panel;
+        }
+
+        private UIElement BuildStartRecommendationRefresh()
+        {
+            var panel = new StackPanel { Spacing = 4 };
+            _startRecommendationPanel = panel;
+            string label = T("Check Hugging Face and update advice", "Controlla Hugging Face e aggiorna i consigli");
+            var refresh = new Button { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.78 };
+            _startRecommendationStatus = status;
+            AutomationProperties.SetName(refresh, label);
+            AutomationProperties.SetAutomationId(refresh, "ModelHub_Start_RefreshAdvice");
+            AutomationProperties.SetAutomationId(status, "ModelHub_Start_RefreshAdvice_Status");
+            refresh.Click += async (_, _) => await RefreshStartRecommendationOnClickAsync(refresh, status);
+            panel.Children.Add(refresh);
+            panel.Children.Add(status);
+            return panel;
+        }
+
+        // Separate explicit metadata-only action. Opening Start and its polling stay local.
+        private async Task RefreshStartRecommendationOnClickAsync(Button source, TextBlock status)
+        {
+            if (_startRecommendationRequest is not null || _refreshBusy || CorporateMode.IsActive
+                || GamingManager.Current.IsActive || _activeTab != ModelHubTab.Start || !IsLoaded
+                || Visibility != Visibility.Visible || XamlRoot is not { } root
+                || !source.IsLoaded || !ReferenceEquals(source.XamlRoot, root) || _startRecommendationPanel is not { } panel
+                || !panel.Children.Contains(source) || !panel.Children.Contains(status))
+                return;
+            long visit = _startChatOfferVisit;
+            int generation = _refreshGeneration;
+            using var lifetime = new CancellationTokenSource();
+            _startRecommendationRequest = lifetime;
+            source.IsEnabled = false;
+            status.Text = T("Checking public model metadata when Internet is available…",
+                "Verifica dei metadati pubblici dei modelli se Internet è disponibile…");
+            long callback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible && ReferenceEquals(_startRecommendationRequest, lifetime))
+                    RetireStartRecommendationRefresh();
+            });
+            bool OwnsVisit() => _activeTab == ModelHubTab.Start && IsLoaded && Visibility == Visibility.Visible
+                && source.IsLoaded && ReferenceEquals(XamlRoot, root) && ReferenceEquals(source.XamlRoot, root)
+                && ReferenceEquals(panel, _startRecommendationPanel) && panel.Children.Contains(source)
+                && ReferenceEquals(_startRecommendationRequest, lifetime) && !lifetime.IsCancellationRequested
+                && visit == _startChatOfferVisit && generation == _refreshGeneration && !_refreshBusy && !CorporateMode.IsActive;
+            try
+            {
+                var result = await RecommendationMetadataRefresh.RunAsync(OwnsVisit,
+                    () => !GamingManager.Current.IsActive && !CorporateMode.IsActive,
+                    async ct => (await InternetClient.Current.GetStatusIfRunningAsync(ct)).Enabled,
+                    ModelDownloadClient.Current.RefreshDiscoveryAsync,
+                    ModelDownloadClient.Current.GetAdviceForThisPcAsync, lifetime.Token);
+                if (!OwnsVisit()) return;
+                _firstAdvice = result.Advice;
+                _startRecommended = FirstModelRecommendationPresenter.PickDiscoveryHints(_firstAdvice)
+                    .Select(candidate => candidate.Model).ToArray();
+                RenderRecommended(_startRecommended);
+                RenderStartNow();
+                status.Text = result.Outcome switch
+                {
+                    RecommendationMetadataRefreshOutcome.Fresh => T("Advice updated from the latest confirmed check.",
+                        "Consigli aggiornati con l’ultima verifica confermata."),
+                    RecommendationMetadataRefreshOutcome.Partial => T("Only part of public discovery refreshed. Some models may be missing.",
+                        "Ricerca pubblica aggiornata solo in parte. Alcuni modelli potrebbero mancare."),
+                    RecommendationMetadataRefreshOutcome.CheckedRecently => T("Checked recently. No new request; showing saved advice.",
+                        "Controllo recente. Nessuna nuova richiesta; mostro i consigli salvati."),
+                    _ => T("No new online metadata confirmed. Showing existing advice.",
+                        "Nessun nuovo metadato online confermato. Mostro i consigli disponibili.")
+                };
+            }
+            catch (OperationCanceledException) when (!OwnsVisit()) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.Write("Explicit Start recommendation refresh failed: " + ex.GetType().Name);
+                if (OwnsVisit()) status.Text = T("The updated advice could not be confirmed.",
+                    "Impossibile confermare i consigli aggiornati.");
+            }
+            finally
+            {
+                UnregisterPropertyChangedCallback(VisibilityProperty, callback);
+                if (ReferenceEquals(_startRecommendationRequest, lifetime))
+                {
+                    _startRecommendationRequest = null;
+                    source.IsEnabled = true;
+                    if (visit != _startChatOfferVisit || generation != _refreshGeneration || lifetime.IsCancellationRequested)
+                        status.Text = string.Empty;
+                }
+            }
         }
 
         /// <summary>Selects the "Chat models" tab. Used by the debug UI-test entry point that opens the hub directly.</summary>
@@ -721,11 +813,19 @@ namespace PaRuX.Views
             return false;
         }
 
+        private void RetireStartRecommendationRefresh()
+        {
+            if (_startRecommendationStatus is { } status) status.Text = string.Empty;
+            try { _startRecommendationRequest?.Cancel(); }
+            catch (AggregateException) { /* Cancellation still retires the captured visit. */ }
+        }
+
         private void RetireStartEngineReview()
         {
             // The caller is retiring the Start visit, including any Chat offer review.
             RetireSimpleTrendingReview();
             _startChatOfferVisit++;
+            RetireStartRecommendationRefresh();
             var review = _startEngineReview;
             _startEngineReview = null;
             review?.Cancel();

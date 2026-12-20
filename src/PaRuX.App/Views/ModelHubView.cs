@@ -1004,6 +1004,7 @@ namespace PaRuX.Views
             }
 
             int generation = ++_refreshGeneration;
+            RetireStartRecommendationRefresh();
             RetireSimpleTrendingReview();
             InvalidateLegacyCheckpointCopy();
             await using var request = _refreshRequest.Begin();

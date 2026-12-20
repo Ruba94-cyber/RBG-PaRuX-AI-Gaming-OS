@@ -1,3 +1,9 @@
+## 2026-12-20 — Check Hugging Face before explicit Start advice
+
+Actual linked recommendation coordinator passed 16/16 and exact Start/Chat/global source wiring passed 3/3; the original checkout has no Start refresh lane. The bounded metadata-only action remains separate from download, promotion and evaluation. No native WinUI, Internet request or model activity was tested.
+
+Base `036f7fa`.
+
 ## 2026-12-20 — Add bounded Corporate account metadata codec
 
 Actual built-in JSON codec and pure registry xUnit passed 33/33, including 15 codec checks and 18 existing registry regressions. Independently supplied installation identity, exact names and roles, bounds and deterministic generation round-trip are covered. No filesystem, protected storage, credentials, anti-rollback, authentication or native Windows run.
