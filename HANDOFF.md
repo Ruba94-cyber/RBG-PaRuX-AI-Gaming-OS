@@ -1,3 +1,9 @@
+## 2026-12-20 — Report installer handoff without claiming installation
+
+Production-linked session and fixed captions: 30 passed versus 23 inherited. Exact inert Desktop callback: 20 passed versus 3, including explicit RunAs cancellation, lost wait, unknown/nonzero exit, accepted handoff and retired visit. No actual helper process, UAC, signing or install. Native Windows lifecycle: NOT RUN.
+
+Integration range base `d76924d`.
+
 ## 2026-12-20 — Withhold old standalone RTF evidence until its exact rebuild
 
 Production-linked actual temporary SQLite, extractor, scoped status and formatter: 82 passed versus 81 on exact base. The test makes file-row DELETE impossible, rolls back a failed owned-chunk update, and then rebuilds the exact row ID, leaving neighboring sources unaffected. Old metadata visibility does not certify body evidence. No new job or source file mutation. Actual Windows/Office and archive behavior: NOT RUN.

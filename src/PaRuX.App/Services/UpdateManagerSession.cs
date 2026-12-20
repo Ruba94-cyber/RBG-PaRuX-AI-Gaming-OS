@@ -169,4 +169,40 @@ namespace PaRuX.Services
             }
         };
     }
+
+    internal enum MsiHandoffObservation
+    {
+        NotDispatched,
+        PreparationCancelled,
+        ApprovalCancelled,
+        Unconfirmed,
+        ProtectedHandoffAccepted
+    }
+
+    // A bootstrap observation is not a Windows Installer completion receipt.
+    internal static class MsiHandoffPresentation
+    {
+        internal static string Caption(MsiHandoffObservation observation, bool italian)
+        {
+            string T(string en, string it) => italian ? it : en;
+            return observation switch
+            {
+                MsiHandoffObservation.PreparationCancelled => T(
+                    "Update preparation was cancelled before contacting the installer helper.",
+                    "Preparazione dell'aggiornamento annullata prima di contattare l'helper di installazione."),
+                MsiHandoffObservation.ApprovalCancelled => T(
+                    "Administrator approval was cancelled. This request did not start the installer helper.",
+                    "Approvazione dell'amministratore annullata. Questa richiesta non ha avviato l'helper di installazione."),
+                MsiHandoffObservation.ProtectedHandoffAccepted => T(
+                    "The protected updater accepted the handoff. PaRuX will request to close. Installation is not yet confirmed.",
+                    "L'updater protetto ha accettato il passaggio. PaRuX richiederà la chiusura. L'installazione non è ancora confermata."),
+                MsiHandoffObservation.NotDispatched => T(
+                    "Update preparation did not finish. This request did not contact the installer helper.",
+                    "La preparazione dell'aggiornamento non è terminata. Questa richiesta non ha contattato l'helper di installazione."),
+                _ => T(
+                    "The installer helper outcome could not be confirmed. Do not retry until you have checked whether this update is already in progress or applied.",
+                    "Impossibile confermare l'esito dell'helper di installazione. Non riprovare prima di verificare se l'aggiornamento sia già in corso o applicato.")
+            };
+        }
+    }
 }

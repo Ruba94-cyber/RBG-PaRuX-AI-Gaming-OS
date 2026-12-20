@@ -415,6 +415,14 @@ namespace PaRuX.Views
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || !_session.AcceptConsent(action)) return;
 
+            var reviewRoot = XamlRoot;
+            MsiHandoffObservation handoff = MsiHandoffObservation.NotDispatched;
+            void Report(MsiHandoffObservation value)
+            {
+                if (reviewRoot is not null && ReferenceEquals(XamlRoot, reviewRoot) && _session.IsCurrent(action))
+                    _status.Text = MsiHandoffPresentation.Caption(value, UiText.IsItalian);
+            }
+
             AppReleaseStatus release = reviewed.ToDownloadRequest();
             using var download = new CancellationTokenSource();
             _operation = _msiDownload = download;
@@ -469,33 +477,44 @@ namespace PaRuX.Views
                 SetBusy(true);
                 ct.ThrowIfCancellationRequested();
                 if (!_session.IsCurrent(action)) return;
-                using Process? bootstrap = Process.Start(helperInfo);
-                if (bootstrap == null)
-                    throw new InvalidOperationException("PaRuX Update Helper did not start.");
+                // From the start call onward, failure to observe a receipt is not
+                // proof that the elevation or protected worker did not run.
+                handoff = MsiHandoffObservation.Unconfirmed;
+                Process? started;
+                try { started = Process.Start(helperInfo); }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    Report(MsiHandoffObservation.ApprovalCancelled);
+                    return;
+                }
+                using Process? bootstrap = started;
+                if (bootstrap is null)
+                {
+                    Report(handoff);
+                    return;
+                }
 
                 // Do not cancel this wait after UAC has been approved. Exit code 0 means an elevated
                 // worker has already copied and re-verified the update under protected Program Files
                 // staging and is waiting for this exact Desktop PID to terminate.
                 await bootstrap.WaitForExitAsync();
                 if (bootstrap.ExitCode != 0)
-                    throw new InvalidOperationException(
-                        "PaRuX Update Helper rejected the update before Windows Installer handoff (exit "
-                        + bootstrap.ExitCode + "). No MSI was started.");
+                {
+                    Report(handoff);
+                    return;
+                }
 
-                _status.Text = T("Protected update staging verified. PaRuX is closing so Windows Installer can perform the Major Upgrade.", "Staging protetto dell'aggiornamento verificato. PaRuX si sta chiudendo così Windows Installer può eseguire l'aggiornamento maggiore.");
+                handoff = MsiHandoffObservation.ProtectedHandoffAccepted;
+                Report(handoff);
                 global::PaRuX.App.ExitApplication();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (handoff == MsiHandoffObservation.NotDispatched)
             {
-                if (_session.IsCurrent(action)) _status.Text = T("Application update download cancelled. Nothing was installed.", "Download dell'aggiornamento dell'applicazione annullato. Nulla è stato installato.");
+                Report(MsiHandoffObservation.PreparationCancelled);
             }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+            catch (Exception)
             {
-                if (_session.IsCurrent(action)) _status.Text = T("Administrator approval was cancelled. PaRuX remains unchanged.", "Approvazione dell'amministratore annullata. PaRuX resta invariato.");
-            }
-            catch (Exception ex)
-            {
-                if (_session.IsCurrent(action)) _status.Text = T("Application update was not installed: ", "Aggiornamento dell'applicazione non installato: ") + ex.Message;
+                Report(handoff);
             }
             finally
             {

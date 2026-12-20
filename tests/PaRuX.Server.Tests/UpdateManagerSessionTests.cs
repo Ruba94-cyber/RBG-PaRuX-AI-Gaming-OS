@@ -188,6 +188,40 @@ public sealed class UpdateManagerSessionTests
         Assert.DoesNotContain("Update state refreshed. No update is applied without an explicit action.", view);
     }
 
+    [Theory]
+    [InlineData("NotDispatched", "did not contact the installer helper", "non ha contattato l'helper")]
+    [InlineData("PreparationCancelled", "cancelled before contacting", "annullata prima di contattare")]
+    [InlineData("ApprovalCancelled", "did not start the installer helper", "non ha avviato l'helper")]
+    [InlineData("ProtectedHandoffAccepted", "Installation is not yet confirmed", "L'installazione non è ancora confermata")]
+    [InlineData("Unconfirmed", "Do not retry", "Non riprovare")]
+    [InlineData("100", "Do not retry", "Non riprovare")]
+    public void Msi_handoff_captions_report_observation_and_never_claim_final_installation(
+        string observation, string english, string italian)
+    {
+        var outcome = Enum.Parse<MsiHandoffObservation>(observation);
+        Assert.Contains(english, MsiHandoffPresentation.Caption(outcome, italian: false));
+        Assert.Contains(italian, MsiHandoffPresentation.Caption(outcome, italian: true));
+    }
+
+    [Fact]
+    public void Installer_observation_is_separate_from_dispatch_and_shutdown()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "UpdateManagerView.cs"));
+        int begin = view.IndexOf("private async Task InstallAppUpdateAsync(", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task RefreshComponentsAsync(", begin, StringComparison.Ordinal);
+        string action = view[begin..end];
+        Assert.Contains("ReferenceEquals(XamlRoot, reviewRoot) && _session.IsCurrent(action)", action);
+        Assert.Contains("try { started = Process.Start(helperInfo); }", action);
+        Assert.Contains("catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)", action);
+        Assert.Contains("if (bootstrap.ExitCode != 0)", action);
+        Assert.Contains("Report(handoff);\n                global::PaRuX.App.ExitApplication();", action.Replace("\r\n", "\n"));
+        Assert.DoesNotContain("ex.Message", action);
+        Assert.DoesNotContain("Nothing was installed", action);
+    }
+
     private static object Publish(UpdateManagerSession scope)
     {
         object revision = scope.BeginRefresh()!;
