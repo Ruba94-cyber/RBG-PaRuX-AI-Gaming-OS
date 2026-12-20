@@ -44,6 +44,29 @@ public sealed class PlayniteTvConnectionGate
     /// <summary>A qualifying appearance still needs a second matching observation; never a launch grant.</summary>
     public bool HasPendingFirstAppearance => _candidate != null;
 
+    internal bool HasTvBaseline => _selection is not null;
+
+    // An explicit read may supply the first baseline only. It never replaces
+    // observed/consumed TVs and cannot confirm an appearance or request a launch.
+    internal bool TryEstablishExplicitTvBaseline(IEnumerable<ConsoleTvEntry?> history, GamingDisplaySnapshotDto? snapshot)
+    {
+        if (HasTvBaseline || _candidate is not null
+            || snapshot is not { Supported: true, InventoryIncomplete: false, Displays: { } displays }
+            || displays.Any(display => display is null)) return false;
+
+        var selected = ConsoleTvRegistry.Sanitize(history).Where(entry => entry.Selected).ToArray();
+        if (selected.Length == 0 || selected.Any(entry => !IsStrongDisplayId(entry.StableId))) return false;
+        GamingDisplayModeDto[] active = displays.Where(display => display.Width > 0 && display.Height > 0).ToArray();
+        // An unknown active identity could otherwise create a falsely
+        // disconnected first baseline for one of the selected TVs.
+        if (active.Any(display => !IsStrongDisplayId(display.StableId))
+            && selected.Any(entry => !active.Any(display => _ids.Equals(display.StableId, entry.StableId))))
+            return false;
+
+        Observe(true, selected, snapshot, canLaunch: false);
+        return HasTvBaseline;
+    }
+
     public static bool IsStrongDisplayId(string? id)
     {
         if (!ConsoleMonitorIdentity.ValidStableId(id)) return false;

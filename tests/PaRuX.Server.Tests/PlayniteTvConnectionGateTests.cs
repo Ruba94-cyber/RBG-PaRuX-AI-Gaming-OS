@@ -22,6 +22,62 @@ public sealed class PlayniteTvConnectionGateTests
     }
 
     [Theory]
+    [InlineData("missing")]
+    [InlineData("incomplete")]
+    [InlineData("duplicate-endpoint")]
+    [InlineData("unknown-selected")]
+    [InlineData("weak-selection")]
+    public void Manual_baseline_requires_one_coherent_observation(string scenario)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = scenario == "weak-selection" ? Select("display-123") : Select(Tv);
+        var snapshot = scenario switch
+        {
+            "missing" => null,
+            "incomplete" => Snapshot() with { InventoryIncomplete = true },
+            "duplicate-endpoint" => Snapshot(Display("desktop", Tv)),
+            "unknown-selected" => Snapshot(Display("unknown-display", null)),
+            _ => Snapshot()
+        };
+        Assert.False(gate.TryEstablishExplicitTvBaseline(selected, snapshot));
+        Assert.False(gate.HasTvBaseline);
+        Assert.False(gate.HasPendingFirstAppearance);
+    }
+
+    [Fact]
+    public void Manual_disconnected_baseline_allows_only_a_later_ordinary_confirmed_attach()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        var selection = Select(Tv);
+        Assert.True(gate.TryEstablishExplicitTvBaseline(selection, Snapshot()));
+        Assert.True(gate.HasTvBaseline);
+        var tv = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selection, tv, canLaunch: true));
+        Assert.True(gate.HasPendingFirstAppearance);
+        Assert.False(gate.TryEstablishExplicitTvBaseline(selection, Snapshot()));
+        Assert.True(gate.HasPendingFirstAppearance);
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selection, tv, canLaunch: true));
+        Assert.False(gate.TryEstablishExplicitTvBaseline(selection, Snapshot()));
+        Assert.Null(gate.Observe(true, selection, tv, canLaunch: true));
+    }
+
+    [Fact]
+    public void Already_connected_manual_baseline_is_not_an_attach_or_reset()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        var selection = Select(Tv);
+        var tv = Snapshot(Display("tv", Tv));
+        Assert.True(gate.TryEstablishExplicitTvBaseline(selection, tv));
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.False(gate.TryEstablishExplicitTvBaseline(Select(Other), Snapshot()));
+        Assert.Null(gate.Observe(true, selection, tv, canLaunch: true));
+        Assert.Null(gate.Observe(true, selection, tv, canLaunch: true));
+        gate.Reset();
+        Assert.False(gate.HasTvBaseline);
+        Assert.True(gate.TryEstablishExplicitTvBaseline(Select(Other), Snapshot()));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Missing_display_rows_interrupt_pending_hot_plug_without_rearming(bool nullInventory)

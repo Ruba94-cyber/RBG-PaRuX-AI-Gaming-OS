@@ -1,3 +1,9 @@
+## 2026-12-20 — Check a missing first TV monitoring observation without opening Playnite
+
+The existing Console Displays control obtains only one bounded same-peer complete topology after the watcher has started but no baseline exists. It installs no baseline when the owner, watcher, configuration, or real event changes. It never dispatches, restarts or changes settings. Focused source-linked checks passed 96 versus 89 inherited on the exact baseline, including a separate root replay of 90 gate and 16 inert MainWindow callback cases. Native Windows, Core socket, TV hot-plug and Playnite remain NOT RUN.
+
+Integration range base `277ae35`.
+
 ## 2026-12-20 — Refit the existing reference cable clip from ordinary Chat
 
 A standalone instruction such as `Fit this clip to a 10 mm cable` edits an exact same-chat reference STL only after verifying the source recipe and byte digest. Independent serialized-mesh rays verify both nominal channel movement and top-slot movement. The previous height scale and original STL remain unchanged; unsupported or unbound instructions do not fall back to fresh generation. Fourteen focused checks passed versus zero on the exact baseline, plus eleven selected inherited geometry and binding checks. Physical fit, slicing, printing and Windows UI remain NOT RUN.

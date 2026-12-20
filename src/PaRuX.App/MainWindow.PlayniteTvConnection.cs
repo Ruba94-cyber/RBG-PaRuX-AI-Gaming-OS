@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +17,8 @@ public sealed partial class MainWindow
     private readonly PlayniteTvConnectionGate _tvConnectionGate = new();
     private DisplayAreaWatcher? _tvConnectionWatcher;
     private CancellationTokenSource? _tvConnectionProbe;
+    private CancellationTokenSource? _explicitTvBaselineCheck;
+    private long _explicitTvBaselineConfigRevision;
     private bool _tvProbeMayLaunch;
     private bool _tvConnectionObserverStarted;
     private bool _tvInitialEnumerationCompleted;
@@ -47,8 +52,13 @@ public sealed partial class MainWindow
         ReconcilePlayniteTvConnectionObserverCore(startupAbsence);
     }
 
-    private void OnTvConnectionSettingsChanged(object? sender, EventArgs args) =>
+    private void OnTvConnectionSettingsChanged(object? sender, EventArgs args)
+    {
+        // Retire the explicit read even if two edits put the same selection
+        // back before the queued watcher reconciliation observes either.
+        Interlocked.Increment(ref _explicitTvBaselineConfigRevision);
         DispatcherQueue.TryEnqueue(ReconcilePlayniteTvConnectionObserver);
+    }
 
     private string? EligibleTvConnectionSelectionKey()
     {
@@ -70,6 +80,90 @@ public sealed partial class MainWindow
         if (!CanRetryPlayniteTvConnectionObserver() || _tvAutomaticDispatchActive) return;
         _tvFailedSelectionKey = null;
         ReconcilePlayniteTvConnectionObserver();
+    }
+
+    [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
+    private sealed record ReviewedTvBaselineTopology(bool Supported, string Message,
+        IReadOnlyList<GamingDisplayModeDto> Displays, bool InventoryIncomplete)
+    {
+        internal GamingDisplaySnapshotDto Snapshot() => new(Supported, Message, Displays)
+            { InventoryIncomplete = InventoryIncomplete };
+    }
+
+    internal bool IsCheckingTvBaseline => _explicitTvBaselineCheck is { IsCancellationRequested: false };
+
+    internal bool CanCheckTvBaseline() =>
+        _explicitTvBaselineCheck is null && !_tvConnectionGate.HasTvBaseline && _tvInitialEnumerationCompleted
+        && _tvConnectionWatcher is not null && _tvConnectionProbe is null
+        && !_tvAutomaticDispatchActive && _tvConnectionSelectionKey is { } key
+        && string.Equals(key, EligibleTvConnectionSelectionKey(), StringComparison.Ordinal);
+
+    internal async Task<bool?> CheckTvBaselineAsync(Func<bool> ownsView, CancellationToken viewToken)
+    {
+        if (!ownsView() || viewToken.IsCancellationRequested || !CanCheckTvBaseline()
+            || _tvConnectionWatcher is not { } watcher || _tvConnectionSelectionKey is not { } selection)
+            return null;
+
+        long reviewedConfig = Interlocked.Read(ref _explicitTvBaselineConfigRevision);
+        var peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+        if (peer is null) return false;
+        using var check = CancellationTokenSource.CreateLinkedTokenSource(viewToken);
+        var budget = TimeSpan.FromSeconds(3);
+        long started = Stopwatch.GetTimestamp();
+        check.CancelAfter(budget);
+        _explicitTvBaselineCheck = check;
+        bool Current() => ReferenceEquals(_explicitTvBaselineCheck, check)
+            && ReferenceEquals(_tvConnectionWatcher, watcher)
+            && _tvInitialEnumerationCompleted && !_tvConnectionGate.HasTvBaseline
+            && _tvConnectionProbe is null && !_tvAutomaticDispatchActive
+            && !viewToken.IsCancellationRequested && ownsView()
+            && Interlocked.Read(ref _explicitTvBaselineConfigRevision) == reviewedConfig
+            && string.Equals(_tvConnectionSelectionKey, selection, StringComparison.Ordinal)
+            && string.Equals(EligibleTvConnectionSelectionKey(), selection, StringComparison.Ordinal)
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+        bool WithinBudget()
+        {
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
+            return !check.IsCancellationRequested && elapsed >= TimeSpan.Zero && elapsed < budget;
+        }
+
+        try
+        {
+            TvConnectionObservationChanged?.Invoke();
+            if (!Current()) return null;
+            if (!WithinBudget()) return false;
+            var topology = await MediaCheckpointsClient.SendReviewedAsync<ReviewedTvBaselineTopology>(
+                peer, "/api/v1/gaming/displays", null, check.Token, method: HttpMethod.Get,
+                maximumResponseBytes: 128 * 1024, timeout: budget,
+                readResponse: (http, ct) => http.StatusCode == HttpStatusCode.OK
+                    && !http.Headers.NonValidated.Contains("Content-Range") && http.Content.Headers.ContentEncoding.Count == 0
+                    ? ReviewedAuditHttpBody.ReadAsync<ReviewedTvBaselineTopology>(http, 128 * 1024, ct)
+                    : throw new LocalAiException("TV monitoring topology is unavailable."));
+            if (!Current()) return null;
+            return WithinBudget()
+                && _tvConnectionGate.TryEstablishExplicitTvBaseline(SettingsStore.Current.Data.ConsoleTvs, topology.Snapshot());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or LocalAiException or OperationCanceledException
+            or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return Current() ? false : null;
+        }
+        finally
+        {
+            if (ReferenceEquals(_explicitTvBaselineCheck, check))
+            {
+                _explicitTvBaselineCheck = null;
+                TvConnectionObservationChanged?.Invoke();
+            }
+        }
+    }
+
+    private void RetireExplicitTvBaselineCheck()
+    {
+        var check = _explicitTvBaselineCheck;
+        _explicitTvBaselineCheck = null;
+        try { check?.Cancel(); }
+        catch (AggregateException) { } // An owner's cancelled read must not stop the native event path.
     }
 
     private void ReconcilePlayniteTvConnectionObserver() => ReconcilePlayniteTvConnectionObserverCore(null);
@@ -159,6 +253,9 @@ public sealed partial class MainWindow
         if (_tvAutomaticDispatchActive || _tvConnectionWatcher is not { } watcher
             || _tvConnectionSelectionKey is not { } selection
             || !string.Equals(selection, EligibleTvConnectionSelectionKey(), StringComparison.Ordinal)) return;
+        // The real event/baseline ticket wins; an owner read never consumes,
+        // restarts or downgrades its launch intent.
+        RetireExplicitTvBaselineCheck();
         var previous = _tvConnectionProbe;
         bool allowLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger,
             previous is { IsCancellationRequested: false } && _tvProbeMayLaunch);
@@ -166,6 +263,7 @@ public sealed partial class MainWindow
         _tvConnectionProbe = ticket;
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
+        TvConnectionObservationChanged?.Invoke();
         _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection),
             retryUnavailableInitialBaseline, startupAbsence);
     }
@@ -264,6 +362,7 @@ public sealed partial class MainWindow
             {
                 _tvConnectionProbe = null;
                 _tvProbeMayLaunch = false;
+                TvConnectionObservationChanged?.Invoke();
             }
             ticket.Dispose();
         }
@@ -292,6 +391,7 @@ public sealed partial class MainWindow
 
     private void ReleasePlayniteTvConnectionWatcher(bool stopNative = true)
     {
+        RetireExplicitTvBaselineCheck();
         _tvConnectionProbe?.Cancel();
         _tvConnectionProbe = null;
         _tvProbeMayLaunch = false;

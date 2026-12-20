@@ -103,6 +103,7 @@ namespace PaRuX.Views
                 if (Visibility != Visibility.Visible)
                 {
                     RetireBackupRestoreReview();
+                    _tvBaselineVisit.Retire();
                     _localSourceView.Retire();
                     RetireRecommendedModelsRefresh();
                 }
@@ -375,6 +376,7 @@ namespace PaRuX.Views
                 _backupSnapshotDeletionCategoryVisit++;
                 RetireBackupExport();
             }
+            if (_selectedSettingsCategory == "Gaming & AI Sharing" && category != "Gaming & AI Sharing") _tvBaselineVisit.Retire();
             if (_selectedSettingsCategory == "Your PC apps" && category != "Your PC apps") _localSourceView.Retire();
             if (_selectedSettingsCategory == "Models" && category != "Models") RetireRecommendedModelsRefresh();
             _selectedSettingsCategory = category;

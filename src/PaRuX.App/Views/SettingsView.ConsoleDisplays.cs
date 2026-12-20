@@ -273,6 +273,7 @@ public sealed partial class SettingsView
     private GamingDisplaySnapshotDto? _tvConnectionReadinessSnapshot;
 
     private MainWindow? _consoleTvObservedWindow;
+    private readonly AuditReviewVisit _tvBaselineVisit = new();
 
     private void SubscribeToTvConnectionObservation()
     {
@@ -284,6 +285,7 @@ public sealed partial class SettingsView
 
     private void UnsubscribeFromTvConnectionObservation()
     {
+        _tvBaselineVisit.Retire();
         if (_consoleTvObservedWindow is { } window)
             window.TvConnectionObservationChanged -= RenderTvConnectionReadiness;
         _consoleTvObservedWindow = null;
@@ -292,11 +294,52 @@ public sealed partial class SettingsView
     private void ConsoleTvConnectionRetry_Click(object sender, RoutedEventArgs e) =>
         _consoleTvObservedWindow?.RetryPlayniteTvConnectionObserver();
 
+    private async void ConsoleTvCheckBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        if (_consoleTvObservedWindow is not { } window || !window.CanCheckTvBaseline()) return;
+        XamlRoot? VisibleRoot() => ReferenceEquals(_consoleTvObservedWindow, window)
+            && !CorporateMode.IsActive && IsLoaded && Visibility == Visibility.Visible
+            && _selectedSettingsCategory == "Gaming & AI Sharing" ? XamlRoot : null;
+
+        if (_tvBaselineVisit.Begin(VisibleRoot()) is not { } visit) return;
+        bool Owns() => _tvBaselineVisit.Owns(visit, VisibleRoot());
+        try
+        {
+            bool? established = await window.CheckTvBaselineAsync(Owns, visit.Token);
+            if (!Owns() || established is null) return;
+            ConsoleTvConnectionReadinessText.Text = established.Value
+                ? TvT("The first TV monitoring observation is established. This check did not open Playnite.",
+                    "La prima osservazione del monitoraggio TV è disponibile. Questo controllo non ha aperto Playnite.")
+                : TvT("The first TV monitoring observation could not be established. Check again when PaRuX can read the selected displays.",
+                    "Impossibile iniziare il monitoraggio TV. Riprova quando PaRuX riesce a leggere gli schermi selezionati.");
+        }
+        finally
+        {
+            if (_tvBaselineVisit.Owns(visit, VisibleRoot())) _tvBaselineVisit.Retire();
+        }
+    }
+
     private void RenderTvConnectionReadiness()
     {
         var settings = SettingsStore.Current.Data;
         bool canRetry = _consoleTvObservedWindow?.CanRetryPlayniteTvConnectionObserver() == true;
         ConsoleTvConnectionRetry.Visibility = canRetry ? Visibility.Visible : Visibility.Collapsed;
+        bool canCheckBaseline = _consoleTvObservedWindow?.CanCheckTvBaseline() == true;
+        bool checkingBaseline = _consoleTvObservedWindow?.IsCheckingTvBaseline == true;
+        ConsoleTvCheckBaseline.Visibility = canCheckBaseline || checkingBaseline ? Visibility.Visible : Visibility.Collapsed;
+        ConsoleTvCheckBaseline.IsEnabled = canCheckBaseline;
+        if (checkingBaseline)
+        {
+            ConsoleTvConnectionReadinessText.Text = TvT("Checking the first TV monitoring observation…",
+                "Verifica della prima osservazione del monitoraggio TV…");
+            return;
+        }
+        if (canCheckBaseline)
+        {
+            ConsoleTvConnectionReadinessText.Text = TvT("TV monitoring is on, but no first observation has been confirmed. Check it before connecting the TV; the check will not open Playnite.",
+                "Il monitoraggio TV è attivo, ma la prima osservazione non è confermata. Verificala prima di collegare la TV: il controllo non apre Playnite.");
+            return;
+        }
         if (canRetry)
         {
             ConsoleTvConnectionReadinessText.Text = TvT(
