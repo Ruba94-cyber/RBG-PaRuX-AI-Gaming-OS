@@ -1,3 +1,9 @@
+## 2026-12-20 — Recover a completed storyboard clip after further chat
+
+Linked production policy, SQLite, Core receipt and synthetic MP4 checks: 149 passed versus 146 at baseline. Ordinary generation stays tail-bound; no privacy, output retention or routing authority change. Native WinUI, Windows handle behavior, actual renderers and GPU: NOT RUN.
+
+Integration range base `01f96a2`.
+
 ## 2026-12-20 — Require exact JavaScript module syntax for saved dependencies
 
 Actual Acornima and SQLite linked checks: 133 passed; unchanged baseline passed 126 with seven new cases failing. Covers full, incremental and detached captured inputs. Native Windows, LSP and the 50,000-file benchmark: NOT RUN.

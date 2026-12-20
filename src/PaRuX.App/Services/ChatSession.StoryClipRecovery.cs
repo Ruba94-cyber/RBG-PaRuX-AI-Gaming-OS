@@ -19,8 +19,8 @@ public sealed partial class ChatSession
         var dispatch = ChatCharacterReferencePolicy.CaptureInterruptedStoryboardClip(owner, board, sceneNumber, CharacterImageLimit);
         if (dispatch?.Reply.MediaJobId is not { } jobId)
         {
-            Status = T("No exact interrupted clip is available at the end of this saved chat. Nothing was restarted.",
-                "Alla fine di questa chat salvata non c’è una clip interrotta verificabile. Nessun lavoro è stato riavviato.");
+            Status = T("No exact interrupted clip is available for this scene in the saved chat. Nothing was restarted.",
+                "Nella chat salvata non c’è una clip interrotta verificabile per questa scena. Nessun lavoro è stato riavviato.");
             RaiseState();
             return;
         }
@@ -32,13 +32,14 @@ public sealed partial class ChatSession
             RaiseState();
             return;
         }
+        string? recordedModel = dispatch.Reply.ModelId;
         var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         _cts = cts;
         IsBusy = true;
         Status = T("Checking the exact completed clip…", "Verifica della clip completata in corso…");
         bool OwnsVisit() => CurrentVisit() && ReferenceEquals(_cts, cts) && !cts.IsCancellationRequested
             && !GamingManager.Current.IsActive && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
-            && dispatch.Reply.MediaJobId == jobId
+            && dispatch.Reply.MediaJobId == jobId && dispatch.Reply.ModelId == recordedModel
             && dispatch == ChatCharacterReferencePolicy.CaptureInterruptedStoryboardClip(owner, board, sceneNumber, CharacterImageLimit);
         void CancelForGaming(object? sender, EventArgs args)
         {
@@ -82,7 +83,7 @@ public sealed partial class ChatSession
             lock (_persistGate)
             {
                 if (!CurrentVisit() || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
-                    || dispatch.Reply.MediaJobId != jobId
+                    || dispatch.Reply.MediaJobId != jobId || dispatch.Reply.ModelId != recordedModel
                     || dispatch != ChatCharacterReferencePolicy.CaptureInterruptedStoryboardClip(owner, board, sceneNumber, CharacterImageLimit))
                     return;
                 dispatch.Reply.CharacterReferenceDigest = saved.Reply.CharacterReferenceDigest;

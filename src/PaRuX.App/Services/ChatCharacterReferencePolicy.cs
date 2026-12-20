@@ -1604,10 +1604,14 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static StoryboardVideoDispatch? CaptureStoryboardVideoDispatch(Conversation chat,
-        Storyboard? board, ChatMessage request, ChatMessage reply, long limit)
+        Storyboard? board, ChatMessage request, ChatMessage reply, long limit) =>
+        CaptureStoryboardVideoPair(chat, board, request, reply, limit, tailOnly: true);
+
+    private static StoryboardVideoDispatch? CaptureStoryboardVideoPair(Conversation chat,
+        Storyboard? board, ChatMessage request, ChatMessage reply, long limit, bool tailOnly)
     {
         if (chat.IsIncognito || board is null || chat.Messages.Count < 2
-            || !ReferenceEquals(chat.Messages[^2], request) || !ReferenceEquals(chat.Messages[^1], reply)
+            || (tailOnly && (!ReferenceEquals(chat.Messages[^2], request) || !ReferenceEquals(chat.Messages[^1], reply)))
             || request.Role != "user" || reply.Role != "assistant"
             || request.CharacterReferenceAction != Video || reply.CharacterReferenceAction != VideoRender
             || !IsOwnedBy(chat, request) || !IsOwnedBy(chat, reply)
@@ -1798,12 +1802,20 @@ internal static class ChatCharacterReferencePolicy
     internal static bool IsOwnedStoryboardClipTail(Conversation chat, Storyboard expected,
         string requestId, string replyId, string jobId, long imageLimit, bool recovering)
     {
-        if (chat.IsIncognito || chat.Messages.Count < 2 || !MatchesRenderStoryboard(chat, expected)
-            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(replyId)
-            || requestId == replyId || !MediaJobReceiptPolicy.IsJobId(jobId)) return false;
+        if (chat.IsIncognito || chat.Messages.Count < 2) return false;
         ChatMessage request = chat.Messages[^2], reply = chat.Messages[^1];
-        if (request.MessageId != requestId || reply.MessageId != replyId
-            || chat.Messages.Count(m => m.MessageId == requestId || m.MessageId == replyId) != 2
+        return request.MessageId == requestId && reply.MessageId == replyId
+            && IsOwnedStoryboardClipPair(chat, expected, request, reply, jobId, imageLimit, recovering);
+    }
+
+    private static bool IsOwnedStoryboardClipPair(Conversation chat, Storyboard expected,
+        ChatMessage request, ChatMessage reply, string jobId, long imageLimit, bool recovering)
+    {
+        if (!MatchesRenderStoryboard(chat, expected)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(request.MessageId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(reply.MessageId)
+            || request.MessageId == reply.MessageId || !MediaJobReceiptPolicy.IsJobId(jobId)
+            || chat.Messages.Count(m => m.MessageId == request.MessageId || m.MessageId == reply.MessageId) != 2
             || (recovering ? reply.MediaJobState is not (ChatMediaJobReconciler.StoryboardUnconfirmed or ChatMediaJobReconciler.Running)
                 : !ChatMediaJobReconciler.NeedsReconcile(reply)) || reply.MediaJobKind != "video"
             || reply.MediaJobId != jobId || reply.IsError || reply.MediaChainVideoPending || reply.Attachments.Count != 0
@@ -1814,16 +1826,47 @@ internal static class ChatCharacterReferencePolicy
         return still is not null && ReferenceEquals(ResolveLiveStoryboardClip(chat, expected, target, still, digest, out _), reply);
     }
 
+    private const int MaximumRecoveryHistory = 4_096;
+    private const int MaximumRecoverySuffix = 512;
+
     internal static StoryboardVideoDispatch? CaptureInterruptedStoryboardClip(Conversation chat, Storyboard board,
-        int sceneNumber, long imageLimit)
+        int sceneNumber, long imageLimit) =>
+        NumberedScene(board, sceneNumber) is { } scene
+            ? CaptureInterruptedStoryboardScene(chat, board, scene.RevisionId, imageLimit) : null;
+
+    internal static ChatMessage? MatchInterruptedStoryboardClip(Conversation chat, Storyboard board,
+        string requestId, string replyId, string jobId, long imageLimit)
     {
-        if (chat.IsIncognito || chat.Messages.Count < 2) return null;
-        ChatMessage request = chat.Messages[^2], reply = chat.Messages[^1];
-        if (reply.MediaJobId is not { } job || request.MessageId is not { } requestId || reply.MessageId is not { } replyId
-            || NumberedScene(board, sceneNumber)?.RevisionId != reply.CharacterStorySceneId
-            || !IsOwnedStoryboardClipTail(chat, board, requestId, replyId, job, imageLimit, recovering: true))
+        if (chat.IsIncognito || chat.Messages.Count is < 2 or > MaximumRecoveryHistory) return null;
+        ChatMessage? expected = chat.Messages.FirstOrDefault(row => row.MessageId == replyId);
+        if (expected?.CharacterStorySceneId is not { } revision
+            || CaptureInterruptedStoryboardScene(chat, board, revision, imageLimit) is not { } current
+            || current.RequestId != requestId || current.ReplyId != replyId || current.Reply.MediaJobId != jobId)
             return null;
-        return CaptureStoryboardVideoDispatch(chat, board, request, reply, imageLimit);
+        return current.Reply;
+    }
+
+    private static StoryboardVideoDispatch? CaptureInterruptedStoryboardScene(Conversation chat, Storyboard board,
+        string revision, long imageLimit)
+    {
+        if (chat.IsIncognito || chat.Messages.Count is < 2 or > MaximumRecoveryHistory) return null;
+        int first = Math.Max(1, chat.Messages.Count - MaximumRecoverySuffix + 1);
+        for (int i = chat.Messages.Count - 1; i >= first; i--)
+        {
+            ChatMessage reply = chat.Messages[i];
+            if (reply.CharacterStorySceneId != revision
+                || reply.CharacterReferenceAction is not (Video or VideoRender)) continue;
+
+            // The latest scene attempt is decisive even if incomplete, stopped or
+            // inconsistent. Never search behind it for a more convenient result.
+            ChatMessage request = chat.Messages[i - 1];
+            if (reply.MediaJobId is not { } job
+                || chat.Messages.Count(row => row.MediaJobId == job) != 1
+                || !IsOwnedStoryboardClipPair(chat, board, request, reply, job, imageLimit, recovering: true))
+                return null;
+            return CaptureStoryboardVideoPair(chat, board, request, reply, imageLimit, tailOnly: false);
+        }
+        return null;
     }
 
     private static StillSelection ResolveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit,

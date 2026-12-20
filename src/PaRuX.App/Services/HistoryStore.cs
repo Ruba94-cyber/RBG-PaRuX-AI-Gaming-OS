@@ -572,17 +572,17 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             string requestId, string replyId, string jobId, long imageLimit, ChatAttachment clip, string digest,
             string description, Func<bool> ownsVisit, bool recovering = false, bool streamed = false)
         {
-            bool ExactTail(Conversation chat) => ChatCharacterReferencePolicy.IsOwnedStoryboardClipTail(
-                chat, board, requestId, replyId, jobId, imageLimit, recovering);
-            if (!ownsVisit() || !ExactTail(owner) || !ExactTail(checkpoint.Conversation)
+            ChatMessage? ExactReply(Conversation chat) => recovering
+                ? ChatCharacterReferencePolicy.MatchInterruptedStoryboardClip(chat, board, requestId, replyId, jobId, imageLimit)
+                : ChatCharacterReferencePolicy.IsRunningOwnedStoryboardClipTail(
+                    chat, board, requestId, replyId, jobId, imageLimit) ? chat.Messages[^1] : null;
+            if (!ownsVisit() || ExactReply(owner) is null || ExactReply(checkpoint.Conversation) is not { } savedReply
                 || !ChatCharacterReferencePolicy.IsDigest(digest) || !ChatCharacterReferencePolicy.IsVideoOutput(clip.MediaType)
                 || clip.SizeBytes is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes
-                || CloneConversation(owner) is not { } candidate) return null;
+                || CloneConversation(owner) is not { } candidate || ExactReply(candidate) is not { } finished) return null;
 
-            var finished = candidate.Messages[^1];
-            // Only volatile progress fields on the last accepted reply can be
-            // newer than its job-ID checkpoint. Reject other unsaved changes.
-            var savedReply = checkpoint.Conversation.Messages[^1];
+            // Only volatile progress on the exact accepted reply can be newer
+            // than its checkpoint. Preserve every later ordinary message.
             finished.MediaProgressPercent = savedReply.MediaProgressPercent;
             finished.MediaProgressStage = savedReply.MediaProgressStage;
             finished.MediaEtaSeconds = savedReply.MediaEtaSeconds;
@@ -592,7 +592,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             finished.IsStreaming = false;
             ChatMediaJobReconciler.ApplyCompleted(finished, clip, jobId, description);
             bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
-                ownsVisit() && ExactTail(owner) && ExactTail(durable), retainSupersededPath: false, confirmExactWrite: recovering || streamed ? ownsVisit : null);
+                ownsVisit() && ExactReply(owner) is not null && ExactReply(durable) is not null,
+                retainSupersededPath: false, confirmExactWrite: recovering || streamed ? ownsVisit : null);
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 

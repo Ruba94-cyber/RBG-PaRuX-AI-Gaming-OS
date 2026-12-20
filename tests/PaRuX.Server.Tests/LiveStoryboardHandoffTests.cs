@@ -160,6 +160,66 @@ public sealed class LiveStoryboardHandoffTests
         Assert.Equal(accepted, (bool)gate.Invoke(null, [chat, board, request.MessageId!, reply.MessageId!, job, (long)Limit])!);
     }
 
+    [Theory]
+    [InlineData("latest after discussion", true)]
+    [InlineData("latest older than scan", false)]
+    [InlineData("private", false)]
+    [InlineData("later stopped attempt", false)]
+    [InlineData("later bare request", false)]
+    [InlineData("foreign later attempt", false)]
+    [InlineData("duplicate job", false)]
+    [InlineData("duplicate message", false)]
+    [InlineData("changed digest", false)]
+    [InlineData("changed motion", false)]
+    [InlineData("removed adjacency", false)]
+    public void Previously_accepted_clip_is_recoverable_after_ordinary_followups_only_with_exact_evidence(
+        string scenario, bool accepted)
+    {
+        var (chat, _, board, scene, still) = Fixture();
+        var (request, reply) = AddClip(chat, board, scene, still);
+        reply.Attachments.Clear();
+        reply.CharacterReferenceDigest = null;
+        reply.MediaJobState = ChatMediaJobReconciler.StoryboardUnconfirmed;
+        reply.ModelId = "original-model";
+        string job = reply.MediaJobId!;
+        var later = new ChatMessage { MessageId = Id(), Role = "user", Content = "Can we discuss the story?" };
+        chat.Messages.Add(later);
+        switch (scenario)
+        {
+            case "latest older than scan":
+                chat.Messages.AddRange(Enumerable.Range(0, 512).Select(_ => new ChatMessage { MessageId = Id(), Role = "user" }));
+                break;
+            case "private": chat.IsIncognito = true; break;
+            case "later stopped attempt":
+                AddClip(chat, board, scene, still).Item2.MediaJobState = ChatMediaJobReconciler.Cancelled;
+                break;
+            case "later bare request": chat.Messages.Add(Row(chat, "user", Video, scene.Motion, board.ScopeId, scene.RevisionId)); break;
+            case "foreign later attempt":
+                var foreign = Row(chat, "assistant", VideoRender, "Other attempt", board.ScopeId, scene.RevisionId);
+                foreign.CharacterReferenceOwnerId = Id();
+                chat.Messages.Add(foreign);
+                break;
+            case "duplicate job": later.MediaJobId = job; break;
+            case "duplicate message": later.MessageId = reply.MessageId; break;
+            case "changed digest": request.CharacterReferenceDigest = ClipDigest; break;
+            case "changed motion": request.Content = "Another motion"; break;
+            case "removed adjacency": chat.Messages.Insert(chat.Messages.IndexOf(reply), new() { Role = "assistant" }); break;
+        }
+
+        Assert.False(IsRunningOwnedStoryboardClipTail(chat, board, request.MessageId!, reply.MessageId!, job, Limit));
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var recovered = CaptureInterruptedStoryboardClip(reopened, board, 1, Limit);
+        if (!accepted) { Assert.Null(recovered); return; }
+        Assert.NotNull(recovered);
+        Assert.Equal(job, recovered.Reply.MediaJobId);
+        Assert.Equal(reply.MessageId, recovered.ReplyId);
+        Assert.Equal(request.MessageId, recovered.RequestId);
+        Assert.Equal("original-model", recovered.Reply.ModelId);
+        Assert.Equal(scene.Motion, recovered.Motion);
+        Assert.Equal(still.Id, recovered.Source.Id);
+        Assert.Equal("Can we discuss the story?", reopened.Messages[^1].Content);
+    }
+
     [Fact]
     public void Scoped_tail_publishes_completion_only_after_the_guarded_history_commit()
     {
