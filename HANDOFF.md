@@ -1,3 +1,9 @@
+## 2026-12-20 — Block MSI upgrade evidence before reading an unqualified report
+
+Actual offline Windows package collector passed 74/74 Python tests. All four new subcases failed on the exact original collector: without a distinct prior MSI identity the collector opened a supplied upgrade report or misreported a missing file as FAIL. The collector now blocks the lane without opening the report, while the independent clean and Corporate lanes remain available. No installer, native Windows acceptance or real package was run.
+
+Base `1e04e5b`.
+
 ## 2026-12-20 — Keep ambiguous workflow revisions from reopening local drafts
 
 Actual linked kept-draft admission, authoring history, editing and SQLite workflow persistence passed 56/56 versus 54/56 on the exact original baseline. The original reopened a stale basis for a case-aliased successor or duplicate case-aliased revision. Ordinary legacy rows and the exact detachment flow remain compatible. The scoped replay reported dependency version-unification warnings from its fixture assembly references. No live Core, dispatch, device pairing or Windows was run.

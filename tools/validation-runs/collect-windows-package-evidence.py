@@ -282,11 +282,15 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
 
     clean = evaluate(clean_name, "msiClean", current, lambda report, digest, size: check_msi(report, False, digest, size),
                      "candidate MSI bytes and producer receipt did not match")
-    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, digest, size: (
-        lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
-        if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
-        else check_msi(report, True, digest, size)),
-        "candidate MSI bytes and producer receipt did not match")
+    if (upgrade_name is not None and current is not None
+            and (not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"])):
+        # No report can establish an upgrade from an unreviewed baseline.
+        # Avoid opening it or emitting a receipt for unqualified evidence.
+        upgrade = lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
+    else:
+        upgrade = evaluate(upgrade_name, "msiUpgrade", current,
+                           lambda report, digest, size: check_msi(report, True, digest, size),
+                           "candidate MSI bytes and producer receipt did not match")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
     wrapper_sha256 = prerequisite_sha256 = None
 

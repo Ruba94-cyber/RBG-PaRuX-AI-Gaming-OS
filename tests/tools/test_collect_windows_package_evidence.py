@@ -897,6 +897,29 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual(["candidate artifact changed before collection completed"], corporate["reasons"])
         self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
 
+    def test_upgrade_waits_for_a_distinct_baseline_before_reading_its_report(self):
+        module = runpy.run_path(str(SCRIPT))
+        inventory = module["INVENTORY"]
+        measure = inventory["measure"]
+        measured = []
+
+        def observe_measures(path, *args, **kwargs):
+            measured.append(path.name)
+            return measure(path, *args, **kwargs)
+
+        with patch.dict(inventory, measure=observe_measures):
+            for prior in (None, self.current):
+                for name in ("upgrade.json", "missing-upgrade.json"):
+                    with self.subTest(previous_is_current=prior == self.current, report=name):
+                        measured.clear()
+                        report = module["collect"](self.root / "candidate.json", "clean.json", name,
+                                                   "corp.json", prior)
+                        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                        self.assertEqual({"status": "BLOCKED",
+                                          "reasons": ["trusted distinct previous MSI identity is required"],
+                                          "timestampEvidence": "NOT AVAILABLE"}, report["lanes"]["msiUpgrade"])
+                        self.assertNotIn(name, measured)
+
     def test_absent_reports_do_not_pass_and_upgrade_needs_independent_previous_identity(self):
         code, report = self.run_collector(names=False)
         self.assertEqual(1, code)
