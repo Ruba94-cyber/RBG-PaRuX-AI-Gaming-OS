@@ -1,3 +1,9 @@
+## 2026-12-20 — Review exact publisher bytes before Advanced Candidate transfer
+
+Actual linked transfer/strict receipt and explicit card callback replays passed 108/108, with the matched original handler subset passing 61/79. An independent production consent dialog replay passed 5/5 versus 0/5 on the original path. It verifies the displayed revision, size and digest for permissive and custom terms, no send for invalid or declined review, no stale scope or changed Core/file use, and no resubmission after an admitted-but-unconfirmed response. The download remains explicit and no permissions or alternative deployment route are added. Actual native WinUI, downloads, socket and model activation remain NOT RUN.
+
+Integration range base `d588df4`.
+
 ## 2026-12-20 — Bind competitive benchmark evidence to the exact synthetic input
 
 Actual PowerShell runner transport and cell-gate fixtures passed 45/45 and 276/276 (original regression sets 34/34 and 270/270). The exact differential admitted matching, missing or different same-count input on the old proof; v15 admits only the matching scheduled digest from the prepared client request. Report output stores digests of public frozen synthetic prompt text, not user data, and does not attest bytes used by the provider or its rendered prompt. Fresh PowerShell 7.5.4 production Add-Type compiles; the original process failed on its explicit assembly references. PowerShell 7.3 is the existing .NET 7 async API floor. See [PowerShell 7.3](https://learn.microsoft.com/en-us/powershell/scripting/whats-new/what-s-new-in-powershell-73). No sockets, performance campaign, native Windows/GPU/provider or release runs.

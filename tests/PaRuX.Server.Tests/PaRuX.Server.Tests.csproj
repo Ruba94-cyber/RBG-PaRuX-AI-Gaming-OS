@@ -295,6 +295,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubSimpleModePresenter.cs" Link="ModelHub\ModelHubSimpleModePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaHubPresenter.cs" Link="ModelHub\MediaHubPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelSuggestionPresenter.cs" Link="ModelHub\ModelSuggestionPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ReviewedCandidateCardTransfer.cs" Link="ModelHub\ReviewedCandidateCardTransfer.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelSuggestionLanePresenter.cs" Link="ModelHub\ModelSuggestionLanePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SuggestionFeedContracts.cs" Link="ModelHub\SuggestionFeedContracts.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SignedAppUpdateChannel.cs" Link="Updates\SignedAppUpdateChannel.cs" />

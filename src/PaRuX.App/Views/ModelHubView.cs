@@ -892,6 +892,7 @@ namespace PaRuX.Views
             {
                 RetireColdDiagnosticView();
                 RetirePreparedEvidenceView();
+                _measuredShortlistVisit.Retire();
                 RetireSimpleTrendingReview();
             }
             if (_simpleTrendingPanel is not null)
@@ -2377,6 +2378,8 @@ namespace PaRuX.Views
                     ? FindMatchingManagedCandidate(candidate, managedFileName!)
                     : null;
                 bool pinnedSourceValid = textGguf && IsCandidatePinnedSourceValid(candidate, managedFileName!);
+                bool hasTransferPin = candidate.DeclaredSha256 is { } observedSha && candidate.DeclaredSizeBytes is long observedSize
+                    && CandidateUtilityReviewedPublisherPin.IsCanonical(observedSha, observedSize);
                 DateTime? publisherObservedUtc =
                     ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, candidate, DateTime.UtcNow);
                 bool metadataTimeValid = publisherObservedUtc.HasValue;
@@ -2543,7 +2546,7 @@ namespace PaRuX.Views
                         start.Click += async (_, _) => await StartCandidateEvaluationAsync(candidate, managedMatch.FileName);
                         actions.Children.Add(start);
                     }
-                    if (!candidateDownloadActive && !candidateDownloadStarting
+                    if (hasTransferPin && !candidateDownloadActive && !candidateDownloadStarting
                         && !_candidateDownloadUnknown.Contains(candidate.Key) && !candidateEvaluationActive
                         && !candidateEvaluationUncertain && !anotherJobActive
                         && !ColdDiagnosticBlocksFileMutation(candidate.Key)
@@ -2552,7 +2555,7 @@ namespace PaRuX.Views
                     {
                         var verify = new Button { Content = StartItalian ? "Verifica / ripara file bloccato" : "Verify / repair pinned file" };
                         AutomationProperties.SetAutomationId(verify, "ModelHub_CandidateDownload_" + candidate.Key);
-                        verify.Click += async (_, _) => await DownloadCandidateAsync(candidate);
+                        verify.Click += async (_, _) => await DownloadCandidateAsync(candidate, cardSource: verify);
                         actions.Children.Add(verify);
                     }
 
@@ -2696,7 +2699,7 @@ namespace PaRuX.Views
 
                 else if (textGguf && safeKey)
                 {
-                    bool canDownload = pinnedSourceValid && metadataTimeValid && !candidateDownloadActive
+                    bool canDownload = pinnedSourceValid && hasTransferPin && metadataTimeValid && !candidateDownloadActive
                         && !_candidateDownloadUnknown.Contains(candidate.Key)
                         && !candidateEvaluationActive && !candidateEvaluationUncertain
                         && !_candidateEvaluationStartInFlight && !anyCandidateIgnoreInFlight;
@@ -2710,7 +2713,7 @@ namespace PaRuX.Views
                         IsEnabled = canDownload && !starting
                     };
                     AutomationProperties.SetAutomationId(download, "ModelHub_CandidateDownload_" + candidate.Key);
-                    download.Click += async (_, _) => await DownloadCandidateAsync(candidate);
+                    download.Click += async (_, _) => await DownloadCandidateAsync(candidate, cardSource: download);
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                     actions.Children.Add(download);
                     card.Children.Add(actions);
@@ -4247,183 +4250,129 @@ namespace PaRuX.Views
         }
 
         private async Task DownloadCandidateAsync(ModelDiscoveryCandidate selectedCandidate,
-            (ModelSuggestionFile File, WorkflowQueueIdentity Peer, Func<bool> Current)? suggestion = null)
+            (ModelSuggestionFile File, WorkflowQueueIdentity Peer, Func<bool> Current)? suggestion = null,
+            Button? cardSource = null)
         {
-            if (suggestion is { } reviewed && !reviewed.Current()) return;
-            if (_candidateUtilityCompareInFlight.Count > 0)
+            if ((suggestion is null && cardSource is null) || (suggestion is { } suggested && !suggested.Current())
+                || XamlRoot is not { } root) return;
+            if (_candidateUtilityCompareInFlight.Count > 0 || IsCandidateEvaluationFileMutationBlocked(selectedCandidate.Key))
             {
-                _status.Text = StartItalian
-                    ? "Le modifiche ai file dei candidati sono bloccate mentre è in corso un confronto dell'evidenza."
-                    : "Candidate file changes are blocked while an evidence comparison is running.";
+                _status.Text = T("Candidate file changes are blocked while a comparison or evaluation may be active.",
+                    "Le modifiche ai file dei candidati sono bloccate mentre un confronto o una valutazione può essere in corso.");
                 return;
             }
-            if (IsCandidateEvaluationFileMutationBlocked(selectedCandidate.Key))
+
+            var peer = suggestion?.Peer ?? TryGetShortlistInventoryPeer();
+            bool fixture = false;
+#if DEBUG
+            fixture = IsCandidateStagingFixtureKey(selectedCandidate.Key);
+            _candidateStagingFixtureTransferAccepted = false;
+#endif
+            int generation = _refreshGeneration;
+            long cardEpoch = _preparedEvidenceCardsEpoch;
+            object visit = _measuredShortlistVisit.Capture();
+            bool Owns() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode && !CorporateMode.IsActive
+                && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text)
+                && ReferenceEquals(root, XamlRoot) && _refreshGeneration == generation
+                && (cardSource is null || (cardEpoch == _preparedEvidenceCardsEpoch && cardSource.IsLoaded
+                    && ReferenceEquals(root, cardSource.XamlRoot)));
+            bool OwnsCore() => fixture || (peer is not null && TryGetShortlistInventoryPeer() == peer
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == peer);
+
+            ReviewedCandidateCardTransfer? Capture() =>
+                CandidateManagedFileName(selectedCandidate) is { } name && IsCandidatePinnedSourceValid(selectedCandidate, name)
+                    ? ReviewedCandidateCardTransfer.Capture(_discoveryCatalog, selectedCandidate, name, DateTime.UtcNow) : null;
+
+            string notStarted = T("The exact file or reviewed Core is no longer available. Refresh Model Hub; no download was started.",
+                "Il file esatto o il Core esaminato non è più disponibile. Aggiorna il Centro modelli; nessun download avviato.");
+            string unconfirmed = T("Core did not confirm the exact download. Check Downloads or refresh Model Hub before retrying.",
+                "Core non ha confermato il download esatto. Controlla Download o aggiorna il Centro modelli prima di riprovare.");
+            if (!Owns() || !OwnsCore() || _catalogStale || _refreshBusy
+                || Capture() is not { } frozen || (suggestion is { } exact && frozen.File != exact.File)
+                || _candidateDownloadUnknown.Contains(frozen.Key))
             {
-                _status.Text = StartItalian
-                    ? "La modifica del file del candidato è bloccata finché la valutazione può essere attiva o non confermata."
-                    : "Candidate file change is blocked while evaluation may be active or unconfirmed.";
-                RenderCandidates();
+                if (Owns()) _status.Text = notStarted;
                 return;
             }
-            if (!_candidateDownloadInFlight.Add(selectedCandidate.Key)) return;
+            if (!_candidateDownloadInFlight.Add(frozen.Key)) return;
+
             InvalidateCandidateUtilityComparisons();
-            RenderCandidates();
+            if (cardSource is not null) cardSource.IsEnabled = false;
+            else RenderCandidates(); // The suggestion lives in its separate surface.
+            long scope = _candidateUtilityStateVersion;
+            bool Current() => Owns() && OwnsCore() && !_catalogStale && !_refreshBusy && !GamingManager.Current.IsActive
+                && scope == _candidateUtilityStateVersion && _candidateUtilityCompareInFlight.Count == 0
+                && (suggestion is not { } source || source.Current())
+                && !IsCandidateEvaluationFileMutationBlocked(frozen.Key) && !_candidateDownloadUnknown.Contains(frozen.Key)
+                && !_downloadJobs.Any(job => IsActive(job) && string.Equals(job.FileName, frozen.ManagedFileName,
+                    StringComparison.OrdinalIgnoreCase)) && Capture() == frozen;
+
+            bool dispatched = false, declinedBeforeSend = false;
+            ModelDownloadStatus? receipt = null;
+            void Unconfirmed()
+            {
+                if (dispatched) _candidateDownloadUnknown.Add(frozen.Key);
+                if (Owns()) _status.Text = dispatched ? unconfirmed : notStarted;
+            }
+
             try
             {
-                ModelDiscoveryCandidate? candidate = _discoveryCatalog?.Candidates.FirstOrDefault(item =>
-                    string.Equals(item.Key, selectedCandidate.Key, StringComparison.Ordinal)
-                    && item.Lifecycle == "Candidate" && item.Disposition == "active");
-                string? managedFileName = candidate == null ? null : CandidateManagedFileName(candidate);
-                if (candidate == null || managedFileName == null
-                    || !IsCandidatePinnedSourceValid(candidate, managedFileName)
-                    || (suggestion is { } exact && (!ReferenceEquals(candidate, selectedCandidate)
-                        || candidate.DeclaredSizeBytes is not long size || !exact.File.Pin.Matches(candidate.DeclaredSha256, size))))
-                {
-                    _status.Text = StartItalian
-                        ? "L'identità del candidato è cambiata o non è stato possibile verificarla. Aggiorna i candidati; nessun download avviato."
-                        : "Candidate identity changed or could not be verified. Refresh candidates; no download was started.";
-                    return;
-                }
-
-                if (ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, candidate, DateTime.UtcNow)
-                    is not DateTime metadataObservedUtc)
-                {
-                    _status.Text = StartItalian
-                        ? "I metadati della licenza del candidato non hanno un orario di osservazione verificato. Aggiorna i candidati prima del download."
-                        : "Candidate licence metadata has no verified observation time. Refresh candidates before downloading.";
-                    return;
-                }
-
-                ModelLicenseConsentPolicy.Decision licenseDecision = ModelLicenseConsentPolicy.Evaluate(
-                    candidate.DeclaredLicense, metadataRetrieved: true, metadataObservedUtc: metadataObservedUtc);
-#if DEBUG
-                _candidateStagingFixtureTransferAccepted = false;
-#endif
-                bool suggestionRetiredBeforeSend = false;
-                ModelDownloadStatus? suggestionReceipt = null;
-                bool queued = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
-                    XamlRoot,
-                    candidate.RepoId,
-                    managedFileName,
-                    licenseDecision,
-                    candidate.Revision,
-                    async (revision, licenseEvidence) =>
+                if (!Current()) { Unconfirmed(); return; }
+                ModelLicenseConsentPolicy.Decision license = ModelLicenseConsentPolicy.Evaluate(frozen.File.PublisherLicense,
+                    metadataRetrieved: true, metadataObservedUtc: frozen.File.ObservedUtc);
+                bool confirmed = await ModelLicenseConsentPrompt.ConfirmAndStartAtRevisionAsync(
+                    root, frozen.RepoId, frozen.ManagedFileName, license, frozen.File.Revision,
+                    async (revision, evidence) =>
                     {
+                        if (revision != frozen.File.Revision || !Current()) { declinedBeforeSend = true; return; }
 #if DEBUG
-                        if (IsCandidateStagingFixtureKey(candidate.Key))
+                        if (fixture)
                         {
-                            StageCandidateFixtureInMemory(candidate, managedFileName, licenseEvidence);
+                            StageCandidateFixtureInMemory(selectedCandidate, frozen.ManagedFileName, evidence);
                             _candidateStagingFixtureTransferAccepted = true;
                             return;
                         }
 #endif
-                        SetBusy(true, StartItalian ? "Avvio del download del candidato bloccato…" : "Starting pinned Candidate download…");
-                        try
-                        {
-                            if (!string.Equals(revision, candidate.Revision, StringComparison.Ordinal))
-                                throw new InvalidDataException("The reviewed Candidate revision changed before the download started.");
-                            if (suggestion is { } exactSuggestion)
-                            {
-                                if (!exactSuggestion.Current()) { suggestionRetiredBeforeSend = true; return; }
-                                suggestionReceipt = await ModelDownloadClient.Current.StartReviewedCandidateDownloadAsync(
-                                    candidate.Key, licenseEvidence, exactSuggestion.File.Pin, exactSuggestion.Peer, CancellationToken.None);
-                            }
-                            else
-                                await ModelDownloadClient.Current.StartCandidateDownloadAsync(
-                                    candidate.Key, licenseEvidence, CancellationToken.None);
-                        }
-                        finally { SetBusy(false, string.Empty); }
-                    });
+                        _status.Text = T("Starting reviewed Candidate download…", "Avvio del download del candidato esaminato…");
+                        UpdateActivityBarVisibility();
+                        if (!Current()) { declinedBeforeSend = true; return; }
+                        dispatched = true;
+                        receipt = await ModelDownloadClient.Current.StartReviewedCandidateDownloadAsync(
+                            frozen.Key, evidence, frozen.File.Pin, peer!, CancellationToken.None);
+                    }, exactPublisher: cardSource is not null ? frozen.File.Pin : null);
 
-                if (suggestionRetiredBeforeSend || (suggestion is { } currentSuggestion && !currentSuggestion.Current())) return;
-                if (!queued)
+                if (declinedBeforeSend || !Current()) { Unconfirmed(); return; }
+                if (!confirmed)
                 {
-                    _status.Text = StartItalian ? "Download del candidato annullato. Nessun trasferimento avviato." : "Candidate download cancelled. No transfer was started.";
+                    _status.Text = T("Candidate download cancelled. No transfer was started.",
+                        "Download del candidato annullato. Nessun trasferimento avviato.");
                     return;
                 }
-
 #if DEBUG
                 if (_candidateStagingFixtureTransferAccepted)
                 {
-                    RenderCandidates();
                     _status.Text = "UI fixture staged a synthetic managed Candidate after consent. No network transfer or model execution occurred.";
                     return;
                 }
 #endif
-                if (suggestion is { } reviewedSuggestion)
+                if (frozen.ReadReceipt(receipt) is not { } state)
+                { Unconfirmed(); return; }
+
+                _downloadJobs = _downloadJobs.Where(job => job.Id != receipt!.Id).Append(receipt!).ToList();
+                RenderDownloads(_downloadJobs);
+                UpdateDownloadPolling(_downloadJobs);
+                _status.Text = state switch
                 {
-                    if (reviewedSuggestion.File.ReadReceipt(suggestionReceipt, managedFileName) is not { } state)
-                    {
-                        _candidateDownloadUnknown.Add(candidate.Key);
-                        _status.Text = T("Core did not confirm the exact download. Refresh Model Hub before retrying.",
-                            "Core non ha confermato il download esatto. Aggiorna il Centro modelli prima di riprovare.");
-                        return;
-                    }
-                    var receipt = suggestionReceipt!;
-                    _downloadJobs = _downloadJobs.Where(job => job.Id != receipt.Id).Append(receipt).ToList();
-                    RenderDownloads(_downloadJobs);
-                    UpdateDownloadPolling(_downloadJobs);
-                    _status.Text = state switch
-                    {
-                        "completed" => T("The exact candidate file is already complete and verified.", "Il file esatto è già completo e verificato."),
-                        "failed" or "cancelled" => T("The exact download did not start or did not complete. See Downloads.", "Il download esatto non è partito o non è terminato. Controlla Download."),
-                        _ => T("Core confirmed this exact transfer. See Downloads for its current status.", "Core ha confermato questo trasferimento esatto. Controlla Download per lo stato.")
-                    };
-                    return;
-                }
-                await RefreshAllAsync();
-                _status.Text = StartItalian
-                    ? "Download del candidato bloccato in coda. La valutazione rimane disabilitata fino a quando la provenienza e i byte del file completato non corrispondono."
-                    : "Pinned Candidate download queued. Evaluation remains disabled until the completed file's provenance and bytes match.";
+                    "completed" => T("The exact candidate file is already complete and verified.", "Il file esatto è già completo e verificato."),
+                    "failed" or "cancelled" => T("The exact download did not start or did not complete. See Downloads.", "Il download esatto non è partito o non è terminato. Controlla Download."),
+                    _ => T("Core confirmed this exact transfer. See Downloads for its current status.", "Core ha confermato questo trasferimento esatto. Controlla Download per lo stato.")
+                };
             }
-            catch (Exception ex)
-            {
-                if (suggestion is { } activeSuggestion)
-                {
-                    if (activeSuggestion.Current())
-                        _status.Text = T("Core did not confirm the exact download. Check Downloads or refresh Model Hub before retrying.",
-                            "Core non ha confermato il download esatto. Controlla Download o aggiorna il Centro modelli prima di riprovare.");
-                    _candidateDownloadUnknown.Add(selectedCandidate.Key);
-                    return;
-                }
-                bool reconciled = await ReconcileCandidateDownloadStateAsync(selectedCandidate.Key);
-                if (!reconciled)
-                    _candidateDownloadUnknown.Add(selectedCandidate.Key);
-                _status.Text = reconciled
-                    ? (StartItalian
-                        ? "La risposta di avvio del candidato non è stata confermata (" + LimitDisplay(ex.Message, 180) + "). La coda di Core e la libreria gestita sono state aggiornate; riprovare è sicuro se non è attivo alcun trasferimento corrispondente."
-                        : "Candidate start response was not confirmed (" + LimitDisplay(ex.Message, 180) + "). The Core queue and managed library were refreshed; retry is safe if no matching transfer is active.")
-                    : (StartItalian
-                        ? "Lo stato di avvio del candidato è sconosciuto perché non è stato possibile aggiornare la coda di Core. PaRuX ha bloccato un altro avvio fino a quando il Model Hub non potrà riconciliarlo. Dettagli: " + LimitDisplay(ex.Message, 180)
-                        : "Candidate start status is unknown because the Core queue could not be refreshed. PaRuX has blocked another start until Model Hub can reconcile it. Details: " + LimitDisplay(ex.Message, 180));
-            }
+            catch (Exception) { Unconfirmed(); }
             finally
             {
-                _candidateDownloadInFlight.Remove(selectedCandidate.Key);
-                RenderCandidates();
-            }
-        }
-
-        private async Task<bool> ReconcileCandidateDownloadStateAsync(string candidateKey)
-        {
-            try
-            {
-                List<ModelDownloadStatus> downloads = await ModelDownloadClient.Current.ListDownloadsAsync(CancellationToken.None);
-                List<ManagedModelInfo> installed = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
-                _downloadJobs = downloads;
-                _managedModels = installed;
-                _candidateDownloadUnknown.Remove(candidateKey);
-                RenderDownloads(downloads);
-                RenderInstalled(installed);
-                RenderCandidates();
-                UpdateDownloadPolling(downloads);
-                return true;
-            }
-            catch
-            {
-                _candidateDownloadUnknown.Add(candidateKey);
-                RenderCandidates();
-                return false;
+                _candidateDownloadInFlight.Remove(frozen.Key);
+                if (Owns()) RenderCandidates();
             }
         }
 
@@ -5388,7 +5337,7 @@ namespace PaRuX.Views
             var candidate = new ModelDiscoveryCandidate
             {
                 Key = key, RepoId = repoId, Revision = revision, RepoFilePath = fileName,
-                PinnedUrl = source, DeclaredLicense = "custom-research-only", DeclaredSizeBytes = 1_234_567,
+                PinnedUrl = source, DeclaredLicense = "custom-research-only", DeclaredSizeBytes = 1_234_567, DeclaredSha256 = new string('e', 64),
                 Lifecycle = "Candidate",
                 Disposition = fixtureIgnored ? "ignored" : "active",
                 FirstSeenUtc = fixtureObservedUtc,
@@ -5623,6 +5572,7 @@ namespace PaRuX.Views
                 LastSuccessUtc = now,
                 Candidates = new List<ModelDiscoveryCandidate> { candidate }
             };
+            _catalogStale = false;
             _managedModels.Clear();
             _downloadJobs.Clear();
             _candidateJobIds.Clear();

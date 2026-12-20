@@ -747,17 +747,6 @@ namespace PaRuX.Services
                 HttpMethod.Post, "/api/v1/models/downloads", request, ct).ConfigureAwait(false);
         }
 
-        /// <summary>Starts an explicit, pinned Candidate transfer. The Core resolves the file from its catalogue.</summary>
-        public Task<ModelDownloadStatus> StartCandidateDownloadAsync(
-            string candidateKey, ModelDownloadLicenseEvidence licenseEvidence, CancellationToken ct)
-        {
-            if (string.IsNullOrWhiteSpace(candidateKey)) throw new ArgumentException("A Candidate key is required.", nameof(candidateKey));
-            if (licenseEvidence == null) throw new ArgumentNullException(nameof(licenseEvidence));
-            return SendAsync<ModelDownloadStatus>(HttpMethod.Post,
-                "/api/v1/models/discovery/" + Uri.EscapeDataString(candidateKey) + "/downloads",
-                new StartCandidateDownloadRequest { LicenseEvidence = licenseEvidence }, ct);
-        }
-
         internal async Task<ModelDownloadStatus> StartReviewedCandidateDownloadAsync(
             string key, ModelDownloadLicenseEvidence licence, CandidateUtilityReviewedPublisherPin pin,
             WorkflowQueueIdentity reviewedCore, CancellationToken ct)
@@ -767,7 +756,8 @@ namespace PaRuX.Services
             var receipt = await MediaCheckpointsClient.SendReviewedAsync<ModelDownloadStatus>(reviewedCore,
                 "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/downloads",
                 new StartCandidateDownloadRequest { LicenseEvidence = licence, ReviewedPublisherPin = pin },
-                ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(30),
+                readResponse: ReviewedCandidateCardTransfer.ReadReplyAsync).ConfigureAwait(false);
             RequireReviewedRecommendationCore(reviewedCore, ct);
             return receipt;
         }

@@ -44,7 +44,8 @@ namespace PaRuX.Views
             string fileName,
             ModelLicenseConsentPolicy.Decision decision,
             string? revision,
-            Func<string, ModelDownloadLicenseEvidence, Task> startDownload)
+            Func<string, ModelDownloadLicenseEvidence, Task> startDownload,
+            CandidateUtilityReviewedPublisherPin? exactPublisher = null)
         {
             string? normalizedRevision = ModelRevisionIdentity.Normalize(revision);
             if (normalizedRevision == null) return await ShowRevisionUnavailableAsync(xamlRoot);
@@ -52,7 +53,7 @@ namespace PaRuX.Views
 
             return await ConfirmAndStartCoreAsync(
                 xamlRoot, repoId, fileName, decision, normalizedRevision,
-                evidence => startDownload(normalizedRevision, evidence));
+                evidence => startDownload(normalizedRevision, evidence), exactPublisher);
         }
 
         private static async Task<bool> ConfirmAndStartCoreAsync(
@@ -61,8 +62,10 @@ namespace PaRuX.Views
             string fileName,
             ModelLicenseConsentPolicy.Decision decision,
             string revision,
-            Func<ModelDownloadLicenseEvidence, Task> startDownload)
+            Func<ModelDownloadLicenseEvidence, Task> startDownload,
+            CandidateUtilityReviewedPublisherPin? exactPublisher)
         {
+            if (exactPublisher is not null && !exactPublisher.IsValid()) return false;
             if (startDownload == null) throw new ArgumentNullException(nameof(startDownload));
             ModelDownloadLicenseEvidence evidence = new()
             {
@@ -73,6 +76,19 @@ namespace PaRuX.Views
             };
             if (!decision.RequiresReview)
             {
+                if (exactPublisher is not null)
+                {
+                    var exact = new ContentDialog
+                    {
+                        XamlRoot = xamlRoot,
+                        Title = T("Review exact Candidate file", "Esamina il file esatto del candidato"),
+                        Content = ExactFileDetails(repoId, fileName, revision, exactPublisher, includeRevision: true),
+                        PrimaryButtonText = T("Download selected file", "Scarica il file selezionato"),
+                        CloseButtonText = T("Cancel", "Annulla"),
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    if (await exact.ShowAsync() != ContentDialogResult.Primary) return false;
+                }
                 await startDownload(evidence);
                 return true;
             }
@@ -104,6 +120,9 @@ namespace PaRuX.Views
                 FontSize = 12,
                 Opacity = 0.82
             });
+
+            if (exactPublisher is not null)
+                content.Children.Add(ExactFileDetails(repoId, fileName, revision, exactPublisher, includeRevision: false));
 
             Uri? modelCardUri = ModelLicenseConsentPolicy.GetModelCardUri(repoId, revision);
             if (modelCardUri != null)
@@ -165,6 +184,17 @@ namespace PaRuX.Views
             await startDownload(evidence);
             return true;
         }
+
+        private static TextBlock ExactFileDetails(string repoId, string fileName, string revision,
+            CandidateUtilityReviewedPublisherPin pin, bool includeRevision) => new()
+        {
+            Text = repoId + " · " + fileName + "\n"
+                + (includeRevision ? T("Selected immutable repository revision: ", "Revisione immutabile del repository selezionata: ")
+                    + revision + "\n" : string.Empty)
+                + T("Expected bytes: ", "Byte attesi: ") + pin.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "\nSHA-256: " + pin.Sha256,
+            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+        };
 
         private static async Task<bool> ShowRevisionUnavailableAsync(XamlRoot xamlRoot)
         {

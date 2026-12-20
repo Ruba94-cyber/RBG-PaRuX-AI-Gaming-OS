@@ -1659,6 +1659,11 @@ public sealed class SmokeTests
             }, "pinned Candidate revision in the licence review dialog");
             Assert.Contains("Selected immutable repository revision: " + fixtureRevision,
                 revisionText!.Properties.Name.ValueOrDefault, StringComparison.Ordinal);
+            UiWait.For(() => app.FindRawDescendant(app.MainWindow, element =>
+                element.Properties.ControlType.ValueOrDefault == ControlType.Text
+                && element.Properties.Name.ValueOrDefault.Contains("Expected bytes: 1234567", StringComparison.Ordinal)
+                && element.Properties.Name.ValueOrDefault.Contains("SHA-256: " + new string('e', 64), StringComparison.Ordinal)) is not null,
+                "exact publisher size and digest in the consent dialog");
             AutomationElement? observedText = null;
             UiWait.For(() =>
             {
