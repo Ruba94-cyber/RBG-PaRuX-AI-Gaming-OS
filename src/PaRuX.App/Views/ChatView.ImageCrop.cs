@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -145,6 +146,14 @@ public sealed partial class ChatView
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new Viewbox { MaxWidth = previewWidth, MaxHeight = previewHeight, Child = canvas });
             content.Children.Add(info);
+            var selectionStatus = new TextBlock
+            {
+                Text = T("No area selected.", "Nessuna area selezionata."),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(selectionStatus, "Chat_ImageCrop_SelectionStatus");
+            AutomationProperties.SetLiveSetting(selectionStatus, AutomationLiveSetting.Polite);
+            content.Children.Add(selectionStatus);
             if (opaqueCover)
                 content.Children.Add(new TextBlock
                 {
@@ -399,7 +408,12 @@ public sealed partial class ChatView
                         reviewedLasso = trace.ToArray();
                         Select(bounds);
                     }
-                    else { ClearLasso(); Select(null); }
+                    else
+                    {
+                        bool outlineTooComplex = overflow;
+                        ClearLasso();
+                        Select(null, outlineTooComplex);
+                    }
                 }
                 else
                 {
@@ -562,7 +576,7 @@ public sealed partial class ChatView
                 {
                     overflow = true;
                     lassoBorder.Visibility = Visibility.Collapsed;
-                    info.Text = T("Outline too complex. Release and draw a shorter outline.", "Contorno troppo complesso. Rilascia e disegnane uno più breve.");
+                    RefreshSelectionStatus(null, useLasso: true, useOval: false, outlineTooComplex: true);
                     return;
                 }
                 trace.Add(point);
@@ -613,7 +627,7 @@ public sealed partial class ChatView
                     && ChatImageCropGeometry.CenteredCustomAspect(width, height, customAspect.Text).HasValue;
             }
 
-            void Select(ChatImageCropBounds? area)
+            void Select(ChatImageCropBounds? area, bool outlineTooComplex = false)
             {
                 selected = area;
                 bool useLasso = lasso.IsChecked == true;
@@ -643,25 +657,49 @@ public sealed partial class ChatView
 
                 dialog.IsSecondaryButtonEnabled = !opaqueCover && area is { } region && !pointerId.HasValue
                     && ChatImageRegionPixels.Supports(width, height, region) && !GamingManager.Current.IsActive;
-                if (area is not { } rectangle)
+                if (area is { } rectangle)
                 {
-                    info.Text = useLasso
-                        ? T("Draw an outline and release to close it.", "Disegna un contorno e rilascia per chiuderlo.")
-                        : T("Choose an area inside the image.", "Seleziona un’area all’interno dell’immagine.");
-                    return;
+                    if (useLasso)
+                        lassoBorder.Fill = lassoFill;
+                    else
+                    {
+                        Shape outline = useOval ? ovalBorder : border;
+                        Canvas.SetLeft(outline, rectangle.X * (double)previewWidth / width);
+                        Canvas.SetTop(outline, rectangle.Y * (double)previewHeight / height);
+                        outline.Width = rectangle.Width * (double)previewWidth / width;
+                        outline.Height = rectangle.Height * (double)previewHeight / height;
+                    }
                 }
-                if (useLasso)
-                {
-                    lassoBorder.Fill = lassoFill;
-                    info.Text = T("Only the outlined area will be edited.", "Verrà modificata solo l’area delimitata.");
-                    return;
-                }
-                Shape outline = useOval ? ovalBorder : border;
-                Canvas.SetLeft(outline, rectangle.X * (double)previewWidth / width);
-                Canvas.SetTop(outline, rectangle.Y * (double)previewHeight / height);
-                outline.Width = rectangle.Width * (double)previewWidth / width;
-                outline.Height = rectangle.Height * (double)previewHeight / height;
-                info.Text = FormattableString.Invariant($"{rectangle.Width} × {rectangle.Height} px");
+                RefreshSelectionStatus(area, useLasso, useOval, outlineTooComplex);
+            }
+
+            void RefreshSelectionStatus(ChatImageCropBounds? area, bool useLasso, bool useOval, bool outlineTooComplex)
+            {
+                // Describe settled selections, not every pointer sample. Report the lasso limit once.
+                bool OwnsStatus() => (!pointerId.HasValue || outlineTooComplex) && CanEditSelection();
+                if (!OwnsStatus()) return;
+                string message = area is not { } bounds
+                    ? useLasso && outlineTooComplex
+                        ? T("Outline too complex. Draw a shorter outline.", "Contorno troppo complesso. Disegna un contorno più breve.")
+                        : useLasso
+                            ? T("Draw an outline and release to close it.", "Disegna un contorno e rilascia per chiuderlo.")
+                            : T("No area selected.", "Nessuna area selezionata.")
+                    : useLasso
+                        ? T("Outline selected. Only the outlined area will be edited.",
+                            "Contorno selezionato. Verrà modificata solo l’area delimitata.")
+                        : useOval
+                            ? T($"Oval bounds: left {bounds.X}, top {bounds.Y}, width {bounds.Width}, height {bounds.Height} pixels.",
+                                $"Ingombro ovale: sinistra {bounds.X}, alto {bounds.Y}, larghezza {bounds.Width}, altezza {bounds.Height} pixel.")
+                            : T($"Rectangle: left {bounds.X}, top {bounds.Y}, width {bounds.Width}, height {bounds.Height} pixels.",
+                                $"Rettangolo: sinistra {bounds.X}, alto {bounds.Y}, larghezza {bounds.Width}, altezza {bounds.Height} pixel.");
+                if (selectionStatus.Text == message) return;
+                selectionStatus.Text = message;
+                if (!selectionStatus.IsLoaded || !OwnsStatus()
+                    || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+                var peer = FrameworkElementAutomationPeer.FromElement(selectionStatus)
+                    ?? FrameworkElementAutomationPeer.CreatePeerForElement(selectionStatus);
+                if (OwnsStatus() && selectionStatus.Text == message)
+                    peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

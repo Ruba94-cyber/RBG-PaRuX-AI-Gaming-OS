@@ -1,3 +1,9 @@
+## 2026-12-20 — Expose settled image selections in the crop review
+
+Exact crop selection/status callbacks with inert UI, actual linked crop geometry and wiring checks passed 77/77 versus 66/77 on the exact original path. Existing copy/cover explanations remain visible; a separate localized status reports the settled bounds or outline and requests a polite UI Automation update only while current. No extra event is requested for routine drag samples or repeated status, and a lasso limit notice remains through release. See [Microsoft live-change accessibility guidance](https://learn.microsoft.com/en-us/accessibility-tools-docs/items/uwpxaml/text_livesetting). Native WinUI, screen readers/DPI and actual image saves remain NOT RUN.
+
+Integration range base `dba3716`.
+
 ## 2026-12-20 — Accept official Go zero-value selectors for Ollama Show
 
 Actual linked ASP.NET Show response, model-catalog, configured details and projector/capability replay passed 52/52 versus 46/52 on the exact original path. Both full official Go ShowRequest shapes resolve their single nonempty selector, while duplicate, whitespace-only, null and conflicting selectors remain invalid and unadvertised or ambiguous catalog matches remain 404. See the [official Go request schema](https://github.com/ollama/ollama/blob/main/api/types.go#L3635-L3655). Other Show controls and Generate are unchanged. SDK network, actual Ollama, inference and Windows remain NOT RUN.
