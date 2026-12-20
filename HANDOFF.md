@@ -1,3 +1,9 @@
+## 2026-12-20 — Recover a displaced Corporate portable Chat choice
+
+Actual linked ASP.NET owner routes and disposable selection/persistence replay passed 21/21, including the separately extracted actual atomic writer and manual lease. Exact Desktop callback/client replay passed 27/27, and unchanged Web browser policy replay passed 4/4. The owner-only action requires explicit confirmation, a positively unavailable pinned choice, the existing ordinary local marked starter and observed CPU package, and exact reread of the intended durable role change. Present but uncertain selections do not qualify. No generic reset, fallback call, network, import or model launch. Actual Windows package signatures, WinUI, inference and complete native acceptance remain NOT RUN.
+
+Integration range base `d588df4`.
+
 ## 2026-12-20 — Review exact publisher bytes before Advanced Candidate transfer
 
 Actual linked transfer/strict receipt and explicit card callback replays passed 108/108, with the matched original handler subset passing 61/79. An independent production consent dialog replay passed 5/5 versus 0/5 on the original path. It verifies the displayed revision, size and digest for permissive and custom terms, no send for invalid or declined review, no stale scope or changed Core/file use, and no resubmission after an admitted-but-unconfirmed response. The download remains explicit and no permissions or alternative deployment route are added. Actual native WinUI, downloads, socket and model activation remain NOT RUN.

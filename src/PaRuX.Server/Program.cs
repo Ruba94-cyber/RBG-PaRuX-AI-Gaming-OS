@@ -4448,6 +4448,8 @@ app.MapDelete("/api/v1/models/roles/{role}/adapter", (string role) =>
     return Results.Ok(DescribeTextRole(normalized, null));
 }).RequireDesktopOwner();
 
+app.MapCorporateChatRecovery();
+
 app.MapPost("/api/v1/models/roles/{role}/reset", (string role) =>
 {
     string? normalized = LocalAiPaths.NormalizeTextRole(role);

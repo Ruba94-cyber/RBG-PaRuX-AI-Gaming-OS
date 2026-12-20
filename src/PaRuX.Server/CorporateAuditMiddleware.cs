@@ -81,6 +81,7 @@ internal static class CorporateAuditMiddleware
         // Owner model bindings only. Role/adapter names and model paths are not audit fields.
         ["POST /api/v1/models/roles/{role}"] = "model.role_binding.set.request",
         ["POST /api/v1/models/roles/{role}/reset"] = "model.role_binding.reset.request",
+        ["POST /api/v1/models/corporate-chat-recovery"] = "model.role_binding.packaged_recovery.request",
         ["POST /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_set.request",
         ["DELETE /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_clear.request",
         // A utility-policy request changes comparison policy only; never audit its scope or measured data.

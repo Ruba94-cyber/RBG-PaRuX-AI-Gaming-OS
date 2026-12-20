@@ -74,6 +74,9 @@ public sealed class WebSessionRouteDecisionTests : IDisposable
 
     [Theory]
     [InlineData("POST", "/api/v1/internet-not-the-route")]
+    [InlineData("POST", "/api/v1/models/corporate-chat-recovery/review")]
+    [InlineData("POST", "/api/v1/models/corporate-chat-recovery")]
+    [InlineData("POST", "/api/v1/knowledge/sources/fixture/index-reviewed")]
     [InlineData("DELETE", "/api/v1/skills/abc")]
     [InlineData("DELETE", "/api/v1/rag/sources/abc")]
     [InlineData("POST", "/api/v1/autopilot/runs/abc/approve")]

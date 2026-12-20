@@ -756,6 +756,18 @@ public static class LocalAiPaths
     private static string RoleOverridesPath => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "model-role-overrides.json");
 
+    internal static string CorporateChatRecoveryOverridePath => RoleOverridesPath;
+
+    // CorporateChatRecovery already holds ManualSelectionGate and verified the
+    // exact current file. Use the existing atomic writer and cache publication.
+    internal static void SaveReviewedCorporateChatRecovery(string path, Dictionary<string, string> roles)
+    {
+        if (!Monitor.IsEntered(OverrideWriteGate) || !CorporateMode.IsActive
+            || !string.Equals(path, RoleOverridesPath, StringComparison.Ordinal))
+            throw new InvalidDataException("Corporate Chat recovery no longer owns its save boundary.");
+        SaveOverrides(path, roles);
+    }
+
     /// <summary>Per-model context choices, written by <see cref="ContextPreferenceStore"/>. Its own
     /// file rather than a section of the role overrides: a context preference outlives any role
     /// assignment, and a model can carry one without being assigned to a role at all.</summary>

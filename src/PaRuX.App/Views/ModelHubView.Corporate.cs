@@ -120,6 +120,75 @@ namespace PaRuX.Views
             recheck.Click += async (_, _) => await CheckFilesAsync();
             panel.Children.Add(recheck);
 
+            var recover = new Button
+            {
+                Content = it ? "Ripristina il modello Chat del pacchetto…" : "Recover the packaged Chat default…",
+                MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
+            };
+            AutomationProperties.SetAutomationId(recover, "ModelHub_Corporate_RecoverChat_Button");
+            recover.Click += async (_, _) =>
+            {
+                if (recover.XamlRoot is not { } origin || !recover.IsEnabled) return;
+                int revision = ++_corporateImportRevision;
+                bool OwnsVisit() => !App.IsShuttingDown && CorporateMode.IsActive && IsLoaded && recover.IsLoaded
+                    && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Start
+                    && revision == _corporateImportRevision && ReferenceEquals(origin, XamlRoot)
+                    && ReferenceEquals(origin, recover.XamlRoot);
+                if (!OwnsVisit()) return;
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } core)
+                {
+                    status.Text = it ? "Core locale non disponibile. Riapri PaRuX prima di riprovare."
+                        : "The local Core is unavailable. Reopen PaRuX before trying again.";
+                    return;
+                }
+                bool OwnsReview() => OwnsVisit() && PaRuXServerController.TryReadReviewedCoreIdentity() == core;
+                recover.IsEnabled = false;
+                try
+                {
+                    var review = await CorporateChatRecoveryClient.ReviewAsync(core, CancellationToken.None);
+                    if (!OwnsReview()) return;
+                    if (review is null)
+                    {
+                        status.Text = it
+                            ? "Ripristino non disponibile: serve una scelta portable non più disponibile e un modello del pacchetto locale verificabile. La verifica non modifica le impostazioni."
+                            : "Recovery is not available: an unavailable portable selection and a verifiable local packaged model are required. The check does not change settings.";
+                        return;
+                    }
+                    var confirm = new ContentDialog
+                    {
+                        XamlRoot = origin,
+                        Title = it ? "Rilasciare la scelta Chat non più disponibile?" : "Release the unavailable Chat selection?",
+                        Content = new TextBlock
+                        {
+                            Text = review.StarterName + "\n\n" + (it
+                                ? "La prossima Chat userà le normali impostazioni di avvio del pacchetto locale. Nessun file verrà eliminato, scaricato o avviato ora."
+                                : "The next Chat will use the normal local package startup settings. No file is deleted, downloaded or launched now."),
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        PrimaryButtonText = it ? "Ripristina il predefinito" : "Restore packaged default",
+                        CloseButtonText = it ? "Annulla" : "Cancel",
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    AutomationProperties.SetAutomationId(confirm, "ModelHub_Corporate_RecoverChat_Confirm");
+                    if (await confirm.ShowAsync() != ContentDialogResult.Primary || !OwnsReview()) return;
+                    bool saved = await CorporateChatRecoveryClient.ApplyAsync(core, review, CancellationToken.None);
+                    if (!OwnsReview()) return;
+                    status.Text = saved
+                        ? (it ? "Predefinito locale ripristinato. Nessun modello è stato avviato." : "Packaged default restored. No model was started.")
+                        : RecoveryUnconfirmed();
+                }
+                catch (Exception)
+                {
+                    if (OwnsVisit()) status.Text = RecoveryUnconfirmed();
+                }
+                finally { recover.IsEnabled = true; }
+
+                string RecoveryUnconfirmed() => it
+                    ? "Modifica non confermata. Controlla la scelta Chat prima di riprovare."
+                    : "The change was not confirmed. Check the Chat selection before trying again.";
+            };
+            panel.Children.Add(recover);
+
             var import = new Button
             {
                 Content = it ? "Importa file GGUF…" : "Import GGUF file…",

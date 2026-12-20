@@ -436,6 +436,8 @@ public sealed class CorporateAuditMiddlewareTests
     [Theory]
     [InlineData("POST", "/api/v1/models/roles/{role}", "set", 200, "success http=200")]
     [InlineData("POST", "/api/v1/models/roles/{role}/reset", "reset", 409, "rejected http=409")]
+    [InlineData("POST", "/api/v1/models/corporate-chat-recovery", "packaged_recovery", 200, "success http=200")]
+    [InlineData("POST", "/api/v1/models/corporate-chat-recovery", "packaged_recovery", 409, "rejected http=409")]
     [InlineData("POST", "/api/v1/models/roles/{role}/adapter", "adapter_set", 400, "rejected http=400")]
     [InlineData("DELETE", "/api/v1/models/roles/{role}/adapter", "adapter_clear", 403, "denied http=403")]
     public async Task Model_role_binding_audits_only_the_http_outcome(

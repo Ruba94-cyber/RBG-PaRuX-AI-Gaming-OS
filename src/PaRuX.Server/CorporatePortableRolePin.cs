@@ -38,27 +38,54 @@ internal static class CorporatePortableRolePin
 
     internal static string? Resolve(string modelsRoot, string value)
     {
-        if (!value.StartsWith(Prefix, StringComparison.Ordinal) || value.Length is < 55 or > 330 || !Path.IsPathFullyQualified(modelsRoot)) return null;
-        string[] fields = value[Prefix.Length..].Split(':');
-        if (fields.Length != 3 || !ValidId(fields[0]) || !SimpleLeaf(fields[2])
-            || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out long size)
-            || fields[1] != size.ToString(CultureInfo.InvariantCulture)
-            || !CorporateModelImportPolicy.IsAcceptableModel(fields[2], size))
-            return null;
+        if (!TryReadPin(value, out var pin) || !Path.IsPathFullyQualified(modelsRoot)) return null;
         try
         {
             string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsRoot));
             // Never probe the named model until the independent library marker matches.
-            if (ReadLibrary(root, out _) != fields[0]) return null;
-            string target = Path.Combine(root, fields[2]);
-            return CorporateModelImportPolicy.IsMaterializedLocalSource(target) && new FileInfo(target).Length == size
+            if (ReadLibrary(root, out _) != pin.Library) return null;
+            string target = Path.Combine(root, pin.Leaf);
+            return CorporateModelImportPolicy.IsMaterializedLocalSource(target) && new FileInfo(target).Length == pin.Size
                 && CorporateModelImportPolicy.HasGgufHeader(target)
-                && ReadLibrary(root, out _) == fields[0] ? target : null;
+                && ReadLibrary(root, out _) == pin.Library ? target : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return null;
         }
+    }
+
+    // Failure to open/parse an existing file is not proof it is absent. A
+    // displaced library or a positively absent named file can be reviewed;
+    // a loading, locked, malformed, redirected or otherwise uncertain one cannot.
+    internal static bool IsConfirmedUnavailable(string modelsRoot, string value)
+    {
+        if (!TryReadPin(value, out var pin) || !Path.IsPathFullyQualified(modelsRoot)) return false;
+        try
+        {
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsRoot));
+            string? library = ReadLibrary(root, out bool missing);
+            if (library != pin.Library)
+                return missing || library is not null;
+            try { _ = File.GetAttributes(Path.Combine(root, pin.Leaf)); }
+            catch (FileNotFoundException) { return ReadLibrary(root, out _) == pin.Library; }
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return false; }
+    }
+
+    private static bool TryReadPin(string value, out (string Library, string Leaf, long Size) pin)
+    {
+        pin = default;
+        if (!value.StartsWith(Prefix, StringComparison.Ordinal) || value.Length is < 55 or > 330) return false;
+        string[] fields = value[Prefix.Length..].Split(':');
+        if (fields.Length != 3 || !ValidId(fields[0]) || !SimpleLeaf(fields[2])
+            || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out long size)
+            || fields[1] != size.ToString(CultureInfo.InvariantCulture)
+            || !CorporateModelImportPolicy.IsAcceptableModel(fields[2], size)) return false;
+        pin = (fields[0], fields[2], size);
+        return true;
     }
 
     private static string GetOrCreateLibrary(string root)
