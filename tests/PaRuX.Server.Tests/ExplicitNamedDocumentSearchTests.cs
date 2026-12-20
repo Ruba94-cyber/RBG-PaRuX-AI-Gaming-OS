@@ -73,6 +73,101 @@ public sealed class ExplicitNamedDocumentSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task Quoted_relative_path_selects_one_exact_conflicting_file_inside_the_same_source()
+    {
+        const string filename = "report.txt";
+        var rag = Store();
+        var index = Index();
+        string folder = Child("documents"), other = Child("other-documents");
+        Directory.CreateDirectory(Path.Combine(folder, "team-a"));
+        Directory.CreateDirectory(Path.Combine(folder, "team-b"));
+        Directory.CreateDirectory(Path.Combine(other, "team-a"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "team-a", filename), Identifier + ": check blue proof before release.");
+        await File.WriteAllTextAsync(Path.Combine(folder, "team-b", filename), Identifier + ": check red proof before release.");
+        await File.WriteAllTextAsync(Path.Combine(other, "team-a", filename), Identifier + ": check yellow proof before release.");
+        string one = rag.AddSource(folder).Id, two = rag.AddSource(other).Id;
+        Assert.Equal(2, (await index.IndexFolderAsync(one, folder)).Indexed);
+        Assert.Equal(1, (await index.IndexFolderAsync(two, other)).Indexed);
+        using var service = Service(rag, index);
+
+        string Qualified(string path) => $"In the file \"{path}\", find {Identifier}.";
+        Assert.Empty(DocumentChatPlanner.Search(Qualified(filename), 6, [one], service));
+        Assert.Empty(DocumentChatPlanner.Search(Qualified("team-a/report.txt"), 6, [one, two], service));
+        Assert.Empty(DocumentChatPlanner.Search(Qualified("team-a/report.txt"), 6, null, service));
+        Assert.Empty(DocumentChatPlanner.Search(Qualified("TEAM-A/report.txt"), 6, [one], service)); // ordinal spelling
+        Assert.Empty(DocumentChatPlanner.Search(Qualified("team-b/report.txt"), 6, [two], service)); // no suffix / basename fallback
+        Assert.Empty(DocumentChatPlanner.Search(Qualified("some/team-a/report.txt"), 6, [one], service));
+        var answer = DocumentChatPlanner.Plan(Qualified("team-a/report.txt"), [one], service);
+        var hit = Assert.Single(answer.Hits);
+        Assert.Equal(DocumentChatKind.Deterministic, answer.Kind);
+        Assert.Equal(Path.Combine(folder, "team-a", filename), hit.FilePath);
+        Assert.Equal(one, hit.IndexedSourceId);
+        Assert.Contains("blue proof", answer.Text);
+        Assert.DoesNotContain("red proof", answer.Text);
+        Assert.DoesNotContain("yellow proof", answer.Text);
+        Assert.DoesNotContain(folder, Assert.Single(answer.Citations));
+        Assert.Contains("yellow proof", Assert.Single(DocumentChatPlanner.Search(Qualified("team-a\\report.txt"), 6, [two], service)).Text);
+        var unbound = DocumentChatPlanner.Plan(Qualified("team-a/report.txt"), answer.Hits);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, unbound.Kind);
+        Assert.Empty(unbound.Citations);
+        rag.SetSourceEnabled(one, false);
+        var retired = DocumentChatPlanner.Plan(Qualified("team-a/report.txt"), [one], service);
+        Assert.Empty(retired.Hits);
+        Assert.Empty(retired.Citations);
+    }
+
+    [Theory]
+    [InlineData("registry-aba")]
+    [InlineData("indexed-aba")]
+    [InlineData("different-citation")]
+    [InlineData("cancelled")]
+    public async Task Relative_evidence_cannot_escape_the_original_registry_and_index_snapshot(string change)
+    {
+        var rag = Store();
+        string db = Path.Combine(Child("knowledge"), "ii.db");
+        var index = new KnowledgeIndex(db, new KnowledgeIndexOptions { ThrottleMilliseconds = 0 });
+        string folder = Child("documents");
+        Directory.CreateDirectory(Path.Combine(folder, "team"));
+        string path = Path.Combine(folder, "team", "report.txt");
+        await File.WriteAllTextAsync(path, Identifier + ": keep the original inspection record.");
+        string source = rag.AddSource(folder).Id;
+        Assert.Equal(1, (await index.IndexFolderAsync(source, folder)).Indexed);
+        var selector = DocumentRelativeFileSelector.Parse("team/report.txt")!;
+        using var cancellation = new CancellationTokenSource();
+        IReadOnlyList<KnowledgeHit>? Query() => rag.WithEnabledDocumentSearch((_, roots) =>
+            index.SearchRelativeDocument(Identifier, selector, 6, roots, hits =>
+            {
+                var hit = Assert.Single(hits);
+                Assert.Equal(path, hit.FilePath);
+                if (change == "registry-aba")
+                {
+                    rag.SetSourceEnabled(source, false);
+                    rag.SetSourceEnabled(source, true);
+                }
+                else if (change == "indexed-aba")
+                {
+                    using var writer = new SqliteConnection("Data Source=" + db);
+                    writer.Open();
+                    using var cmd = writer.CreateCommand();
+                    cmd.CommandText = "UPDATE kn_files SET hash=$hash WHERE id=$id;";
+                    var hash = cmd.Parameters.AddWithValue("$hash", new string('a', 64));
+                    cmd.Parameters.AddWithValue("$id", hit.IndexedFileId);
+                    Assert.Equal(1, cmd.ExecuteNonQuery());
+                    hash.Value = hit.IndexedFileHash!;
+                    Assert.Equal(1, cmd.ExecuteNonQuery());
+                }
+                else if (change == "different-citation")
+                    return [hit with { FilePath = Path.Combine(folder, "other.txt") }];
+                else cancellation.Cancel();
+                return hits;
+            }, cancellation.Token), cancellation.Token, new HashSet<string>(StringComparer.Ordinal) { source });
+
+        if (change == "cancelled") Assert.ThrowsAny<OperationCanceledException>(() => Query());
+        else if (change == "registry-aba") Assert.Null(Query());
+        else Assert.Empty(Query()!);
+    }
+
+    [Fact]
     public async Task A_bound_file_has_lexical_and_vector_candidates_before_global_ranking()
     {
         var rag = Store();
@@ -168,10 +263,18 @@ public sealed class ExplicitNamedDocumentSearchTests : IDisposable
     [Theory]
     [InlineData("Nel file «manuale.txt», cerca ECU-1234", "manuale.txt")]
     [InlineData("From the file “manuale.txt”, find ECU-1234", "manuale.txt")]
-    [InlineData("In the file \"sub/folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub/folder.txt\", find ECU-1234", "sub/folder.txt")]
+    [InlineData("In the file \"/sub/folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub/../folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub//folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub/./folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub./folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"C:\\sub\\folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"\\\\host\\share\\folder.txt\", find ECU-1234", null)]
+    [InlineData("In the file \"sub/folder.txt\", and \"other/folder.txt\", find ECU-1234", null)]
     [InlineData("In the file \"manuale.txt\" and \"other.txt\", find ECU-1234", null)]
     [InlineData("In the file \"manuale.txt, find ECU-1234", null)]
-    public void Explicit_scope_does_not_infer_paths_or_pick_one_of_multiple_files(string query, string? expected)
+    public void Explicit_scope_requires_one_safe_literal_basename_or_ordinal_relative_path(string query, string? expected)
     {
         Assert.True(DocumentChatPlanner.TryReadExplicitNamedFile(query, out string? name, out string? content));
         Assert.Equal(expected, name);
@@ -181,6 +284,15 @@ public sealed class ExplicitNamedDocumentSearchTests : IDisposable
             Assert.DoesNotContain(expected, content);
             Assert.Contains(Identifier, content);
         }
+    }
+
+    [Fact]
+    public void Oversized_explicit_scope_refuses_instead_of_falling_back_to_general_evidence()
+    {
+        string query = new string(' ', 16 * 1024) + "In the file \"team/report.txt\", find " + Identifier;
+        Assert.True(DocumentChatPlanner.TryReadExplicitNamedFile(query, out string? name, out string? content));
+        Assert.Null(name);
+        Assert.Null(content);
     }
 
     [Fact]

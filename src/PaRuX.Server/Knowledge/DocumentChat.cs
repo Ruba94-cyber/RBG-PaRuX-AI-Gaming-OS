@@ -125,15 +125,20 @@ public static class DocumentChatPlanner
     }
 
     /// <summary>True when the best passage supports the question: an exact identifier matched, or at least half of the content words appear together.</summary>
-    public static bool IsSufficient(string query, IReadOnlyList<KnowledgeHit> hits)
+    public static bool IsSufficient(string query, IReadOnlyList<KnowledgeHit> hits) =>
+        IsSufficient(query, hits, qualifiedScopeResolved: false);
+
+    private static bool IsSufficient(string query, IReadOnlyList<KnowledgeHit> hits, bool qualifiedScopeResolved)
     {
-        hits = KeepNamedFiles(query, hits);
+        hits = KeepNamedFiles(query, hits, qualifiedScopeResolved);
         if (hits.Count == 0) return false;
         // A file-name metadata record is useful for locating a manual, but it
         // contains no verified facts or clauses. Do not send it to the model
         // as purported evidence about a contract, invoice, diagnosis or procedure.
         bool explicitFile = TryReadExplicitNamedFile(query, out string? selectedFile, out string? content);
         if (explicitFile && (selectedFile is null || string.IsNullOrWhiteSpace(content))) return false;
+        if (qualifiedScopeResolved && selectedFile is not null && DocumentRelativeFileSelector.Parse(selectedFile) is { } scoped)
+            selectedFile = scoped.FileName;
         string contentQuestion = explicitFile ? content! : query;
         var namedFiles = explicitFile
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selectedFile! }
@@ -268,10 +273,13 @@ public static class DocumentChatPlanner
         ? "Previous indexed version: " + hit.Citation
         : hit.Citation;
 
-    public static DocumentChatPlan Plan(string query, IReadOnlyList<KnowledgeHit> hits)
+    public static DocumentChatPlan Plan(string query, IReadOnlyList<KnowledgeHit> hits) =>
+        Plan(query, hits, qualifiedScopeResolved: false);
+
+    private static DocumentChatPlan Plan(string query, IReadOnlyList<KnowledgeHit> hits, bool qualifiedScopeResolved)
     {
-        hits = KeepNamedFiles(query, hits);
-        if (!IsSufficient(query, hits))
+        hits = KeepNamedFiles(query, hits, qualifiedScopeResolved);
+        if (!IsSufficient(query, hits, qualifiedScopeResolved))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
         string contentQuestion = QuestionWithoutExplicitFileCue(query);
@@ -425,9 +433,18 @@ public static class DocumentChatPlanner
             return new(DocumentChatKind.NotEnoughInformation, SearchFailedText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         }
         ct.ThrowIfCancellationRequested();
-        DocumentChatPlan plan = Plan(query, hits);
+        // Only this branch obtained its hits through the registered-root and SQLite
+        // fences. The raw hits overload cannot infer a relative-file selection.
+        bool explicitFile = TryReadExplicitNamedFile(query, out string? selectedFile, out _);
+        bool qualifiedScopeResolved = explicitFile
+            && selectedFile is not null && DocumentRelativeFileSelector.Parse(selectedFile) is not null;
+        DocumentChatPlan plan = Plan(query, hits, qualifiedScopeResolved);
         ct.ThrowIfCancellationRequested();
-        Trace(query, hits, plan.Kind);
+        // Preserve the legacy opt-in trace for ordinary queries and accepted
+        // basenames only. Never log a qualified path, its evidence, or a
+        // refused explicit selector whose malformed value remains in the query.
+        if (!explicitFile || (selectedFile is not null && !qualifiedScopeResolved))
+            Trace(query, hits, plan.Kind);
         return plan;
     }
 
@@ -461,7 +478,7 @@ public static class DocumentChatPlanner
         service ??= KnowledgeContextProvider.Current;
         if (service == null) return Array.Empty<KnowledgeHit>();
         KnowledgeIndex index = service.Index;
-        return service.WithChatDocumentSources(sourceIds, allowed =>
+        return service.WithChatDocumentSources(sourceIds, (allowed, roots) =>
         {
             if (allowed.Count == 0) return Array.Empty<KnowledgeHit>();
             if (TryReadExplicitNamedFile(query, out string? exactName, out string? contentQuery))
@@ -469,6 +486,9 @@ public static class DocumentChatPlanner
                 // An explicit choice is a scope, not a relevance hint. Refuse an
                 // unknown, ambiguous or non-basename selection instead of broadening.
                 if (exactName is null || string.IsNullOrWhiteSpace(contentQuery)) return Array.Empty<KnowledgeHit>();
+                if (DocumentRelativeFileSelector.Parse(exactName) is { } relative)
+                    return index.SearchRelativeDocument(contentQuery, relative, topK, roots,
+                        hits => FocusOnRelevant(WithFileOverview(query, hits, index, allowed, ct)), ct);
                 var selected = index.SearchNamedFile(contentQuery, exactName, topK, allowed, ct);
                 return FocusOnRelevant(WithFileOverview(query, selected, index, allowed, ct));
             }
@@ -489,26 +509,36 @@ public static class DocumentChatPlanner
     internal static bool TryReadExplicitNamedFile(string query, out string? name, out string? contentQuery)
     {
         name = contentQuery = null;
-        if (query.Length > 16 * 1024) return false;
+        if (query.Length > 16 * 1024)
+        {
+            // An oversized explicit selector cannot become an unscoped search.
+            try { return ExplicitFileCue.IsMatch(query); }
+            catch (RegexMatchTimeoutException) { return true; }
+        }
         Match cue = ExplicitFileCue.Match(query);
         if (!cue.Success) return false;
         int offset = cue.Index + cue.Length;
         Match quote = QuotedFileText.Match(query, offset);
         if (!quote.Success || quote.Index != offset) return true;
         string value = quote.Groups["name"].Value;
-        if (!PaRuXPathSafety.IsSimpleFileName(value) || value != value.Trim()
-            || value.Any(c => char.IsControl(c) || c is ':' or '<' or '>' or '"' or '|' or '?' or '*')
-            || !LooksLikeFileName(value)) return true;
+        var relative = DocumentRelativeFileSelector.Parse(value);
+        if (relative is null && (!PaRuXPathSafety.IsSimpleFileName(value) || value != value.Trim()
+            || value.Any(c => char.IsControl(c) || c is ':' or '<' or '>' or '"' or '|' or '?' or '*')))
+            return true;
+        if (!LooksLikeFileName(relative?.FileName ?? value)) return true;
 
         // A request naming two different files is not an implicit authorization
-        // to pick one. Repeated mentions of the same basename do not expand scope.
+        // to pick one. Relative selectors preserve exact ordinal spelling.
         for (Match another = quote.NextMatch(); another.Success; another = another.NextMatch())
         {
             string other = another.Groups["name"].Value;
-            if (LooksLikeFileName(other) && !string.Equals(value, other, StringComparison.OrdinalIgnoreCase))
+            if (!LooksLikeFileName(other)) continue;
+            if (relative is not null
+                ? relative.Canonical != DocumentRelativeFileSelector.Parse(other)?.Canonical
+                : !string.Equals(value, other, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
-        name = value;
+        name = relative?.Canonical ?? value;
         // Unquoted terminal periods here are sentence punctuation, not
         // part of the selected filename or the exact diagnostic identifier.
         contentQuery = query.Remove(cue.Index, quote.Index + quote.Length - cue.Index).Trim().TrimEnd('.').TrimEnd();
@@ -527,13 +557,20 @@ public static class DocumentChatPlanner
             ? content : query;
 
     /// <summary>Explicit names require a match; unquoted names remain relevance hints.</summary>
-    internal static IReadOnlyList<KnowledgeHit> KeepNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits)
+    internal static IReadOnlyList<KnowledgeHit> KeepNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits) =>
+        KeepNamedFiles(query, hits, qualifiedScopeResolved: false);
+
+    private static IReadOnlyList<KnowledgeHit> KeepNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits,
+        bool qualifiedScopeResolved)
     {
         if (hits.Count == 0) return hits;
         if (TryReadExplicitNamedFile(query, out string? name, out _))
         {
             if (name is null) return Array.Empty<KnowledgeHit>();
-            var exact = hits.Where(hit => string.Equals(hit.FileName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var relative = DocumentRelativeFileSelector.Parse(name);
+            if (relative is not null && !qualifiedScopeResolved) return Array.Empty<KnowledgeHit>();
+            var exact = hits.Where(hit => string.Equals(hit.FileName, relative?.FileName ?? name,
+                relative is null ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).ToList();
             return exact.Select(hit => (hit.IndexedFileId, hit.IndexedFileHash, hit.FilePath, hit.IsPreviousIndexedVersion))
                 .Distinct().Take(2).Count() == 1 ? exact : Array.Empty<KnowledgeHit>();
         }

@@ -1,3 +1,9 @@
+## 2026-12-20 — Select a duplicate-named indexed document by exact relative path
+
+Source-linked actual temporary SQLite index, planner and registry fences: 29 passed versus 14 inherited. Conflicting same-name files, duplicate and deselected sources, unsafe selectors, database/registry changes, cancellation and foreign citations cannot broaden evidence. An opt-in trace check on disposable data preserves the existing ordinary trace and excludes qualified or refused explicit requests; removing only the guard reproduces the unwanted write. No live file open or new route. Native Windows/Office/ONNX and actual model: NOT RUN. Example: In the file "team-a/report.txt", find ECU-1234.
+
+Integration range base `8b1ba85`.
+
 ## 2026-12-20 — Keep an admitted saved diff navigable for its exact review visit
 
 Production-linked diff projection and wiring: 145 passed versus 144 inherited. Exact outer callback and hunk tests exercised the actual five-second read deadline with inert controls: 17 passed versus 13, including expired admission and later valid review navigation. No Git, live editor or Apply. Native WinUI/keyboard and full suite: NOT RUN.

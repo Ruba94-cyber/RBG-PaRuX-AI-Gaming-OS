@@ -251,7 +251,7 @@ public sealed partial class KnowledgeJobService : IDisposable
     // inside one reviewed source interval. The callback runs without the
     // registry lock; an enabled-source transition retires its result.
     internal IReadOnlyList<KnowledgeHit>? WithChatDocumentSources(IReadOnlyCollection<string>? chosen,
-        Func<IReadOnlyCollection<string>, IReadOnlyList<KnowledgeHit>> search, CancellationToken ct)
+        Func<IReadOnlyCollection<string>, IReadOnlyDictionary<string, string>, IReadOnlyList<KnowledgeHit>> search, CancellationToken ct)
     {
         var selected = chosen is { Count: > 0 } ? new HashSet<string>(chosen, StringComparer.Ordinal) : null;
         return _sources.WithEnabledDocumentSearch(search, ct, selected);
