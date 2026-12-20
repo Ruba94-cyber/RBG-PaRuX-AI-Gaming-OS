@@ -66,7 +66,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
                             return (encoder.StartAsync, encoder.TextAsync, encoder.ToolAsync,
                                 async t => (JsonObject?)await encoder.FinishAsync(t.Usage, t.FinishReason).ConfigureAwait(false),
                                 encoder.FailAsync);
-                        }, linked.Token).ConfigureAwait(false);
+                        }, linked.Token, exactResponsesUsage: true).ConfigureAwait(false);
                     if (!streamed)
                     {
                         await WriteProtocolErrorAsync(response, streamError!.StatusCode,

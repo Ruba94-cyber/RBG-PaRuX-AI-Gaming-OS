@@ -434,7 +434,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
     private static async Task<(bool Streamed, LocalApiCompletionResult? Error, ChatStreamAccumulator Turn, JsonObject? Final)> RunStreamAsync(
         LocalApiServerService localApi, JsonObject normalized, HttpResponse response, string keepAlive,
         Func<IStreamSink, (Func<Task> Start, Func<string, Task> Text, Func<CompletedToolCall, Task> Tool, Func<ChatStreamAccumulator, Task<JsonObject?>> Finish, Func<string, Task> Fail)> encoder,
-        CancellationToken ct)
+        CancellationToken ct, bool exactResponsesUsage = false)
     {
         var turn = new ChatStreamAccumulator();
         SseChannel? channel = null;
@@ -461,7 +461,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
                     foreach (CompletedToolCall call in completed) await active.Tool(call).ConfigureAwait(false);
                     if (text != null) await active.Text(text).ConfigureAwait(false);
                 },
-                ct).ConfigureAwait(false);
+                ct, exactResponsesUsage).ConfigureAwait(false);
             if (result.Outcome != LocalApiOutcome.Ok)
             {
                 if (steps is not { } failed) return (false, result, turn, null);

@@ -683,7 +683,8 @@ public sealed class LocalApiServerService
     /// returned as an ordinary result with an honest HTTP status.
     /// </summary>
     public async Task<LocalApiCompletionResult> StreamChunksAsync(
-        string rawBody, Func<Task> onStarted, Func<ChatStreamChunk, Task> onChunk, CancellationToken cancellationToken)
+        string rawBody, Func<Task> onStarted, Func<ChatStreamChunk, Task> onChunk, CancellationToken cancellationToken,
+        bool exactResponsesUsage = false)
     {
         string body = rawBody;
         try
@@ -757,28 +758,19 @@ public sealed class LocalApiServerService
 
             // Only admit the downstream protocol after a readable upstream
             // stream exists, and do not give successful stream reads the opening deadline.
-            using var reader = new StreamReader(source, Encoding.UTF8);
             await onStarted();
-            var bounded = new BoundedSseLineReader(reader);
+            var contentType = response.Content.Headers.ContentType;
+            bool usageRepresentation = exactResponsesUsage && response.StatusCode == HttpStatusCode.OK
+                && !response.Headers.NonValidated.Contains("Content-Range")
+                && !response.Content.Headers.NonValidated.Contains("Content-Range")
+                && !response.Content.Headers.NonValidated.Contains("Content-Encoding")
+                && string.Equals(contentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase)
+                && (contentType?.CharSet is not { } charset
+                    || string.Equals(charset.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase));
             try
             {
-                bool completed = false;
-                while (await bounded.ReadFramedLineAsync(cancellationToken) is { IsTerminated: true, Text: var line })
-                {
-                    ThrowIfProviderErrorEvent(line);
-                    if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-                    string data = line[5..].Trim();
-                    if (data.Length == 0) continue;
-                    if (data == "[DONE]") { completed = true; break; }
-                    ChatStreamChunk? chunk = ParseStreamChunk(data);
-                    if (chunk == null) continue;
-                    if (chunk.FinishReason != null) completed = true;
-                    await onChunk(chunk);
-                }
-                // A connection that closes cleanly before any finish_reason or [DONE] is a truncated
-                // turn, not a finished one; report it instead of encoding a normal completion.
-                if (!completed) throw new IOException(IncompleteStreamMessage);
-                return LocalApiCompletionResult.Ok(string.Empty);
+                return await PumpGatewayChunksAsync(source, onChunk, exactResponsesUsage, usageRepresentation,
+                    cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -787,8 +779,60 @@ public sealed class LocalApiServerService
         }
     }
 
+    internal static async Task<LocalApiCompletionResult> PumpGatewayChunksAsync(Stream source,
+        Func<ChatStreamChunk, Task> onChunk, bool exactResponsesUsage, bool usageRepresentation, CancellationToken ct)
+    {
+        using var reader = new StreamReader(source, Encoding.UTF8, leaveOpen: true);
+        var bounded = new BoundedSseLineReader(reader);
+        var witness = exactResponsesUsage && usageRepresentation ? new ResponsesGatewayUsageWitness() : null;
+        bool completed = false;
+        while (await bounded.ReadFramedLineAsync(ct) is { IsTerminated: true, Text: var line })
+        {
+            ThrowIfProviderErrorEvent(line);
+            if (witness is not null)
+            {
+                if (reader.CurrentEncoding.CodePage != Encoding.UTF8.CodePage) witness = null;
+                else witness.ObserveLine(line);
+            }
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            string data = line[5..].Trim();
+            if (data.Length == 0) continue;
+            if (data == "[DONE]")
+            {
+                completed = true;
+                if (witness?.NeedsTerminalBoundary == true)
+                {
+                    // Older output transport stops at the DONE line. Only
+                    // accounting looks for its blank event boundary, bounded
+                    // independently so an incomplete trailer cannot hang text.
+                    using var trailer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    trailer.CancelAfter(TimeSpan.FromMilliseconds(250));
+                    try
+                    {
+                        if (await bounded.ReadFramedLineAsync(trailer.Token) is { IsTerminated: true, Text: "" })
+                            witness.ObserveLine(string.Empty);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                    catch (IOException) when (!ct.IsCancellationRequested) { }
+                }
+                break;
+            }
+            ChatStreamChunk? chunk = ParseStreamChunk(data, includeUsage: !exactResponsesUsage);
+            if (chunk == null) continue;
+            if (chunk.FinishReason != null) completed = true;
+            await onChunk(chunk);
+        }
+        // Keep the existing output end semantics. Only the exact accounting
+        // witness upgrades a terminal report; a legacy clean EOF cannot.
+        if (!completed) throw new IOException(IncompleteStreamMessage);
+        ct.ThrowIfCancellationRequested();
+        if (witness?.TakeUsage() is { } exact)
+            await onChunk(new(null, [], null, exact));
+        return LocalApiCompletionResult.Ok(string.Empty);
+    }
+
     /// <summary>Parses one OpenAI chat.completion.chunk; reasoning deltas are not client output and are dropped.</summary>
-    internal static ChatStreamChunk? ParseStreamChunk(string data)
+    internal static ChatStreamChunk? ParseStreamChunk(string data, bool includeUsage = true)
     {
         JsonObject? chunk;
         try { chunk = JsonNode.Parse(data) as JsonObject; }
@@ -812,7 +856,7 @@ public sealed class LocalApiServerService
         }
         string? finish = choice?["finish_reason"] is JsonValue finishValue && finishValue.TryGetValue(out string? reason) ? reason : null;
         if (string.IsNullOrWhiteSpace(finish)) finish = null;
-        JsonNode? usage = chunk["usage"] is JsonObject usageObject ? usageObject.DeepClone() : null;
+        JsonNode? usage = includeUsage && chunk["usage"] is JsonObject usageObject ? usageObject.DeepClone() : null;
         if (text == null && tools.Count == 0 && finish == null && usage == null) return null;
         return new ChatStreamChunk(text, tools, finish, usage);
     }

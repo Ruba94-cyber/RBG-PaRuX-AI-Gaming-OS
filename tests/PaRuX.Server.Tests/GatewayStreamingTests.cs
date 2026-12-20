@@ -24,7 +24,7 @@ public sealed class GatewayStreamingTests
         """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"content\":\"OK\"}"}}]}}]}""",
         """{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"Read","arguments":"{\"path\":\"b\"}"}}]}}]}""",
         """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
-        """{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150}}"""
+        """{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}"""
     };
 
     private sealed class ListSink : IStreamSink
@@ -51,6 +51,162 @@ public sealed class GatewayStreamingTests
         }
         foreach (CompletedToolCall call in turn.Complete()) { order?.Add("tool:" + call.Name); await tool(call); }
         return turn;
+    }
+
+    private const string ExactChoice = """{"id":"chatcmpl-fixed","model":"native-model","choices":[{"index":0,"delta":{"content":"visible"}}]}""";
+    private const string ExactFinish = """{"id":"chatcmpl-fixed","model":"native-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""";
+    private const string ExactUsage = """{"id":"chatcmpl-fixed","model":"native-model","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}""";
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("legacy", true)]
+    [InlineData("wrong-representation", false)]
+    [InlineData("after-more-text", false)]
+    [InlineData("after-empty-choice", false)]
+    [InlineData("different-id", false)]
+    [InlineData("different-model", false)]
+    [InlineData("missing-model", false)]
+    [InlineData("same-id-but-other-choice", false)]
+    [InlineData("usage-on-choice", false)]
+    [InlineData("duplicate-report", false)]
+    [InlineData("mismatch-total", false)]
+    [InlineData("no-cache-witness", false)]
+    [InlineData("positive-reasoning-subset", false)]
+    [InlineData("unrelayed-reasoning", false)]
+    [InlineData("tool-output", false)]
+    [InlineData("unparseable-event", false)]
+    [InlineData("custom-event", false)]
+    [InlineData("no-usage-boundary", false)]
+    [InlineData("no-done-boundary", false)]
+    [InlineData("no-done", false)]
+    [InlineData("invalid-utf8", false)]
+    [InlineData("duplicate-count-member", false)]
+    [InlineData("after-terminal-does-not-replace", true)]
+    [InlineData("after-terminal-cannot-open-usage", false)]
+    public async Task Gateway_pump_only_exposes_terminal_usage_for_the_exact_response(
+        string scenario, bool expectUsage)
+    {
+        static string Event(string data) => "data: " + data + "\n\n";
+        string text = scenario == "missing-model"
+            ? ExactChoice.Replace("\"model\":\"native-model\",", "", StringComparison.Ordinal) : ExactChoice;
+        if (scenario == "same-id-but-other-choice") text = text.Replace("\"index\":0", "\"index\":1", StringComparison.Ordinal);
+        if (scenario == "unrelayed-reasoning") text = text.Replace("\"content\":", "\"reasoning_content\":\"hidden\",\"content\":", StringComparison.Ordinal);
+        string usage = scenario switch
+        {
+            "different-id" => ExactUsage.Replace("chatcmpl-fixed", "chatcmpl-other", StringComparison.Ordinal),
+            "different-model" => ExactUsage.Replace("native-model", "other-model", StringComparison.Ordinal),
+            "usage-on-choice" => ExactUsage.Replace("\"choices\":[]", "\"choices\":[{\"index\":0,\"delta\":{}}]", StringComparison.Ordinal),
+            "duplicate-count-member" => ExactUsage.Replace("\"completion_tokens\":4", "\"completion_tokens\":4,\"completion_tokens\":4", StringComparison.Ordinal),
+            "mismatch-total" => ExactUsage.Replace("\"total_tokens\":16", "\"total_tokens\":15", StringComparison.Ordinal),
+            "no-cache-witness" => ExactUsage.Replace("\"prompt_tokens_details\":{\"cached_tokens\":0},", "", StringComparison.Ordinal),
+            "positive-reasoning-subset" => ExactUsage.Replace("\"reasoning_tokens\":0", "\"reasoning_tokens\":1", StringComparison.Ordinal),
+            _ => ExactUsage
+        };
+        string finish = ExactFinish;
+        if (scenario == "tool-output")
+        {
+            finish = ExactFinish.Replace("stop", "tool_calls", StringComparison.Ordinal);
+            text = text.Replace("\"content\":\"visible\"", "\"content\":\"visible\",\"tool_calls\":[{\"index\":0,\"id\":\"call_ok\",\"function\":{\"name\":\"Read\",\"arguments\":\"{}\"}}]", StringComparison.Ordinal);
+        }
+        string data = Event(text) + Event(finish)
+            + (scenario == "custom-event" ? "event: unrecognized\n" : string.Empty)
+            + (scenario == "after-terminal-cannot-open-usage" ? string.Empty : Event(usage))
+            + (scenario switch
+            {
+                "after-more-text" => Event(ExactChoice.Replace("visible", " later", StringComparison.Ordinal)),
+                "after-empty-choice" => Event(ExactChoice.Replace("\"content\":\"visible\"", "", StringComparison.Ordinal)),
+                "duplicate-report" => Event(ExactUsage),
+                "unparseable-event" => Event("{bad-json}"),
+                "invalid-utf8" => ": <BAD-UTF8>\n\n",
+                _ => string.Empty
+            })
+            + (scenario == "no-done" ? "" : Event("[DONE]"));
+        if (scenario is "after-terminal-does-not-replace" or "after-terminal-cannot-open-usage")
+        {
+            data += Event(ExactUsage.Replace("\"prompt_tokens\":12", "\"prompt_tokens\":20", StringComparison.Ordinal)
+                .Replace("\"total_tokens\":16", "\"total_tokens\":24", StringComparison.Ordinal));
+        }
+        if (scenario == "no-usage-boundary") data = data.Replace("}}}\n\ndata: [DONE]", "}}}\ndata: [DONE]", StringComparison.Ordinal);
+        if (scenario == "no-done-boundary") data = data[..^1];
+
+        var bytes = Encoding.UTF8.GetBytes(data);
+        if (scenario == "invalid-utf8") bytes[Encoding.UTF8.GetByteCount(data[..data.IndexOf("<BAD-UTF8>", StringComparison.Ordinal)])] = 0xff;
+        using var provider = new MemoryStream(bytes);
+        var sink = new ListSink();
+        var encoder = new ResponsesStreamEncoder(sink, "resp_fixture", "parux-code");
+        var turn = new ChatStreamAccumulator();
+        await encoder.StartAsync();
+        var result = await LocalApiServerService.PumpGatewayChunksAsync(provider, async chunk =>
+        {
+            List<CompletedToolCall> calls = turn.Add(chunk, out string? delta);
+            foreach (CompletedToolCall call in calls) await encoder.ToolAsync(call);
+            if (delta is not null) await encoder.TextAsync(delta);
+        }, exactResponsesUsage: scenario != "legacy", usageRepresentation: scenario != "wrong-representation", CancellationToken.None);
+        Assert.Equal(LocalApiOutcome.Ok, result.Outcome);
+        foreach (CompletedToolCall call in turn.Complete()) await encoder.ToolAsync(call);
+        JsonObject response = await encoder.FinishAsync(turn.Usage, turn.FinishReason);
+
+        Assert.Equal(scenario == "after-more-text" ? "visible later" : "visible", response["output_text"]!.GetValue<string>());
+        Assert.Contains("response.completed", sink.Events.Select(e => e.Name));
+        if (scenario == "tool-output")
+            Assert.Contains(response["output"]!.AsArray(), item => item?["type"]?.GetValue<string>() == "function_call");
+        if (expectUsage)
+        {
+            Assert.Equal(12, response["usage"]!["input_tokens"]!.GetValue<int>());
+            Assert.Equal(4, response["usage"]!["output_tokens"]!.GetValue<int>());
+            Assert.Equal(0, response["usage"]!["input_tokens_details"]!["cached_tokens"]!.GetValue<int>());
+        }
+        else
+        {
+            Assert.True(response.ContainsKey("usage"));
+            Assert.Null(response["usage"]);
+        }
+    }
+
+    [Fact]
+    public async Task Hanging_usage_trailer_cannot_hold_the_already_complete_visible_response()
+    {
+        string wire = "data: " + ExactChoice + "\n\ndata: " + ExactFinish + "\n\ndata: "
+            + ExactUsage + "\n\ndata: [DONE]\n";
+        using var provider = new StalledTrailer(Encoding.UTF8.GetBytes(wire));
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        var chunks = new List<LocalApiServerService.ChatStreamChunk>();
+        var report = await LocalApiServerService.PumpGatewayChunksAsync(provider, chunk =>
+        {
+            chunks.Add(chunk);
+            return Task.CompletedTask;
+        }, exactResponsesUsage: true, usageRepresentation: true, caller.Token);
+        Assert.Equal(LocalApiOutcome.Ok, report.Outcome);
+        Assert.Equal("visible", chunks[0].Text);
+        Assert.All(chunks, chunk => Assert.Null(chunk.Usage));
+        Assert.False(caller.IsCancellationRequested); // The finite accounting-only deadline ended the read.
+    }
+
+    private sealed class StalledTrailer(byte[] prefix) : MemoryStream(prefix)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+            if (read == 0) await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return read;
+        }
+    }
+
+    [Fact]
+    public void Exact_gateway_witness_is_wired_only_to_Responses()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string DirectoryFor(string file) => Path.Combine(root.FullName, "src", "PaRuX.Server", file);
+        string endpoints = File.ReadAllText(DirectoryFor("LocalProtocolCompatibilityEndpoints.cs"));
+        int responses = endpoints.IndexOf("app.MapPost(\"/v1/responses\"", StringComparison.Ordinal);
+        int messages = endpoints.IndexOf("app.MapPost(\"/v1/messages\"", StringComparison.Ordinal);
+        Assert.True(responses >= 0 && messages > responses);
+        Assert.Contains("linked.Token, exactResponsesUsage: true", endpoints[responses..messages]);
+        Assert.DoesNotContain("exactResponsesUsage:", endpoints[messages..]);
+        Assert.Contains("ct, exactResponsesUsage).ConfigureAwait(false)",
+            File.ReadAllText(DirectoryFor("LocalProtocolCompatibilityEndpoints.Streaming.cs")));
     }
 
     [Fact]

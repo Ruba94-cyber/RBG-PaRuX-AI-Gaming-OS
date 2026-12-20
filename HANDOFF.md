@@ -1,3 +1,9 @@
+## 2026-12-20 — Attest same-turn streamed Responses accounting
+
+Actual linked gateway parser, SSE body and Responses encoder replay passed 34/34 versus 14/34 on the original code. Exact counts require same provider turn/model, terminal counts, coherent categories and a framed DONE; malformed, duplicate, hidden reasoning, tool or late frames cannot claim exact accounting. The bounded final boundary preserves ordinary finish/text behavior if evidence is missing. This changes neither Anthropic shape, buffered routing, tools, authority nor model selection. See [Chat Completions streaming usage](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [Responses optional usage type](https://github.com/openai/openai-python/blob/main/src/openai/types/responses/response.py). Actual clients, native inference and Windows remain NOT RUN.
+
+Integration range base `dbe89b1`.
+
 ## 2026-12-20 — Resolve verified direct JVM imports by package without exporting proof
 
 Actual linked SQLite incremental, detached and copied-backup restore replays passed 77/77. The original code passed 56/65 comparable cases; twelve added path-policy cases are new. Exact scoped current file bytes and bounded per-pass in-memory observations distinguish same-leaf packages and revalidate same-size edits; opposing, incomplete and oversized evidence refuses. Optional warm proof reopens refuse offline, recalled, redirected and non-local paths before content I/O. Existing dependency records remain the only exported output; no new backup metadata, raw proof, schema or source excerpts. Observation is not atomic Windows file custody. Native Windows recall, compiler/LSP and 50,000-file performance remain NOT RUN.
