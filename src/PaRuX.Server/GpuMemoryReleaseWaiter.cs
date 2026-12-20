@@ -34,19 +34,58 @@ internal static class GpuMemoryReleaseWaiter
         var watch = Stopwatch.StartNew();
         Func<CancellationToken, Task<int?>> sample = SamplerOverride.Value ?? SampleUsedMibAsync;
 
-        int? first = await sample(ct).ConfigureAwait(false);
-        if (first is null) return new Result(false, false, null, null, watch.Elapsed);
+        ct.ThrowIfCancellationRequested();
+        if (limit <= TimeSpan.Zero) return new(false, false, null, null, watch.Elapsed);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(limit);
+
+        async Task<int?> WithinBudgetAsync()
+        {
+            if (budget.IsCancellationRequested || watch.Elapsed >= limit)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+            try
+            {
+                int? value = await sample(budget.Token).WaitAsync(budget.Token).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return !budget.IsCancellationRequested && watch.Elapsed < limit ? value : null;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // A provider-local abort or the telemetry deadline is not owner cancellation.
+                return null;
+            }
+        }
+
+        int? first = await WithinBudgetAsync().ConfigureAwait(false);
+        if (first is null) return new(false, false, null, null, watch.Elapsed);
         int previous = first.Value;
         while (watch.Elapsed < limit)
         {
-            await Task.Delay(step, ct).ConfigureAwait(false);
-            int? current = await sample(ct).ConfigureAwait(false);
-            if (current is null) return new Result(false, false, first, previous, watch.Elapsed);
-            bool settled = Math.Abs(current.Value - previous) <= toleranceMib;
+            TimeSpan remaining = limit - watch.Elapsed;
+            if (remaining <= TimeSpan.Zero) break;
+            bool lastDelay = step >= remaining;
+            try
+            {
+                await Task.Delay(lastDelay ? remaining : step, budget.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                break;
+            }
+
+            if (lastDelay) break;
+            int? current = await WithinBudgetAsync().ConfigureAwait(false);
+            if (current is null)
+                return new(budget.IsCancellationRequested || watch.Elapsed >= limit, false, first, previous, watch.Elapsed);
+            bool settled = Math.Abs((long)current.Value - previous) <= toleranceMib;
             previous = current.Value;
-            if (settled) return new Result(true, true, first, previous, watch.Elapsed);
+            if (settled) return new(true, true, first, previous, watch.Elapsed);
         }
-        return new Result(true, false, first, previous, watch.Elapsed);
+        ct.ThrowIfCancellationRequested();
+        return new(true, false, first, previous, watch.Elapsed);
     }
 
     /// <summary>Free VRAM in MiB of the card with the most free memory; null when it cannot be read.</summary>

@@ -85,6 +85,59 @@ public sealed class GpuMemoryReleaseWaiterTests
     }
 
     [Fact]
+    public async Task A_noncooperative_first_sample_cannot_hold_up_restoration()
+    {
+        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using IDisposable sampler = GpuMemoryReleaseWaiter.OverrideSamplerForTests(_ => pending.Task);
+        try
+        {
+            var result = await GpuMemoryReleaseWaiter.WaitForSettledAsync(
+                CancellationToken.None, TimeSpan.FromMilliseconds(40)).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(result.Measured);
+            Assert.False(result.Settled);
+            Assert.Null(result.LastUsedMib);
+        }
+        finally { pending.TrySetResult(500); }
+    }
+
+    [Fact]
+    public async Task A_second_sample_that_outlives_the_shared_budget_cannot_certify_settlement()
+    {
+        var pending = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        using IDisposable sampler = GpuMemoryReleaseWaiter.OverrideSamplerForTests(_ =>
+            ++calls == 1 ? Task.FromResult<int?>(500) : pending.Task);
+        try
+        {
+            var result = await GpuMemoryReleaseWaiter.WaitForSettledAsync(
+                CancellationToken.None, TimeSpan.FromMilliseconds(100), TimeSpan.Zero).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(2, calls);
+            Assert.True(result.Measured);
+            Assert.False(result.Settled);
+            Assert.Equal(500, result.LastUsedMib);
+        }
+        finally { pending.TrySetResult(500); }
+    }
+
+    [Fact]
+    public async Task No_new_probe_begins_at_or_after_the_deadline()
+    {
+        int calls = 0;
+        using IDisposable sampler = GpuMemoryReleaseWaiter.OverrideSamplerForTests(_ =>
+        {
+            calls++;
+            return Task.FromResult<int?>(500);
+        });
+        var expired = await GpuMemoryReleaseWaiter.WaitForSettledAsync(CancellationToken.None, TimeSpan.Zero);
+        Assert.False(expired.Measured);
+        Assert.Equal(0, calls);
+        var result = await GpuMemoryReleaseWaiter.WaitForSettledAsync(
+            CancellationToken.None, TimeSpan.FromMilliseconds(40), TimeSpan.FromSeconds(4)).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(result.Settled);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void Every_text_launch_that_stops_comfy_waits_for_its_vram_first()
     {
         string source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "PaRuX.Server", "LocalAiProcessManager.cs"));

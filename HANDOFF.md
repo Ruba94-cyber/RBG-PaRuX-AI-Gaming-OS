@@ -1,3 +1,9 @@
+## 2026-12-20 — Bound media-to-text VRAM settlement by one deadline
+
+Actual linked GPU settle waiter and NVIDIA probe plus scoped xUnit passed 16/16 versus 13/16 on the exact original baseline. The original exceeded the wait budget for a stalled first or second sample and began sampling even with no budget. The revised path preserves timely readings and owner cancellation without allowing late observations to certify settlement. Inert samplers only; no NVIDIA process, real VRAM, media transition or native Windows run.
+
+Base `7d3b4b2`.
+
 ## 2026-12-20 — Keep the UTC audit filter while paging the reviewed checkpoint
 
 Actual linked audit projection and exact earlier-page/reset handler replay passed 56/56 versus 54/56 on the exact original production baseline. The original discarded the UTC range on paging; the revised path retains it, clears it for a new review, and ignores detached controls. Two stale source contracts now check the stronger existing peer-bound review and snapshot publication ordering; no cases are skipped. Inert controls only; no real records, clipboard, Core or Windows were exercised.
