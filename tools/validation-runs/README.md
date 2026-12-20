@@ -79,6 +79,21 @@ covered by this runner. Keep raw TRX reports private.
 
 ### Verify exact reviewed candidate selection (BIC-16)
 
+Before testing the actual selection, the existing file-custody and owner-intent
+primitives can be exercised independently on native Windows x64 with local NTFS.
+Use a clean checkout and its already built Release/x64 server test output:
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/run-native-candidate-custody-prerequisite.ps1 -Run -ExactSourceCommit <full-commit>
+```
+
+This runs only four disposable fixtures: held native identity and conflicting
+writes/renames, same-metadata wrong bytes, an outstanding writer, and a retired
+or cancelled intent while the correct file remains held. No client, Core,
+network, inference, production profile or actual Candidate selection is used.
+Keep the raw TRX and runner log private. Passing this prerequisite is not
+evidence of digest-at-Use, a child open, inference or release readiness.
+
 This is a manual native Windows check, separate from the combined runner and
 from the live discovery/benchmark campaign. **Today the candidate-specific
 digest-at-Use route is not implemented. Record this check as NOT RUN on that
