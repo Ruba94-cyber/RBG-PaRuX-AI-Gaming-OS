@@ -1373,6 +1373,12 @@ namespace PaRuX.Views
             var comparisonCaption = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap },
                 "Chat_CodingTask_SavedDiff_CompareStatus");
             AutomationProperties.SetLiveSetting(comparisonCaption, AutomationLiveSetting.Polite);
+            var focusedComparisonRow = AutoId(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, FontFamily = records.FontFamily,
+                Visibility = Visibility.Collapsed
+            }, "Chat_CodingTask_SavedDiff_CompareFocusedRow");
+            AutomationProperties.SetLiveSetting(focusedComparisonRow, AutomationLiveSetting.Polite);
             var sides = new StackPanel
             {
                 Spacing = 6,
@@ -1394,7 +1400,7 @@ namespace PaRuX.Views
                     Spacing = 6,
                     Children =
                     {
-                        summary, hunkButtons, compare, comparisonCaption, comparisonView,
+                        summary, hunkButtons, compare, comparisonCaption, focusedComparisonRow, comparisonView,
                         rowsLabel, rowButtons, rowsView
                     }
                 }
@@ -1414,6 +1420,8 @@ namespace PaRuX.Views
             {
                 // A failed or retired selection must clear both sides rather than retain one old side.
                 beforeText.Text = afterText.Text = comparisonCaption.Text = string.Empty;
+                focusedComparisonRow.Text = string.Empty;
+                focusedComparisonRow.Visibility = Visibility.Collapsed;
                 comparisonView.Visibility = comparisonCaption.Visibility = Visibility.Collapsed;
                 compare.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
                 rowsView.Visibility = rowsLabel.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1431,6 +1439,13 @@ namespace PaRuX.Views
                 }
                 beforeText.Text = FormatSavedHunkSide(result.Before);
                 afterText.Text = FormatSavedHunkSide(result.After);
+                var focused = exact.Rows.Where(row => row.IsMatch).Take(2).ToArray();
+                if (focused is [{ EscapedRecord: not null }])
+                {
+                    focusedComparisonRow.Text = T("Focused saved row", "Riga salvata selezionata")
+                        + "\n" + FormatSavedDiffContext(focused);
+                    focusedComparisonRow.Visibility = Visibility.Visible;
+                }
                 comparisonCaption.Text = T("Complete saved hunk, not live files. Each side has its own line numbers and saved line endings.",
                     "Blocco salvato completo, non file attuali. Ogni lato mantiene i propri numeri e fine riga salvati.");
                 comparisonView.ChangeView(null, 0, null);

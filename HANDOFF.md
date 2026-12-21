@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the exact saved diff search hit visible during comparison
+
+Portable checks passed 171/171 vs 168/171 on the exact prior in the actual extracted review and search controls and saved-diff planner. Covers immediate and delayed search hits, removed-only rows and retirement across hunks, files and modes. Two C# files parsed. Native WinUI, actual file mutation and full suite were NOT RUN.
+
+Integration parent e722b0dd.
+
 ## 2026-12-21 — Retire a measured shortlist request across a Gaming transition
 
 Portable checks passed 9/9 versus 3/9 on the exact prior. The actual extracted HTTP admission, publication and canonical runtime epoch paths use inert results with no listener. Coverage includes brief Gaming pulses, held reads, final marker transition, caller cancellation and legacy busy handling. Two C# files parsed. The 30-second budget wiring was checked but not elapsed live; native Windows, model and GPU were NOT RUN.

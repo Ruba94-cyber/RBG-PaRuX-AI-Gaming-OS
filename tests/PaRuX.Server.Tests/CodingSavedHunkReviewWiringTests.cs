@@ -46,6 +46,27 @@ public sealed class CodingSavedHunkReviewWiringTests
     }
 
     [Fact]
+    public void Comparison_keeps_one_exact_focused_saved_row_and_clears_the_previous_render()
+    {
+        const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, path))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, path));
+        var start = view.IndexOf("void RenderComparison()", StringComparison.Ordinal);
+        var end = view.IndexOf("void Render(CodingHunkReviewPlanner.SavedDiffHunkReviewPage?", start, StringComparison.Ordinal);
+        string comparison = view[start..end];
+        var clear = comparison.IndexOf("focusedComparisonRow.Text = string.Empty;", StringComparison.Ordinal);
+        var compare = comparison.IndexOf("snapshot.CompareHunk(exact, fileScope.SelectedIndex)", StringComparison.Ordinal);
+        var focus = comparison.IndexOf("exact.Rows.Where(row => row.IsMatch).Take(2).ToArray()", StringComparison.Ordinal);
+        Assert.True(clear >= 0 && compare > clear && focus > compare);
+        Assert.Contains("focusedComparisonRow.Visibility = Visibility.Collapsed;", comparison[..compare]);
+        Assert.Contains("focused is [{ EscapedRecord: not null }]", comparison[focus..]);
+        Assert.Contains("FormatSavedDiffContext(focused)", comparison[focus..]);
+        Assert.Contains("focusedComparisonRow.Visibility = Visibility.Visible;", comparison[focus..]);
+    }
+
+    [Fact]
     public void Receipt_deadline_does_not_expire_an_admitted_dialog_but_all_previews_require_the_same_owner()
     {
         const string path = "src/PaRuX.App/Views/ChatView.NativeCodingHandoff.cs";
