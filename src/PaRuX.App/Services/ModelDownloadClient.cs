@@ -639,6 +639,54 @@ namespace PaRuX.Services
             return jobs.OrderByDescending(j => j.CreatedUtc).ToList();
         }
 
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ModelDownloadStatus, WorkflowQueueIdentity>
+            _reviewedDownloadPeers = new();
+
+        internal async Task<List<ModelDownloadStatus>> ListModelHubDownloadsAsync(CancellationToken ct)
+        {
+            await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is { } peer)
+            {
+                try
+                {
+                    var jobs = await SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Get,
+                        "/api/v1/models/downloads", null, ct, maximumResponseBytes: 4 * 1024 * 1024).ConfigureAwait(false);
+                    foreach (ModelDownloadStatus job in jobs)
+                        if (LandedSplitVerificationRequest.Observe(job) is not null) _reviewedDownloadPeers.Add(job, peer);
+                    jobs.AddRange(ModelDownloadResumeCatalog.Current.ListResumable(jobs));
+                    return jobs.OrderByDescending(j => j.CreatedUtc).ToList();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException && !ct.IsCancellationRequested)
+                { /* Ordinary browsing may continue, but no unattested row gains verify-only authority. */ }
+            }
+            return await ListDownloadsAsync(ct).ConfigureAwait(false);
+        }
+
+        internal WorkflowQueueIdentity? ReadLandedVerificationPeer(ModelDownloadStatus job) =>
+            _reviewedDownloadPeers.TryGetValue(job, out var peer) &&
+            PaRuXServerController.TryReadReviewedCoreIdentity() == peer ? peer : null;
+
+        internal async Task<LandedSplitVerificationAccepted> RequestLandedVerificationAsync(ModelDownloadStatus displayed,
+            LandedSplitVerificationRequest intent, WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            if (ReadLandedVerificationPeer(displayed) != peer || LandedSplitVerificationRequest.Observe(displayed) != intent)
+                throw new LocalAiException("The exact paused verification review changed.");
+            RequireReviewedRecommendationCore(peer, ct);
+            const int maximumReplyBytes = 2048;
+            using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(10), maximumReplyBytes);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, LandedSplitVerificationRequest.Route))
+            { Content = JsonContent.Create(intent) };
+            request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.Headers.CacheControl is not { NoStore: true })
+                throw new LocalAiException("Core did not confirm the paused verification review.");
+            var reply = await CandidateManualChatReview.ReadWholeReviewedReplyAsync<LandedSplitVerificationAccepted>(
+                response, maximumReplyBytes, "Core did not confirm the local verification admission.", ct).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(peer, ct);
+            return reply.Confirms(intent) ? reply
+                : throw new LocalAiException("Core did not confirm the exact paused verification review.");
+        }
+
         public Task<ModelDownloadTransferSettings> GetTransferSettingsAsync(CancellationToken ct) =>
             SendAsync<ModelDownloadTransferSettings>(HttpMethod.Get, "/api/v1/models/download-settings", null, ct);
 

@@ -1,3 +1,9 @@
+## 2026-12-21 — Separate landed-file verification from resuming a download
+
+The existing Downloads action now sends explicit verify-only intent on the same attested Core for the exact paused fully-landed whole-set job and monotonic verification attempt. The current lock and plan admission must confirm that intent before dispatch; old Core or an unconfirmed reply cannot resume generic download. Local queued, checking, paused and observed verification statuses are separate from transfer bytes or speed. Replayed 75 actual linked Core and App cases (40 exact inherited) with disposable bytes and inert UI/transport. Native Windows, real socket, publisher/download and full-size file timing: NOT RUN.
+
+Integration parent b92349de.
+
 ## 2026-12-21 — Keep automatic Gaming recovery on the reviewed always-on state
 
 The existing automatic always-on recovery now waits until the exact job registry and runtime epoch reopen, then rechecks the remembered model and current ON mode through the queued process gate. Auto, Off, later Gaming transitions and model replacement cannot inherit that review. The explicit restore is never queued a second time. Replayed 19 actual managed policy and process gate cases and 11 legacy scenarios. Native Windows, games, launch, unloading and measurements: NOT RUN.

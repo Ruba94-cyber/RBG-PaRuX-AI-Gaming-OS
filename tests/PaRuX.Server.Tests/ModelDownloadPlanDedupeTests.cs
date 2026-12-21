@@ -167,6 +167,14 @@ public sealed class ModelDownloadPlanDedupeTests
                 internet.SetEnabled(true);
             }
             Volatile.Write(ref gaming, 0);
+            if (!revokeBeforeReturning)
+            {
+                Assert.Null(LandedSplitVerificationRequest.Observe(service.Get(initial.Id)!));
+                Assert.Null(await service.RequestLandedSplitVerificationAsync(
+                    new(initial.Id, model, Revision, 0), timeout.Token));
+                Assert.Equal("paused", service.Get(initial.Id)!.Status);
+                Assert.Equal(1, handler.TransferCount(model));
+            }
             if (revokeBeforeReturning)
             {
                 Assert.Equal(0, await service.ResumeGamingPausedAsync(timeout.Token));
@@ -792,6 +800,16 @@ public sealed class ModelDownloadPlanDedupeTests
     [InlineData("proof-paused")]
     [InlineData("retired")]
     [InlineData("initial-success")]
+    [InlineData("typed-success")]
+    [InlineData("typed-concurrent")]
+    [InlineData("typed-stale-attempt")]
+    [InlineData("typed-failed-retry")]
+    [InlineData("typed-revision-changed")]
+    [InlineData("typed-filename-changed")]
+    [InlineData("typed-job-changed")]
+    [InlineData("typed-already-completed")]
+    [InlineData("typed-retired")]
+    [InlineData("typed-gaming")]
     public async Task Landed_guided_split_verification_does_not_restart_the_transfer(string scenario)
     {
         using var library = new IsolatedLibrary();
@@ -834,18 +852,19 @@ public sealed class ModelDownloadPlanDedupeTests
         int proofs = 0;
         var rechecking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseRecheck = new ManualResetEventSlim();
+        bool gaming = false;
         var service = new ModelDownloadService(client, client, completionHandler: completion)
         {
-            GamingActive = () => false,
+            GamingActive = () => gaming,
             BeforeLandedSplitVerificationForTests = () =>
             {
                 int proof = Interlocked.Increment(ref proofs);
-                if (proof == 1 && scenario != "initial-success")
+                if (proof == 1 && scenario is not ("initial-success" or "typed-already-completed"))
                 {
                     File.WriteAllBytes(firstPath, [8, 8, 8]);
                     File.SetLastWriteTimeUtc(firstPath, firstStamp);
                 }
-                else if (proof == 2 && scenario is "concurrent" or "proof-paused")
+                else if (proof == 2 && scenario is "concurrent" or "proof-paused" or "typed-concurrent")
                 {
                     rechecking.TrySetResult();
                     releaseRecheck.Wait(timeout.Token);
@@ -863,10 +882,16 @@ public sealed class ModelDownloadPlanDedupeTests
             LicenseEvidence = new() { MetadataStatus = ModelLicenseMetadataStatus.Declared,
                 PublisherDeclaredLicense = "mit", MetadataObservedUtc = DateTime.UtcNow }
         }, grant, timeout.Token, textWeightsOnly: true));
-        await WaitForProofAsync(scenario == "initial-success" ? "completed" : "paused");
-        if (scenario == "initial-success")
+        await WaitForProofAsync(scenario is ("initial-success" or "typed-already-completed") ? "completed" : "paused");
+        if (scenario is "initial-success" or "typed-already-completed")
         {
             Assert.Equal(1, completion.Completed);
+            if (scenario == "typed-already-completed")
+            {
+                Assert.Null(LandedSplitVerificationRequest.Observe(service.Get(job.Id)!));
+                Assert.Null(await service.RequestLandedSplitVerificationAsync(new(job.Id, job.FileName, Revision, 0), timeout.Token));
+                Assert.Equal(1, proofs);
+            }
             return;
         }
 
@@ -883,7 +908,66 @@ public sealed class ModelDownloadPlanDedupeTests
         int priorHeads = handler.HeadCount;
         int priorTrees = handler.TreeCount;
         int priorListings = handler.ListingCount;
-        if (scenario == "retired")
+        if (scenario.StartsWith("typed-", StringComparison.Ordinal))
+        {
+            var intent = LandedSplitVerificationRequest.Observe(service.Get(job.Id)!)!;
+            Assert.Equal(0, intent.ObservedAttempt);
+            Assert.False(service.Get(job.Id)!.SplitVerificationChecking);
+            if (scenario is "typed-stale-attempt" or "typed-revision-changed" or "typed-filename-changed" or "typed-job-changed" or "typed-gaming")
+            {
+                gaming = scenario == "typed-gaming";
+                LandedSplitVerificationRequest wrong = scenario switch
+                {
+                    "typed-stale-attempt" => intent with { ObservedAttempt = 1 },
+                    "typed-revision-changed" => intent with { Revision = new string('b', 40) },
+                    "typed-filename-changed" => intent with { FileName = firstName },
+                    "typed-job-changed" => intent with { DownloadId = Guid.NewGuid().ToString("N") },
+                    _ => intent
+                };
+                Assert.Null(await VerifyAsync(wrong));
+                Assert.Equal("paused", service.Get(job.Id)!.Status);
+                Assert.Equal(1, proofs);
+            }
+            else if (scenario == "typed-retired")
+            {
+                internet.SetEnabled(false);
+                internet.SetEnabled(true);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => VerifyAsync(intent));
+                Assert.Equal(1, proofs);
+            }
+            else
+            {
+                if (scenario == "typed-failed-retry")
+                    File.WriteAllBytes(firstPath, [8, 8, 8]);
+                var receipt = await VerifyAsync(intent);
+                Assert.True(receipt!.Confirms(intent));
+                if (scenario == "typed-concurrent")
+                {
+                    try
+                    {
+                        await rechecking.Task.WaitAsync(timeout.Token);
+                        Assert.True(service.Get(job.Id)!.SplitVerificationChecking);
+                        Assert.Null(await VerifyAsync(intent));
+                    }
+                    finally { releaseRecheck.Set(); }
+                }
+                await WaitForProofAsync(scenario == "typed-failed-retry" ? "paused" : ModelDownloadStatus.VerifiedExisting);
+                Assert.Null(await VerifyAsync(intent));
+                Assert.False(service.Get(job.Id)!.SplitVerificationChecking);
+                if (scenario == "typed-failed-retry")
+                {
+                    var second = LandedSplitVerificationRequest.Observe(service.Get(job.Id)!)!;
+                    Assert.Equal(1, second.ObservedAttempt);
+                    File.WriteAllBytes(firstPath, firstBytes);
+                    File.SetLastWriteTimeUtc(firstPath, firstStamp);
+                    Assert.True((await VerifyAsync(second))!.Confirms(second));
+                    await WaitForProofAsync(ModelDownloadStatus.VerifiedExisting);
+                    Assert.Equal(3, proofs);
+                }
+                else Assert.Equal(2, proofs);
+            }
+        }
+        else if (scenario == "retired")
         {
             internet.SetEnabled(false);
             internet.SetEnabled(true);
@@ -893,7 +977,7 @@ public sealed class ModelDownloadPlanDedupeTests
         {
             ModelDownloadStatus resumed = await ResumeAsync();
             Assert.Equal(job.Id, resumed.Id);
-            if (scenario is "concurrent" or "proof-paused")
+            if (scenario is "concurrent" or "proof-paused" or "typed-concurrent")
             {
                 try
                 {
@@ -914,6 +998,9 @@ public sealed class ModelDownloadPlanDedupeTests
         Assert.Equal(priorTrees, handler.TreeCount);
         Assert.Equal(priorListings, handler.ListingCount);
         Assert.Equal(lastBytes, File.ReadAllBytes(Path.Combine(library.Root, lastName)));
+
+        Task<LandedSplitVerificationAccepted?> VerifyAsync(LandedSplitVerificationRequest review) =>
+            service.RequestLandedSplitVerificationAsync(review, timeout.Token);
 
         Task<ModelDownloadStatus> ResumeAsync() =>
             service.CreateDownloadAsync(new() { ResumeFromDownloadId = job.Id }, timeout.Token);

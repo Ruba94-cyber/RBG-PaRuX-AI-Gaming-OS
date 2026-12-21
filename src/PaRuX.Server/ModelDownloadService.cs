@@ -63,6 +63,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         // Set only after this exact job has landed and entered the whole-set proof.
         // Paused jobs in this lane may verify, but never start another transfer.
         public bool SplitVerificationPending;
+        public long SplitVerificationAttempt;
+        public bool SplitVerificationChecking;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -1748,10 +1750,27 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
     }
 
+    internal async Task<LandedSplitVerificationAccepted?> RequestLandedSplitVerificationAsync(
+        LandedSplitVerificationRequest request, CancellationToken ct)
+    {
+        if (!request.IsWellFormed() || GamingActive()
+            || !_jobs.TryGetValue(request.DownloadId, out Entry? entry)
+            || entry.PlanInternet is null || entry.ScopedPlanKey is null)
+            return null;
+        return await ResumeScopedPlanMemberAsync(entry, gamingResume: false, ct, request).ConfigureAwait(false) is not null
+            ? new(request.DownloadId, request.ObservedAttempt + 1) : null;
+    }
+
+    private static bool MatchesLandedVerificationIntent(Entry entry, LandedSplitVerificationRequest intent) =>
+        entry.SplitVerificationPending && entry.SplitSet is not null
+        && entry.Status.Id == intent.DownloadId && entry.Status.FileName == intent.FileName
+        && entry.Status.Revision == intent.Revision && entry.SplitVerificationAttempt == intent.ObservedAttempt
+        && entry.Status.Status is ("paused" or "failed");
+
     // Continue the exact original entry; cloning it into CreateDownloadCoreAsync would lose
     // ownership of the plan's epoch, dedupe roster and current split completion tracker.
     private async Task<ModelDownloadStatus?> ResumeScopedPlanMemberAsync(Entry entry,
-        bool gamingResume, CancellationToken ct)
+        bool gamingResume, CancellationToken ct, LandedSplitVerificationRequest? verificationIntent = null)
     {
         const string reviewRequired = "Review the complete GGUF download plan again. Any partial bytes were kept.";
         var internet = entry.PlanInternet!;
@@ -1763,6 +1782,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             // A second click while the exact verification is running does not
             // queue an automatic second proof if the first one later refuses.
             if (entry.SplitVerificationPending && entry.Status.Status is not ("paused" or "failed"))
+                return null;
+            if (verificationIntent is not null && !MatchesLandedVerificationIntent(entry, verificationIntent))
                 return null;
             previous = entry.DispatchTask;
         }
@@ -1781,16 +1802,19 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 lock (entry.Gate)
                 {
                     if (RequiresPlanReview(entry)) throw new InvalidOperationException(reviewRequired);
+                    if (verificationIntent is not null && !MatchesLandedVerificationIntent(entry, verificationIntent))
+                        return null;
                     if (entry.DispatchTask != previous || entry.RunCancellation is not null
                         || entry.Status.Status is not ("paused" or "failed")
                         || (gamingResume && (!entry.PausedForGaming || entry.Status.Status != "paused" || GamingActive())))
                         return null;
                     string[]? verificationRoster = entry.SplitVerificationPending ? ids : null;
                     if (verificationRoster is not null && (gamingResume || GamingActive()
-                        || !OwnsSplitVerificationRoster(entry, verificationRoster)))
+                        || entry.SplitVerificationAttempt == long.MaxValue || !OwnsSplitVerificationRoster(entry, verificationRoster)))
                         return null;
                     StartPlanOperation(internet, () =>
                     {
+                        if (verificationRoster is not null) entry.SplitVerificationAttempt++;
                         entry.PauseRequested = false;
                         entry.PausedForGaming = false;
                         entry.Status.Status = "queued";
@@ -3045,6 +3069,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 return;
             }
 
+            lock (entry.Gate) entry.SplitVerificationChecking = true;
             BeforeLandedSplitVerificationForTests?.Invoke();
             SplitSetCompletionTracker set = entry.SplitSet!;
             ModelDownloadLicenseEvidence? terms = entry.Request.LicenseEvidence;
@@ -3095,6 +3120,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         finally
         {
+            lock (entry.Gate) entry.SplitVerificationChecking = false;
             if (slotEntered) slot.Gate.Release();
             ReleasePlanStartSlot(key, slot);
         }
@@ -4071,6 +4097,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             {
                 Id = s.Id, Status = s.Status, FileName = s.FileName,
                 VerificationOnly = entry.SplitVerificationPending || s.Status == ModelDownloadStatus.VerifiedExisting,
+                SplitVerificationAttempt = entry.SplitVerificationPending ? entry.SplitVerificationAttempt : null,
+                SplitVerificationChecking = entry.SplitVerificationPending && entry.SplitVerificationChecking
+                    && s.Status is ("queued" or "downloading" or "retrying"),
                 Revision = s.Revision,
                 BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes,
                 Error = s.Error, ErrorDetail = s.ErrorDetail, LocalPath = s.LocalPath,

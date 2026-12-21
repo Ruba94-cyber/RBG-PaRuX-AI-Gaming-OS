@@ -108,6 +108,8 @@ namespace PaRuX.Views
                 InvalidateLegacyCheckpointCopy();
             }
             bool tabChanged = _activeTab != tab;
+            if (tabChanged && (_activeTab == ModelHubTab.Downloads || tab == ModelHubTab.Downloads))
+                _landedVerificationVisit++;
             if (tabChanged && _activeTab == ModelHubTab.Start) RetireStartEngineReview();
             if (tabChanged)
             {
@@ -126,6 +128,7 @@ namespace PaRuX.Views
             if (tab == ModelHubTab.Media) StartEnginePolling();
             else StopEnginePolling();
             if (tabChanged && tab == ModelHubTab.Text) RenderCandidates();
+            if (tabChanged && tab == ModelHubTab.Downloads) RenderDownloads(_downloadJobs);
             if (tab == ModelHubTab.Discover) { RenderDiscover(); StartDiscoverPolling(); }
             else _discoverPoll?.Stop();
             if (tab == ModelHubTab.Start) _ = RefreshStartAsync();

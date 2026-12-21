@@ -1027,7 +1027,7 @@ namespace PaRuX.Views
                 Task<FirstModelAdvice?> adviceTask = CorporateMode.IsActive
                     ? Task.FromResult<FirstModelAdvice?>(null)
                     : request.Start(TryGetFirstModelAdviceAsync);
-                Task<List<ModelDownloadStatus>> downloadsTask = request.Start(ct => ModelDownloadClient.Current.ListDownloadsAsync(ct));
+                Task<List<ModelDownloadStatus>> downloadsTask = request.Start(ct => ModelDownloadClient.Current.ListModelHubDownloadsAsync(ct));
                 Task<(List<ManagedModelInfo> Models, WorkflowQueueIdentity? Peer)> installedTask =
                     request.Start(ct => ModelRoutingClient.Current.ReadManagedInventoryForReviewAsync(ct));
                 // Corporate Lite has no media engines: don't fetch/check them merely
@@ -1202,6 +1202,12 @@ namespace PaRuX.Views
             ModelDownloadStatus? active = jobs.FirstOrDefault(IsActive);
             if (active == null) return;
 
+            if (active.VerificationOnly)
+            {
+                _status.Text = active.FileName + " · " + ModelDownloadPresentationPolicy.DescribeStatus(active);
+                return;
+            }
+
             string detail = active.TotalBytes > 0
                 ? FormatBytes(active.BytesDownloaded) + " / " + FormatBytes(active.TotalBytes)
                   + " (" + (active.BytesDownloaded * 100 / active.TotalBytes) + "%)"
@@ -1233,6 +1239,11 @@ namespace PaRuX.Views
                 return;
             }
 
+            EnsureDownloadPolling();
+        }
+
+        private void EnsureDownloadPolling()
+        {
             if (_downloadPoll == null)
             {
                 _downloadPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -1255,7 +1266,7 @@ namespace PaRuX.Views
             try
             {
                 List<ModelDownloadStatus> jobs =
-                    await ModelDownloadClient.Current.ListDownloadsAsync(CancellationToken.None);
+                    await ModelDownloadClient.Current.ListModelHubDownloadsAsync(CancellationToken.None);
                 _downloadJobs = jobs;
                 RenderDownloads(jobs);
                 ShowActiveTransfer(jobs);
@@ -6702,13 +6713,15 @@ namespace PaRuX.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                string progress = job.TotalBytes > 0 ? " · " + FormatBytes(job.BytesDownloaded) + " / " + FormatBytes(job.TotalBytes) : string.Empty;
+                string progress = ModelDownloadPresentationPolicy.ShowTransferBytes(job) ? " · " + FormatBytes(job.BytesDownloaded) + " / " + FormatBytes(job.TotalBytes) : string.Empty;
                 string state = ModelDownloadPresentationPolicy.DescribeStatus(job);
                 var text = new StackPanel { Spacing = 2 };
                 text.Children.Add(new TextBlock
                 {
                     Text = job.FileName + " · " + state + progress
-                        + (string.IsNullOrWhiteSpace(job.VerificationStatus) ? string.Empty : T(" · SHA-256 ", " · SHA-256 ") + job.VerificationStatus),
+                        + (string.IsNullOrWhiteSpace(job.VerificationStatus)
+                            || (job.VerificationOnly && job.Status != ModelDownloadStatus.VerifiedExisting)
+                            ? string.Empty : T(" · SHA-256 ", " · SHA-256 ") + job.VerificationStatus),
                     TextWrapping = TextWrapping.Wrap
                 });
                 string details = ModelDownloadPresentationPolicy.FormatDetails(job);
@@ -6734,24 +6747,25 @@ namespace PaRuX.Views
                 }
                 else if (PaRuX.Services.ModelDownloadStatusPolicy.CanResume(job))
                 {
-                    var resume = new Button { Content = job.VerificationOnly
-                        ? T("Verify existing files", "Verifica i file esistenti") : T("Resume", "Riprendi") };
-                    AutomationProperties.SetAutomationId(resume,
-                        ModelDownloadPresentationPolicy.GetActionAutomationId("ModelHub", job.Id, "Resume"));
-                    resume.Click += async (_, _) =>
+                    if (job.VerificationOnly)
+                        AddExactLandedVerificationButton(job, row);
+                    else
                     {
-                        try
+                        var resume = new Button { Content = T("Resume", "Riprendi") };
+                        AutomationProperties.SetAutomationId(resume,
+                            ModelDownloadPresentationPolicy.GetActionAutomationId("ModelHub", job.Id, "Resume"));
+                        resume.Click += async (_, _) =>
                         {
-                            await ModelDownloadClient.Current.StartDownloadAsync(new ModelDownloadRequest { ResumeFromDownloadId = job.Id }, CancellationToken.None);
-                            _status.Text = job.VerificationOnly
-                                ? T("Existing file verification requested. No download or activation was started.",
-                                    "Verifica dei file esistenti richiesta. Nessun download o attivazione avviato.")
-                                : T("Re-queued " + job.FileName + " from its preserved partial download.", "Rimesso in coda: " + job.FileName + " dal download parziale conservato.");
-                            await RefreshAllAsync();
-                        }
-                        catch (Exception ex) { _status.Text = T("Resume failed: ", "Ripresa non riuscita: ") + ex.Message; }
-                    };
-                    Grid.SetColumn(resume, 1); row.Children.Add(resume);
+                            try
+                            {
+                                await ModelDownloadClient.Current.StartDownloadAsync(new ModelDownloadRequest { ResumeFromDownloadId = job.Id }, CancellationToken.None);
+                                _status.Text = T("Re-queued " + job.FileName + " from its preserved partial download.", "Rimesso in coda: " + job.FileName + " dal download parziale conservato.");
+                                await RefreshAllAsync();
+                            }
+                            catch (Exception ex) { _status.Text = T("Resume failed: ", "Ripresa non riuscita: ") + ex.Message; }
+                        };
+                        Grid.SetColumn(resume, 1); row.Children.Add(resume);
+                    }
 
                     if (PaRuX.Services.ModelDownloadStatusPolicy.CanRemove(job.Status, job.Id))
                     {

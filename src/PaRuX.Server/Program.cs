@@ -3910,6 +3910,20 @@ app.MapPost("/api/v1/models/downloads", async (ModelDownloadRequest request, Mod
     catch (InvalidOperationException exception) { return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status409Conflict); }
 }).RequireDesktopOwnerForDestructiveModelDownload();
 
+app.MapPost(LandedSplitVerificationRequest.Route, async (LandedSplitVerificationRequest request,
+    ModelDownloadService models, LocalRuntimeService runtime, HttpContext context, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (!request.IsWellFormed()) return Results.BadRequest();
+    if (runtime.GamingMode) return Results.Conflict();
+    try
+    {
+        return await models.RequestLandedSplitVerificationAsync(request, ct) is { } receipt
+            ? Results.Ok(receipt) : Results.Conflict();
+    }
+    catch (InvalidOperationException) { return Results.Conflict(); }
+}).RequireDesktopOwner().WithMetadata(new RequestSizeLimitAttribute(2048));
+
 app.MapPost("/api/v1/models/downloads/verified-gguf", async (ModelDownloadRequest request,
     ModelDownloadService models, LocalRuntimeService runtime, InternetSettingsService internet, CancellationToken ct) =>
 {

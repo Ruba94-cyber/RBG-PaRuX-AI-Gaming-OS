@@ -383,6 +383,33 @@ public sealed class ModelDownloadRequest
     public string? ResumeFromDownloadId { get; set; }
 }
 
+/// <summary>Exact already-landed, paused whole-set review. No transfer or retry authority is carried.</summary>
+public sealed record LandedSplitVerificationRequest(string DownloadId, string FileName, string Revision, long ObservedAttempt)
+{
+    public const string Route = "/api/v1/models/downloads/verify-existing-split";
+    public static LandedSplitVerificationRequest? Observe(ModelDownloadStatus job)
+    {
+        if (!job.VerificationOnly || job.RequiresGgufPlanReview || job.Status is not ("paused" or "failed")
+            || job.SplitVerificationAttempt is not long attempt || job.Revision is not { } revision) return null;
+        var exact = new LandedSplitVerificationRequest(job.Id, job.FileName, revision, attempt);
+        return exact.IsWellFormed() ? exact : null;
+    }
+
+    public bool IsWellFormed() =>
+        Guid.TryParseExact(DownloadId, "N", out Guid id) && id != Guid.Empty && DownloadId == id.ToString("N")
+        && FileName is { Length: > 5 and <= 240 } && FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+        && FileName == FileName.Trim()
+        && !FileName.Any(ch => char.IsControl(ch) || ch is '<' or '>' or '"' or '|' or '?' or '*' or '/' or '\\' or ':')
+        && Revision is { Length: 40 or 64 } && ModelRevisionIdentity.Normalize(Revision) == Revision
+        && ObservedAttempt is >= 0 and < long.MaxValue;
+}
+
+public sealed record LandedSplitVerificationAccepted(string DownloadId, long AcceptedAttempt)
+{
+    public bool Confirms(LandedSplitVerificationRequest request) =>
+        DownloadId == request.DownloadId && AcceptedAttempt > 0 && AcceptedAttempt - 1 == request.ObservedAttempt;
+}
+
 public sealed class ModelDownloadStatus
 {
     public string Id { get; set; } = string.Empty;
@@ -394,6 +421,10 @@ public sealed class ModelDownloadStatus
     public string Status { get; set; } = "queued";
     /// <summary>Resume only rechecks the full already-landed split; it cannot start another transfer.</summary>
     public bool VerificationOnly { get; set; }
+    /// <summary>Process-local exact verification admission sequence. Null for older Core or ordinary transfers.</summary>
+    public long? SplitVerificationAttempt { get; set; }
+    /// <summary>The already-landed read pass entered its existing read gate. No bytes are being downloaded.</summary>
+    public bool SplitVerificationChecking { get; set; }
     public string FileName { get; set; } = string.Empty;
     /// <summary>Immutable repository commit SHA used for this transfer, or null for legacy jobs.</summary>
     public string? Revision { get; set; }

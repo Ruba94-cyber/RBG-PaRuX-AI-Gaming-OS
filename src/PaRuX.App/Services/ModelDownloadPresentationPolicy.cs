@@ -17,10 +17,14 @@ namespace PaRuX.Services
             if (job.RequiresGgufPlanReview) return T("new plan review required", "serve una nuova revisione del piano");
             return job.Status switch
             {
+                "queued" or "downloading" or "retrying" when job.VerificationOnly =>
+                    job.SplitVerificationChecking || (job.SplitVerificationAttempt == 0 && job.Status == "downloading")
+                        ? T("checking existing files", "verifica dei file esistenti in corso")
+                        : T("local verification queued", "verifica locale in coda"),
                 "queued" => T("queued", "in coda"),
                 "downloading" => T("downloading", "download in corso"),
                 "retrying" => T("retrying", "nuovo tentativo"),
-                "paused" when job.VerificationOnly => T("paused / verify existing files", "in pausa / verifica i file esistenti"),
+                "paused" or "failed" when job.VerificationOnly => T("paused / verify existing files", "in pausa / verifica i file esistenti"),
                 ModelDownloadStatus.VerifiedExisting => T("existing split files verified / no model activated",
                     "file esistenti verificati / nessun modello attivato"),
                 "paused" when job.Error == "Paused for Gaming" => T("paused for Gaming / resumable", "in pausa per il Gaming / riprendibile"),
@@ -32,6 +36,8 @@ namespace PaRuX.Services
             };
         }
 
+        public static bool ShowTransferBytes(ModelDownloadStatus job) => !job.VerificationOnly && job.TotalBytes > 0;
+
         public static string FormatDetails(ModelDownloadStatus job)
         {
             if (job == null) throw new ArgumentNullException(nameof(job));
@@ -40,6 +46,12 @@ namespace PaRuX.Services
                 details.Add(T("Review the complete GGUF download plan again. Any partial bytes were kept.",
                     "Rivedi il piano di download GGUF completo. Gli eventuali byte parziali sono stati conservati."));
 
+            if (job.VerificationOnly)
+            {
+                if (!string.IsNullOrWhiteSpace(job.Error)) details.Add(job.Error.Trim());
+                if (!string.IsNullOrWhiteSpace(job.Remediation)) details.Add(job.Remediation.Trim());
+                return string.Join(" · ", details);
+            }
             if (ModelDownloadStatusPolicy.IsActive(job.Status))
             {
                 details.Add(FormatSpeed(job.SpeedBytesPerSecond));
