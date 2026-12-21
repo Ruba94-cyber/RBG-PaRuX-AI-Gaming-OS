@@ -61,7 +61,7 @@ public sealed partial class ChatSession
             if (!IsCurrent() || _comicDiscussion is not null
                 || ChatCharacterReferencePolicy.IsReferenceReview(text)
                 || CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
-                || StoryboardStillComparison.Parse(composed) is { PreviewReference: true } or { PreviousRevision: true } or { ReferenceSlot: not null }
+                || StoryboardStillComparison.Parse(composed) is { PreviewReference: true } or { PreviousRevision: true } or { ReferenceSlot: not null } or { AdoptInto: not null }
                 || ChatCharacterReferencePolicy.TrySceneDirectionCopyFollowUp(text) is not null
                 || ComicStoryChat.Parse(text) is not null
                 || ChatCharacterReferencePolicy.Parse(text, route, ChatCharacterReferencePolicy.HasPin(owner),

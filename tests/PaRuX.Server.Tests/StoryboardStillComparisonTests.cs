@@ -17,6 +17,119 @@ public sealed class StoryboardStillComparisonTests
     private static readonly StoryboardStillComparison.Selection Both = new(1, 2);
 
     [Theory]
+    [InlineData("Reuse the saved image from storyboard scene 1 in scene 2.", 1, 2)]
+    [InlineData("Riusa l’immagine salvata della scena 1 nella scena 2 dello storyboard", 1, 2)]
+    [InlineData("Reuse the saved image from storyboard scene 01 in scene 2", 0, 0)]
+    [InlineData("Reuse the saved image from storyboard scene 1 in scene 1", 0, 0)]
+    [InlineData("Reuse the saved image from storyboard scene 1 in scene 2 and animate", 0, 0)]
+    [InlineData("Reuse the saved image from storyboard scene 1 in scene 2?", -1, -1)]
+    public void Adoption_is_an_exact_local_visual_command_not_a_generation_request(string request, int from, int to)
+    {
+        Assert.Equal(from < 0 ? null : new StoryboardStillComparison.Selection(0, from, PreviewOnly: true, AdoptInto: to),
+            StoryboardStillComparison.Parse(request));
+        Assert.Equal(from < 0 ? null : Story, Parse(request, RouteKind.ChatNormal).Action);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("newer-source", false)]
+    [InlineData("newer-target", false)]
+    [InlineData("other-scope", false)]
+    [InlineData("wrong-pin", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("rewritten-digest", false)]
+    [InlineData("fork", false)]
+    [InlineData("incognito", false)]
+    public void Only_the_direct_selected_source_can_condition_the_target_scene_after_review(string scenario, bool allowed)
+    {
+        var (owner, selection, reviewed, asset) = AdoptionFixture();
+        Assert.Null(ChooseActiveStoryboardStill(owner, Limit, reviewed.Target.RevisionId, reviewed.Scope).Still);
+        owner.Messages.Add(AdoptionMarker(reviewed));
+        switch (scenario)
+        {
+            case "newer-source": owner.Messages.Add(Row(owner, Edit, "New attempt", reviewed.Scope, reviewed.Source.RevisionId)); break;
+            case "newer-target": owner.Messages.Add(Row(owner, Edit, "New attempt", reviewed.Scope, reviewed.Target.RevisionId)); break;
+            case "other-scope": owner.Messages[^1].CharacterStoryScopeId = Guid.NewGuid().ToString("N"); break;
+            case "wrong-pin": owner.Messages[^1].CharacterStoryStillAdoptionPinId = Guid.NewGuid().ToString("N"); break;
+            case "duplicate": owner.Messages.Add(AdoptionMarker(reviewed)); break;
+            case "rewritten-digest": owner.Messages[^1].CharacterStoryStillReuseReceipt = reviewed.Anchor with { Sha256 = PinDigest }; break;
+            case "fork": owner.ParentConversationId = Guid.NewGuid().ToString("N"); break;
+            case "incognito": owner.IsIncognito = true; break;
+        }
+        var result = ChooseActiveStoryboardStill(owner, Limit, reviewed.Target.RevisionId, reviewed.Scope);
+        if (allowed)
+        {
+            Assert.NotNull(result.Still);
+            Assert.Equal((asset.Id, asset.LocalPath, asset.MediaJobId, asset.SizeBytes),
+                (result.Still.Id, result.Still.LocalPath, result.Still.MediaJobId, result.Still.SizeBytes));
+            Assert.Equal(reviewed.Anchor.Sha256, result.Digest);
+            Assert.Null(StoryboardStillComparison.CaptureAdoption(owner, selection, Limit));
+            Assert.Null(CaptureSceneStillAdoption(owner, 2, 1, Limit));
+        }
+        else Assert.Null(result.Still);
+        if (!owner.IsIncognito) Assert.Equal(reviewed.Target, ReadStoryboard(owner)!.Scenes[1]);
+    }
+
+    [Fact]
+    public void Actual_video_dispatch_requires_the_adopted_source_and_complete_PNG()
+    {
+        var (owner, _, reviewed, asset) = AdoptionFixture();
+        owner.Messages.Add(AdoptionMarker(reviewed));
+        var request = Row(owner, Video, reviewed.Target.Motion, reviewed.Scope, reviewed.Target.RevisionId);
+        request.CharacterReferenceDigest = reviewed.Anchor.Sha256;
+        request.Attachments.Add(asset);
+        var reply = Row(owner, VideoRender, "Reviewed video", reviewed.Scope, reviewed.Target.RevisionId);
+        reply.Role = "assistant";
+        owner.Messages.AddRange([request, reply]);
+        var board = ReadStoryboard(owner);
+        var dispatch = CaptureStoryboardVideoDispatch(owner, board, request, reply, Limit);
+        Assert.NotNull(dispatch);
+        Assert.True(dispatch.RequiresCompletePng);
+        Assert.Equal(asset.Id, dispatch.Source.Id);
+        request.CharacterReferenceDigest = PinDigest;
+        Assert.Null(CaptureStoryboardVideoDispatch(owner, board, request, reply, Limit));
+    }
+
+    [Fact]
+    public void Adoption_review_has_default_cancel_and_checks_the_same_draft_saved_row_and_held_bytes_before_save()
+    {
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        int confirm = view.IndexOf("var action = await dialog.ShowAsync()", StringComparison.Ordinal);
+        int refuse = view.IndexOf("action != ContentDialogResult.Primary || adoptCheckpoint is null || !OwnsUnchangedDraft()", confirm, StringComparison.Ordinal);
+        int exact = view.IndexOf("ReadAdoptionCheckpointAsync(adoptCheckpoint.Identity)", refuse, StringComparison.Ordinal);
+        int save = view.IndexOf("SaveReviewedStoryboardStillAdoptionAsync(owner, exact", exact, StringComparison.Ordinal);
+        Assert.True(confirm >= 0 && refuse > confirm && exact > refuse && save > exact);
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", view);
+        string session = ReadFile("Services", "ChatSession.ImageCrop.cs");
+        int held = session.IndexOf("OpenOrdinaryWindowsStageRead(shown.First.Path)", StringComparison.Ordinal);
+        int matched = session.IndexOf("ReadVerifiedStreamAsync(shown.First, held, token)", held, StringComparison.Ordinal);
+        int complete = session.IndexOf("LocalPngEnvelope.IsCompleteWithValidChecksums", matched, StringComparison.Ordinal);
+        int durable = session.IndexOf("HistoryStore.SaveStoryboardStillAdoption", complete, StringComparison.Ordinal);
+        Assert.True(held >= 0 && matched > held && complete > matched && durable > complete);
+        Assert.Contains("requireNoStoryRenderResume: true", ReadFile("Services", "HistoryStore.cs"));
+    }
+
+    internal static (Conversation Owner, StoryboardStillComparison.Selection Selection, SceneStillAdoption Reviewed, ChatAttachment Asset)
+        AdoptionFixture()
+    {
+        var (owner, asset, _) = RecordPair();
+        owner.Messages.RemoveRange(owner.Messages.Count - 2, 2);
+        owner.Messages[^2].Content = ReadStoryboard(owner)!.Scenes[0].Still;
+        var selection = new StoryboardStillComparison.Selection(0, 1, PreviewOnly: true, AdoptInto: 2);
+        var reviewed = StoryboardStillComparison.CaptureAdoption(owner, selection, Limit)!;
+        Assert.NotNull(reviewed);
+        return (owner, selection, reviewed, asset);
+    }
+
+    internal static ChatMessage AdoptionMarker(SceneStillAdoption reviewed) =>
+        new() { Role = "assistant", MessageId = Guid.NewGuid().ToString("N"), Content = "Reviewed association",
+            CharacterReferenceAction = StorySceneStillAdoption, CharacterReferenceOwnerId = reviewed.OwnerId,
+            CharacterReferenceDigest = reviewed.PinDigest, CharacterReferenceIndex = reviewed.PinIndex,
+            CharacterStoryScopeId = reviewed.Scope, CharacterStoryLifecycleParentId = reviewed.Activation ?? reviewed.Scope,
+            CharacterStoryStillAdoptionPinId = reviewed.PinId, CharacterStorySceneId = reviewed.Target.RevisionId,
+            CharacterStoryStillParentRevisionId = reviewed.Source.RevisionId, CharacterStoryStillReuseReceipt = reviewed.Anchor };
+
+    [Theory]
     [InlineData("Compare storyboard stills 2 and 1.", 2, 1)]
     [InlineData("Confronta le immagini delle scene 1 e 2 dello storyboard", 1, 2)]
     [InlineData("Compare storyboard stills", 0, 0)]
@@ -233,7 +346,9 @@ public sealed class StoryboardStillComparisonTests
         int subscribe = view.IndexOf("InputBox.TextChanged += ObserveDraftChange;", StringComparison.Ordinal);
         int imageRead = view.IndexOf("await StoryboardStillComparison.ReadVerifiedAsync(accepted.First", StringComparison.Ordinal);
         int show = view.IndexOf("await dialog.ShowAsync();", StringComparison.Ordinal);
-        int clear = view.IndexOf("ChatDraftCoordinator.Current.ClearDraft(owner.Id);", StringComparison.Ordinal);
+        int legacyGuard = view.IndexOf("if (OwnsUnchangedDraft())\n            {", show, StringComparison.Ordinal);
+        Assert.True(legacyGuard > show);
+        int clear = view.IndexOf("ChatDraftCoordinator.Current.ClearDraft(owner.Id);", legacyGuard, StringComparison.Ordinal);
         int cleanup = view.IndexOf("InputBox.TextChanged -= ObserveDraftChange;", StringComparison.Ordinal);
         Assert.True(capture >= 0 && capture < subscribe && subscribe < imageRead
             && imageRead < show && show < clear && clear < cleanup);
@@ -663,7 +778,9 @@ public sealed class StoryboardStillComparisonTests
         Assert.Contains("selection.PreviousRevision ? heldVersions?.Current", view[held..paint]);
         Assert.Contains("!await MatchesSavedReferenceAsync() || !Current()", view[held..paint]);
         Assert.Contains("selection.PreviewOnly && !selection.PreviewReference", view[held..paint]);
-        Assert.Contains("PrimaryButtonText = editCheckpoint is not null", view[held..paint]);
+        Assert.Contains("selection.PreviewOnly && !selection.PreviewReference && adoption is null", view[held..paint]);
+        Assert.Contains(": editCheckpoint is not null ? T(\"Edit image copy…\"", view[held..paint]);
+        Assert.Contains("PrimaryButtonText = adoptCheckpoint is not null", view[held..paint]);
         Assert.Contains("or { PreviousRevision: true }", ReadFile("Services", "ChatSession.DictationAdmission.cs"));
     }
 

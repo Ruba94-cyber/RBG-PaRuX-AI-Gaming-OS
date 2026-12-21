@@ -9,6 +9,49 @@ namespace PaRuX.Services;
 
 public sealed partial class ChatSession
 {
+    internal async Task<bool> SaveReviewedStoryboardStillAdoptionAsync(Conversation owner,
+        HistoryStore.NamedStoryboardCheckpoint checkpoint, StoryboardStillComparison.Selection selection,
+        ChatCharacterReferencePolicy.SceneStillAdoption reviewed, StoryboardStillComparison.Pair shown, long limit,
+        Func<bool> ownsReview, CancellationToken token)
+    {
+        bool Current() => ownsReview() && !token.IsCancellationRequested && ReferenceEquals(Conversation, owner)
+            && !owner.IsIncognito && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive
+            && StoryboardStillComparison.CaptureAdoption(owner, selection, limit) == reviewed
+            && StoryboardStillComparison.Capture(owner, selection, limit) == shown
+            && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint);
+        if (!Current() || HistoryStore.ReadStoryRenderResume(owner, readOnly: true) is not null
+            || !CharacterReferenceFileReview.IsOrdinaryManagedReference(new ChatAttachment { LocalPath = shown.First.Path },
+                AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir)) return false;
+
+        // Keep the separately verified current source held throughout the durable
+        // association. This is not a new still, job receipt, or duplicate asset.
+        await using var held = StoryNarrationWav.OpenOrdinaryWindowsStageRead(shown.First.Path);
+        if (await StoryboardStillComparison.ReadVerifiedStreamAsync(shown.First, held, token) is not { } png
+            || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(png, ChatCharacterReferencePolicy.MaximumBytes, token)
+            || !Current()) return false;
+        var marker = new ChatMessage
+        {
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
+            Content = T($"Scene {selection.AdoptInto} now uses the saved image from scene {selection.Second} as its video start. Nothing was generated.",
+                $"La scena {selection.AdoptInto} ora usa l’immagine salvata della scena {selection.Second} come inizio del video. Non è stato generato nulla."),
+            CharacterReferenceAction = ChatCharacterReferencePolicy.StorySceneStillAdoption,
+            CharacterReferenceOwnerId = reviewed.OwnerId, CharacterReferenceDigest = reviewed.PinDigest,
+            CharacterReferenceIndex = reviewed.PinIndex, CharacterStoryScopeId = reviewed.Scope,
+            CharacterStoryLifecycleParentId = reviewed.Activation ?? reviewed.Scope,
+            CharacterStoryStillAdoptionPinId = reviewed.PinId, CharacterStorySceneId = reviewed.Target.RevisionId,
+            CharacterStoryStillParentRevisionId = reviewed.Source.RevisionId, CharacterStoryStillReuseReceipt = reviewed.Anchor
+        };
+        lock (_persistGate)
+        {
+            if (!Current() || HistoryStore.SaveStoryboardStillAdoption(owner, checkpoint, selection, reviewed,
+                limit, marker, Current) is not { } updated) return false;
+            owner.Messages.Add(marker);
+            owner.UpdatedUtc = updated;
+        }
+        MessageAdded?.Invoke(marker);
+        return true;
+    }
+
     internal bool CanEditChatMedia(Conversation owner, ChatAttachment source, string? selectedPath = null) =>
         !IsBusy && !owner.IsIncognito && ReferenceEquals(owner, Conversation)
         && (selectedPath == null || string.Equals(source.LocalPath, selectedPath, StringComparison.Ordinal))

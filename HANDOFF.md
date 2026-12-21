@@ -1,3 +1,9 @@
+## 2026-12-21 — Reuse one exact saved storyboard still in another scene
+
+The exact numbered command only opens a default-cancel image review. Confirmation persists one attachment-free source association with the same original pin/board/lifecycle and direct completed source plus unused target revision, no chain or generic pin fallback. SQLite refuses stale/replaced/different pins, competing work and newer target; later explicit Animate alone can revalidate exact PNG and initiate the existing path. Portable actual-source replay: 145/145, including eight actual SQLite controls. Native WinUI, Windows file handles, image/video inference and rendering: NOT RUN.
+
+Integration parent f3b6b096.
+
 ## 2026-12-21 — Keep Python fallback saved declarations out of docstrings and literals
 
 The local fallback reuses the already bounded lexical observer, folds only admitted declarations using code-only parentheses and retains the actual saved physical line. Real source-linked RepoIndex/Saved Symbols and managed SQLite fixtures: 83/83 vs 78/83 on the exact previous implementation, including changed-file incremental update, .pyi, exact lookup and preservation of unaffected saved identities/links. No Git/Python worker, live source execution or destructive unchanged legacy rebuild. Native WinUI/LSP/Windows/50k benchmark: NOT RUN.

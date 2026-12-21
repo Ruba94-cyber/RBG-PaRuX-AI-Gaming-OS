@@ -591,6 +591,41 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 ? candidate.UpdatedUtc : null;
         }
 
+        internal static DateTime? SaveStoryboardStillAdoption(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            StoryboardStillComparison.Selection selection, ChatCharacterReferencePolicy.SceneStillAdoption reviewed,
+            long limit, ChatMessage marker, Func<bool> ownsReview)
+        {
+            bool Matches(Conversation history) => StoryboardStillComparison.CaptureAdoption(history, selection, limit) == reviewed;
+            bool Owns() => ownsReview() && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                && Matches(owner);
+            if (!Owns() || !Matches(checkpoint.Conversation)
+                || marker is not { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StorySceneStillAdoption,
+                    MediaJobId: null, Attachments.Count: 0 }
+                || !LocalStoryboardRenderArchive.IsCanonicalId(marker.MessageId)
+                || marker.CharacterReferenceOwnerId != reviewed.OwnerId || marker.CharacterReferenceIndex != reviewed.PinIndex
+                || marker.CharacterReferenceDigest != reviewed.PinDigest || marker.CharacterStoryStillAdoptionPinId != reviewed.PinId
+                || marker.CharacterStoryScopeId != reviewed.Scope
+                || marker.CharacterStoryLifecycleParentId != (reviewed.Activation ?? reviewed.Scope)
+                || marker.CharacterStorySceneId != reviewed.Target.RevisionId
+                || marker.CharacterStoryStillParentRevisionId != reviewed.Source.RevisionId
+                || marker.CharacterStoryStillReuseReceipt != reviewed.Anchor
+                || CloneConversation(owner) is not { } staged) return null;
+            staged.Messages.Add(marker);
+
+            bool Resolves(Conversation candidate)
+            {
+                var (still, digest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(candidate, limit,
+                    reviewed.Target.RevisionId, reviewed.Scope);
+                return ChatCharacterReferencePolicy.MakeStillReuseReceipt(still, digest) == reviewed.Anchor;
+            }
+
+            return SaveCore(staged, localCheckpoint: true, checkpoint,
+                (candidate, durable) => Owns() && Matches(durable)
+                    && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)
+                    && candidate.Messages[^1].MessageId == marker.MessageId && Resolves(candidate),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: Owns) ? staged.UpdatedUtc : null;
+        }
+
         internal static DateTime? SaveStoryboardStillCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             StoryboardStillComparison.Selection selection, StoryboardStillComparison.Pair reviewed, long limit,
             ChatMessage copy, Func<bool> ownsReview)

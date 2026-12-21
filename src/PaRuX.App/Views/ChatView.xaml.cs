@@ -4136,6 +4136,15 @@ namespace PaRuX.Views
                     "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(text) is { AdoptInto: not null } adoption)
+            {
+                bool local = adoption.Second > 0 && !ChatSession.Current.Conversation.IsIncognito && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Review reuse of a scene image · local", "Verifica riuso immagine scena · locale")
+                    : T("Scene image reuse unavailable", "Riuso immagine scena non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Verify and explicitly reuse a saved scene image. No generation starts.",
+                    "Verifica e riusa esplicitamente un’immagine salvata della scena. Non avvia generazioni."));
+                return;
+            }
             if (StoryboardStillComparison.Parse(text) is { PreviewReference: true } referencePreview)
             {
                 bool local = referencePreview.Second > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -4467,7 +4476,9 @@ namespace PaRuX.Views
                         : T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
                             "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
                 else if (stillPair.Second == 0)
-                    ShowTransientStatus(stillPair.ReferenceSlot is not null
+                    ShowTransientStatus(stillPair.AdoptInto is not null
+                        ? T("Choose two different storyboard scene numbers from 1 to 12.", "Scegli due numeri di scena diversi, da 1 a 12.")
+                        : stillPair.ReferenceSlot is not null
                         ? T("Choose a saved reference number from 1 to 3 and a scene number from 1 to 12.",
                             "Indica un riferimento salvato da 1 a 3 e una scena da 1 a 12.")
                         : stillPair.WithPinnedReference || stillPair.PreviewOnly || stillPair.PreviousRevision

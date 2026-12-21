@@ -14,7 +14,7 @@ namespace PaRuX.Services;
 internal static class StoryboardStillComparison
 {
     internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
-        bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null);
+        bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null, int? AdoptInto = null);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png",
         string? RenderRowId = null, string? RequestRowId = null);
@@ -23,6 +23,10 @@ internal static class StoryboardStillComparison
 
     private static readonly Regex Command = new(
         @"\A(?:compare storyboard stills (?<first>[0-9]{1,2}) and (?<second>[0-9]{1,2})|confronta le immagini delle scene (?<first>[0-9]{1,2}) e (?<second>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex AdoptionCommand = new(
+        @"\A(?:reuse the saved image from storyboard scene (?<from>[1-9][0-9]?) in scene (?<to>[1-9][0-9]?)|riusa l['’]immagine salvata della scena (?<from>[1-9][0-9]?) nella scena (?<to>[1-9][0-9]?) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex PreviewCommand = new(
@@ -51,6 +55,16 @@ internal static class StoryboardStillComparison
     {
         string text = input?.Trim() ?? string.Empty;
         if (text.EndsWith('?')) return null;
+        if (StartsCommand(text, "reuse the saved image from storyboard scene")
+            || StartsCommand(text, "riusa l’immagine salvata della scena")
+            || StartsCommand(text, "riusa l'immagine salvata della scena"))
+        {
+            Match exact = text.Length <= 126 && input is not null && !input.Any(char.IsControl) ? AdoptionCommand.Match(text) : Match.Empty;
+            return exact.Success && Number(exact.Groups["from"].Value, out int from)
+                && Number(exact.Groups["to"].Value, out int to) && from != to
+                ? new(0, from, PreviewOnly: true, AdoptInto: to)
+                : new(0, 0, PreviewOnly: true, AdoptInto: 0);
+        }
         if (StartsCommand(text, "compare current and previous image for storyboard scene")
             || StartsCommand(text, "confronta l’immagine attuale e precedente della scena")
             || StartsCommand(text, "confronta l'immagine attuale e precedente della scena"))
@@ -121,8 +135,14 @@ internal static class StoryboardStillComparison
             && digits[0] != '0' && value is >= 1 and <= MaximumScenes;
     }
 
+    internal static SceneStillAdoption? CaptureAdoption(Conversation owner, Selection selection, long limit) =>
+        selection is { PreviewOnly: true, AdoptInto: int target } && target > 0
+            ? CaptureSceneStillAdoption(owner, selection.Second, target, limit) : null;
+
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
+        if (selection.AdoptInto is not null && CaptureAdoption(owner, selection, limit) is null)
+            return null;
         if (selection.ReferenceSlot is not null)
             return CaptureNumberedPair(owner, selection, limit);
         if (selection.PreviousRevision)
@@ -137,6 +157,11 @@ internal static class StoryboardStillComparison
             || (selection.WithPinnedReference && (selection.First != 0
                 || owner.Messages.Count(message => message.MessageId == pinId) != 1))
             || Read(selection.Second) is not { } selected) return null;
+        if (selection.AdoptInto is not null && (CaptureAdoption(owner, selection, limit) is not { } adoption
+            || selected.Revision != adoption.Source.RevisionId || selected.Id != adoption.Anchor.AttachmentId
+            || selected.JobId != adoption.Anchor.MediaJobId || !string.Equals(selected.Sha256, adoption.Anchor.Sha256, StringComparison.OrdinalIgnoreCase)
+            || Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(selected.Path))) != adoption.Anchor.PathSha256))
+            return null;
         if (selection.PreviewOnly)
             return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest, selected, null);
         if ((selection.WithPinnedReference ? Reference() : Read(selection.First)) is not { } first) return null;
@@ -372,7 +397,7 @@ internal static class StoryboardStillComparison
                 generatedImagesRoot, generatedImagesRoot);
     }
 
-    private static async Task<byte[]?> ReadVerifiedStreamAsync(Source selected, FileStream file, CancellationToken ct)
+    internal static async Task<byte[]?> ReadVerifiedStreamAsync(Source selected, FileStream file, CancellationToken ct)
     {
         if (selected.Size is <= 0 or > MaximumBytes || !IsDigest(selected.Sha256)) return null;
         if (file.Length != selected.Size) return null;

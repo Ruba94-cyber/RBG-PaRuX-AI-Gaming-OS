@@ -126,6 +126,10 @@ namespace PaRuX.Models
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StoryStillReuseReceipt? CharacterStoryStillReuseReceipt { get; set; }
 
+        /// <summary>Exact current character pin that admitted an explicit cross-scene still association.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? CharacterStoryStillAdoptionPinId { get; set; }
+
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
 

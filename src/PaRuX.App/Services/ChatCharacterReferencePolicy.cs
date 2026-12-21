@@ -1711,7 +1711,7 @@ internal static class ChatCharacterReferencePolicy
         return new(owner, request, reply, owner.Id, request.MessageId!, reply.MessageId!, scope, active.ReopenedById,
             selected.Id, selected.RevisionId, selected.Motion, digest!, still.Id, still.FileName, still.LocalPath,
             still.MediaType, still.SizeBytes, still.MediaJobId, pin, pin.MessageId!, pin.CharacterReferenceDigest!,
-            pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId) { RequiresCompletePng = selected.StillLineage is not null };
+            pinImage.Id, pinImage.FileName, pinImage.LocalPath, pinImage.MediaType, pinImage.SizeBytes, pinImage.MediaJobId) { RequiresCompletePng = selected.StillLineage is not null || HasStillAdoptionNotice(owner, selected) };
 
         bool Unique(string? id) => LocalStoryboardRenderArchive.IsCanonicalId(id)
             && owner.Messages.Count(row => row.MessageId == id) == 1;
@@ -1742,8 +1742,9 @@ internal static class ChatCharacterReferencePolicy
     internal sealed record StoryboardVideoDispatch(Storyboard Board, ChatMessage Request, ChatMessage Reply,
         string RequestId, string ReplyId, PaRuX.Contracts.StoryClipBinding Binding, string Motion, StoryboardVideoSource Source)
     {
-        internal bool RequiresCompletePng => Board.Scenes.Any(scene =>
+        internal bool RequiresCompletePng => AdoptedOrSuperseded || Board.Scenes.Any(scene =>
             scene.RevisionId == Binding.RevisionId && scene.StillLineage is not null);
+        internal bool AdoptedOrSuperseded { get; init; }
     }
 
     internal static StoryboardVideoDispatch? CaptureStoryboardVideoDispatch(Conversation chat,
@@ -1771,7 +1772,8 @@ internal static class ChatCharacterReferencePolicy
             || StoryboardVideoSource.Capture(still, request.CharacterReferenceDigest) is not { } source
             || !MatchesCurrentStoryboardStill(chat, limit, binding.RevisionId, binding.ScopeId, still, source.Digest))
             return null;
-        return new(board, request, reply, requestId, replyId, binding, scene.Motion, source);
+        return new(board, request, reply, requestId, replyId, binding, scene.Motion, source)
+            { AdoptedOrSuperseded = HasStillAdoptionNotice(chat, scene) };
     }
 
     internal static PaRuX.Contracts.StoryClipBinding? CoreBinding(ChatMessage message) =>
@@ -1902,12 +1904,91 @@ internal static class ChatCharacterReferencePolicy
         && first.FileName == second.FileName && first.MediaType == second.MediaType && first.MediaJobId == second.MediaJobId
         && first.SizeBytes == second.SizeBytes;
 
+    internal const string StorySceneStillAdoption = "story-scene-still-adoption";
+
+    internal sealed record SceneStillAdoption(string OwnerId, string Scope, string? Activation, string PinId,
+        string PinDigest, int? PinIndex, Scene Source, Scene Target, StoryStillReuseReceipt Anchor);
+
+    internal static SceneStillAdoption? CaptureSceneStillAdoption(Conversation chat, int from, int to, long limit)
+    {
+        if (from == to || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+            || chat.IsIncognito || HasActiveStoryJobs(chat)
+            || ReadStoryboard(chat) is not { ScopeId: { } scope } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(scope)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(chat.Id)
+            || NumberedScene(board, from) is not { StillLineage: null } source
+            || NumberedScene(board, to) is not { StillLineage: null } target
+            || target.Id != target.RevisionId
+            || !LocalStoryboardRenderArchive.IsCanonicalId(source.RevisionId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(target.RevisionId)
+            || board.Scenes.Count(scene => scene.RevisionId == source.RevisionId) != 1
+            || board.Scenes.Count(scene => scene.RevisionId == target.RevisionId) != 1
+            || CurrentComicPin(chat) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest } pin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pinId) || !IsDigest(pinDigest)
+            || chat.Messages.Count(row => row.MessageId == pinId) != 1
+            || chat.Messages.Count(row => row.MessageId == source.RevisionId) != 1
+            || chat.Messages.Count(row => row.MessageId == target.RevisionId) != 1
+            || chat.Messages.Any(row => row.CharacterStorySceneId == target.RevisionId
+                && row.CharacterReferenceAction is Edit or Render or Video or VideoRender or StorySceneStillAdoption))
+            return null;
+
+        var (still, digest, _) = ResolveDirectLiveStoryboardStill(chat, board, source, limit);
+        if (still is not { MediaType: "image/png", MediaJobId: { } job }
+            || chat.Messages.Count(row => row.MediaJobId == job) != 1
+            || MakeStillReuseReceipt(still, digest) is not { } anchor) return null;
+        return new(chat.Id, scope, board.ReopenedById, pinId, pinDigest, pin.CharacterReferenceIndex, source, target, anchor);
+    }
+
+    private static bool HasStillAdoptionNotice(Conversation chat, Scene target) => chat.Messages.Any(row =>
+        row.CharacterReferenceAction == StorySceneStillAdoption && row.CharacterStorySceneId == target.RevisionId);
+
+    private static StillSelection ResolveAdoptedStoryboardStill(Conversation chat, Storyboard board, Scene target, long limit)
+    {
+        var markers = chat.Messages.Where(row => row.CharacterReferenceAction == StorySceneStillAdoption
+            && row.CharacterStorySceneId == target.RevisionId).Take(2).ToArray();
+        if (markers.Length == 0) return default;
+        if (markers is not [var marker] || chat.IsIncognito || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+            || marker is not { Role: "assistant", IsStreaming: false, IsError: false, SwitchedToUncensored: false,
+                TextInterruption: null, MediaJobId: null, Attachments.Count: 0, MessageId: { } markerId }
+            || !LocalStoryboardRenderArchive.IsCanonicalId(markerId)
+            || chat.Messages.Count(row => row.MessageId == markerId) != 1
+            || target.Id != target.RevisionId || target.StillLineage is not null
+            || marker.CharacterReferenceOwnerId != chat.Id || marker.CharacterStoryScopeId != board.ScopeId
+            || marker.CharacterStoryLifecycleParentId != (board.ReopenedById ?? board.ScopeId)
+            || CurrentComicPin(chat) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest } pin
+            || marker.CharacterStoryStillAdoptionPinId != pinId || marker.CharacterReferenceDigest != pinDigest
+            || marker.CharacterReferenceIndex != pin.CharacterReferenceIndex
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pinId) || !IsDigest(pinDigest)
+            || chat.Messages.Count(row => row.MessageId == pinId) != 1
+            || !IsStillReuseReceipt(marker.CharacterStoryStillReuseReceipt)
+            || marker.CharacterStoryStillParentRevisionId is not { } revision || revision == target.RevisionId)
+            return new(null, null, true);
+        var sources = board.Scenes.Where(scene => scene.RevisionId == revision).Take(2).ToArray();
+        if (sources is not [{ StillLineage: null } source]
+            || chat.Messages.Count(row => row.MessageId == target.RevisionId) != 1
+            || chat.Messages.Count(row => row.MessageId == source.RevisionId) != 1)
+            return new(null, null, true);
+
+        var (still, digest, _) = ResolveDirectLiveStoryboardStill(chat, board, source, limit);
+        if (still is not { MediaType: "image/png", MediaJobId: { } job }
+            || MakeStillReuseReceipt(still, digest) != marker.CharacterStoryStillReuseReceipt
+            || chat.Messages.Count(row => row.MediaJobId == job) != 1
+            || chat.Messages.FindIndex(row => row.MediaJobId == job) >= chat.Messages.IndexOf(marker))
+            return new(null, null, true);
+        return new(still, digest, true);
+    }
+
     private static StillSelection ResolveLiveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit)
     {
         if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId))
             return new(null, null, true);
         if (scene.StillLineage is not null) return ResolveStoryboardStill(chat, board, scene, limit, exactLiveReference: true);
+        var direct = ResolveDirectLiveStoryboardStill(chat, board, scene, limit);
+        return direct.ObservedAttempt ? direct : ResolveAdoptedStoryboardStill(chat, board, scene, limit);
+    }
 
+    private static StillSelection ResolveDirectLiveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit)
+    {
         int latest = chat.Messages.FindLastIndex(row => IsOwnedBy(chat, row)
             && row.CharacterStorySceneId == scene.RevisionId && row.CharacterReferenceAction is Edit or Render);
         if (latest < 0) return default;
@@ -2068,6 +2149,13 @@ internal static class ChatCharacterReferencePolicy
     {
         if (scene.StillLineage is null)
         {
+            bool hasDirect = chat.Messages.Any(message => message.CharacterStorySceneId == scene.RevisionId
+                && message.CharacterReferenceAction is Render or Edit);
+            if (!hasDirect)
+            {
+                var adopted = ResolveAdoptedStoryboardStill(chat, board, scene, limit);
+                if (adopted.ObservedAttempt) return adopted;
+            }
             var (still, digest) = ChooseVideoStill(chat, limit, scene.RevisionId);
             bool seen = chat.Messages.Any(message => IsOwnedBy(chat, message) && message.CharacterStoryScopeId == board.ScopeId
                 && message.CharacterStorySceneId == scene.RevisionId && message.CharacterReferenceAction is Render or Edit);
@@ -3643,7 +3731,8 @@ internal static class ChatCharacterReferencePolicy
             && message.CharacterReferenceAction is Edit or Render);
         var (still, digest, stillAttempted) = scene.StillLineage is not null
             ? ResolveStoryboardStill(chat, board, scene, imageLimit)
-            : ScopedReviewStill();
+            : latestStill is null && HasStillAdoptionNotice(chat, scene)
+                ? ResolveAdoptedStoryboardStill(chat, board, scene, imageLimit) : ScopedReviewStill();
         RecordedSceneMedia stillStatus = still is not null ? RecordedSceneMedia.Recorded
             : stillAttempted ? RecordedSceneMedia.Unconfirmed : RecordedSceneMedia.Missing;
 
