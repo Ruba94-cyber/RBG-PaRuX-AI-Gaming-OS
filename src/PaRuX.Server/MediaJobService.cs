@@ -350,7 +350,7 @@ public sealed class MediaJobService
     public MediaJobStatus? GetMetadata(string id) =>
         _jobs.TryGetValue(id, out Entry? entry) ? MetadataStatus(Snapshot(entry, includePayload: false)) : null;
 
-    private List<(StoryClipCheckItem Expected, StoryCoreOutput Output)>? SelectStoryClipOutputs(
+    private List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)>? SelectStoryClipOutputs(
         StoryClipCheckRequest request, CancellationToken ct)
     {
         if (!StoryClipProvenance.ValidRequest(request) || _store == null) return null;
@@ -359,7 +359,7 @@ public sealed class MediaJobService
         {
             if (record.StoryClip != null && !persisted.TryAdd(record.Id, record)) return null;
         }
-        var selected = new List<(StoryClipCheckItem Expected, StoryCoreOutput Output)>();
+        var selected = new List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)>();
         var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         long total = 0;
         foreach (StoryClipCheckItem expected in request.Clips)
@@ -372,9 +372,39 @@ public sealed class MediaJobService
             if (witness.SizeBytes < 12 || witness.SizeBytes > StoryClipProvenance.MaximumBytes - total || !paths.Add(witness.Path))
                 return null;
             total += witness.SizeBytes;
-            selected.Add((expected, witness));
+            selected.Add((expected, witness, request is { IncludeSubmittedVideoRoute: true, Clips.Count: 1 }
+                ? ReadSubmittedStoryVideoRoute(entry) : null));
         }
         return selected;
+    }
+
+    internal static StorySubmittedVideoRoute? ReadSubmittedStoryVideoRoute(MediaJobRecord entry)
+    {
+        if (!entry.HasSourceImage || entry.VideoStartImageRoute is not { RuntimeBuild: { } build } queued
+            || entry.Provenance is not { EngineFamily: "ComfyUI", Locality: "local", VideoCheckpointsObserved: true,
+                FailureClass: null, ModelFileName: { } primary } provenance
+            || VideoFamilyContracts.ForFamilyId(entry.VideoFamilyId) is not { } family
+            || family.StartImageMode == VideoStartImageMode.None || queued.Family != family.FamilyId
+            || queued.Capability != ModelCapabilityIds.VideoGenerate || queued.Checkpoint != primary
+            || family.SecondaryCheckpoint.HasValue != (provenance.SecondaryModelFileName is not null)
+            || entry.VideoClips is not { Count: > 0 and <= MediaJobStore.MaximumVideoClips } clips
+            || clips.Any(clip => clip.FrameCount <= 0 || !CanonicalClient(clip.ClientId)
+                || !CanonicalId(clip.PromptId) || !entry.ClientIds.Contains(clip.ClientId!, StringComparer.Ordinal)
+                || !entry.PromptIds.Contains(clip.PromptId!, StringComparer.Ordinal))
+            || clips.Select(clip => clip.ClientId).Distinct(StringComparer.Ordinal).Count() != clips.Count
+            || clips.Select(clip => clip.PromptId).Distinct(StringComparer.Ordinal).Count() != clips.Count
+            || clips.Count > 1 && (entry.VideoContinuationLoaders is not { } loaders
+                || loaders.Primary != primary || loaders.Secondary != provenance.SecondaryModelFileName
+                || loaders.LoaderBundleSha256 is not { Length: 64 } bundle || !bundle.All(char.IsAsciiHexDigit)))
+            return null;
+        var route = new StorySubmittedVideoRoute(primary, provenance.SecondaryModelFileName, build.Tag, build.Variant);
+        return route.HasSafeLabels() && provenance.RuntimeIdentityHash == MediaJobProvenanceFactory.Create(
+            "ComfyUI", "ComfyUI|" + build.Tag + "|" + build.Variant, null).RuntimeIdentityHash ? route : null;
+
+        static bool CanonicalId(string? value) => Guid.TryParseExact(value, "N", out Guid guid) && guid != Guid.Empty
+            || Guid.TryParseExact(value, "D", out guid) && guid != Guid.Empty;
+        static bool CanonicalClient(string? value) => value is { Length: 38 }
+            && value.StartsWith("parux-", StringComparison.Ordinal) && CanonicalId(value[6..]);
     }
 
     internal async Task<(FileStream Stream, StoryCoreOutput Witness)?> RecoverStoryClipAsync(
@@ -390,12 +420,21 @@ public sealed class MediaJobService
         if (SelectStoryClipOutputs(request, ct) is not { } selected) return null;
         string outputRoot = outputRootOverride ?? LocalAiPaths.ComfyOutputRoot;
         var verified = new List<StoryClipCheckReceipt>(selected.Count);
-        foreach (var (expected, witness) in selected)
+        foreach (var (expected, witness, route) in selected)
         {
             ct.ThrowIfCancellationRequested();
             if (!await StoryClipProvenance.VerifyAsync(witness, outputRoot, ct).ConfigureAwait(false))
                 return null;
-            verified.Add(new(expected.JobId, expected.RevisionId, witness.SizeBytes, witness.Sha256));
+            StorySubmittedVideoRoute? currentRoute = null;
+            if (request is { IncludeSubmittedVideoRoute: true, Clips.Count: 1 })
+            {
+                ct.ThrowIfCancellationRequested();
+                if (SelectStoryClipOutputs(request, ct) is not { Count: 1 } current
+                    || current[0].Expected != expected || current[0].Output != witness) return null;
+                if (current[0].Route == route) currentRoute = route;
+            }
+            verified.Add(new(expected.JobId, expected.RevisionId, witness.SizeBytes, witness.Sha256)
+                { SubmittedVideoRoute = currentRoute });
         }
         return new("verified-not-assembled", verified.AsReadOnly());
     }
@@ -408,7 +447,7 @@ public sealed class MediaJobService
             : Task.FromResult<StoryAssemblyOutput?>(null);
 
     private static async Task<StoryAssemblyOutput?> AssembleSelectedStoryAsync(
-        List<(StoryClipCheckItem Expected, StoryCoreOutput Output)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait) =>
+        List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait) =>
         await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct, narration, portrait)
             .ConfigureAwait(false);
 

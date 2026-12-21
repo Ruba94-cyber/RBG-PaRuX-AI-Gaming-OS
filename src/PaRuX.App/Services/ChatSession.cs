@@ -2545,34 +2545,53 @@ namespace PaRuX.Services
                     }
                     return;
                 }
+                WorkflowQueueIdentity? sceneReportPeer = null;
                 void CheckReportSelection()
                 {
                     CheckReportLifetime();
-                    bool matches = reviewedBoard is not null && (reviewedScene is null
-                        ? (exportRange is null
-                            ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
-                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange))
-                        : ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(
-                            owner, reviewedBoard, sceneNumber, manifest, CharacterImageLimit));
-                    if (!matches) throw new StoryMediaException("story_check_selection_changed");
+                    if (!MatchesReportSelection()) throw new StoryMediaException("story_check_selection_changed");
+                    if (sceneReportPeer is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != sceneReportPeer)
+                        throw new StoryMediaException("story_check_core_unavailable");
                 }
+
+                bool MatchesReportSelection() => reviewedBoard is not null && (reviewedScene is null
+                    ? (exportRange is null
+                        ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                        : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange))
+                    : ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(
+                        owner, reviewedBoard, sceneNumber, manifest, CharacterImageLimit));
 
                 CheckReportSelection();
                 bool coreReceiptVerified = false;
+                StorySubmittedVideoRoute? submittedRoute = null;
                 if (reviewedScene is not null && reviewedBoard is not null)
                 {
                     var clip = manifest.Clips.Single();
-                    await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
+                    var peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                    if (peer is null) throw new StoryMediaException("story_check_core_unavailable");
+                    sceneReportPeer = peer;
+                    bool OrdinaryRootStory() => owner.ParentConversationId is null && owner.ParentMessageId is null;
+                    bool routeRequested = OrdinaryRootStory();
+                    var observed = await StoryMediaClient.CheckCurrentSceneAsync(peer, reviewedBoard.ScopeId!,
+                        new(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256), clip.SizeBytes, routeRequested,
+                        () => OwnsStoryVisit() && !gaming.IsActive && (!routeRequested || OrdinaryRootStory())
+                            && MatchesReportSelection(), cts.Token);
                     CheckReportSelection();
-                    coreReceiptVerified = await StoryMediaClient.VerifyCoreClipAsync(reviewedBoard.ScopeId!,
-                        new(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256), cts.Token);
-                    CheckReportSelection();
-                    if (!coreReceiptVerified) throw new StoryMediaException("missing_clip_receipt");
+                    if (observed is null) throw new StoryMediaException("missing_clip_receipt");
+                    coreReceiptVerified = true;
+                    submittedRoute = routeRequested && OrdinaryRootStory() ? observed.Route : null;
                 }
-                byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-                {
-                    manifest.SchemaVersion, manifest.Kind, manifest.Assembly, manifest.Clips, CoreReceiptVerified = coreReceiptVerified
-                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                var reportOptions = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+                byte[] json = submittedRoute is null
+                    ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        manifest.SchemaVersion, manifest.Kind, manifest.Assembly, manifest.Clips, CoreReceiptVerified = coreReceiptVerified
+                    }, reportOptions)
+                    : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        manifest.SchemaVersion, manifest.Kind, manifest.Assembly, manifest.Clips, CoreReceiptVerified = coreReceiptVerified,
+                        SubmittedVideoRoute = submittedRoute
+                    }, reportOptions);
                 StorageQuotaService.EnsureCapacity(json.LongLength);
                 CheckReportSelection();
                 string folder = AppPaths.AttachmentsDir;
@@ -2588,6 +2607,14 @@ namespace PaRuX.Services
                     Content = coreReceiptVerified
                         ? T($"Scene {sceneNumber}: the local clip and its Core receipt match. No other scene was checked and no film was assembled.",
                             $"Scena {sceneNumber}: la clip locale e la ricevuta del Core corrispondono. Nessun’altra scena è stata controllata e nessun film è stato montato.")
+                            + (submittedRoute is null
+                                ? T(" The submitted checkpoints could not be attributed.", " Non è stato possibile attribuire i checkpoint inviati.")
+                                : T(" Submitted checkpoint(s): ", " Checkpoint inviati: ") + submittedRoute.Primary
+                                    + (submittedRoute.Secondary is { } secondary ? " + " + secondary : string.Empty)
+                                    + ". " + T("Recorded runtime build: ", "Build del runtime registrata: ")
+                                    + submittedRoute.BuildTag + " / " + submittedRoute.BuildVariant + ". "
+                                    + T("These are graph and build labels, not proof of the loaded model bytes.",
+                                        "Sono etichette del grafo e della build, non prove dei file del modello caricati."))
                         : exportRange is { } checkedRange
                             ? T($"Checked only the local clips for scenes {checkedRange.First} to {checkedRange.Last} against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
                                 $"Verificate solo le clip locali delle scene dalla {checkedRange.First} alla {checkedRange.Last} rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato.")
@@ -2670,6 +2697,8 @@ namespace PaRuX.Services
                         "Lo storyboard o le sue clip sono cambiati. Non è stato allegato alcun risultato. Controlla lo storyboard corrente prima di esportare di nuovo."),
                     "story_export_narration_changed" => T("The narration selection changed. No result was attached. Review the current scene tracks before exporting again.",
                         "La selezione delle narrazioni è cambiata. Nessun risultato è stato allegato. Controlla le tracce attuali delle scene prima di esportare di nuovo."),
+                    "story_check_core_unavailable" => T("The same running Core is not available. Start Core explicitly and check the existing clip again; it does not need to be rerendered.",
+                        "Lo stesso Core in esecuzione non è disponibile. Avvia il Core esplicitamente e controlla di nuovo la clip esistente, senza rigenerarla."),
                     "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
                         "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
                     "gaming_active" when !assemble => T("End Gaming Mode before checking storyboard clips.",

@@ -7,10 +7,38 @@ public sealed record StoryClipBinding(string ScopeId, string RevisionId);
 public sealed record StoryClipCheckItem(string JobId, string RevisionId, string StartImageSha256, string OutputSha256);
 
 /// <summary>The saved storyboard order. Core never accepts paths from the caller.</summary>
-public sealed record StoryClipCheckRequest(string ScopeId, List<StoryClipCheckItem> Clips);
+public sealed record StoryClipCheckRequest(string ScopeId, List<StoryClipCheckItem> Clips)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeSubmittedVideoRoute { get; init; }
+}
 
 /// <summary>Verified clip witness; there is deliberately no filesystem path or media content.</summary>
-public sealed record StoryClipCheckReceipt(string JobId, string RevisionId, long SizeBytes, string Sha256);
+public sealed record StoryClipCheckReceipt(string JobId, string RevisionId, long SizeBytes, string Sha256)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StorySubmittedVideoRoute? SubmittedVideoRoute { get; init; }
+}
+
+/// <summary>Submitted graph literals and a recorded build label, not model bytes or execution attestation.</summary>
+public sealed record StorySubmittedVideoRoute(string Primary,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+    string? Secondary, string BuildTag, string BuildVariant)
+{
+    public bool HasSafeLabels() => IsCheckpoint(Primary) && (Secondary is null
+        || IsCheckpoint(Secondary) && Secondary.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(Primary, Secondary, StringComparison.OrdinalIgnoreCase))
+        && IsLabel(BuildTag, 64) && IsLabel(BuildVariant, 64)
+        && !string.Equals(BuildTag, "legacy", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(BuildVariant, "legacy", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCheckpoint(string? value) => IsLabel(value, 160)
+        && (value!.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+            || value.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsLabel(string? value, int bound) => value is { Length: > 0 } && value.Length <= bound
+        && char.IsAsciiLetterOrDigit(value[0]) && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+}
 
 public sealed record StoryClipCheckResult(string Status, IReadOnlyList<StoryClipCheckReceipt> Clips);
 

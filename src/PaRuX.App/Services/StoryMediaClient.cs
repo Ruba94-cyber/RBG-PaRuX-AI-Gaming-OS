@@ -79,6 +79,94 @@ internal static class StoryMediaClient
         catch (JsonException) { return false; }
     }
 
+    internal static async Task<SceneCheck?> CheckCurrentSceneAsync(WorkflowQueueIdentity peer, string scope,
+        StoryClipCheckItem expected, long expectedBytes, bool includeSubmittedVideoRoute, Func<bool> ownsVisit, CancellationToken ct)
+    {
+        bool OwnsPeer() => !ct.IsCancellationRequested && ownsVisit()
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+        if (!OwnsPeer()) return null;
+
+        using var client = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+            endpoint => endpoint.Port == peer.Endpoint.Port && OwnsPeer()
+                ? new[] { new PaRuX.Server.ExpectedPeerIdentity(peer.ProcessId, peer.ProcessStartUtcTicks, peer.ImagePath) }
+                : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false)) { Timeout = TimeSpan.FromSeconds(30) };
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(peer.Endpoint, "/api/v1/media/story-clips/validate"))
+        {
+            Content = JsonContent.Create(new StoryClipCheckRequest(scope, [expected])
+                { IncludeSubmittedVideoRoute = includeSubmittedVideoRoute })
+        };
+        request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+        if (!OwnsPeer()) return null;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        SceneCheck? observed = await ReadCurrentSceneCheckAsync(response, expected, expectedBytes, OwnsPeer, deadline.Token).ConfigureAwait(false);
+        return !includeSubmittedVideoRoute && observed is not null ? new SceneCheck(null) : observed;
+    }
+
+    internal sealed record SceneCheck(StorySubmittedVideoRoute? Route);
+
+    internal static async Task<SceneCheck?> ReadCurrentSceneCheckAsync(HttpResponseMessage response,
+        StoryClipCheckItem expected, long expectedBytes, Func<bool> ownsVisit, CancellationToken ct)
+    {
+        const int cap = 4096;
+        if (!ownsVisit() || ct.IsCancellationRequested || response.StatusCode != System.Net.HttpStatusCode.OK
+            || response.Content.Headers.ContentRange is not null || response.Content.Headers.Contains("Content-Range")
+            || response.Content.Headers.ContentLength is <= 0 or > cap
+            || response.Content.Headers.ContentType?.MediaType != "application/json") return null;
+        try
+        {
+            await using Stream body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            byte[] buffer = new byte[cap + 1];
+            int read = await body.ReadAtLeastAsync(buffer.AsMemory(), buffer.Length, throwOnEndOfStream: false,
+                cancellationToken: ct).ConfigureAwait(false);
+            if (!ownsVisit() || ct.IsCancellationRequested || read is <= 0 or > cap
+                || response.Content.Headers.ContentLength is { } length && length != read) return null;
+            using var json = JsonDocument.Parse(buffer.AsMemory(0, read), new JsonDocumentOptions { MaxDepth = 8 });
+            JsonElement root = json.RootElement;
+            if (!Unique(root, "status", out var status) || String(status) != "verified-not-assembled"
+                || !Unique(root, "clips", out var clips) || clips.ValueKind != JsonValueKind.Array || clips.GetArrayLength() != 1)
+                return null;
+            JsonElement clip = clips[0];
+            if (!Unique(clip, "jobId", out var id) || String(id) != expected.JobId
+                || !Unique(clip, "revisionId", out var revision) || String(revision) != expected.RevisionId
+                || !Unique(clip, "sizeBytes", out var size) || size.ValueKind != JsonValueKind.Number
+                || !size.TryGetInt64(out long bytes) || bytes <= 0 || bytes != expectedBytes
+                || !Unique(clip, "sha256", out var hash) || !string.Equals(String(hash), expected.OutputSha256, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            // Old Core can confirm the bytes while knowing nothing about submitted models.
+            // Malformed or ambiguous optional attribution never changes the byte verdict.
+            StorySubmittedVideoRoute? route = null;
+            if (response.Headers.CacheControl?.NoStore == true && Unique(clip, "submittedVideoRoute", out var fields)
+                && Unique(fields, "primary", out var primary) && Unique(fields, "secondary", out var secondary)
+                && Unique(fields, "buildTag", out var tag) && Unique(fields, "buildVariant", out var variant)
+                && (secondary.ValueKind is JsonValueKind.Null or JsonValueKind.String)
+                && String(primary) is { } primaryName && String(tag) is { } buildTag && String(variant) is { } buildVariant)
+            {
+                var candidate = new StorySubmittedVideoRoute(primaryName, String(secondary), buildTag, buildVariant);
+                if (candidate.HasSafeLabels()) route = candidate;
+            }
+            return ownsVisit() && !ct.IsCancellationRequested ? new SceneCheck(route) : null;
+        }
+        catch (JsonException) { return null; }
+
+        static string? String(JsonElement field) => field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        static bool Unique(JsonElement container, string name, out JsonElement field)
+        {
+            field = default;
+            if (container.ValueKind != JsonValueKind.Object) return false;
+            foreach (JsonProperty property in container.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!property.NameEquals(name) || field.ValueKind != JsonValueKind.Undefined) return false;
+                field = property.Value;
+            }
+            return field.ValueKind != JsonValueKind.Undefined;
+        }
+    }
+
     internal static async Task<bool> RecoverClipAsync(WorkflowQueueIdentity peer, StoryClipRecoveryRequest selection,
         Func<ChatAttachment, string, bool> commit, Func<bool> ownsVisit, CancellationToken ct,
         bool waitForNewReceipt = false, StoryClipRecoveryBody.Receipt? restoreExact = null)

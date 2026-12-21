@@ -10,6 +10,7 @@ internal static class StoryClipValidationEndpoints
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
         var (request, refusal) = await ReadSelectionAsync(context);
         if (refusal != null) return refusal;
+        if (request!.IncludeSubmittedVideoRoute) context.Response.Headers.CacheControl = "no-store";
         try
         {
             StoryClipCheckResult? result = await jobs.VerifyStoryClipsAsync(request!, context.RequestAborted);

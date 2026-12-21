@@ -1,3 +1,9 @@
+## 2026-12-21 — Report observed video route labels for one exact saved scene
+
+The existing ordinary one-scene check can separately show the exact recorded submitted graph checkpoint basenames and runtime build label through the same active attested Core, after confirming the saved byte receipt. Missing, stale, malformed, contradictory or insufficient attribution leaves a byte-only receipt. No new runtime or job, private/fork attribution, or proof of loaded model bytes or inference. Actual portable 30/30 across mapped owner/store/file, parser and request callbacks; 14/15 prior comparable subset, 5 inherited source checks and 6 changed sources parse. Windows/Core GPU/ComfyUI/renderer NOT RUN.
+
+Integration parent 7db85ed1.
+
 ## 2026-12-21 — Check 50k parser prerequisites before throttled work
 
 The existing throttled TypeScript and MixedAst Release cohorts require their explicit ordinary local parser inputs before leasing or building, with repeat same-selection/metadata observations under the lease and before dispatch. The opt-in read-only preflight reports metadata-only NOT RUN; it never starts a parser or modifies state. Ordinary and other benchmark lanes are unchanged. Portable PowerShell/inert wrapper 24/24 and 94/94 inherited proof/source/CPU/lease checks; exact previous reaches the lease without those prerequisites. Native Windows, real parser, 50k, throughput, LSP and full suite NOT RUN.

@@ -142,6 +142,90 @@ public sealed class StoryClipProvenanceTests : IDisposable
         Assert.Null(await restarted.VerifyStoryClipsAsync(check, default, _root.FullName));
     }
 
+    [Theory]
+    [InlineData("matching", true)]
+    [InlineData("legacy", false)]
+    [InlineData("changed-loader", false)]
+    [InlineData("path", false)]
+    [InlineData("wrong-build", false)]
+    [InlineData("unexpected-secondary", false)]
+    [InlineData("multi-without-witness", false)]
+    [InlineData("unadmitted-clip", false)]
+    [InlineData("unsupported-start-image-family", false)]
+    public async Task Single_scene_opt_in_binds_submitted_route_to_the_exact_completed_story_bytes(
+        string scenario, bool attributed)
+    {
+        const string model = "wan-ti2v-5b.safetensors";
+        const string label = "v0.9.9", variant = "nvidia";
+        var family = VideoFamilyContracts.Wan;
+        var binding = new StoryClipBinding(NewId(), NewId());
+        byte[] clipBytes = [0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 1];
+        string path = Path.Combine(_root.FullName, "clip.mp4");
+        File.WriteAllBytes(path, clipBytes);
+        string startHash = new string('A', 64), outputHash = Convert.ToHexString(SHA256.HashData(clipBytes));
+        string client = "parux-" + NewId(), prompt = Guid.NewGuid().ToString("D");
+        var record = new MediaJobRecord
+        {
+            Id = NewId(), Owner = "desktop", Type = "video", Status = "completed", HasSourceImage = true,
+            StoryClip = new StoryCoreClip(binding, startHash, new(path, "video/mp4", clipBytes.Length, outputHash)),
+            VideoFamilyId = family.FamilyId,
+            VideoClips = [new() { FrameCount = 17, ClientId = client, PromptId = prompt }],
+            ClientIds = [client], PromptIds = [prompt],
+            VideoStartImageRoute = new("standard", ModelCapabilityIds.VideoGenerate, null, null, false,
+                family.FamilyId, model, "fixture.json", "fixture.json", "1", "UNETLoader", "unet_name", false,
+                null, new(label, variant), 640, 352, 16, 17, "17"),
+            Provenance = MediaJobProvenanceFactory.WithSubmittedVideoModels(
+                MediaJobProvenanceFactory.Create("ComfyUI", $"ComfyUI|{label}|{variant}", null), model, null)
+        };
+        switch (scenario)
+        {
+            case "legacy": record.VideoStartImageRoute = null; break;
+            case "changed-loader": record.Provenance.ModelFileName = "another.safetensors"; break;
+            case "path":
+                record.Provenance.ModelFileName = "folder/" + model;
+                record.VideoStartImageRoute = record.VideoStartImageRoute! with { Checkpoint = record.Provenance.ModelFileName };
+                break;
+            case "wrong-build":
+                record.VideoStartImageRoute = record.VideoStartImageRoute! with { RuntimeBuild = new("v0.8.8", variant) };
+                break;
+            case "unexpected-secondary": record.Provenance.SecondaryModelFileName = "foreign.safetensors"; break;
+            case "multi-without-witness":
+                string nextClient = "parux-" + NewId(), nextPrompt = Guid.NewGuid().ToString("D");
+                record.VideoClips.Add(new() { FrameCount = 17, ClientId = nextClient, PromptId = nextPrompt });
+                record.ClientIds.Add(nextClient);
+                record.PromptIds.Add(nextPrompt);
+                break;
+            case "unadmitted-clip": record.PromptIds.Clear(); break;
+            case "unsupported-start-image-family":
+                record.VideoFamilyId = VideoFamilyContracts.Wan14B.FamilyId;
+                record.VideoStartImageRoute = record.VideoStartImageRoute! with { Family = record.VideoFamilyId };
+                break;
+        }
+        var store = new MediaJobStore(Path.Combine(_root.FullName, "state"));
+        store.Save(() => [record]);
+        var service = new MediaJobService(null!, store);
+        var check = new StoryClipCheckRequest(binding.ScopeId, [new(record.Id, binding.RevisionId, startHash, outputHash)]);
+        var unchanged = await service.VerifyStoryClipsAsync(check, default, _root.FullName);
+        Assert.NotNull(unchanged);
+        Assert.Null(Assert.Single(unchanged.Clips).SubmittedVideoRoute);
+        var optedIn = check with { IncludeSubmittedVideoRoute = true };
+        var answer = await service.VerifyStoryClipsAsync(optedIn, default, _root.FullName);
+        Assert.NotNull(answer);
+        var receipt = Assert.Single(answer.Clips);
+        Assert.Equal(clipBytes.Length, receipt.SizeBytes);
+        Assert.Equal(outputHash, receipt.Sha256);
+        Assert.Equal(attributed ? new StorySubmittedVideoRoute(model, null, label, variant) : null, receipt.SubmittedVideoRoute);
+        Assert.DoesNotContain(path, JsonSerializer.Serialize(answer));
+
+        Assert.Null(await service.VerifyStoryClipsAsync(optedIn with
+        {
+            Clips = [check.Clips[0] with { StartImageSha256 = new string('B', 64) }]
+        }, default, _root.FullName));
+        clipBytes[^1]++;
+        File.WriteAllBytes(path, clipBytes);
+        Assert.Null(await service.VerifyStoryClipsAsync(optedIn, default, _root.FullName));
+    }
+
     private static string NewId() => Guid.NewGuid().ToString("N");
 
     public void Dispose() => _root.Delete(recursive: true);
