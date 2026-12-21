@@ -105,16 +105,45 @@ public sealed class CreateVideoResultBodyTests
     }
 
     [Fact]
-    public void Original_or_first_reviewed_save_permanently_retires_later_copy_attempts()
+    public void Exact_pre_destination_attempt_can_release_once_but_cannot_resurrect_or_spend_its_successor()
     {
-        var original = Review();
-        original.RetireResultSave();
-        Assert.True(original.ResultSaveUnavailable);
-        Assert.False(original.TryClaimResultSave());
-        var recovered = Review();
-        Assert.True(recovered.TryClaimResultSave());
-        Assert.False(recovered.TryClaimResultSave());
-        Assert.True(recovered.ResultSaveUnavailable);
+        var review = Review();
+        var first = Assert.IsType<CreateVideoJobReview.ResultSaveAttempt>(review.TryClaimResultSave());
+        Assert.True(review.ResultSaveUnavailable);
+        Assert.False(review.ResultSaveSpent);
+        Assert.Null(review.TryClaimResultSave());
+        first.Dispose();
+        Assert.False(review.ResultSaveUnavailable);
+
+        using var next = Assert.IsType<CreateVideoJobReview.ResultSaveAttempt>(review.TryClaimResultSave());
+        Assert.False(first.IsCurrent);
+        Assert.False(first.TryEnterDestination());
+        first.Dispose();
+        Assert.True(next.IsCurrent);
+        Assert.True(next.TryEnterDestination());
+        Assert.False(next.TryEnterDestination());
+        Assert.True(review.ResultSaveSpent);
+        Assert.Null(review.TryClaimResultSave());
+        next.Dispose();
+        Assert.True(review.ResultSaveUnavailable);
+        Assert.Null(review.TryClaimResultSave());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Ordinary_save_retirement_cannot_be_undone_even_when_a_reviewed_save_was_in_flight(bool destinationEntered)
+    {
+        var review = Review();
+        using var attempt = Assert.IsType<CreateVideoJobReview.ResultSaveAttempt>(review.TryClaimResultSave());
+        if (destinationEntered) Assert.True(attempt.TryEnterDestination());
+        review.RetireResultSave();
+        Assert.False(attempt.IsCurrent);
+        Assert.False(attempt.TryEnterDestination());
+        attempt.Dispose();
+        Assert.True(review.ResultSaveUnavailable);
+        Assert.True(review.ResultSaveSpent);
+        Assert.Null(review.TryClaimResultSave());
     }
 
     [Fact]
@@ -136,7 +165,13 @@ public sealed class CreateVideoResultBodyTests
             < ordinary.IndexOf("string path = await SaveMediaAssetAsync(asset", StringComparison.Ordinal));
         var saver = Read("src/PaRuX.App/Services/CreateVideoResultSaver.cs");
         Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", saver);
-        Assert.Contains("!review.TryClaimResultSave()", saver);
+        Assert.Contains("review.TryClaimResultSave() is not { } attempt", saver);
+        Assert.Contains("using var saveAttempt = attempt;", saver);
+        Assert.Contains("if (!stillCurrent() || !attempt.TryEnterDestination()) return false;", saver);
+        int destination = saver.IndexOf("!attempt.TryEnterDestination()", StringComparison.Ordinal);
+        Assert.InRange(destination, 0, saver.IndexOf("AppPaths.GeneratedVideosDir", StringComparison.Ordinal) - 1);
+        Assert.Contains("bool OwnsAttempt() => attempt.IsCurrent && ownsVisit();", saver);
+        Assert.Contains("CreateVideoResultBody.ReadAsync(review, http, PaRuXServerController.TryReadReviewedCoreIdentity, OwnsAttempt,", saver);
         Assert.Contains("DocumentFileIntake.RenameWindowsStage(output.SafeFileHandle, final)", saver);
         Assert.Contains("if (!committed) DocumentFileIntake.DiscardWindowsStage(output.SafeFileHandle)", saver);
         Assert.DoesNotContain("ArtifactCaptureService", saver);

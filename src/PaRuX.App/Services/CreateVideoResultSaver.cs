@@ -13,17 +13,19 @@ internal static class CreateVideoResultSaver
     {
         bool Current() => !ct.IsCancellationRequested && ownsVisit()
             && PaRuXServerController.TryReadReviewedCoreIdentity() == review.Core;
-        if (!Current() || !review.TryClaimResultSave()) return null;
+        if (!Current() || review.TryClaimResultSave() is not { } attempt) return null;
+        using var saveAttempt = attempt;
+        bool OwnsAttempt() => attempt.IsCurrent && ownsVisit();
 
         var peer = new PaRuX.Server.ExpectedPeerIdentity(review.Core.ProcessId, review.Core.ProcessStartUtcTicks, review.Core.ImagePath);
         using var http = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
             endpoint => endpoint.Port == review.Core.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
             allowUnattestedWhenPlatformUnsupported: false)) { Timeout = Timeout.InfiniteTimeSpan };
         string? published = null;
-        bool saved = await CreateVideoResultBody.ReadAsync(review, http, PaRuXServerController.TryReadReviewedCoreIdentity, ownsVisit,
+        bool saved = await CreateVideoResultBody.ReadAsync(review, http, PaRuXServerController.TryReadReviewedCoreIdentity, OwnsAttempt,
             async (response, length, stillCurrent, token) =>
             {
-                if (!stillCurrent()) return false;
+                if (!stillCurrent() || !attempt.TryEnterDestination()) return false;
                 string folder = AppPaths.GeneratedVideosDir;
                 StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
                 StorageQuotaService.EnsureCapacity(length);
@@ -39,7 +41,7 @@ internal static class CreateVideoResultSaver
                     await using (Stream input = await response.Content.ReadAsStreamAsync(token))
                     {
                         if (!stillCurrent() || !await CreateVideoResultBody.CopyAsync(input, output, length,
-                            () => !token.IsCancellationRequested && ownsVisit(), token)) return false;
+                            () => !token.IsCancellationRequested && OwnsAttempt(), token)) return false;
                     }
 
                     // The byte stream stayed on the attested socket. Re-observe the

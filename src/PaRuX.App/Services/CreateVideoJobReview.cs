@@ -13,10 +13,38 @@ internal sealed class CreateVideoJobReview
     private const int CheckingStop = 1;
     private const int StopMayHaveDispatched = 2;
     private int _stopState;
-    private int _resultSaveStarted;
-    internal bool ResultSaveUnavailable => Volatile.Read(ref _resultSaveStarted) != 0;
-    internal void RetireResultSave() => Interlocked.Exchange(ref _resultSaveStarted, 1);
-    internal bool TryClaimResultSave() => Interlocked.CompareExchange(ref _resultSaveStarted, 1, 0) == 0;
+    private sealed class DestinationAdmission { }
+    private static readonly DestinationAdmission OrdinarySave = new();
+    private object? _resultSaveState;
+    internal bool ResultSaveUnavailable => Volatile.Read(ref _resultSaveState) is not null;
+    internal bool ResultSaveSpent => Volatile.Read(ref _resultSaveState) is DestinationAdmission;
+    internal void RetireResultSave() => Interlocked.Exchange(ref _resultSaveState, OrdinarySave);
+    internal ResultSaveAttempt? TryClaimResultSave()
+    {
+        var attempt = new ResultSaveAttempt(this);
+        return Interlocked.CompareExchange(ref _resultSaveState, attempt, null) is null ? attempt : null;
+    }
+
+    internal sealed class ResultSaveAttempt(CreateVideoJobReview owner) : IDisposable
+    {
+        private readonly DestinationAdmission _destination = new();
+        internal bool IsCurrent
+        {
+            get
+            {
+                object? state = Volatile.Read(ref owner._resultSaveState);
+                return ReferenceEquals(state, this) || ReferenceEquals(state, _destination);
+            }
+        }
+
+        // After any destination admission, a clean retry is no longer proven,
+        // even if opening, quota, handle validation or cleanup later fails.
+        internal bool TryEnterDestination() => ReferenceEquals(
+            Interlocked.CompareExchange(ref owner._resultSaveState, _destination, this), this);
+
+        public void Dispose() => Interlocked.CompareExchange(ref owner._resultSaveState, null, this);
+    }
+
     internal bool StopAttempted => Volatile.Read(ref _stopState) == StopMayHaveDispatched;
 
     internal static bool IsStoppable(string? status) => status is "queued" or "running";

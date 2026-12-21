@@ -160,8 +160,11 @@ public sealed partial class CreateWorkspaceView
                 }
                 else if (repaint)
                 {
-                    _videoJobReviewText.Text = T("Saving the original video was not confirmed. No new job was started.",
-                        "Il salvataggio del video originale non è stato confermato. Nessun nuovo job è stato avviato.");
+                    _videoJobReviewText.Text = review.ResultSaveSpent
+                        ? T("Saving the original video was not confirmed. To avoid a duplicate, this save cannot be repeated. No new job was started.",
+                            "Il salvataggio del video originale non è stato confermato. Per evitare duplicati, non può essere ripetuto. Nessun nuovo job è stato avviato.")
+                        : T("The video could not be retrieved before any local save. Check the original job again to retry saving.",
+                            "Non è stato possibile recuperare il video prima del salvataggio locale. Controlla di nuovo il job originale per riprovare.");
                 }
             }
         }

@@ -1,3 +1,9 @@
+## 2026-12-21 — Retry an exact Create video result only before the destination is touched
+
+The existing same-visit Check and Save path for a completed original inline video can retry an attested transient read only before destination admission. An exclusive attempt is permanently spent at the first possible path, quota or stage access, including a failed open; the unchanged held-file and publication checks still apply. Changed peer, retirement or ordinary save cannot re-enable it. Replayed 65 actual-source callbacks and saver checks using inert transport and disposable Linux fixture files (59 of 63 on the prior compatible replay). Native Windows handles, WinUI, live Core and GPU: NOT RUN.
+
+Integration parent 634c1360.
+
 ## 2026-12-21 — Read current Corporate setup after an unconfirmed submission
 
 The same live owner card now offers a read-only observation after a previous explicitly confirmed first-run setup request has an unconfirmed result. It uses the existing bounded no-store owner read on that same attested Core. Verified current setup is distinct from a receipt that the lost request created it. No retry, automatic poll, Core start or alternate authority is added. Replayed eleven actual extracted workflow callback scenarios (three before) and ten linked route/parser/lifecycle checks. Windows, WinUI, native protected storage and deployed accounts: NOT RUN.
