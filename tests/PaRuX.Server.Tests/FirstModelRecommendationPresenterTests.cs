@@ -7,6 +7,28 @@ namespace PaRuX.Server.Tests;
 public sealed class FirstModelRecommendationPresenterTests
 {
     [Theory]
+    [InlineData(true, "PortableVerifyOnly")]
+    [InlineData(false, "PortableRuntimeComponents")]
+    [InlineData(null, "PortableRuntimeComponents")]
+    public void Portable_starter_keeps_runtime_observation_separate_from_pinned_model_presence(
+        bool? bundledCpuExecutable, string expected)
+    {
+        var advice = new FirstModelAdvice
+        {
+            OfflineMode = true,
+            BundledPortableStarterModel = "fixture.gguf",
+            BundledPortableStarterCpuExecutablePresent = bundledCpuExecutable
+        };
+        var handoff = new FirstModelRecommendationPresenter.DisplayedHandoff(advice, null, false, DateTime.UtcNow);
+        Assert.Equal(expected, handoff.Action.ToString());
+        Assert.True(handoff.Matches(advice, null, false, DateTime.UtcNow));
+        Assert.False(handoff.Matches(new FirstModelAdvice(), null, false, DateTime.UtcNow));
+        Assert.False(handoff.Matches(advice, null, true, DateTime.UtcNow));
+        advice.BundledPortableStarterCpuExecutablePresent = bundledCpuExecutable != true;
+        Assert.False(handoff.Matches(advice, null, false, DateTime.UtcNow));
+    }
+
+    [Theory]
     [InlineData("offline-no-hint", true)]
     [InlineData("offline-cached-publisher-hint", true)]
     [InlineData("offline-installed", true)]

@@ -218,7 +218,7 @@
                             <TextBlock Text="Detect → Locate existing / Install with PaRuX / Skip. User-managed software is never silently updated or replaced." loc:Loc.ItText="Rileva → Individua l&#x27;esistente / Installa con PaRuX / Salta. Il software gestito dall&#x27;utente non viene mai aggiornato o sostituito in silenzio."
                                        TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Content="Refresh" loc:Loc.ItContent="Aggiorna" Click="RefreshComponents_Click" VerticalAlignment="Bottom" />
+                        <Button x:Name="RuntimeComponentsRefreshButton" Grid.Column="1" Content="Refresh" loc:Loc.ItContent="Aggiorna" Click="RefreshComponents_Click" VerticalAlignment="Bottom" />
                     </Grid>
                     <Border Style="{StaticResource PaRuXCardStyle}">
                         <StackPanel Spacing="{StaticResource PaRuXSpaceM}">

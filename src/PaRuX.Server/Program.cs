@@ -3784,6 +3784,9 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     {
         firstAdvice.BundledPortableStarterModel = LocalAiPaths.GetBundledPortableStarterFileName(
             CorporateMode.IsActive, PaRuXDataRoot.FindPortableDataRoot(AppContext.BaseDirectory) != null);
+        if (firstAdvice.BundledPortableStarterModel is not null)
+            firstAdvice.BundledPortableStarterCpuExecutablePresent =
+                LocalAiPaths.ObserveBundledPortableStarterCpuExecutable(status);
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { firstAdvice.BundledPortableStarterModel = null; }
     return Results.Ok(firstAdvice);

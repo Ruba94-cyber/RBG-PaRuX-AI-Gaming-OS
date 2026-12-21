@@ -464,6 +464,11 @@ public sealed class FirstModelAdvice
     /// confirm it; clients must then treat the starter as NOT included.</summary>
     public string? BundledPortableStarterModel { get; set; }
 
+    /// <summary>Same advice response's observed Standard Portable CPU executable; null when unknown.
+    /// Presence is not runtime health, package completeness or a successful Chat result.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BundledPortableStarterCpuExecutablePresent { get; set; }
+
     public bool IsStoreEdition { get; set; }
     /// <summary>This response uses discovery-first setup rules. Missing on older Core responses.</summary>
     public bool DiscoveryFirst { get; set; }

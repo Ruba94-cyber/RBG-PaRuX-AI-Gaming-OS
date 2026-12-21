@@ -205,7 +205,7 @@ namespace PaRuX.Views
         /// <summary>Uses the Core's authoritative bundled-model decision carried in the advice;
         /// no advice or no confirmation means "not included".</summary>
         internal static bool HasBundledStandardPortableStarter(FirstModelAdvice? advice) =>
-            advice != null && !string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel);
+            FirstModelRecommendationPresenter.HasPortableStarter(advice, CorporateMode.IsActive);
 
         private void ApplyFirstModelAdvice(FirstModelAdvice advice)
         {
@@ -218,17 +218,24 @@ namespace PaRuX.Views
                 FirstModelDiscoveryText.Text = DiscoverySummary(advice);
             if (HasBundledStandardPortableStarter(advice))
             {
-                _displayedFirstModelHandoff = null;
-                // This is a presence check, NOT an assertion that inference works.
-                // The normal local-Chat verification still has to produce a real answer.
+                var portableHandoff = new FirstModelRecommendationPresenter.DisplayedHandoff(
+                    advice, null, CorporateMode.IsActive, DateTime.UtcNow);
+                _displayedFirstModelHandoff = portableHandoff;
+                bool reviewRuntime = portableHandoff.Action == FirstModelRecommendationPresenter.FirstModelHandoff.PortableRuntimeComponents;
+                // The pinned GGUF and exact portable CPU executable are separate observations.
+                // Neither proves that the current text runtime or this model can answer.
                 FirstModelHeadlineText.Text =
-                    T("Portable starter Qwen3-4B is already included. No model download is required for basic local Chat.", "Il modello di partenza Qwen3-4B è già incluso. Per la Chat locale di base non serve alcun download di modelli.");
+                    T("A local starter model is included. No model download is needed.", "È incluso un modello di partenza locale. Non serve scaricare un modello.");
                 FirstModelHeadlineText.Visibility = Visibility.Visible;
-                FirstModelDetailText.Text =
-                    T("Use Verify local Chat to prove the included CPU/Vulkan runtime answers correctly. ", "Usa Verifica la Chat locale per dimostrare che il runtime CPU/Vulkan incluso risponde correttamente. ") +
-                    T("Additional models for advanced tasks are optional in Model Hub.", "Altri modelli per attività avanzate sono facoltativi nel Model Hub.");
+                FirstModelDetailText.Text = reviewRuntime
+                    ? T("The bundled CPU engine could not be confirmed. Review runtime components before verifying local Chat.",
+                        "Non è stato possibile confermare il motore CPU incluso. Controlla i componenti del runtime prima di verificare la Chat locale.")
+                    : T("The bundled CPU executable is present. Use Verify local Chat to confirm that the engine answers.",
+                        "L’eseguibile CPU incluso è presente. Usa Verifica la Chat locale per confermare che il motore risponda.");
                 FirstModelDetailText.Visibility = Visibility.Visible;
-                ShowFirstModelActions(installable: false);
+                if (FirstModelInstallButton != null && reviewRuntime)
+                    FirstModelInstallButton.Content = T("Review runtime components", "Controlla i componenti del runtime");
+                ShowFirstModelActions(installable: reviewRuntime);
                 ApplyFirstModelStorage(_modelBudget);
                 return;
             }
@@ -489,6 +496,21 @@ namespace PaRuX.Views
                 }
                 return;
             }
+            if (shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.PortableRuntimeComponents)
+            {
+                SuggestedQuantHintForHandoff = null;
+                if (RuntimeComponentsRefreshButton is { IsLoaded: true, IsEnabled: true } components
+                    && ReferenceEquals(components.XamlRoot, XamlRoot))
+                {
+                    components.StartBringIntoView();
+                    components.Focus(FocusState.Programmatic);
+                }
+                return;
+            }
+
+            if (shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.PortableVerifyOnly)
+                return;
+
             if (shown.Action == FirstModelRecommendationPresenter.FirstModelHandoff.LocalPicker)
             {
                 // An offline hint never identifies a file to assign or a provider to open.

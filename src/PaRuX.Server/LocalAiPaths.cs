@@ -223,6 +223,13 @@ public static class LocalAiPaths
         return path == null ? null : Path.GetFileName(path);
     }
 
+    internal static bool? ObserveBundledPortableStarterCpuExecutable(RuntimeManagerStatus? status)
+    {
+        if (status?.Backends is not { } backends) return null;
+        var cpu = backends.Where(b => b?.Backend == "text-cpu").Take(2).ToArray();
+        return cpu.Length == 1 ? cpu[0].Installed : null;
+    }
+
     public static string RuntimeCudaPath
     {
         get

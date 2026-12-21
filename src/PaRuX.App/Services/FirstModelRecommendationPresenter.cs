@@ -109,7 +109,13 @@ namespace PaRuX.Services
             return (PickRecommended(advice), false);
         }
 
-        internal enum FirstModelHandoff { Browse, LocalPicker, ReviewedCatalogueFile }
+        internal enum FirstModelHandoff { Browse, LocalPicker, ReviewedCatalogueFile, PortableRuntimeComponents, PortableVerifyOnly }
+
+        internal static bool HasPortableStarter(FirstModelAdvice? advice, bool corporate) =>
+            !corporate && !string.IsNullOrWhiteSpace(advice?.BundledPortableStarterModel);
+
+        internal static bool ShouldReviewPortableRuntime(FirstModelAdvice? advice, bool corporate) =>
+            HasPortableStarter(advice, corporate) && advice?.BundledPortableStarterCpuExecutablePresent != true;
 
         internal sealed class DisplayedHandoff
         {
@@ -138,6 +144,10 @@ namespace PaRuX.Services
         private static FirstModelHandoff ResolveHandoff(FirstModelAdvice? advice, FirstModelCandidate? candidate,
             bool corporate, DateTime nowUtc)
         {
+            if (HasPortableStarter(advice, corporate))
+                return ShouldReviewPortableRuntime(advice, corporate)
+                    ? FirstModelHandoff.PortableRuntimeComponents
+                    : FirstModelHandoff.PortableVerifyOnly;
             if (UseLocalChatPicker(advice, candidate, corporate)) return FirstModelHandoff.LocalPicker;
             return !corporate && nowUtc.Kind == DateTimeKind.Utc
                 && advice is { OfflineMode: false, CatalogFreshness: "live" }

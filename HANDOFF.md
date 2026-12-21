@@ -1,3 +1,9 @@
+## 2026-12-21 — Show offline runtime components when the bundled executable is unconfirmed
+
+Portable verification passed 16/16 versus 5/16 on the exact prior, plus three permanent xUnit cases with the actual bundled-CPU evidence helper, contract and App presenter. The existing Setup focus-only callback does not initialize Runtime Manager. No publisher request, runtime start, activation, calibration, Windows or full suite was run.
+
+Integration parent 927842d2.
+
 ## 2026-12-21 — Review exact current workflow prerequisites from the confirming Android phone
 
 Portable Kotlin and extracted Compose/VM checks passed 16/16, with 11/12 on the exact baseline where the Italian Workflows chip showed the wrong section. The current read-only review uses exact step ordinals and statuses; stale or unknown state refuses. No API additions, physical phone, Windows pair, workflow dispatch or native lifecycle was run.
