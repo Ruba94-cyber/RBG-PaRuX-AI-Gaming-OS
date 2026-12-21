@@ -1,3 +1,9 @@
+## 2026-12-21 — Review literal line differences between two returned document excerpts
+
+The bounded local action deterministically aligns literal lines from the exact selected returned excerpts, scopes line numbers to A/B, discloses newline normalization, and limits displayed changes with remaining count. Clipped/invalid/over-limit inputs refuse; changed selection retires the result. Actual ordinary synthetic file indexing and SQLite-to-returned passages are covered, including after originals removed. 83/83 linked after separate inherited fixture alignment; actual extracted UI 11/11 vs 2/11 prior, four syntax clean. Native WinUI/Office/RAG inference/full test suite: NOT RUN.
+
+Integration parent 17b82951.
+
 ## 2026-12-21 — Align an inherited citation display contract without changing source opening
 
 The exact citation opening contract retains its original ownership/source route assertions, and now confirms the existing source citation is carried through the display alias. This stale single source assertion failed on both earlier/current view before alignment and passed on both after; no production behavior or access change. Native Windows: NOT RUN.

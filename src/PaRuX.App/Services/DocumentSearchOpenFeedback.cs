@@ -60,7 +60,7 @@ internal sealed class DocumentSearchOpenFeedback
 internal static class DocumentSearchExcerpt
 {
     private const int SummaryLimit = 320;
-    private const int FullLimit = 4096;
+    internal const int FullLimit = 4096;
 
     internal sealed record Preview(string Summary, string? Expanded)
     {
@@ -360,7 +360,86 @@ internal sealed class DocumentSearchExcerptComparison
         bool Owns(Row? row) => row is not null && ReferenceEquals(active, row.Displayed) && cardVisible(row.Card);
     }
 
+    internal DocumentSearchExcerptLineDifference.Review? ReviewLineDifferences(DocumentSearchOpenFeedback.ResultList? active,
+        Row expectedFirst, Row expectedSecond, Func<object, bool> cardVisible)
+    {
+        if (active is null || !ReferenceEquals(_first, expectedFirst) || !ReferenceEquals(_second, expectedSecond)
+            || !ReferenceEquals(expectedFirst.Displayed, active) || !ReferenceEquals(expectedSecond.Displayed, active)
+            || !cardVisible(expectedFirst.Card) || !cardVisible(expectedSecond.Card))
+            return null;
+        return DocumentSearchExcerptLineDifference.Build(expectedFirst.Excerpt, expectedSecond.Excerpt);
+    }
+
     internal void Clear() => (_first, _second) = (null, null);
+}
+
+/// <summary>Ordinal line alignment of two bounded returned excerpts, not of their source documents.</summary>
+internal static class DocumentSearchExcerptLineDifference
+{
+    internal const int MaximumLines = 128;
+    internal const int MaximumDisplayedChangesPerSide = 12;
+
+    internal enum Outcome { Compared, ClippedExcerpt, UnsupportedText, TooManyLines }
+    internal sealed record ChangedLine(bool FromFirst, int LineNumber, string Text);
+    internal sealed record Review(Outcome Outcome, IReadOnlyList<ChangedLine> Lines, int AdditionalChanges);
+
+    internal static Review Build(DocumentSearchExcerpt.Preview first, DocumentSearchExcerpt.Preview second)
+    {
+        static Review Unavailable(Outcome outcome) => new(outcome, Array.Empty<ChangedLine>(), 0);
+        if (first.ExpandedWasClipped || second.ExpandedWasClipped) return Unavailable(Outcome.ClippedExcerpt);
+        string a = first.Expanded ?? first.Summary;
+        string b = second.Expanded ?? second.Summary;
+        if (!IsComparable(a) || !IsComparable(b)) return Unavailable(Outcome.UnsupportedText);
+
+        static string[] Lines(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        string[] left = Lines(a), right = Lines(b);
+        if (left.Length > MaximumLines || right.Length > MaximumLines) return Unavailable(Outcome.TooManyLines);
+
+        int stride = right.Length + 1;
+        var common = new byte[(left.Length + 1) * stride];
+        for (int i = left.Length - 1; i >= 0; i--)
+            for (int j = right.Length - 1; j >= 0; j--)
+                common[i * stride + j] = string.Equals(left[i], right[j], StringComparison.Ordinal)
+                    ? (byte)(common[(i + 1) * stride + j + 1] + 1)
+                    : Math.Max(common[(i + 1) * stride + j], common[i * stride + j + 1]);
+
+        var changes = new List<ChangedLine>();
+        int additional = 0, firstShown = 0, secondShown = 0;
+        for (int i = 0, j = 0; i < left.Length || j < right.Length;)
+        {
+            if (i < left.Length && j < right.Length && string.Equals(left[i], right[j], StringComparison.Ordinal))
+            {
+                i++;
+                j++;
+            }
+            else if (i < left.Length && (j == right.Length || common[(i + 1) * stride + j] >= common[i * stride + j + 1]))
+            {
+                if (firstShown++ < MaximumDisplayedChangesPerSide) changes.Add(new(true, i + 1, left[i]));
+                else additional++;
+                i++;
+            }
+            else
+            {
+                if (secondShown++ < MaximumDisplayedChangesPerSide) changes.Add(new(false, j + 1, right[j]));
+                else additional++;
+                j++;
+            }
+        }
+        return new(Outcome.Compared, changes.AsReadOnly(), additional);
+    }
+
+    private static bool IsComparable(string text)
+    {
+        if (text.Length > DocumentSearchExcerpt.FullLimit) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char current = text[i];
+            if ((char.IsControl(current) && current is not ('\r' or '\n' or '\t'))
+                || current is '\u2028' or '\u2029' || char.IsLowSurrogate(current)) return false;
+            if (char.IsHighSurrogate(current) && (++i == text.Length || !char.IsLowSurrogate(text[i]))) return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>The exact folder identity displayed to the owner. Never infer all-sources from a missing identity.</summary>

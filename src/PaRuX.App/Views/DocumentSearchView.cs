@@ -1519,7 +1519,68 @@ namespace PaRuX.Views
             if (second is not null)
             {
                 AddExcerpt(second, "B");
+                if (first is not null) AddLineDifferenceReview(first, second);
                 if (showCompletedPair) _comparisonPanel.StartBringIntoView();
+            }
+
+            void AddLineDifferenceReview(DocumentSearchExcerptComparison.Row a, DocumentSearchExcerptComparison.Row b)
+            {
+                var review = new Button { Content = T("Review line differences", "Rivedi le differenze per riga") };
+                var lines = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+                AutomationProperties.SetAutomationId(review, "DocSearch_ReviewLineDifferences_Button");
+                AutomationProperties.SetAutomationId(lines, "DocSearch_LineDifferences_Panel");
+                review.Click += (_, _) =>
+                {
+                    if (XamlRoot is not { } root || _displayedResults is not { } shown || !OwnsReview()) return;
+                    bool OwnsReview() => _shown && IsLoaded && Visibility == Visibility.Visible
+                        && ReferenceEquals(XamlRoot, root) && ReferenceEquals(_displayedResults, shown)
+                        && _openFeedback.IsDisplayed(shown) && review.IsLoaded
+                        && _comparisonRows.Children.Contains(review) && _comparisonRows.Children.Contains(lines);
+                    if (_comparison.ReviewLineDifferences(shown, a, b, IsVisibleComparisonCard) is not { } difference
+                        || !OwnsReview()) return;
+                    lines.Children.Clear();
+                    string message = difference.Outcome switch
+                    {
+                        DocumentSearchExcerptLineDifference.Outcome.ClippedExcerpt =>
+                            T("A returned excerpt is clipped here. No line comparison is available.",
+                                "Uno degli estratti restituiti è troncato qui. Il confronto per riga non è disponibile."),
+                        DocumentSearchExcerptLineDifference.Outcome.TooManyLines =>
+                            T("Too many lines for the local excerpt comparison.", "Troppe righe per il confronto locale degli estratti."),
+                        DocumentSearchExcerptLineDifference.Outcome.UnsupportedText =>
+                            T("The returned text cannot be compared safely by line.", "Impossibile confrontare per riga il testo restituito in modo affidabile."),
+                        _ when difference.Lines.Count == 0 =>
+                            T("No literal line differences in these returned excerpts. End-of-line styles are ignored; the documents were not checked.",
+                                "Nessuna differenza letterale per riga negli estratti restituiti. Gli stili di fine riga sono ignorati; i documenti non sono stati verificati."),
+                        _ => T("Only the returned excerpts are aligned by line. End-of-line styles are ignored; the documents were not checked.",
+                            "L’allineamento per riga riguarda solo gli estratti restituiti. Gli stili di fine riga sono ignorati; i documenti non sono stati verificati.")
+                    };
+                    var headline = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+                    AutomationProperties.SetLiveSetting(headline, AutomationLiveSetting.Polite);
+                    lines.Children.Add(headline);
+                    foreach (var line in difference.Lines)
+                    {
+                        string side = line.FromFirst ? "A" : "B";
+                        lines.Children.Add(new TextBlock
+                        {
+                            Text = side + T(" · Unmatched line ", " · Riga senza corrispondenza ") + line.LineNumber,
+                            TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                        });
+                        lines.Children.Add(new TextBlock
+                        {
+                            Text = line.Text.Length == 0 ? T("(blank line)", "(riga vuota)") : line.Text,
+                            TextWrapping = TextWrapping.Wrap
+                        });
+                    }
+                    if (difference.AdditionalChanges > 0) lines.Children.Add(new TextBlock
+                    {
+                        Text = T($"Additional unmatched lines not shown: {difference.AdditionalChanges}.",
+                            $"Ulteriori righe senza corrispondenza non mostrate: {difference.AdditionalChanges}."),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    lines.Visibility = Visibility.Visible;
+                };
+                _comparisonRows.Children.Add(review);
+                _comparisonRows.Children.Add(lines);
             }
 
             void AddExcerpt(DocumentSearchExcerptComparison.Row row, string label)
