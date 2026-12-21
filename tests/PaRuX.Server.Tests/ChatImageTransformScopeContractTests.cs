@@ -11,13 +11,14 @@ public sealed class ChatImageTransformScopeContractTests
         int capture = source.IndexOf("using var scope = new ImageTransformScope(", StringComparison.Ordinal);
         int decode = source.IndexOf("await BitmapDecoder.CreateAsync(stream)", StringComparison.Ordinal);
         Assert.True(capture >= 0 && decode > capture);
-        Assert.Contains("using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);", source);
+        Assert.Contains("using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, storyboard?.Token ?? default);", source);
+        Assert.Contains("storyboard?.Token.Register(scope.Cancel)", source);
         Assert.Contains("ContentDialogResult choice = await scope.ShowAsync(dialog)", source);
         Assert.Contains("review.TryConfirm(ReadChoice())", source);
         Assert.Contains("review.Accepted is not { } accepted || !StillReviewed()", source);
         Assert.Contains("ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct)", source);
         Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,", source);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", source);
+        AssertExactCopyGate(source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -122,7 +123,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("(int)Math.Round(contrast.Value)", view);
         Assert.Contains("contrast.ValueChanged += (_, _) => RefreshFromControl();", view);
         Assert.Contains("contrast.Value = ChatImageQuarterTurn.NeutralContrast;", view);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", view);
+        AssertExactCopyGate(view);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)", session);
         Assert.Contains("!adjustedSaturation && !adjustedContrast", session);
         Assert.Contains("adjustedContrast ? \"contrast-\"", session);
@@ -137,7 +138,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("(int)Math.Round(midtones.Value)", view);
         Assert.Contains("midtones.ValueChanged += (_, _) => RefreshFromControl();", view);
         Assert.Contains("midtones.Value = ChatImageQuarterTurn.NeutralMidtones;", view);
-        Assert.Contains("accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct) && StillReviewed()", view);
+        AssertExactCopyGate(view);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedMidtones(midtonesPercent)", session);
         Assert.Contains("!adjustedContrast && !adjustedMidtones", session);
         Assert.Contains("adjustedMidtones ? \"midtones-\"", session);
@@ -152,9 +153,25 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("warmth.Value = settings.Warmth;", view);
         Assert.Contains("warmth.Value = 0;", view);
         Assert.Contains("warmth.IsEnabled = !comparing && !next.Grayscale && next.Saturation != 0;", view);
-        Assert.Contains("accepted.Warmth, ct) && StillReviewed()", view);
+        AssertExactCopyGate(view);
         Assert.Contains("UsesColorWarmth(grayscale, saturationPercent, warmthPercent)", session);
         Assert.Contains("!ChatImageQuarterTurn.IsSupportedWarmth(warmthPercent)", session);
+    }
+
+    private static void AssertExactCopyGate(string view)
+    {
+        const string gate = "if (!StillReviewed()) return;";
+        const string geometry = "bool geometryChanged = !accepted.HasIdenticalGeometry;";
+        const string ordinary = "await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),";
+        const string options = "accepted.Saturation, accepted.Contrast, accepted.Midtones, accepted.Warmth, ct);";
+        string text = view.ReplaceLineEndings("\n");
+        int exactGate = text.IndexOf(gate + "\n            " + geometry, StringComparison.Ordinal);
+        Assert.True(exactGate >= 0);
+        int save = text.IndexOf(ordinary, exactGate, StringComparison.Ordinal);
+        int exactOptions = text.IndexOf(options, exactGate, StringComparison.Ordinal);
+        Assert.True(save > exactGate && exactOptions > save);
+        Assert.DoesNotContain("await ", text[(exactGate + gate.Length)..save]
+            .Replace("await storyboard.Save(output.ToArray(), result.Width, result.Height, ct)", "", StringComparison.Ordinal));
     }
 
     private static string ReadSource(params string[] relative)

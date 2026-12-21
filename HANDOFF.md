@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair inherited image-copy scope assertions without changing production
+
+The inherited source fixtures still expected the old single cancellation token and inline save predicate. The revised checks require the actual linked scope/storyboard tokens and cancellation registration, the exact save options and a direct final review guard before the ordinary copy branch. No production behavior changed. Exact original 73/77, with only the test correction 77/77. Native Windows and real save: NOT RUN.
+
+Integration parent 9e0e32ab.
+
 ## 2026-12-21 — Add one-edit and per-language stable-ID witnesses to the synthetic index benchmark
 
 The current 50k test harness adds a separately timed same-byte-length rename of an exact synthetic C# declaration, requires exactly one changed file and checks the old/new saved declaration. It samples one unchanged registered file and symbol identity and its saved manifest per represented language across bulk, no-op and one-edit checkpoints; this is not a claim about all assigned IDs. Existing final independent cold parity includes that edit. The v5 verifier requires all seven disjoint timed phases and exact witness counts; historical v4 artifacts remain unchanged but cannot certify v5. Actual linked Core and disposable SQLite: 28 passed (six new); strict receipt fixtures: 94 passed, versus 88 on the original. Full 50,000-file run, Windows worker/LSP and competitor performance: NOT RUN.
