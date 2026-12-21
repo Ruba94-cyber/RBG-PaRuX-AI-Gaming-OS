@@ -344,6 +344,61 @@ public sealed class ManagedSplitUpdateReviewTests
         Assert.False(ReviewedSplitUpdatePolicy.Matches(selection, exact with { PublisherTotalBytes = null }));
     }
 
+    [Theory]
+    [InlineData("second-missing", true)]
+    [InlineData("first-missing", true)]
+    [InlineData("untracked", false)]
+    [InlineData("wrong-license", false)]
+    [InlineData("changed-sibling", false)]
+    [InlineData("occupied-directory", false)]
+    public void Missing_recorded_shards_are_separate_advisory_rows_only_for_opted_in_review(string scenario, bool visible)
+    {
+        using var root = new Scratch();
+        Publish(root.Path, First, FirstBody);
+        if (scenario != "untracked")
+            Publish(root.Path, Next, NextBody, scenario == "wrong-license" ? "apache-2.0" : License);
+        using var scoped = ModelDownloadService.UseModelsDirectoryForTests(root.Path);
+        using var noRequests = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("No network requested.")));
+        var inventory = new ModelDownloadService(noRequests, noRequests);
+        if (scenario == "first-missing")
+            File.Delete(Path.Combine(root.Path, First));
+        else
+            File.Delete(Path.Combine(root.Path, Next));
+        if (scenario == "changed-sibling")
+            File.AppendAllText(Path.Combine(root.Path, First), "size changed");
+        if (scenario == "occupied-directory")
+            Directory.CreateDirectory(Path.Combine(root.Path, Next));
+
+        Assert.Empty(inventory.ListManagedModels());
+        Assert.Empty(inventory.ListManagedModelsForSplitUpdateReview());
+        var reviewed = inventory.ListManagedModelsForSplitUpdateReview(includeMissingSummaries: true);
+        if (!visible) { Assert.Empty(reviewed); return; }
+        var advisory = Assert.Single(reviewed);
+        Assert.Equal(new ManagedSplitMissingReview(Stem, 2, 1), ReviewedSplitUpdatePolicy.CaptureMissing(advisory));
+        Assert.Null(ReviewedSplitUpdatePolicy.Capture(advisory));
+        Assert.Empty(advisory.FilePath);
+        Assert.Empty(advisory.FileName);
+        Assert.Null(advisory.RepoId);
+        Assert.Null(advisory.Provenance);
+        Assert.Null(advisory.SplitSet);
+    }
+
+    [Fact]
+    public void Partial_model_advice_rejects_mixed_invalid_and_path_bearing_responses()
+    {
+        var summary = new ManagedModelInfo { MissingSplitUpdateReview = new(Stem, 2, 1) };
+        Assert.NotNull(ReviewedSplitUpdatePolicy.CaptureMissing(summary));
+        summary.FilePath = "unexpected-path";
+        Assert.Null(ReviewedSplitUpdatePolicy.CaptureMissing(summary));
+        summary.FilePath = "";
+        summary.MissingSplitUpdateReview = new("bad/leaf", 2, 1);
+        Assert.Null(ReviewedSplitUpdatePolicy.CaptureMissing(summary));
+        summary.MissingSplitUpdateReview = new(Stem, 2, 2);
+        Assert.Null(ReviewedSplitUpdatePolicy.CaptureMissing(summary));
+        summary.MissingSplitUpdateReview = null; // Legacy response: no positive missing-set evidence.
+        Assert.Null(ReviewedSplitUpdatePolicy.CaptureMissing(summary));
+    }
+
     private static void Publish(string root, string name, byte[] bytes, string license = License)
     {
         string path = System.IO.Path.Combine(root, name);

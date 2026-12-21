@@ -939,13 +939,29 @@ namespace PaRuX.Views
             if (!_session.IsCurrent(revision)) return;
             _models.Children.Clear();
             AddSavedModelOffers(revision);
+            if (reviewedPeer is { } exact && PaRuXServerController.TryReadReviewedCoreIdentity() == exact)
+            {
+                var missing = models.Select(ReviewedSplitUpdatePolicy.CaptureMissing).OfType<ManagedSplitMissingReview>()
+                    .Take(30).ToArray();
+                if (missing.Length > 0)
+                    _models.Children.Add(new TextBlock
+                    {
+                        Text = T("Incomplete recorded model sets. Inspect local files in Model Hub. No hashes or publisher availability were checked.",
+                            "Set di modelli registrati incompleti. Controlla i file locali nel Model Hub. Hash e disponibilità presso l’editore non verificati.")
+                            + "\n" + string.Join("\n", missing.Select(row => row.Label
+                                + T($" · Missing {row.MissingParts} of {row.PartCount} parts",
+                                    $" · Mancano {row.MissingParts} parti su {row.PartCount}"))),
+                        TextWrapping = TextWrapping.Wrap, Opacity = 0.8
+                    });
+            }
+            var installed = models.Where(model => model.MissingSplitUpdateReview is null).ToList();
             _models.Children.Add(new TextBlock
             {
-                Text = models.Count + T(" installed model file(s). Select a model below to inspect its quantization and source.", " file di modello installati. Seleziona un modello qui sotto per vedere quantizzazione e origine."),
+                Text = installed.Count + T(" installed model file(s). Select a model below to inspect its quantization and source.", " file di modello installati. Seleziona un modello qui sotto per vedere quantizzazione e origine."),
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.75
             });
-            foreach (ManagedModelInfo model in models.Take(30))
+            foreach (ManagedModelInfo model in installed.Take(30))
             {
                 var detail = new TextBlock
                 {
@@ -966,7 +982,7 @@ namespace PaRuX.Views
                     IsExpanded = false
                 });
             }
-            if (models.Count > 30)
+            if (installed.Count > 30)
                 _models.Children.Add(new TextBlock
                 {
                     Text = T("Showing the first 30 files. Open Model Hub to browse all installed models.", "Mostrati i primi 30 file. Apri il Model Hub per sfogliare tutti i modelli installati."),

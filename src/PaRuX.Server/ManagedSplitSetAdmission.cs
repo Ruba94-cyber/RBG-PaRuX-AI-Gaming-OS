@@ -141,13 +141,19 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
     internal static ReviewSnapshot? CaptureRecordedUpdateReview(
         IReadOnlyList<ManagedProjectorAdvisory.Observation> observed)
     {
+        if (observed.Count is < 2 or > MaximumParts || observed.Any(row => !row.CurrentOrdinaryFile)) return null;
+        return CaptureHistoricalRoster(observed.Select(row => (row.Name, row.Record)).ToArray());
+    }
+
+    private static ReviewSnapshot? CaptureHistoricalRoster(IReadOnlyList<(string Name, ModelDownloadProvenance? Record)> observed)
+    {
         if (observed.Count is < 2 or > MaximumParts) return null;
         string? repo = null, revision = null, license = null, folder = null, stem = null;
         var parts = new ReviewPart[observed.Count];
         for (int i = 0; i < parts.Length; ++i)
         {
             var item = observed[i];
-            if (!item.CurrentOrdinaryFile || item.Record is not { } saved
+            if (item.Record is not { } saved
                 || !ModelDownloadProvenanceManifestStore.IsSafeFileName(item.Name)
                 || !GgufFileNaming.TryParseSplitPart(item.Name, out var shard)
                 || shard.Index != i + 1 || shard.Total != parts.Length
@@ -171,6 +177,80 @@ internal sealed class ManagedSplitSetAdmission : IDisposable
             parts[i] = new(item.Name, path, saved.ExpectedSha256!, saved.SizeBytes, saved.FileLastWriteUtc);
         }
         return new(repo!, revision!, license!, parts);
+    }
+
+    internal static IReadOnlyList<ManagedModelInfo> ObserveMissingRecordedUpdateSets(
+        string managedDirectory, IReadOnlyList<GgufSplitSetGrouper.SetGroup> groups)
+    {
+        const int maximumSummaries = 30;
+        var result = new List<ManagedModelInfo>();
+        if (groups.All(group => group.Complete || group.ConflictingPaths.Count != 0)) return result;
+        try
+        {
+            for (DirectoryInfo? ancestor = new(managedDirectory); ancestor is not null; ancestor = ancestor.Parent)
+            {
+                var attributes = File.GetAttributes(ancestor.FullName);
+                if ((attributes & Unavailable) != 0 || (attributes & FileAttributes.Directory) == 0) return [];
+            }
+            var directoryNames = Directory.EnumerateFileSystemEntries(managedDirectory)
+                .Take(MaximumInspectedDirectoryEntries + 1).Select(Path.GetFileName).OfType<string>().ToArray();
+            if (directoryNames.Length > MaximumInspectedDirectoryEntries
+                || ModelDownloadProvenanceManifestStore.ReadForSplitAdmission(managedDirectory) is not { } manifest)
+                return [];
+            static string SplitFamily(string name) =>
+                GgufFileNaming.TryParseSplitPart(name.ToLowerInvariant(), out var part) ? part.SetKey : string.Empty;
+            var observed = directoryNames.ToLookup(SplitFamily, StringComparer.OrdinalIgnoreCase);
+            var observedByName = directoryNames.ToLookup(name => name, StringComparer.OrdinalIgnoreCase);
+            var recorded = manifest.Entries.ToLookup(row => SplitFamily(row.Key), StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
+            {
+                if (group.PartCount is < 2 or > MaximumParts || group.SetName.Length > 200
+                    || group.MissingPartIndexes.Count is 0
+                    || group.Parts.Count == 0 || group.ConflictingPaths.Count != 0
+                    || group.Parts.Count + group.MissingPartIndexes.Count != group.PartCount) continue;
+                string[] expected = Enumerable.Range(1, group.PartCount).Select(index =>
+                    FormattableString.Invariant($"{group.SetName}-{index:D5}-of-{group.PartCount:D5}{Path.GetExtension(group.Parts[0].Path)}"))
+                    .ToArray();
+                var present = group.Parts.Select(row => row.Path).ToHashSet(StringComparer.Ordinal);
+                if (!present.SetEquals(observed[group.SetName]) || observed[group.SetName].Count() != present.Count
+                    || !present.IsSubsetOf(expected)
+                    || !Path.GetExtension(group.Parts[0].Path).Equals(".gguf", StringComparison.OrdinalIgnoreCase)) continue;
+                if (expected.Any(name => present.Contains(name)
+                        ? observedByName[name].Count() != 1
+                        : observedByName[name].Any())) continue;
+                var records = recorded[group.SetName].ToDictionary(row => row.Key, row => row.Value, StringComparer.Ordinal);
+                if (records.Count != expected.Length || !expected.All(records.ContainsKey)
+                    || CaptureHistoricalRoster(expected.Select(name => (name, (ModelDownloadProvenance?)records[name])).ToArray())
+                        is not { } roster) continue;
+
+                bool CheckExactPart(ReviewPart part)
+                {
+                    bool shouldExist = present.Contains(part.FileName);
+                    string file = Path.Combine(managedDirectory, part.FileName);
+                    try
+                    {
+                        var attributes = File.GetAttributes(file);
+                        if (!shouldExist || (attributes & (Unavailable | FileAttributes.Directory | FileAttributes.Device)) != 0)
+                            return false;
+                        var info = new FileInfo(file);
+                        return info.Length == part.Size && info.LastWriteTimeUtc == part.WriteUtc;
+                    }
+                    // Directory missing, permissions uncertainty and other errors are
+                    // not evidence that a specific shard is missing from this set.
+                    catch (FileNotFoundException) { return !shouldExist; }
+                }
+
+                if (!roster.Parts.All(CheckExactPart)) continue;
+                result.Add(new ManagedModelInfo
+                {
+                    MissingSplitUpdateReview = new(group.SetName, group.PartCount, expected.Length - present.Count)
+                });
+                if (result.Count == maximumSummaries) break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return []; }
+        return result;
     }
 
     internal ReviewSnapshot? CaptureUpdateReview(CancellationToken ct)

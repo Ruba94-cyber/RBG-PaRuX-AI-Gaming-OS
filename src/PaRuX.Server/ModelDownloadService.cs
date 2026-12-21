@@ -643,8 +643,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     /// </summary>
     public IReadOnlyList<ManagedModelInfo> ListManagedLibrary() => BuildLibrary(includeIncomplete: true);
 
-    internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForSplitUpdateReview() =>
-        BuildLibrary(includeIncomplete: false, includeSplitUpdateReview: true);
+    internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForSplitUpdateReview(bool includeMissingSummaries = false) =>
+        BuildLibrary(includeIncomplete: false, includeSplitUpdateReview: true, includeMissingSummaries: includeMissingSummaries);
 
     internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForStarterAdvice(
         out IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot> recordedSplits)
@@ -658,7 +658,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     }
 
     private static IReadOnlyList<ManagedModelInfo> BuildLibrary(bool includeIncomplete, bool includeSplitUpdateReview = false,
-        Dictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? starterRecordedSplits = null)
+        Dictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? starterRecordedSplits = null,
+        bool includeMissingSummaries = false)
     {
         if (!Directory.Exists(ModelsDirectory)) return Array.Empty<ManagedModelInfo>();
         try
@@ -702,11 +703,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             var byName = files.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
             var result = new List<ManagedModelInfo>();
             var splitMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (GgufSplitSetGrouper.SetGroup group in GgufSplitSetGrouper.Group(
+            var splitGroups = GgufSplitSetGrouper.Group(
                 // Projectors are not split parts. Do not read their lengths again
                 // outside the per-file advisory observation above.
                 files.Where(f => !GgufFileNaming.IsProjector(f.Name))
-                    .Select(f => new GgufSplitSetGrouper.Entry(f.Name, f.Length, null))))
+                    .Select(f => new GgufSplitSetGrouper.Entry(f.Name, f.Length, null)));
+            foreach (var group in splitGroups)
             {
                 foreach (string name in group.Parts.Select(p => p.Path).Concat(group.ConflictingPaths))
                     splitMembers.Add(name);
@@ -745,7 +747,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 model.HasObservedRecordedProjectorPair = observedRecordedPair;
                 result.Add(model);
             }
-            return result.OrderByDescending(m => m.LastWriteTimeUtc).ToList();
+            var ordered = result.OrderByDescending(m => m.LastWriteTimeUtc).ToList();
+            if (includeSplitUpdateReview && includeMissingSummaries)
+                ordered.AddRange(ManagedSplitSetAdmission.ObserveMissingRecordedUpdateSets(ModelsDirectory, splitGroups));
+            return ordered;
 
         }
         catch { return Array.Empty<ManagedModelInfo>(); }

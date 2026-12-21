@@ -195,6 +195,11 @@ public sealed class ManagedModelInfo
     /// llama.cpp opens and completes from the sibling parts in the same folder.</summary>
     public ManagedModelSplitInfo? SplitSet { get; set; }
 
+    /// <summary>Separate owner opt-in informational row. It is not an installed model or an action.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ManagedSplitMissingReview? MissingSplitUpdateReview { get; set; }
+
+
     /// <summary>File name of the vision projector paired with this model: same folder, same vision
     /// family (see VisionProjectorManifest). Null when there is none. A projector is never listed as a
     /// model of its own.</summary>
@@ -206,6 +211,9 @@ public sealed class ManagedModelInfo
     public bool HasObservedRecordedProjectorPair { get; set; }
 
 }
+
+/// <summary>Bounded local metadata only; no paths, source, hashes or verification claim.</summary>
+public sealed record ManagedSplitMissingReview(string Label, int PartCount, int MissingParts);
 
 /// <summary>Library view of one llama.cpp split set. A set is usable only when Complete is true;
 /// ListManagedModels never returns an incomplete set, so no runtime can load a partial one.</summary>

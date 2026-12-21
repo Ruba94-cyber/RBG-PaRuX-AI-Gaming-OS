@@ -1,3 +1,9 @@
+## 2026-12-21 — Show exact missing parts of an owned split set without offering repair
+
+Portable verification passed 25/25 vs 21/25 exact prior using actual synthetic managed files, typed route and App output, plus 7/7 permanent controls. The existing single no-store owner GET gains a conjunctive opt-in; no live request, hash of model bytes, runtime, activation, install, Windows or full suite was run. BIC-16 stays P0 PARTIAL.
+
+Integration parent e0603087.
+
 ## 2026-12-21 — Keep automatic-TV post-attempt observation passive
 
 Portable verification passed 121/121 vs 114/121 on exact prior extracted queue and probe with inert transport. Accepted and failed attempts, stopped or replaced Core, retirement during reads, incomplete observations and a fresh OS connection were covered. Two C# sources parsed. No Core, Playnite, native Windows, TV or controller was run.

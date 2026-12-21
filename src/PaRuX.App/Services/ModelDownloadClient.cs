@@ -789,7 +789,9 @@ namespace PaRuX.Services
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw new LocalAiException("The local inventory Core changed.");
             List<ManagedModelInfo> models = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
-                peer, includeSplitUpdateReview ? "/api/v1/models/library?includeSplitUpdateReview=true" : "/api/v1/models/library",
+                peer, includeSplitUpdateReview
+                    ? "/api/v1/models/library?includeSplitUpdateReview=true&includeIncompleteSplitUpdateReview=true"
+                    : "/api/v1/models/library",
                 null, ct, method: HttpMethod.Get, maximumResponseBytes: 4 * 1024 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)

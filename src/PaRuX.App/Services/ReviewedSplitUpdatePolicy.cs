@@ -7,9 +7,23 @@ namespace PaRuX.Services;
 
 internal static class ReviewedSplitUpdatePolicy
 {
+    internal static ManagedSplitMissingReview? CaptureMissing(ManagedModelInfo model)
+    {
+        if (model.MissingSplitUpdateReview is not { Label.Length: > 0 and <= 200,
+                PartCount: >= 2 and <= 120, MissingParts: > 0 } missing
+            || missing.MissingParts >= missing.PartCount
+            || string.IsNullOrWhiteSpace(missing.Label) || missing.Label != missing.Label.Trim()
+            || missing.Label is "." or ".."
+            || missing.Label.Any(c => char.IsControl(c) || c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*')
+            || model.SplitSet is not null || model.Provenance is not null || model.SizeBytes != 0
+            || !string.IsNullOrEmpty(model.FilePath) || !string.IsNullOrEmpty(model.FileName)
+            || !string.IsNullOrEmpty(model.RepoId)) return null;
+        return missing;
+    }
+
     internal static ManagedSplitUpdateReviewRequest? Capture(ManagedModelInfo model)
     {
-        if (model.SplitSet is not { Complete: true, PartCount: >= 2 and <= 120 } split
+        if (model.MissingSplitUpdateReview is not null || model.SplitSet is not { Complete: true, PartCount: >= 2 and <= 120 } split
             || split.UpdateReviewFingerprint is not { } whole
             || !new CandidateUtilityReviewedPublisherPin(whole, model.SizeBytes).IsValid()
             || split.PartFileNames is null || split.PartFileNames.Count != split.PartCount || split.PartFileNames[0] != model.FileName

@@ -3848,19 +3848,21 @@ app.MapGet("/api/v1/models/budget", async (ModelDownloadService models) => Resul
 app.MapGet("/api/v1/models/downloads", (ModelDownloadService models, HttpContext context) =>
     Results.Ok(models.ListForPrincipal(DesktopOwnerRouteExtensions.IsDesktopOwner(context))));
 
-app.MapGet("/api/v1/models/library", (bool? includeSplitUpdateReview, ModelDownloadService models,
+app.MapGet("/api/v1/models/library", (bool? includeSplitUpdateReview, bool? includeIncompleteSplitUpdateReview, ModelDownloadService models,
     ModelBenchmarkService benchmarks, HttpContext context) =>
 {
     bool owner = DesktopOwnerRouteExtensions.IsDesktopOwner(context);
     bool inspectSplitUpdates = owner && includeSplitUpdateReview == true;
     if (inspectSplitUpdates) context.Response.Headers.CacheControl = "no-store";
     IReadOnlyList<ManagedModelInfo> library = inspectSplitUpdates
-        ? models.ListManagedModelsForSplitUpdateReview() : models.ListManagedModels();
+        ? models.ListManagedModelsForSplitUpdateReview(includeMissingSummaries: includeIncompleteSplitUpdateReview == true)
+        : models.ListManagedModels();
     var byPath = ModelBenchmarkService.UniqueInstalledSummariesByPath(benchmarks.ListModels());
     DateTime observedUtc = DateTime.UtcNow;
     foreach (ManagedModelInfo model in library)
     {
-        if (!byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)
+        if (model.MissingSplitUpdateReview is not null
+            || !byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)
             || !ModelBenchmarkService.MatchesCurrentInstalledSpeedObservation(model, summary, observedUtc)) continue;
         model.LastBenchmarkTokensPerSecond = summary.AverageTokensPerSecond;
         model.LastBenchmarkUtc = summary.LastMeasuredUtc;
