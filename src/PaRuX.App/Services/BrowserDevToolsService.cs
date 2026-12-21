@@ -133,13 +133,12 @@ namespace PaRuX.Services
                 await Task.Delay(350, ct).ConfigureAwait(false);
                 BrowserResult? redirectDenied = await RejectUnsafeCurrentPageAsync(internet, ct).ConfigureAwait(false);
                 if (redirectDenied != null) return redirectDenied;
-                if (!BrowserDevToolsNavigationResultPolicy.IsSuccessful(
-                        result, Interlocked.Read(ref _blockedRequests) != blockedBefore))
-                    return new BrowserResult(false, string.Empty,
-                        "Browser navigation failed, downloaded a file or was blocked by PaRuX Internet policy.");
-                string frameId = result.TryGetProperty("frameId", out JsonElement frame) ? frame.GetString() ?? string.Empty : string.Empty;
-                return new BrowserResult(true, "Navigated dedicated PaRuX browser to " + BrowserNetworkEvidencePolicy.DisplayUrl(uri.AbsoluteUri)
-                    + (frameId.Length == 0 ? string.Empty : " (frame " + frameId + ")."));
+                var reply = BrowserDevToolsNavigationResultPolicy.Observe(
+                    result, Interlocked.Read(ref _blockedRequests) != blockedBefore);
+                if (BrowserDevToolsNavigationResultPolicy.Explain(reply) is { } refusal)
+                    return new BrowserResult(false, string.Empty, refusal);
+                return new BrowserResult(true,
+                    "The dedicated browser acknowledged navigation. Page load and OS network isolation were not verified.");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -859,8 +858,8 @@ namespace PaRuX.Services
             await SendCommandAsync("Page.navigate", new { url = "about:blank" }, ct)
                 .ConfigureAwait(false);
             return new BrowserResult(false, string.Empty,
-                "Browser navigation left the permitted URL scope; returned to about:blank. "
-                + "A redirected page never counts as successful tool evidence.");
+                "The current page was not confirmed within PaRuX’s permitted scope. "
+                + "A return to about:blank was requested; completion was not confirmed.");
         }
 
         private async Task<bool> IsCurrentPageMutationAllowedAsync(CancellationToken ct)

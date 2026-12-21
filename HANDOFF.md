@@ -1,3 +1,9 @@
+## 2026-12-21 — UAI-06 truthful browser navigation evidence
+
+A canonical bounded CDP acknowledgement is distinct from a completed page load. Invalid or ambiguous replies, browser errors, downloads and an observed local guard rejection cannot masquerade as success. Existing guard cleanup remains an attempted action. Replayed 31 source-linked parser cases and eight inert flow scenarios. Native Windows browser, WinUI and independent OS egress isolation: NOT RUN.
+
+Integration parent 97e5323b.
+
 ## 2026-12-21 — BIC-03 saved counterbalanced inference campaign review
 
 Added a read-only reviewer for an explicit saved v17 report pair and their exact digest-bound request rows. A matching receipt is not a new experiment or a winner. Replayed 27 checks using the actual saved artifact writer and synthetic records; prior schedule, evidence and transport-target regressions were 156, 311 and 49 respectively. Actual provider, model, GPU and native Windows campaigns: NOT RUN.
