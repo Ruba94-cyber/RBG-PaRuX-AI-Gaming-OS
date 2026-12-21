@@ -259,7 +259,12 @@ public sealed class GlbTargetSizeTests
         int comparison = view.IndexOf("if (comparisonOriginal != null)", StringComparison.Ordinal);
         int control = view.IndexOf("automationPrefix + \"_KeepModelPositions\"", StringComparison.Ordinal);
         Assert.True(comparison >= 0 && control > comparison);
-        Assert.Contains("bool keepModelPositions = false;", view);
+        Assert.False(LocalGlbPreviewCamera.Default.KeepModelPositions);
+        var supplied = LocalGlbPreviewCamera.Default with { KeepModelPositions = true };
+        Assert.True(supplied.KeepModelPositions);
+        Assert.Contains("Camera start = initialCamera ?? Camera.Default;", view);
+        Assert.Contains("bool keepModelPositions = start.KeepModelPositions;", view);
+        Assert.Contains("IsChecked = keepModelPositions,", view);
         Assert.Contains("keepPositions.Checked += (_, _) => { keepModelPositions = true; Invalidate(); };", view);
         Assert.Contains("keepPositions.Unchecked += (_, _) => { keepModelPositions = false; Invalidate(); };", view);
         Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);", view);

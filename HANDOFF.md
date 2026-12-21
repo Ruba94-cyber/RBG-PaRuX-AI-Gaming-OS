@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair the inherited GLB comparison-camera test expectation
+
+The production camera already accepted a supplied camera or used the default. The inherited source test still required the removed hard-coded local literal. The revised test verifies the actual default, the supplied value, control initialization and both comparison renders; it does not change application behavior. On the exact unchanged base one obsolete assertion failed (161/162); with the test-only correction 162/162 passed. Native WinUI: NOT RUN.
+
+Integration parent 9342d25f.
+
 ## 2026-12-20 — Keep Gallery filtering and pagination reachable at narrow widths
 
 Gallery now uses the existing measured action panel for Filter, Sort, Refresh and Previous/Next; Search keeps the full width. Long localized labels wrap, controls retain automation IDs and names, and the same focus/navigation and 24-card pagination logic remains in place. Twelve focused layout/source tests and three extracted BuildUi, Measure, Arrange and navigation scenarios passed; original behavior passed one of three comparable action/layout cases. The fixture uses inert WinUI measurement, not a native rendering or DPI result. Native WinUI, screen-reader/keyboard behavior, and 100/125/150 percent DPI acceptance: NOT RUN.
