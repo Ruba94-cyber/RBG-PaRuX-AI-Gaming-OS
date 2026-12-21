@@ -10,6 +10,68 @@ public sealed class RuntimeDedicatedStatusBindingTests
     private const long GiB = 1024L * 1024 * 1024;
 
     [Theory]
+    [InlineData(0x1002u, "same")]
+    [InlineData(0x1002u, "changed")]
+    [InlineData(0x1002u, "appeared")]
+    [InlineData(0x1002u, "disappeared")]
+    [InlineData(0x1002u, "both-unknown")]
+    [InlineData(0x8086u, "same")]
+    [InlineData(0x8086u, "changed")]
+    [InlineData(0x8086u, "appeared")]
+    [InlineData(0x8086u, "disappeared")]
+    [InlineData(0x8086u, "both-unknown")]
+    public void Vulkan_status_and_discover_rebind_dedicated_memory_across_existing_optional_driver_observations(
+        uint vendor, string scenario)
+    {
+        const string driver = "12.34.56.78";
+        const string source = "windows-system-dedicated-usage";
+        const string name = "Fixture dedicated adapter";
+        GpuInventoryStatus Inventory(string? version) => new()
+        {
+            Available = true, Source = "dxgi",
+            Adapters = [new GpuAdapterStatus { Name = name, VendorId = vendor, DeviceId = 123,
+                DxgiLuid = 17, DedicatedVideoMemoryBytes = 16 * GiB, DriverVersion = version }]
+        };
+        var machine = new RuntimeManagerStatus
+        {
+            RamTotalBytes = 32 * GiB,
+            Backends = [new RuntimeBackendStatus { Backend = "text-vulkan", Installed = true }]
+        };
+        var first = Inventory(scenario is "appeared" or "both-unknown" ? null : driver);
+        var second = Inventory(scenario switch
+        {
+            "disappeared" or "both-unknown" => null,
+            "changed" => "87.65.43.21",
+            _ => driver
+        });
+        var sampled = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(machine, first, 32 * GiB);
+        var selected = RuntimeHardwareProfileResolver.Resolve(machine, second);
+        var when = Now.AddMilliseconds(-10);
+        var telemetry = new GpuPerformanceTelemetrySnapshot(Now, [],
+            [new(vendor, 123, name, 16 * GiB, 16 * GiB, GiB, when,
+                Luid: 17, SystemDedicatedUsageBytes: 16 * GiB)]);
+        long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(sampled, telemetry, Now,
+            out long? used, out DateTime? observed);
+        Assert.Equal(0L, free);
+        Assert.Equal(16 * GiB, used);
+        var witness = Assert.IsType<RuntimeSelectedDedicatedHeadroom>(
+            RuntimeSelectedDedicatedHeadroom.FromMetrics(sampled, free, used, observed));
+        var originalUsage = new RuntimeDedicatedVramUsage(16 * 1024, source);
+        var bound = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, selected, second, Now, 0, originalUsage);
+        var report = new RuntimeTextLoadReport { VramUsedMib = 16 * 1024, VramUsedSource = source };
+        var nested = Assert.IsType<RuntimeTextLoadReport>(RuntimeSelectedDedicatedHeadroom.BindNestedUsage(report, bound));
+        bool expected = scenario is "same" or "both-unknown";
+        RuntimeDedicatedVramHeadroom? expectedBudget = expected ? new(0, when) : null;
+        Assert.Equal(expectedBudget, bound.DedicatedHeadroom);
+        Assert.Equal(expectedBudget, RuntimeSelectedDedicatedHeadroom.Bind(witness, selected, second, Now));
+        Assert.Equal(expected ? 0 : (int?)null, bound.FreeMib);
+        Assert.Equal(expected ? originalUsage : null, bound.Usage);
+        Assert.Equal(expected ? 16 * 1024 : (int?)null, nested.VramUsedMib);
+        Assert.Equal(expected ? source : null, nested.VramUsedSource);
+        Assert.Equal(16 * GiB, selected.DedicatedVideoMemoryBytes);
+    }
+
+    [Theory]
     [InlineData("same", 8192, 4096)]
     [InlineData("vulkan", 8192, 4096)]
     [InlineData("stable-optional-driver", 8192, 4096)]

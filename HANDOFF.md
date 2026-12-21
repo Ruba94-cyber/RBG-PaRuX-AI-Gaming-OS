@@ -1,3 +1,9 @@
+## 2026-12-21 — AMD and Intel dedicated status checks existing driver continuity
+
+Matching AMD or Intel adapter identifiers cannot carry an old observed budget across conflicting driver inventory. The same known driver and both-unknown legacy case preserve genuine zero; a changed or one-sided version clears root and nested usage and the typed headroom without changing capacity or runtime selection. Replayed 81 linked Core status and lifecycle cases (four of ten on the scope-identical prior code, ten of ten after). Physical Windows, AMD/Intel, NVIDIA and eGPU telemetry: NOT RUN.
+
+Integration parent 6a5d9708.
+
 ## 2026-12-21 — Exact inference receipts keep their own diagnostics
 
 A verified visible-output receipt now provides its own timing and token diagnostics, instead of being overwritten by unrelated response extensions. Legacy-only counters retain in-range complete integer evidence without a winner receipt. Replayed the real embedded transport using inert HTTP: 56 of 56 versus 51 of 56 previously, with 311 of 311 pairing and cell checks and 156 of 156 schedule checks. Competitive thresholds, strict receipt parsing and gating remain unchanged. Actual providers, inference and Windows: NOT RUN.

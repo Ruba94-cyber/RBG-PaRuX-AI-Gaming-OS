@@ -40,7 +40,11 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
         return rows is [var row] && !row.IsSoftware && !GpuMemoryTopology.IsSharedMemoryPrimary(row)
             && row.VendorId == vendor && row.DeviceId == selected.SelectedDxgiDeviceId
             && row.DedicatedVideoMemoryBytes == selected.DedicatedVideoMemoryBytes
-            && SameName(row.Name, selected.AdapterName);
+            && SameName(row.Name, selected.AdapterName)
+            // Compare only the already-observed optional driver on the exact
+            // selected row. A changed or one-sided observation cannot bind the
+            // old LOCAL budget or system usage to the current inventory.
+            && string.Equals(sample.Sampled.SelectedDxgiDriverVersionForStatus, row.DriverVersion, StringComparison.Ordinal);
     }
 
     internal sealed record StatusMetrics(RuntimeDedicatedVramHeadroom? DedicatedHeadroom,
@@ -102,7 +106,7 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
             || !SameName(identity.Name, current.AdapterName)
             || inventory.Adapters.Count(row => !row.IsSoftware && row.VendorId == 0x10de
                 && SameName(row.Name, current.AdapterName)) != 1
-            || !string.Equals(prior.SelectedDxgiNvidiaDriverVersionForStatus, identity.DriverVersion, StringComparison.Ordinal))
+            || !string.Equals(prior.SelectedDxgiDriverVersionForStatus, identity.DriverVersion, StringComparison.Ordinal))
             return unbound;
 
         if (sample.RemainingBudgetBytes is not long remaining || remaining < 0
