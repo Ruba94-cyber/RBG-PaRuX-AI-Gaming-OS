@@ -41,6 +41,7 @@ internal sealed class ModelDiscoveryFetchException(string code, TimeSpan? retryA
 internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
 {
     private const int MaxRepositories = 8;
+    private const int MaximumBroadDetailRequestsInFlight = 3;
     // The full bounded metadata document can contain assets for unrelated formats.
     // They never consume the independent runnable GGUF inventory budget.
     private const int MaxSiblingMetadataRows = 1024;
@@ -97,6 +98,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         var byKey = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
         var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.OrdinalIgnoreCase);
         var failedDetailsByRepo = new Dictionary<string, ModelDiscoveryFetchException>(StringComparer.OrdinalIgnoreCase);
+        var deferredDetails = new Dictionary<string, BroadDetails>(StringComparer.OrdinalIgnoreCase);
         var incompleteDetailsByRepo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
@@ -154,54 +156,89 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                     else listed.Add(repoId!, (claim.Revision, claim.Contradictory, feedPosition));
                 }
 
-                foreach ((string repoId, var claim) in listed)
+                foreach (var window in listed.Chunk(MaximumBroadDetailRequestsInFlight))
                 {
+                    // Feed positions, errors and publication stay ordered. Only already
+                    // validated independent metadata GETs overlap; no queued later windows,
+                    // extra retries, rank changes or concurrent publisher feed requests.
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!detailsByRepo.TryGetValue(repoId, out List<ModelDiscoveryCandidate>? repoCandidates))
+                    var pending = new Dictionary<string, Task<BroadDetails>>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var (repoId, _) in window)
                     {
-                        repoCandidates = new List<ModelDiscoveryCandidate>();
-                        try
+                        if (cancellationToken.IsCancellationRequested) break; // Await admitted reads below.
+                        if (detailsByRepo.ContainsKey(repoId)) continue;
+                        if (deferredDetails.TryGetValue(repoId, out BroadDetails? existing))
                         {
-                            if (!await AppendDetailsAsync(repoId, false, repoCandidates, cancellationToken))
-                                incompleteDetailsByRepo.Add(repoId);
+                            if (existing.WholeCohortFailure) break;
+                            continue;
                         }
-                        catch (ModelDiscoveryFetchException ex) when (ex.Code is "http_error" or "invalid_feed" or "invalid_unicode" or "response_too_large")
-                        {
-                            // A single deleted or malformed public repository must not discard otherwise
-                            // valid candidates. Do not swallow rate limits, redirects, timeouts or cancellation.
-                            repoCandidates.Clear();
-                            failedDetailsByRepo.Add(repoId, ex);
-                        }
-                        detailsByRepo[repoId] = repoCandidates;
+                        var request = ReadBroadDetailsAsync(repoId, cancellationToken);
+                        pending.Add(repoId, request);
+                        if (request.IsCompletedSuccessfully && request.Result.WholeCohortFailure)
+                            break; // A settled fatal response must not start another detail GET.
                     }
-                    bool detailsIncomplete = incompleteDetailsByRepo.Contains(repoId);
-                    if (failedDetailsByRepo.TryGetValue(repoId, out ModelDiscoveryFetchException? failure))
-                    {
-                        firstDetailFailure ??= failure;
-                        detailsIncomplete = true;
-                    }
-                    // Listing membership is not revision provenance. Keep any
-                    // independently reviewed files browseable, but never attest
-                    // the current cohort against a different or ambiguous ref.
-                    bool bound = claim.Revision is not null && !claim.Contradictory
-                        && repoCandidates.Count > 0 && repoCandidates.All(candidate => candidate.Revision == claim.Revision);
-                    bool canLabel = !claim.Contradictory && (claim.Revision is null || bound);
-                    bool canRank = canLabel && (label != "trending" || bound);
-                    if (detailsIncomplete || claim.Contradictory
-                        || repoCandidates.Count > 0 && !canRank)
-                        unavailableRepositoryDetails.Add((repoId, label));
-                    if (canRank && repoCandidates.Count > 0) repositories.Add(repoId);
+                    await Task.WhenAll(pending.Values).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    // Never let an earlier soft failure hide a backoff from
+                    // another admitted request. If several 429s arrived, keep
+                    // the most restrictive observed retry before stopping.
+                    var terminal = pending.Values.Select(task => task.Result.Failure)
+                        .Where(failure => failure is { Code: "rate_limited" or "redirect_rejected" or "unsafe_endpoint" or "timeout" })
+                        .OrderByDescending(failure => failure!.Code == "rate_limited")
+                        .ThenByDescending(failure => failure!.RetryAfter)
+                        .FirstOrDefault();
+                    if (terminal is not null) throw terminal;
 
-                    foreach (ModelDiscoveryCandidate candidate in repoCandidates)
+                    foreach (var (repository, task) in pending)
                     {
-                        if (!byKey.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? known))
-                            byKey[candidate.Key] = known = candidate;
-                        if (!canLabel) continue;
-                        if (!known.DiscoveryCohorts.Contains(label)) known.DiscoveryCohorts.Add(label);
-                        if (label == "trending" && bound)
+                        BroadDetails result = task.Result;
+                        // Some later reads may complete before an earlier soft failure
+                        // ends this cohort. Keep them for another cohort, without giving
+                        // this one additional membership or issuing duplicate GETs.
+                        deferredDetails.Add(repository, result);
+                    }
+                    foreach ((string repoId, var claim) in window)
+                    {
+                        if (!detailsByRepo.TryGetValue(repoId, out List<ModelDiscoveryCandidate>? repoCandidates))
                         {
-                            known.TrendingFeedPosition = claim.Position;
-                            known.TrendingFeedRevision = claim.Revision;
+                            if (!deferredDetails.Remove(repoId, out BroadDetails? resolved))
+                                throw new ModelDiscoveryFetchException("invalid_feed");
+                            if (resolved.WholeCohortFailure) throw resolved.Failure!;
+                            repoCandidates = resolved.Candidates;
+                            if (!resolved.Complete) incompleteDetailsByRepo.Add(repoId);
+                            if (resolved.Failure is { } detailFailure)
+                                failedDetailsByRepo.Add(repoId, detailFailure);
+                            detailsByRepo.Add(repoId, repoCandidates);
+                        }
+                        bool detailsIncomplete = incompleteDetailsByRepo.Contains(repoId);
+                        if (failedDetailsByRepo.TryGetValue(repoId, out ModelDiscoveryFetchException? failure))
+                        {
+                            firstDetailFailure ??= failure;
+                            detailsIncomplete = true;
+                        }
+                        // Listing membership is not revision provenance. Keep any
+                        // independently reviewed files browseable, but never attest
+                        // the current cohort against a different or ambiguous ref.
+                        bool bound = claim.Revision is not null && !claim.Contradictory
+                            && repoCandidates.Count > 0 && repoCandidates.All(candidate => candidate.Revision == claim.Revision);
+                        bool canLabel = !claim.Contradictory && (claim.Revision is null || bound);
+                        bool canRank = canLabel && (label != "trending" || bound);
+                        if (detailsIncomplete || claim.Contradictory
+                            || repoCandidates.Count > 0 && !canRank)
+                            unavailableRepositoryDetails.Add((repoId, label));
+                        if (canRank && repoCandidates.Count > 0) repositories.Add(repoId);
+
+                        foreach (ModelDiscoveryCandidate candidate in repoCandidates)
+                        {
+                            if (!byKey.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? known))
+                                byKey[candidate.Key] = known = candidate;
+                            if (!canLabel) continue;
+                            if (!known.DiscoveryCohorts.Contains(label)) known.DiscoveryCohorts.Add(label);
+                            if (label == "trending" && bound)
+                            {
+                                known.TrendingFeedPosition = claim.Position;
+                                known.TrendingFeedRevision = claim.Revision;
+                            }
                         }
                     }
                 }
@@ -256,6 +293,29 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 candidates.AddRange(group);
         }
         return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts, unavailableRepositoryDetails);
+    }
+
+    private sealed record BroadDetails(List<ModelDiscoveryCandidate> Candidates,
+        bool Complete, ModelDiscoveryFetchException? Failure)
+    {
+        internal bool WholeCohortFailure => Failure is { Code: not
+            ("http_error" or "invalid_feed" or "invalid_unicode" or "response_too_large") };
+    }
+
+    private async Task<BroadDetails> ReadBroadDetailsAsync(string repository, CancellationToken cancellationToken)
+    {
+        var rows = new List<ModelDiscoveryCandidate>();
+        try
+        {
+            bool complete = await AppendDetailsAsync(repository, false, rows, cancellationToken).ConfigureAwait(false);
+            return new(rows, complete, null);
+        }
+        catch (ModelDiscoveryFetchException ex)
+        {
+            // A malformed or deleted repository supplies no partial file list.
+            // Whether it invalidates a cohort is processed in original feed order.
+            return new([], false, ex);
+        }
     }
 
     private static (string? Revision, bool Contradictory) ReadFeedRevision(JsonElement row)

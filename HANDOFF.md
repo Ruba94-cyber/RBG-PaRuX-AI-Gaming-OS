@@ -1,3 +1,9 @@
+## 2026-12-21 — Overlap bounded broad publisher metadata without changing authority
+
+The actual Start refresh state machine, publisher adapter, Core discovery and persisted catalogue passed 160/160 with linked inert transport versus 156/160 exact prior; all 153 inherited controls remained green. On the same eight details and four feed calls, three versus one held requests overlapped. Multiple rate limits use the largest observed Retry-After, and cancellation never publishes partial rows. Two sources parsed. Live Hugging Face latency, WinUI, downloads, model use, hardware fit and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.
+
+Integration parent c3dcd057.
+
 ## 2026-12-21 — Bind Advanced manual promotion to the exact measured pair
 
 The actual linked Advanced click/dialog replay passed 9/9 versus 2/9 exact prior. Helper and Contracts checks passed 13/13, and actual proof-bound ASP.NET endpoint/delegate checks passed 29/29 with inert runtime. Stale ledger/reference cannot reach the writer; exact fresh proof reaches it once. Eight C# sources were parsed. Windows/WinUI, RTX, real inference/promotion and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.
