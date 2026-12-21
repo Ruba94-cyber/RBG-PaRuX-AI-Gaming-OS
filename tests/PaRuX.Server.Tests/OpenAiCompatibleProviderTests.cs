@@ -146,6 +146,110 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.Null(usage.TotalTokens);
     }
 
+    [Theory]
+    [InlineData("over-modern", 2, 9, 3, 2, "prompt", true)]
+    [InlineData("over-legacy-eof", null, 2, 3, 2, "prompt", false)]
+    [InlineData("over-reasoning", 2, null, 3, 2, "prompt", true)]
+    [InlineData("over-no-id", 2, null, 3, 2, "none", true)]
+    [InlineData("over-no-terminal-model", 2, null, 3, 2, "none", true)]
+    [InlineData("over-partial-http", 2, null, 3, 2, "none", true)]
+    [InlineData("wrong-total", 2, null, 3, 2, "none", true)]
+    [InlineData("over-wrong-id", 2, null, 3, 2, "none", true)]
+    [InlineData("at-cap", 3, 2, 3, 3, "full", true)]
+    [InlineData("below-cap", 6, null, 3, 6, "full", true)]
+    [InlineData("uncapped", null, null, 3, null, "full", true)]
+    [InlineData("output-absent", 2, null, null, 2, "prompt", true)]
+    public async Task External_stream_checks_usage_against_its_exact_dispatched_output_cap_without_changing_text(
+        string scenario, int? modern, int? legacy, int? reported, int? wireCap, string expected, bool includeDone)
+    {
+        int generations = 0;
+        JsonObject? sent = null;
+        var server = Start(async context =>
+        {
+            if (context.Request.Url!.AbsolutePath == "/v1/models") { await Json(context, 200, ModelList); return; }
+            Assert.Equal("/v1/chat/completions", context.Request.Url.AbsolutePath);
+            using var reader = new StreamReader(context.Request.InputStream);
+            sent = JsonNode.Parse(await reader.ReadToEndAsync())!.AsObject();
+            Interlocked.Increment(ref generations);
+
+            const string id = "\"id\":\"bound-turn\",";
+            const string model = "\"model\":\"alpha-7b\",";
+            string identity = scenario == "over-no-id" ? model : id + model;
+            string terminalIdentity = scenario switch
+            {
+                "over-wrong-id" => identity.Replace("bound-turn", "other-turn", StringComparison.Ordinal),
+                "over-no-terminal-model" => id,
+                _ => identity
+            };
+            bool reasoning = scenario == "over-reasoning";
+            string firstDelta = reasoning ? """{"content":"Visible answer","reasoning_content":"Visible reasoning"}"""
+                : """{"content":"Visible answer"}""";
+            int? total = reported is int count ? (scenario == "wrong-total" ? 99 : 17 + count) : null;
+            var usage = new JsonObject
+            {
+                ["prompt_tokens"] = 17,
+                ["completion_tokens"] = reported,
+                ["total_tokens"] = total,
+                ["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = 2 }
+            };
+            if (reasoning)
+                usage["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 1 };
+            List<string> frames =
+            [
+                "data: {" + identity + "\"choices\":[{\"index\":0,\"delta\":" + firstDelta + "}]}",
+                "data: {" + identity + """ "choices":[{"index":0,"finish_reason":"stop","delta":{}}]}""",
+                "data: {" + terminalIdentity + "\"choices\":[],\"usage\":" + usage.ToJsonString() + "}"
+            ];
+            if (includeDone) frames.Add("data: [DONE]");
+            if (scenario == "over-partial-http")
+            {
+                context.Response.StatusCode = 206;
+                context.Response.ContentType = "text/event-stream";
+                byte[] body = Encoding.UTF8.GetBytes(string.Join("\n\n", frames) + "\n\n");
+                context.Response.Headers["Content-Range"] = $"bytes 0-{body.Length - 1}/{body.Length + 100}";
+                await context.Response.OutputStream.WriteAsync(body);
+                context.Response.Close();
+            }
+            else await Sse(context, frames.ToArray());
+        });
+        var service = NewService();
+        service.Save(Request(server.Url, model: "alpha-7b"));
+        var target = await service.ResolveChatTargetAsync(default);
+        var request = LocalInferenceChatBridge.BuildExternalProviderRequest(new ChatCompletionRequest
+        {
+            MaxTokens = legacy,
+            MaxCompletionTokens = modern,
+            Messages = [new() { Role = "user", Content = "Synthetic prompt only." }]
+        }, target.Model);
+        var downstream = new DefaultHttpContext().Response;
+        using var buffer = new MemoryStream();
+        downstream.Body = buffer;
+        var outcome = await LocalInferenceChatBridge.StreamExternalProviderAsync(
+            service.CreateEngine(target), request, downstream, default);
+
+        Assert.Equal(1, generations);
+        var exactWire = Assert.IsType<JsonObject>(sent);
+        Assert.Equal(wireCap.HasValue, exactWire.ContainsKey("max_tokens"));
+        Assert.Equal(wireCap, exactWire["max_tokens"]?.GetValue<int>());
+        Assert.False(exactWire.ContainsKey("max_completion_tokens"));
+        Assert.True(outcome.Completed);
+        string wire = Encoding.UTF8.GetString(buffer.ToArray());
+        Assert.Contains("Visible answer", wire);
+        if (scenario == "over-reasoning") Assert.Contains("Visible reasoning", wire);
+        var reportReader = new ChatReplyStreamReader(new StringReader(wire));
+        while (await reportReader.ReadPayloadAsync(default) is not null) { }
+        if (expected == "none")
+        {
+            Assert.Null(reportReader.CompletedUsage);
+            return;
+        }
+        var measured = Assert.IsType<ChatTokenUsage>(reportReader.CompletedUsage);
+        Assert.Equal(17, measured.PromptTokens);
+        Assert.Equal(2, measured.CachedPromptTokens);
+        Assert.Equal(expected == "full" ? reported : null, measured.CompletionTokens);
+        Assert.Equal(expected == "full" ? 17 + reported : null, measured.TotalTokens);
+    }
+
     [Fact]
     public async Task Opted_in_vllm_renders_the_exact_generation_payload_without_extra_inference()
     {
@@ -174,7 +278,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         config.UseVllmRenderTokenCount = true;
         Assert.True(service.Save(config).UseVllmRenderTokenCount);
         var target = await service.ResolveChatTargetAsync(CancellationToken.None);
-        var request = FixtureChat(target.Model);
+        var request = FixtureChat(target.Model) with { MaxOutputTokens = 2 };
 
         Assert.Equal(4, await service.TryCountVllmRenderedPromptAsync(target, request, CancellationToken.None));
         Assert.Equal(0, generations);
@@ -183,6 +287,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.Equal(1, generations);
         Assert.NotNull(rendered);
         Assert.Equal(rendered, generated);
+        Assert.Equal(2, JsonNode.Parse(generated!)!["max_tokens"]!.GetValue<int>());
         Assert.True(JsonNode.Parse(generated!)!["stream_options"]!["include_usage"]!.GetValue<bool>());
     }
 

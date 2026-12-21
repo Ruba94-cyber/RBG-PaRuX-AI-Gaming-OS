@@ -585,6 +585,7 @@ public sealed class OpenAiCompatibleProviderService
             yield break;
         }
         JsonObject payload = BuildChatPayload(target, request);
+        int? dispatchedOutputCap = payload["max_tokens"]?.GetValue<int>();
 
         using var message = new HttpRequestMessage(HttpMethod.Post, target.BaseUrl + "/v1/chat/completions")
         {
@@ -746,7 +747,8 @@ public sealed class OpenAiCompatibleProviderService
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
                     usage = usageSeen ? null : ExternalChatTokenUsage.ReadExternalFinalReport(
-                        data, relayedReasoning, relayedOutput: relayedContent, promptOnlyModel: promptOnlyModel);
+                        data, relayedReasoning, relayedOutput: relayedContent, promptOnlyModel: promptOnlyModel,
+                        dispatchedOutputCap: dispatchedOutputCap);
                     usageSeen = true;
                 }
 

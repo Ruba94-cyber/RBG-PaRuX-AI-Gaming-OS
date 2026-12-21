@@ -12,10 +12,11 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
     // Direct external Chat can publish its separately observed input count.
     // Other consumers of the shared parser still require complete accounting.
     internal static ExternalChatTokenUsage? ReadExternalFinalReport(string data, bool relayedReasoning, bool relayedOutput,
-        string? promptOnlyModel) => ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel);
+        string? promptOnlyModel, int? dispatchedOutputCap = null) =>
+        ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel, dispatchedOutputCap);
 
     private static ExternalChatTokenUsage? ReadFinalReportCore(string data, bool relayedReasoning, bool relayedOutput,
-        string? promptOnlyModel)
+        string? promptOnlyModel, int? dispatchedOutputCap = null)
     {
         if (data.Length > 4096) return null;
         try
@@ -41,12 +42,15 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
                     || (long)prompt + measuredCompletion != total) return null;
                 completion = measuredCompletion;
             }
-            else if (promptOnlyModel is null || !AbsentOrNull(usage, "completion_tokens")
-                || !AbsentOrNull(usage, "total_tokens")
-                || !root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
-                || id.GetString() is not { Length: > 0 }
-                || !root.TryGetProperty("model", out var model) || model.ValueKind != JsonValueKind.String
-                || !string.Equals(model.GetString(), promptOnlyModel, StringComparison.Ordinal)) return null;
+            else if (!AbsentOrNull(usage, "completion_tokens") || !AbsentOrNull(usage, "total_tokens")
+                || !CanKeepPromptOnly()) return null;
+
+            bool CanKeepPromptOnly() =>
+                promptOnlyModel is not null
+                && root.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                && id.GetString() is { Length: > 0 }
+                && root.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String
+                && string.Equals(model.GetString(), promptOnlyModel, StringComparison.Ordinal);
 
             // A provider can include tokens for output this text bridge did
             // not relay, even without sending the corresponding output delta.
@@ -75,6 +79,10 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
                 && details.ValueKind == JsonValueKind.Object && !HasCaseAlias(details, "cached_tokens")
                 && Count(details, "cached_tokens", out int count) && count <= prompt
                 ? count : null;
+            // An explicit wire cap bounds all generated tokens, including
+            // reasoning. Do not equate refused accounting with truncated text.
+            if (dispatchedOutputCap is int cap && completion is int measured && measured > cap)
+                return CanKeepPromptOnly() ? new(prompt, null, cached) : null;
             return new(prompt, completion, cached);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }

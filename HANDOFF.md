@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep contradictory direct-provider reply totals out of exact token accounting
+
+Actual linked direct HTTP/SSE dispatcher, downstream bridge and reader passed 269/269 versus 263/269 exact prior with a real synthetic loopback listener; all 257 inherited cases passed, including existing vLLM exact render/generation byte equality. Verified exact serialized cap, matched terminal model/response identity and unchanged output. No live provider, model inference, Windows or full suite was run. BIC-11 stays PARTIAL.
+
+Integration parent e67d7c1d.
+
 ## 2026-12-21 — Index exact Roslyn C-sharp script declaration lines for Saved Symbols
 
 Actual linked pinned Roslyn and SQLite registered, ordinary, detached and saved-line checks passed 113/113 versus 110/113 exact prior. Physical line mapping, stale anchor rejection, unchanged neighboring aliases and .cs identity/manual links were covered. Six sources parsed. Native Editor/WinUI, LSP, 50000-file benchmark and complete solution were NOT RUN. BIC-10 stays PARTIAL.
