@@ -2,6 +2,9 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
+internal sealed record CandidateMatchedLatency(
+    int Repetitions, double MeanTimeToFirstTokenMilliseconds, double MeanCompletionMilliseconds);
+
 internal sealed record CandidateMeasuredShortlistItem(string CandidateKey, bool Reference,
     double DecodeTokensPerSecond, DateTimeOffset MeasuredUtc, bool MeetsPolicyMargin)
 {
@@ -10,6 +13,8 @@ internal sealed record CandidateMeasuredShortlistItem(string CandidateKey, bool 
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? UnmetLatencyMargin { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateMatchedLatency? MatchedLatency { get; init; }
 }
 
 internal sealed record CandidateMeasuredShortlistResult(string Disposition, string ReasonCode,
@@ -229,12 +234,14 @@ internal sealed partial class CandidateEvidenceService
                     continue;
                 }
                 if (rows.Count == 0)
-                    rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
+                    rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false)
+                    { MatchedLatency = comparison.ReferenceLatency });
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,
                     comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin)
                 {
                     ReviewedPublisherPin = new(candidate.Identity.LocalSha256, candidate.Identity.SizeBytes),
-                    UnmetLatencyMargin = speed.UnmetLatencyMargin
+                    UnmetLatencyMargin = speed.UnmetLatencyMargin,
+                    MatchedLatency = comparison.ChallengerLatency
                 });
             }
 
@@ -336,6 +343,9 @@ internal sealed partial class CandidateEvidenceService
                     }
                     CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
                         .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
+                    // Never publish half of an explanatory timing cohort.
+                    if (ordered.Any(row => row.MatchedLatency is null))
+                        ordered = ordered.Select(row => row with { MatchedLatency = null }).ToArray();
                     var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();
                     // Raw throughput labels measurements only; a faster but lower-quality or slower
                     // completion sample never acquires authority. Ambiguity is explicit.

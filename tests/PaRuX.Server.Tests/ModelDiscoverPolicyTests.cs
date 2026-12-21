@@ -10,6 +10,81 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("matched", true)]
+    [InlineData("measured-no-winner", true)]
+    [InlineData("legacy", false)]
+    [InlineData("partial", false)]
+    [InlineData("extra-field", false)]
+    [InlineData("duplicate-field", false)]
+    [InlineData("uppercase-field", false)]
+    [InlineData("string", false)]
+    [InlineData("overflow", false)]
+    [InlineData("wrong-repetitions", false)]
+    [InlineData("wrong-order", false)]
+    [InlineData("zero", false)]
+    [InlineData("oversized", false)]
+    [InlineData("outdated-positive", false)]
+    [InlineData("outdated-no-winner", false)]
+    [InlineData("wrong-workload", false)]
+    public void Measured_shortlist_displays_only_the_whole_dated_matched_latency_cohort(string scenario, bool displays)
+    {
+        DateTimeOffset now = new(2026, 12, 21, 12, 0, 0, TimeSpan.Zero);
+        DateTimeOffset verified = scenario.StartsWith("outdated", StringComparison.Ordinal) ? now.AddMinutes(-11) : now;
+        string candidate = new('a', 64), reference = new('b', 64);
+        var selected = new CandidateUtilityComparisonRequest(candidate, "exact.gguf")
+        { ReviewedPublisherSha256 = new('d', 64), ReviewedPublisherSizeBytes = 20 };
+        const string valid = """{"repetitions":3,"meanTimeToFirstTokenMilliseconds":43.72,"meanCompletionMilliseconds":104}""";
+        System.Text.Json.JsonElement? Parse(string? json) => json is null ? null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(json);
+        bool hasLeader = scenario is not ("measured-no-winner" or "outdated-no-winner");
+        var challengerLatency = Parse(scenario switch
+        {
+            "legacy" or "partial" => null,
+            "extra-field" => valid.Replace("}", ""","extra":1}""", StringComparison.Ordinal),
+            "duplicate-field" => valid.Replace("}", ""","repetitions":3}""", StringComparison.Ordinal),
+            "uppercase-field" => valid.Replace("repetitions", "Repetitions", StringComparison.Ordinal),
+            "string" => valid.Replace("43.72", @"""43.72""", StringComparison.Ordinal),
+            "overflow" => valid.Replace("104", "1e9999", StringComparison.Ordinal),
+            "wrong-repetitions" => valid.Replace(":3,", ":2,", StringComparison.Ordinal),
+            "wrong-order" => valid.Replace("104", "20", StringComparison.Ordinal),
+            "zero" => valid.Replace("43.72", "0", StringComparison.Ordinal),
+            "oversized" => valid.Replace("104", "120001", StringComparison.Ordinal),
+            _ => valid
+        });
+        var rows = new CandidateMeasuredShortlistRow[]
+        {
+            new(candidate, false, 25, now.AddHours(-1), hasLeader)
+            {
+                ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected),
+                UnmetLatencyMargin = hasLeader ? null : "completion",
+                MatchedLatency = challengerLatency
+            },
+            new(reference, true, 20, now.AddHours(-1), false)
+            { MatchedLatency = scenario == "legacy" ? null : Parse(valid.Replace("43.72", "50", StringComparison.Ordinal)) }
+        };
+        var recent = new CandidateMeasuredShortlistRead(hasLeader ? "ReviewOnly" : "NoWinner",
+            hasLeader ? "one_meets_policy_for_review" : "no_unique_policy_qualified_leader",
+            rows, verified, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            scenario == "wrong-workload" ? -1 : CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
+            hasLeader ? candidate : null);
+        string rendered = ModelDiscoverPolicy.MeasuredShortlistText(recent, [selected], now, false,
+            out var leader, out bool admitted);
+        Assert.Equal(displays, rendered.Contains("mean first token", StringComparison.Ordinal));
+        Assert.Equal(displays, rendered.Contains("mean completion", StringComparison.Ordinal));
+        if (scenario != "wrong-workload") Assert.Contains("25 tok/s", rendered);
+        if (displays)
+        {
+            Assert.Contains("43.72 ms", rendered);
+            Assert.Contains("mean first token: 50 ms, mean completion: 104 ms", rendered);
+            Assert.Contains("not a live response-time test", rendered);
+            string italian = ModelDiscoverPolicy.MeasuredShortlistText(recent, [selected], now, true);
+            Assert.Contains("43,72 ms", italian);
+        }
+        bool reviewable = hasLeader && scenario is not ("outdated-positive" or "wrong-workload");
+        Assert.Equal(reviewable ? candidate : null, leader);
+        Assert.Equal(scenario is not ("outdated-positive" or "wrong-workload"), admitted);
+    }
+
+    [Theory]
     [InlineData("exact-en", true)]
     [InlineData("exact-it", true)]
     [InlineData("expired", false)]

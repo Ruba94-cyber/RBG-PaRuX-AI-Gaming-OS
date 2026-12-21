@@ -19,6 +19,8 @@ internal sealed record CandidateUtilityComparisonResult(
     internal CandidateComparisonLedgerWitness? PositiveEvidenceLedger { get; init; }
     internal CandidateProofIdentity? VerifiedActiveReference { get; init; }
     internal CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
+    internal CandidateMatchedLatency? ChallengerLatency { get; init; }
+    internal CandidateMatchedLatency? ReferenceLatency { get; init; }
 }
 
 internal sealed record CandidateComparisonLedgerWitness(
@@ -116,9 +118,25 @@ internal static class CandidateUtilityComparisonEvaluator
             {
                 UnmetLatencyMargin = completionMet ? "first_token" : ttftMet ? "completion" : "both"
             };
-        return marginMet
+        CandidateUtilityComparisonResult result = marginMet
             ? new(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, "candidate_meets_reference_margin", decodeSpeed)
             : new(CandidateUtilityComparisonDisposition.NoWinner, "candidate_does_not_meet_reference_margin", decodeSpeed);
+        // Reuse the exact totals used for the policy, not mutable timing summaries.
+        // The published means are explanatory only and cannot decide a margin.
+        return decodeSpeed is not null ? result with
+        {
+            ChallengerLatency = MatchedLatency(candidateValue, candidateTtftValue, candidate.Performance.Samples.Count),
+            ReferenceLatency = MatchedLatency(referenceValue, referenceTtftValue, referenceCandidate.Performance.Samples.Count)
+        } : result;
+    }
+
+    private static CandidateMatchedLatency? MatchedLatency(BigInteger completion, BigInteger firstToken, int count)
+    {
+        if (count != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadRepetitions) return null;
+        double scale = 1e28 * count;
+        double meanFirst = (double)firstToken / scale, meanComplete = (double)completion / scale;
+        return IsComparableMetric(meanFirst) && IsComparableMetric(meanComplete) && meanFirst <= meanComplete
+            ? new(count, meanFirst, meanComplete) : null;
     }
 
     // Called after existing performance eligibility has attested the

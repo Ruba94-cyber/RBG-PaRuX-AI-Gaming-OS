@@ -9,7 +9,7 @@ internal static class CandidateTextPerformanceWorkload
 {
     internal const string Id = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId;
     internal const int Version = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
-    internal const int Repetitions = 3;
+    internal const int Repetitions = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadRepetitions;
     internal const string SystemPrompt = "Answer the user's request in one concise paragraph.";
     internal const string Prompt = "Explain why a local application should verify a downloaded model file before loading it.";
     internal const int MaxTokens = 96;

@@ -237,6 +237,7 @@ public sealed record CandidateMeasuredShortlistRow(string CandidateKey, bool Ref
 {
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
     public string? UnmetLatencyMargin { get; init; }
+    public JsonElement? MatchedLatency { get; init; }
 }
 
 public sealed record CandidateMeasuredShortlistRead(string Disposition, string ReasonCode,
@@ -876,7 +877,16 @@ public static class ModelDiscoverPolicy
                 : compact;
         }
 
-        string Entry(CandidateMeasuredShortlistRow row)
+        var latency = rows.Select(row => ReadHistoricalShortlistLatency(row.MatchedLatency)).ToArray();
+        bool showLatency = admitted && DiscoverMeasuredShortlistScope.IsManualReviewFresh(verified, now)
+            && latency.All(measurement => measurement.HasValue);
+        string Metric(double value)
+        {
+            string compact = value.ToString("0.##", rateCulture);
+            return compact == "0" ? value.ToString("G", rateCulture) : compact;
+        }
+
+        string Entry(CandidateMeasuredShortlistRow row, int index)
         {
             string label = row.Reference ? Text("Comparison reference", "Modello di riferimento")
                 : Text("Installed challenger", "Candidato installato");
@@ -890,8 +900,12 @@ public static class ModelDiscoverPolicy
                 "both" => Text(", neither latency margin met", ", nessuno dei due margini di latenza raggiunto"),
                 _ => string.Empty
             };
+            string waiting = showLatency && latency[index] is { } timing
+                ? Text("; mean first token: ", "; tempo medio al primo token: ") + Metric(timing.FirstToken) + " ms"
+                    + Text(", mean completion: ", ", tempo medio per la risposta completa: ") + Metric(timing.Completion) + " ms"
+                : string.Empty;
             return label + ": " + DisplayRate(row)
-                + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")";
+                + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")" + waiting;
         }
         string outcome = expiredReview
             ? noWinner + Text(" This comparison is no longer current. Reopen the comparison before reviewing a model.",
@@ -901,7 +915,34 @@ public static class ModelDiscoverPolicy
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
             + string.Join("; ", rows.Select(Entry)) + "."
+            + (showLatency ? Text(" Latencies average three matching saved repetitions. This is not a live response-time test.",
+                " Le latenze sono medie di tre ripetizioni salvate comparabili. Non sono tempi di risposta misurati dal vivo.") : string.Empty)
             + (admitted ? HistoricalShortlistRuntimeText(response.HistoricalRuntime, italian) : string.Empty) + noChange;
+    }
+
+    private static (double FirstToken, double Completion)? ReadHistoricalShortlistLatency(JsonElement? evidence)
+    {
+        if (evidence is not { ValueKind: JsonValueKind.Object } record) return null;
+        int? repetitions = null;
+        double? first = null, completion = null;
+        foreach (JsonProperty property in record.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Number) return null;
+            if (property.NameEquals("repetitions") && repetitions is null && property.Value.TryGetInt32(out int count))
+                repetitions = count;
+            else if (property.NameEquals("meanTimeToFirstTokenMilliseconds") && first is null
+                && property.Value.TryGetDouble(out double ttft))
+                first = ttft;
+            else if (property.NameEquals("meanCompletionMilliseconds") && completion is null
+                && property.Value.TryGetDouble(out double elapsed))
+                completion = elapsed;
+            else return null;
+        }
+        // Display only plausible bounded values from the known workload.
+        return repetitions == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadRepetitions
+            && first is > 0 and <= 120_000 and double firstMs
+            && completion is > 0 and <= 120_000 and double completionMs && firstMs <= completionMs
+            ? (firstMs, completionMs) : null;
     }
 
     private static string HistoricalShortlistRuntimeText(JsonElement? evidence, bool italian)

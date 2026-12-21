@@ -1119,6 +1119,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [Theory]
     [InlineData("noncanonical-runtime-tag", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("winner", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("matched-latency-varied", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("tie", "NoWinner", "measured_throughput_tied")]
     [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
     [InlineData("different-cache-zero", "NoWinner", "performance_cache_conditions_differ")]
@@ -1251,6 +1252,19 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             CandidatePerformanceEvidence sample = identity == challenger
                 ? PerformanceWithDecode(identity, scenario == "tie" ? 100 : 105)
                 : Performance(identity);
+            if (identity == challenger && scenario == "matched-latency-varied")
+            {
+                double[] first = [60, 80, 95], completion = [360, 390, 415];
+                for (int i = 0; i < sample.Samples.Count; i++)
+                {
+                    sample.Samples[i].TimeToFirstTokenMilliseconds = first[i];
+                    sample.Samples[i].CompletionMilliseconds = completion[i];
+                }
+                sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId)
+                    .Value = first.Average();
+                sample.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId)
+                    .Value = completion.Average();
+            }
             if (identity == challenger && scenario == "latency-miss")
             {
                 foreach (CandidatePerformanceSample repetition in sample.Samples)
@@ -1584,7 +1598,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             return;
         }
         Assert.Null(result.EvidenceRecoveryItems);
-        if (scenario is "winner" or "noncanonical-runtime-tag" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter"
+        if (scenario is "winner" or "matched-latency-varied" or "noncanonical-runtime-tag" or "tie" or "complete-cohort" or "same-cache-fraction" or "trending-match" or "latency-miss" or "stable-adapter"
             or "ledger-await-other-candidate" or "ledger-await-other-device")
         {
             Assert.Equal(identities.Count, result.Items.Count);
@@ -1598,6 +1612,24 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                 JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire));
             string summary = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, italian: false);
             Assert.Contains("tok/s", summary);
+            Assert.All(result.Items, row =>
+            {
+                var history = Assert.IsType<CandidateMatchedLatency>(row.MatchedLatency);
+                Assert.Equal(CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadRepetitions,
+                    history.Repetitions);
+                bool mainChallenger = row.CandidateKey == challenger.CandidateKey;
+                bool varied = mainChallenger && scenario == "matched-latency-varied";
+                Assert.Equal(varied ? 235.0 / 3.0 : mainChallenger ? 80.0 : 90.0,
+                    history.MeanTimeToFirstTokenMilliseconds, 6);
+                Assert.Equal(varied ? 1165.0 / 3.0 : mainChallenger && scenario != "latency-miss" ? 400.0 : 450.0,
+                    history.MeanCompletionMilliseconds, 6);
+            });
+            Assert.Contains(scenario == "matched-latency-varied"
+                ? "mean first token: 78.33 ms, mean completion: 388.33 ms"
+                : "mean first token: 80 ms, mean completion: " +
+                    (scenario == "latency-miss" ? "450 ms" : "400 ms"), summary);
+            Assert.Contains("mean first token: 90 ms, mean completion: 450 ms", summary);
+            Assert.Contains("not a live response-time test", summary);
             if (scenario == "noncanonical-runtime-tag") Assert.DoesNotContain("Runtime recorded", summary);
             else Assert.Contains("Runtime recorded in the text tests: CUDA b12345. This does not verify active runtime compatibility, offload, or Vision support.", summary);
             var older = desktop with { Items = desktop.Items!.Select(row => row with { ReviewedPublisherPin = null }).ToArray() };

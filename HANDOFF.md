@@ -1,3 +1,9 @@
+## 2026-12-21 — Show matched historical first-token and completion wait in the model shortlist
+
+The shortlist reuses exact already admitted timing values from its current pinned, host/runtime/workload/ledger comparison, with no reread or fresh launch. Optional historical means appear only if the entire received set is validated; older or incomplete/contradictory replies keep existing decode and decisions without timings. Actual Core/App portable controls 580/580, prior relevant exact source-compatible replay 569/580 with eleven targeted missing-timing failures. Uneven synthetic reps verified arithmetic means. Portable whole build and seven source syntax checks passed. Native WinUI, current performance/GPU, inference, and release: NOT RUN.
+
+Integration parent c2b871dd.
+
 ## 2026-12-21 — Support the exact authenticated Ollama SDK heartbeat
 
 Only exact bodyless, queryless HEAD at the root may use an existing single authorized local desktop or provider carrier. No anonymous, dual, cookie or device credential admission, other method, redirect, remote route or model state. Actual portable ASP.NET auth/mapping, persistence and rate/in-flight fixture: 17/17 vs 14/17 exact prior across three lost accepted carriers. Full factory test added but NOT RUN; real SDK, native Windows/runtime and release: NOT RUN.

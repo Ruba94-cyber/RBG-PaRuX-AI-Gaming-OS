@@ -75,6 +75,7 @@ public static class CandidateEvaluationScope
     public const int ChatInstructionFollowingQualityProfileVersion = 1;
     public const string ChatInstructionFollowingPerformanceWorkloadId = "parux.chat.instruction_following.performance";
     public const int ChatInstructionFollowingPerformanceWorkloadVersion = 3;
+    public const int ChatInstructionFollowingPerformanceWorkloadRepetitions = 3;
 
     // The general-chat qualification is a separate, held-out suite. Its declared routing scope is
     // deliberately one existing text role/profile pair; it makes no coding, vision, or best-in-class claim.
