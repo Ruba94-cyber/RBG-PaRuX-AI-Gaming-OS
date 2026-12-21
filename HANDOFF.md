@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve the exact adopted storyboard still through motion-only edits
+
+The existing same-target motion lineage retains only the original direct-source association and rechecks the exact immutable provenance and durable scoped save. Two lawful revisions preserve identical job/path/hash on reopen. SQLite and production source replay: 27/27; forged ancestry, visual change, stale or retired review and pending work refuse without altering saved history. No new job or route; native WinUI, Windows handles and renderer: NOT RUN.
+
+Integration parent 7e588865.
+
 ## 2026-12-21 — Show matched historical first-token and completion wait in the model shortlist
 
 The shortlist reuses exact already admitted timing values from its current pinned, host/runtime/workload/ledger comparison, with no reread or fresh launch. Optional historical means appear only if the entire received set is validated; older or incomplete/contradictory replies keep existing decode and decisions without timings. Actual Core/App portable controls 580/580, prior relevant exact source-compatible replay 569/580 with eleven targeted missing-timing failures. Uneven synthetic reps verified arithmetic means. Portable whole build and seven source syntax checks passed. Native WinUI, current performance/GPU, inference, and release: NOT RUN.

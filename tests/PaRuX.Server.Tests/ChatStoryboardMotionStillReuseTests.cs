@@ -56,6 +56,112 @@ public sealed class ChatStoryboardMotionStillReuseTests
     }
 
     [Theory]
+    [InlineData("two-motion-edits", true)]
+    [InlineData("changed-source", false)]
+    [InlineData("newer-target", false)]
+    [InlineData("altered-ancestor", false)]
+    [InlineData("late-adoption-marker", false)]
+    [InlineData("reactivation", false)]
+    [InlineData("visual-edit", false)]
+    public void The_original_direct_adoption_can_be_retained_only_through_the_same_motion_lineage(string mode, bool allowed)
+    {
+        var folder = Directory.CreateTempSubdirectory("parux-adopt-motion-");
+        try
+        {
+            var owner = CreateAdoptedStory(folder.FullName);
+            var original = ReadStoryboard(owner)!.Scenes[1];
+            var (initial, digest) = ChooseActiveStoryboardStill(owner, Limit, original.RevisionId, ReadStoryboard(owner)!.ScopeId);
+            Assert.NotNull(initial);
+            var first = StageAdoptedMotion(owner, folder.FullName, "Dolly");
+            Assert.NotNull(ChooseActiveStoryboardStill(owner, Limit, first.Reviewed.RevisionId, first.Board.ScopeId).Still);
+            var second = StageAdoptedMotion(owner, folder.FullName, "Orbit");
+            switch (mode)
+            {
+                case "changed-source":
+                    owner.Messages.Add(new ChatMessage { Role = "user", CharacterReferenceAction = Edit,
+                        CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = second.Board.ScopeId,
+                        CharacterStorySceneId = second.Board.Scenes[0].RevisionId, Content = "Later source request" }); break;
+                case "newer-target":
+                    owner.Messages.Add(new ChatMessage { Role = "user", CharacterReferenceAction = Edit,
+                        CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = second.Board.ScopeId,
+                        CharacterStorySceneId = first.Reviewed.RevisionId, Content = "Later unconfirmed target request" }); break;
+                case "altered-ancestor":
+                    first.Edit.CharacterStoryStillReuseReceipt = first.Proof.Anchor with { Sha256 = new string('1', 64) }; break;
+                case "late-adoption-marker":
+                    var marker = owner.Messages.Single(row => row.CharacterReferenceAction == StorySceneStillAdoption);
+                    owner.Messages.Remove(marker);
+                    owner.Messages.Add(marker); break;
+                case "reactivation":
+                    var close = new ChatMessage { Role = "user", MessageId = Guid.NewGuid().ToString("N"),
+                        CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = StoryClose,
+                        CharacterStoryScopeId = second.Board.ScopeId, Content = "close" };
+                    owner.Messages.Add(close);
+                    owner.Messages.Add(new ChatMessage { Role = "user", MessageId = Guid.NewGuid().ToString("N"),
+                        CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = StoryReopen,
+                        CharacterStoryScopeId = second.Board.ScopeId, CharacterStoryLifecycleParentId = close.MessageId,
+                        CharacterReferenceDigest = second.Proof.PinDigest, Content = "reopen" });
+                    Assert.NotNull(ReadStoryboard(owner)?.ReopenedById);
+                    break;
+                case "visual-edit":
+                    second.Edit.Content = $"{second.Reviewed.Title} | A different image | {second.Reviewed.Motion}"; break;
+            }
+            var board = ReadStoryboard(owner)!;
+            var (still, proof) = ChooseActiveStoryboardStill(owner, Limit, board.Scenes[1].RevisionId, board.ScopeId);
+            if (allowed)
+            {
+                Assert.Equal(initial.Id, still?.Id);
+                Assert.Equal(digest, proof);
+                Assert.Equal("Orbit", board.Scenes[1].Motion);
+                Assert.Equal(original.Still, board.Scenes[1].Still);
+                Assert.Single(owner.Messages.Where(row => row.CharacterReferenceAction == StorySceneStillAdoption));
+            }
+            else Assert.Null(still);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    internal static Conversation CreateAdoptedStory(string folder)
+    {
+        var owner = CreateStory(folder);
+        var receipt = CaptureSceneStillAdoption(owner, 1, 2, Limit)!;
+        Assert.NotNull(receipt);
+        owner.Messages.Add(new ChatMessage
+        {
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"), Content = "Reviewed association",
+            CharacterReferenceAction = StorySceneStillAdoption, CharacterReferenceOwnerId = receipt.OwnerId,
+            CharacterReferenceDigest = receipt.PinDigest, CharacterReferenceIndex = receipt.PinIndex,
+            CharacterStoryScopeId = receipt.Scope, CharacterStoryLifecycleParentId = receipt.Activation ?? receipt.Scope,
+            CharacterStoryStillAdoptionPinId = receipt.PinId, CharacterStorySceneId = receipt.Target.RevisionId,
+            CharacterStoryStillParentRevisionId = receipt.Source.RevisionId, CharacterStoryStillReuseReceipt = receipt.Anchor
+        });
+        return owner;
+    }
+
+    internal static (Storyboard Board, Scene Reviewed, WholeSceneStillReuse Proof, string Fields, ChatMessage Edit)
+        StageAdoptedMotion(Conversation owner, string folder, string motion)
+    {
+        var board = ReadStoryboard(owner)!;
+        var prior = board.Scenes[1];
+        var proposed = prior with { Motion = motion };
+        var proof = ReviewWholeSceneStillReuse(owner, Clone(owner), board, 2, proposed, Limit,
+            source => IsManagedSource(source, folder, folder))!;
+        Assert.NotNull(proof);
+        string fields = $"{proposed.Title} | {proposed.Still} | {proposed.Motion}";
+        var edit = new ChatMessage
+        {
+            Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
+            CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
+            CharacterStorySceneId = prior.Id, CharacterStoryScopeId = board.ScopeId,
+            CharacterReferenceDigest = proof.PinDigest, CharacterStoryStillParentRevisionId = proof.ParentRevision,
+            CharacterStoryStillReuseReceipt = proof.Anchor
+        };
+        owner.Messages.Add(edit);
+        owner.Messages.Add(new ChatMessage { Role = "assistant", Content = "Verified motion edit",
+            CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = owner.Id });
+        return (board, proposed with { RevisionId = edit.MessageId!, StillAnchor = proof.Anchor, StillLineage = proof.Lineage }, proof, fields, edit);
+    }
+
+    [Theory]
     [InlineData("Edit storyboard scene 1: Porch | Dawn | Dolly")]
     [InlineData("Change the motion prompt for storyboard scene named \"Porch\": Dolly")]
     public void Whole_and_named_edits_review_the_same_owned_still_when_only_motion_changes(string input)

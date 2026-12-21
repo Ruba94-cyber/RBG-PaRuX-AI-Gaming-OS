@@ -2225,6 +2225,56 @@ internal static class ChatCharacterReferencePolicy
                 return new(null, null, true);
             return new(source, attempt.CharacterReferenceDigest, true);
         }
+        // A motion-only descendant can retain its original reviewed cross-scene
+        // adoption, but the original marker is not a generated Edit/Render row.
+        // Look only at this exact target's initial revision, never another
+        // destination's inherited image, and only after excluding every real
+        // (including incomplete) target render attempt in the lineage.
+        if (revisions.Length > 1 && revisions[^1] == scene.Id)
+        {
+            var markers = chat.Messages.Where(row => row.CharacterReferenceAction == StorySceneStillAdoption
+                && row.CharacterStorySceneId == scene.Id).Take(2).ToArray();
+            if (markers.Length == 0) return default;
+            var ids = revisions.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in chat.Messages)
+            {
+                if (row.MessageId is { } id && ids.Contains(id) && !seen.Add(id)
+                    || row.CharacterStorySceneId is { } revision && ids.Contains(revision)
+                        && row.CharacterReferenceAction is Edit or Render)
+                    return new(null, null, true);
+            }
+            var original = chat.Messages[positions[scene.Id]];
+            var adoptionTarget = ParseScene(scene.Id, original.Content);
+            if (seen.Count != ids.Count || original.CharacterReferenceAction != StoryScene || adoptionTarget is null
+                || adoptionTarget.Still != scene.Still || scene.StillAnchor is null)
+                return new(null, null, true);
+            adoptionTarget = adoptionTarget with { RevisionId = scene.Id };
+
+            if (markers is not [var marker]
+                || chat.Messages.IndexOf(marker) <= positions[scene.Id]
+                || chat.Messages.IndexOf(marker) >= positions[revisions[^2]]
+                || marker.CharacterStoryStillReuseReceipt != scene.StillAnchor)
+                return new(null, null, true);
+            for (int step = 0; step < revisions.Length - 1; step++)
+            {
+                var edit = chat.Messages[positions[revisions[step]]];
+                if (edit.CharacterReferenceAction != StoryEdit || edit.CharacterStorySceneId != scene.Id
+                    || edit.IsStreaming || edit.IsError || edit.SwitchedToUncensored || edit.TextInterruption is not null
+                    || edit.CharacterStoryScopeId != board.ScopeId
+                    || edit.CharacterStoryStillParentRevisionId != revisions[step + 1]
+                    || edit.CharacterStoryStillReuseReceipt != scene.StillAnchor
+                    || !string.Equals(edit.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase)
+                    || ParseScene(scene.Id, edit.Content) is not { } parsed || parsed.Still != adoptionTarget.Still)
+                    return new(null, null, true);
+            }
+
+            var adopted = ResolveAdoptedStoryboardStill(chat, board, adoptionTarget, limit);
+            if (MakeStillReuseReceipt(adopted.Still, adopted.Digest) != scene.StillAnchor)
+                return new(null, null, true);
+            return adopted;
+        }
+
         return default;
     }
     internal sealed record RemovedScene(Scene Scene, int Index, string RemovalId);
