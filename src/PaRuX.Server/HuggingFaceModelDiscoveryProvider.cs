@@ -41,7 +41,10 @@ internal sealed class ModelDiscoveryFetchException(string code, TimeSpan? retryA
 internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
 {
     private const int MaxRepositories = 8;
-    private const int MaxFilesPerRepository = 120;
+    // The full bounded metadata document can contain assets for unrelated formats.
+    // They never consume the independent runnable GGUF inventory budget.
+    private const int MaxSiblingMetadataRows = 1024;
+    private const int MaxRunnableGgufFilesPerRepository = 120;
     private const int MaxTagsPerRepository = 64;
     // Discovery provenance only. Neither cohort membership nor download counts are quality evidence.
     private static readonly (string Label, string Sort, int Limit)[] Cohorts =
@@ -94,6 +97,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         var byKey = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
         var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.OrdinalIgnoreCase);
         var failedDetailsByRepo = new Dictionary<string, ModelDiscoveryFetchException>(StringComparer.OrdinalIgnoreCase);
+        var incompleteDetailsByRepo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
         var unavailableCohorts = new List<string>(Cohorts.Length);
@@ -143,7 +147,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         repoCandidates = new List<ModelDiscoveryCandidate>();
                         try
                         {
-                            await AppendDetailsAsync(repoId!, false, repoCandidates, cancellationToken);
+                            if (!await AppendDetailsAsync(repoId!, false, repoCandidates, cancellationToken))
+                                incompleteDetailsByRepo.Add(repoId!);
                         }
                         catch (ModelDiscoveryFetchException ex) when (ex.Code is "http_error" or "invalid_feed" or "invalid_unicode" or "response_too_large")
                         {
@@ -159,6 +164,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         firstDetailFailure ??= failure;
                         unavailableRepositoryDetails.Add((repoId!, label));
                     }
+                    else if (incompleteDetailsByRepo.Contains(repoId!))
+                        unavailableRepositoryDetails.Add((repoId!, label));
                     if (repoCandidates.Count > 0) repositories.Add(repoId!);
                     foreach (ModelDiscoveryCandidate candidate in repoCandidates)
                     {
@@ -212,7 +219,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts, unavailableRepositoryDetails);
     }
 
-    private async Task AppendDetailsAsync(string repoId, bool required,
+    // False means some rows lacked trustworthy metadata. Independently pinned
+    // browsing rows can still be shown, but not as a clean current cohort.
+    private async Task<bool> AppendDetailsAsync(string repoId, bool required,
         List<ModelDiscoveryCandidate> candidates, CancellationToken cancellationToken)
     {
         Uri detailsUrl = new($"https://huggingface.co/api/models/{repoId}?blobs=true");
@@ -243,12 +252,12 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (IsBoolTrue(root, "private") || IsBoolTrue(root, "disabled"))
         {
             if (required) throw new ModelDiscoveryFetchException("repository_unavailable");
-            return;
+            return true;
         }
         if (IsGatedRepo(root))
         {
             if (required) throw new ModelDiscoveryFetchException("repository_gated");
-            return;
+            return true;
         }
         // Missing or malformed flags may remain browseable but are not affirmative access evidence.
         bool publicUngatedVerified = HasExplicitFalse(root, "private") && HasExplicitFalse(root, "gated")
@@ -256,7 +265,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? revision = ModelRevisionIdentity.Normalize(ReadString(root, "sha", 64));
         if (revision is null || !root.TryGetProperty("siblings", out JsonElement siblings)
             || siblings.ValueKind != JsonValueKind.Array
-            || siblings.GetArrayLength() > MaxFilesPerRepository
+            || siblings.GetArrayLength() > MaxSiblingMetadataRows
             || required && siblings.GetArrayLength() == 0)
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
 
@@ -303,6 +312,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             ? ReadString(ggufMeta, "architecture", 64) : null;
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, @"\A[a-z0-9][a-z0-9._-]{1,63}\z")) architecture = null;
         int before = candidates.Count;
+        int runnableCount = 0;
+        bool complete = true;
         // Candidate download re-attestation already refuses case-ambiguous paths
         // before selecting the exact publisher spelling. Do not list otherwise
         // unreviewable offers or allow a case variant to hide behind malformed LFS.
@@ -311,6 +322,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // or complete a split model whose observed file set would be incomplete.
         foreach (JsonElement sibling in siblings.EnumerateArray())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["rfilename"])
                 || HasNoncanonicalField(sibling, ["rfilename"]))
                 throw new ModelDiscoveryFetchException("invalid_feed");
@@ -318,6 +330,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path))
             {
                 if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
+                complete = false;
                 continue;
             }
             // Require one case-insensitively unique runnable publisher path. Do this before
@@ -327,6 +340,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             // Optional metadata on assets outside this provider's runnable model lane
             // cannot invalidate an independently pinned GGUF in an exact repository lookup.
             if (!runnableGguf) continue;
+            if (++runnableCount > MaxRunnableGgufFilesPerRepository)
+                throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
             if (!seenGgufPaths.Add(path))
                 throw new ModelDiscoveryFetchException("invalid_feed");
 
@@ -347,6 +362,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 || entrySize.HasValue && lfsSize.HasValue && entrySize != lfsSize)
             {
                 if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
+                complete = false;
                 continue;
             }
 
@@ -364,6 +380,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         }
         if (required && candidates.Count == before)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
+        return complete;
     }
 
     private static bool TryReadCompleteTags(JsonElement tags, List<string> result)

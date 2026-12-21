@@ -1,3 +1,9 @@
+## 2026-12-21 — Discover exact GGUF sets in larger mixed-format publisher repositories
+
+The existing Hugging Face metadata route now distinguishes the bounded full inventory from the runnable GGUF budget. A rejected or ambiguous repo does not publish a partial set; independently pinned browsing results do not turn contradictory detail into clean current Trending evidence. Existing historical cache, route, license, download consent and AUTO remain unchanged. Actual provider and persisted catalogue replay passed 84/84; the identical matrix on the exact earlier provider passed 78/84 with six targeted failures. Native Windows, live Hugging Face, actual download/model inference and RTX measurement: NOT RUN.
+
+Integration parent 7e7dfdd3.
+
 ## 2026-12-21 — Keep Playnite process details within their captured observation
 
 The existing process table and later detailed process query share no handle. Details newer than the existing capture start are unknown until a fresh coherent snapshot, and a wall-clock regression across capture refuses that observation; monotonic debounces and exact tracked owners remain. No extra process queries or controls are introduced. Actual managed watcher and tracker replay: 144/144; the same fixtures on the exact prior implementation passed 135/144. Native Toolhelp, Playnite, controllers, Gaming restoration and Windows: NOT RUN.
