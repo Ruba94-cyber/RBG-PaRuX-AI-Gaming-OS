@@ -130,18 +130,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
     // through the saveable ordinary list or retain it after its display visit.
     val privateListState = remember(composerChatId, privateDisplayVisit, privateChatVisible) { LazyListState() }
     val listState = if (composerIncognito) privateListState else ordinaryListState
+    val receiptVisit = state.mediaReceiptVisit
+    val receiptComposer = state.attachmentComposerVisit
+    val receiptClient = localCore?.takeIf { viewModel.receiptMatchesConnection(receiptVisit, receiptComposer, it) }
     val visibleReceipt = state.mediaReceipt?.takeIf {
-        ordinaryChatVisible && !state.incognito && state.mediaReceiptConversation == state.current.id
+        receiptClient != null && ordinaryChatVisible && !state.incognito && state.mediaReceiptConversation == state.current.id
     }
-    val receiptClient = localCore?.takeIf { viewModel.receiptMatchesConnection() }
-    var mediaRefresh by remember(visibleReceipt?.id, receiptClient) { mutableStateOf(0) }
+    var mediaRefresh by remember(receiptVisit, receiptClient) { mutableStateOf(0) }
     // A visible chat owns this polling job. Navigation, privacy mode and
     // pairing changes cancel it automatically; no media payload is polled.
-    LaunchedEffect(visibleReceipt?.id, state.current.id, receiptClient, mediaRefresh) {
+    LaunchedEffect(receiptVisit, receiptComposer, receiptClient, mediaRefresh) {
         val id = visibleReceipt?.id ?: return@LaunchedEffect
         val client = receiptClient ?: return@LaunchedEffect
+        val visit = receiptVisit ?: return@LaunchedEffect
         val conversation = state.current.id
-        while (viewModel.refreshMediaReceipt(id, conversation, client)) {
+        while (viewModel.refreshMediaReceipt(id, conversation, client, visit, receiptComposer)) {
             kotlinx.coroutines.delay(3000)
         }
     }
@@ -328,17 +331,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
 
             if (!state.incognito) {
-                if (ordinaryChatVisible && state.mediaHistoryConversation == state.current.id && state.mediaHistoryReferences.size > 1) {
+                val historySelection = if (ordinaryChatVisible) viewModel.captureSavedMediaSelection(state, localCore) else null
+                if (historySelection != null && state.mediaHistoryReferences.size > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { viewModel.browseHistoryMedia(-1) },
-                            enabled = localCore != null && !state.mediaSubmitting && state.mediaHistoryIndex > 0) {
+                        TextButton(onClick = { viewModel.browseHistoryMedia(historySelection, -1) },
+                            enabled = state.mediaHistoryIndex > 0) {
                             Text(stringResource(R.string.chat_media_history_newer))
                         }
                         Text(stringResource(R.string.chat_media_history_position,
                             state.mediaHistoryIndex + 1, state.mediaHistoryReferences.size))
-                        TextButton(onClick = { viewModel.browseHistoryMedia(1) },
-                            enabled = localCore != null && !state.mediaSubmitting &&
-                                state.mediaHistoryIndex < state.mediaHistoryReferences.lastIndex) {
+                        TextButton(onClick = { viewModel.browseHistoryMedia(historySelection, 1) },
+                            enabled = state.mediaHistoryIndex < state.mediaHistoryReferences.lastIndex) {
                             Text(stringResource(R.string.chat_media_history_older))
                         }
                     }
@@ -350,8 +353,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     }
                 }
                 visibleReceipt?.let { receipt ->
-                    ChatMediaResultCard(receipt, state.mediaReceiptStale, receiptClient,
-                        onRefresh = { mediaRefresh++ }, onDismiss = viewModel::dismissMediaReceipt)
+                    // A newly published receipt must not inherit preview consent
+                    // even if an intermediate cleared state was not composed.
+                    key(receiptVisit, receiptComposer, receiptClient) {
+                        ChatMediaResultCard(receipt, state.mediaReceiptStale, receiptClient,
+                            onRefresh = { mediaRefresh++ },
+                            onDismiss = { viewModel.dismissMediaReceipt(receiptVisit, receiptComposer, receiptClient) })
+                    }
                 }
                 TextButton(
                     onClick = {

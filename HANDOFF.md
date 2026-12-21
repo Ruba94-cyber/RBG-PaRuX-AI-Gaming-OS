@@ -1,3 +1,9 @@
+## 2026-12-21 — Android retained media review stays on the displayed visit
+
+Saved-media Previous and Next, metadata receipt polling and dismissal require the exact reviewed visit and peer. Reopening an identical chat or job retires previous preview consent even if Compose skips rendering the intermediate cleared state. Existing polling and explicit preview behavior remain. Replayed 17 Kotlin tests with actual extracted callbacks and inert dependencies (14 of 17 on the exact comparison baseline); all three production Kotlin files passed syntax parsing. Native Compose, physical paired Android and Windows: NOT RUN.
+
+Integration parent 5cef394e.
+
 ## 2026-12-21 — UAI-06 truthful browser navigation evidence
 
 A canonical bounded CDP acknowledgement is distinct from a completed page load. Invalid or ambiguous replies, browser errors, downloads and an observed local guard rejection cannot masquerade as success. Existing guard cleanup remains an attempted action. Replayed 31 source-linked parser cases and eight inert flow scenarios. Native Windows browser, WinUI and independent OS egress isolation: NOT RUN.
