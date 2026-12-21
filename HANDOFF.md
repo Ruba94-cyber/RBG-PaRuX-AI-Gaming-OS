@@ -1,3 +1,9 @@
+## 2026-12-21 — Playnite shortcut preview follows the taskbar menu destination
+
+Toggling the existing taskbar-menu destination now updates the read-only preview and Create state from one exact action selection. Empty actions do not advertise a taskbar update, and an unavailable executable retires old plans before planning. No shortcut is written and no game is launched. Replayed 9 of 9 extracted actual builder and preview events against inert boundaries (3 of 9 on the exact prior source); both changed files passed syntax parsing. The new toggle-only FlaUI case, WinUI, Windows shell and physical controller: NOT RUN.
+
+Integration parent 0706d170.
+
 ## 2026-12-21 — Document citations recognize supported standalone Setext headings
 
 The bounded Markdown reader now recognizes complete standalone single-line Setext headings, while opaque HTML, lists, quotes, fences, thematic breaks and unsupported fragments do not become citation evidence. Existing same-path standalone projections refresh only in the normal source scan; incomplete rebuilds keep the prior text, marked previous only when different bytes were observed. Replayed 191 actual SQLite and extraction tests including existing RTF coverage. Native Windows, WinUI and a real user corpus: NOT RUN.

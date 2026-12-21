@@ -31,4 +31,28 @@ public sealed class PlayniteLauncherFocusUiTests
         void VerifyFocus(string id) => UiWait.ForStable(
             () => keys.GetFocusedElementSafe()?.Properties.AutomationId.ValueOrDefault == id, $"focus returned to {id}");
     }
+
+    [Fact, Trait("Category", "FlaUI"), Trait("Category", "Regression"), Trait("Category", "Accessibility")]
+    public void Taskbar_shortcut_destination_updates_the_existing_create_action_without_invoking_it()
+    {
+        using var app = new UiTestApplication(nameof(Taskbar_shortcut_destination_updates_the_existing_create_action_without_invoking_it));
+        new MainWindowPage(app.MainWindow).OpenSettings();
+        new SettingsCategoriesPage(app.MainWindow).SelectCategory("Gaming & AI Sharing");
+        foreach (string id in new[] { "Settings_Playnite_OpenLauncher_Button", "PlayniteLauncher_Settings_Button",
+            "PlayniteLauncher_Shortcuts_Button" })
+            UiWait.ById(app.MainWindow, id, ControlType.Button).Patterns.Invoke.Pattern.Invoke();
+
+        var desktop = UiWait.ById(app.MainWindow, "PlayniteLauncher_DesktopTarget_CheckBox", ControlType.CheckBox);
+        var taskbar = UiWait.ById(app.MainWindow, "PlayniteLauncher_JumpListTarget_CheckBox", ControlType.CheckBox);
+        var create = UiWait.ById(app.MainWindow, "PlayniteLauncher_ShortcutsCreate_Button", ControlType.Button);
+
+        // Only change preview controls. Never invoke Create, Remove or a game.
+        desktop.Patterns.Toggle.Pattern.Toggle();
+        UiWait.ForStable(() => !create.Properties.IsEnabled.ValueOrDefault, "no selected shortcut destination");
+        taskbar.Patterns.Toggle.Pattern.Toggle();
+        UiWait.ForStable(() => create.Properties.IsEnabled.ValueOrDefault, "taskbar-only create action");
+        taskbar.Patterns.Toggle.Pattern.Toggle();
+        UiWait.ForStable(() => !create.Properties.IsEnabled.ValueOrDefault, "retired taskbar-only create action");
+    }
+
 }
