@@ -75,6 +75,7 @@ public sealed partial class MainWindow
                 if (!OwnsInteractiveFocus(focused, root))
                 {
                     if (popup is not null) RescueOverlayFocus(popup);
+                    else if (root is ContentDialog launcher) RescueLauncherFocus(launcher);
                     else TryMoveConsoleFocus(ToDirection(action), root);
                     return true; // An outside press can recover focus, never adjust the old control.
                 }
@@ -174,6 +175,24 @@ public sealed partial class MainWindow
             element = VisualTreeHelper.GetParent(visual);
         }
         return false;
+    }
+
+    /// <summary>When no interactive popup represents the exact attached launcher, recover only to its own safe Back/Close button.
+    /// This press moves focus only. A missing, retired or unfocusable button does not fall through to a launch control.</summary>
+    private bool RescueLauncherFocus(ContentDialog launcher)
+    {
+        if (!ReferenceEquals(_plDialog, launcher) || !IsConsoleLauncherForeground()) return false;
+        if (FindDescendant<Button>(launcher, "CloseButton") is not { IsLoaded: true } close
+            || !ReferenceEquals(FindDialog(close), launcher)) return false;
+
+        // Focus lookup can observe a different popup, game window or launcher.
+        // Reconfirm the exact foreground scope and never steal a now-valid owned focus.
+        var (scope, popup) = ConsoleFocusScope();
+        return popup is null && ReferenceEquals(scope, launcher)
+            && !OwnsInteractiveFocus(ConsoleFocusedElement(), launcher)
+            && ReferenceEquals(close.XamlRoot, launcher.XamlRoot) && OwnsInteractiveFocus(close, launcher)
+            && IsConsoleLauncherForeground() && ReferenceEquals(_plDialog, launcher)
+            && close.Focus(FocusState.Programmatic);
     }
 
     /// <summary>When a popup is open but the pad focus is still behind it, moves the focus into it: a dialog gets its default button

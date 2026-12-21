@@ -1,3 +1,9 @@
+## 2026-12-21 — Recover missing Playnite launcher focus without activating a control
+
+The raw accept and directional paths now recover only to the exact loaded foreground launcher Back/Close control when WinUI exposes no interactive popup or keyboard and focus is no longer owned. Exact root, dialog, visibility and focus are rechecked; absent, replaced, foreign or unwilling controls refuse without falling through. The recovery press never invokes; the existing translator keeps held input from becoming a fresh press. Normal nested and already-owned input remain unchanged. Actual source-linked translator and extracted inert desktop callbacks: 97 passed, against 93/96 comparable on the original. Native WinUI template/focus, physical controller, Playnite and TV: NOT RUN.
+
+Integration parent 22963233.
+
 ## 2026-12-21 — Report verified buffered Anthropic-compatible cache reads without inferring tokens
 
 The buffered Anthropic-compatible Messages path derives only the canonical cache-read subset of the exact already-returned, whole bounded ordinary text response for the actual dispatched model. When its counts match, uncached input is the reported input minus the observed subset; unavailable creation, pricing and savings are never inferred. Malformed, ambiguous or different-model evidence leaves existing accounting and text unchanged. Streaming Anthropic, other APIs and routing are unchanged. The mapping follows the official usage distinction: https://platform.claude.com/docs/en/build-with-claude/prompt-caching. Actual semantic Core/Contracts/Intelligence and 163 focused checks passed, including 25 new scenarios with inert provider transport. Native Windows, real provider/SDK and Anthropic streaming cache accounting: NOT RUN.

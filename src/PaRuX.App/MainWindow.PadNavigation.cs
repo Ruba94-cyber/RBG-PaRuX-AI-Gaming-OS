@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -149,7 +150,8 @@ public sealed partial class MainWindow
         if (focused is null || !OwnsInteractiveFocus(focused, root))
         {
             if (popup is not null) RescueOverlayFocus(popup);
-            return; // Failed recovery is not admission to invoke the old, outside control.
+            else if (root is ContentDialog launcher) RescueLauncherFocus(launcher);
+            return; // Recovery or refusal never invokes a control on this press.
         }
         try
         {

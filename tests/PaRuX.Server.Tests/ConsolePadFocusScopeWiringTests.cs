@@ -101,6 +101,31 @@ public sealed class ConsolePadFocusScopeWiringTests
         Assert.Contains("if (popup.Child is not DependencyObject child || !ReferenceEquals(child, root)) return;", close);
     }
 
+    [Fact]
+    public void Attached_launcher_focus_recovery_is_Close_only_on_the_exact_live_foreground_scope()
+    {
+        string navigation = Read("MainWindow.PadNavigation.cs");
+        string accept = navigation.Split("private void AcceptFocusedConsoleControl()")[1];
+        int rescue = accept.IndexOf("else if (root is ContentDialog launcher) RescueLauncherFocus(launcher);", StringComparison.Ordinal);
+        int stop = accept.IndexOf("return; // Recovery or refusal", StringComparison.Ordinal);
+        int invoke = accept.IndexOf("invoke.Invoke()", StringComparison.Ordinal);
+        Assert.True(rescue >= 0 && stop > rescue && invoke > stop);
+
+        string overlays = Read("MainWindow.ConsolePad.cs");
+        Assert.Contains("else if (root is ContentDialog launcher) RescueLauncherFocus(launcher);", overlays);
+        string body = overlays.Split("private bool RescueLauncherFocus(ContentDialog launcher)")[1]
+            .Split("private bool RescueOverlayFocus")[0];
+        Assert.Contains("FindDescendant<Button>(launcher, \"CloseButton\")", body);
+        Assert.Contains("ReferenceEquals(FindDialog(close), launcher)", body);
+        Assert.Contains("popup is null && ReferenceEquals(scope, launcher)", body);
+        Assert.Contains("!OwnsInteractiveFocus(ConsoleFocusedElement(), launcher)", body);
+        Assert.Contains("ReferenceEquals(close.XamlRoot, launcher.XamlRoot) && OwnsInteractiveFocus(close, launcher)", body);
+        Assert.Contains("IsConsoleLauncherForeground() && ReferenceEquals(_plDialog, launcher)", body);
+        Assert.Contains("close.Focus(FocusState.Programmatic)", body);
+        Assert.DoesNotContain("FindFirstFocusableElement", body);
+        Assert.DoesNotContain(".Hide()", body);
+    }
+
     private static string Read(string name)
     {
         string path = Path.Combine("src", "PaRuX.App", name);
