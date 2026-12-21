@@ -1,3 +1,9 @@
+## 2026-12-21 — Compare a saved storyboard clip with its recorded start image
+
+125/125 linked candidate tests, 112/112 inherited exact-prior controls, and 12/12 source-wiring checks versus 1/12 exact prior. Real synthetic SQLite, held PNGs and a three-frame FFmpeg MP4 exercised the read-only path. Native Windows, WinUI, playback, inference and character continuity were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 54bea9c8.
+
 ## 2026-12-21 — Batch the existing saved history staging writes
 
 Actual linked SQLite and typed repository history replay passed 21/21 on candidate and exact prior. One synthetic 257-observation reconciliation executed 3 staging INSERTs versus 257, preserving scoped results, saved identities and ordinary topology. Syntax checks passed for two sources. Git invocation, elapsed benchmark, live LSP, native Windows and 50000-file acceptance were NOT RUN. BIC-10 stays PARTIAL.

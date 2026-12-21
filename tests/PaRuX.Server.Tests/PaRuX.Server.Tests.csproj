@@ -167,6 +167,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatCharacterReferencePolicy.cs" Link="Chat\ChatCharacterReferencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CharacterReferenceFileReview.cs" Link="Chat\CharacterReferenceFileReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryboardStillComparison.cs" Link="Chat\StoryboardStillComparison.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\StoryClipStartComparison.cs" Link="Chat\StoryClipStartComparison.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicStoryChat.cs" Link="Chat\ComicStoryChat.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelSplit.cs" Link="Chat\ComicPanelSplit.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComicDiscussionMode.cs" Link="Chat\ComicDiscussionMode.cs" />

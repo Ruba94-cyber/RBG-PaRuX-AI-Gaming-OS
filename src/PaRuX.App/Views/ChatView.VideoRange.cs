@@ -547,8 +547,21 @@ public sealed partial class ChatView
             AutomationProperties.SetName(removeAudio, audioLabel);
             AutomationProperties.SetAutomationId(removeAudio, "Chat_VideoRange_RemoveAudio");
             var status = new TextBlock { Text = T("Opening local video…", "Apertura del video locale…"), TextWrapping = TextWrapping.Wrap };
+            bool closed = false, release = false, settingMarks = false;
             var content = new StackPanel { Spacing = 8 };
-            content.Children.Add(video);
+            using StoryClipStartCard? compareStart = story is not null && excerptRow is not null
+                ? BuildStoryClipStartComparison(owner, story, excerptRow, storyImageLimit,
+                    () => !closed && !release && OriginallySelected() && HasExactPreviewPlayer())
+                : null;
+            if (compareStart is not null)
+            {
+                var media = new AdaptiveVideoReviewPanel();
+                media.Children.Add(video);
+                media.Children.Add(compareStart.Reference);
+                content.Children.Add(media);
+                content.Children.Add(compareStart.Controls);
+            }
+            else content.Children.Add(video);
             content.Children.Add(toolbar);
             content.Children.Add(marks);
             content.Children.Add(nudgeButtons);
@@ -578,7 +591,6 @@ public sealed partial class ChatView
             ChatVideoCutContext? playingCutContext = null;
             ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
-            bool closed = false, release = false, settingMarks = false;
             int updatePending = 0;
             Action? refreshKeptMarks = null;
             ChatVideoCalculatedMarksUndo? calculatedUndo = null, calculatedRedo = null;
@@ -1398,6 +1410,7 @@ public sealed partial class ChatView
             {
                 if (release) return;
                 release = true;
+                compareStart?.Close();
                 playingCutContext = null;
                 keptMarks.Clear();
                 ClearCalculatedHistory();
