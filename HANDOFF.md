@@ -1,3 +1,9 @@
+## 2026-12-21 — Fix the stale narration helper scope for the existing sample action
+
+Move the byte-identical EN/IT stale narration helper from the playback method's local scope to private view scope. Both existing call sites bind in an extracted production semantic compile; the exact prior sample method reports CS0103. No behavior, copy, renderer, or authority change. Full Windows App build, native playback and full suite NOT RUN.
+
+Integration parent e01607aa.
+
 ## 2026-12-21 — Refit a reviewed canonical phone stand to a requested thickness
 
 An explicit EN/IT ordinary current same-chat command uses the exact receipt-bound stock tilted stand and just the front lip, preserving known base/back, width, title and prior height scale. Separate validated mesh, no private/fork, mixed extra geometry or fresh generic model fallback. Actual portable geometry/routing 30/30 incl 5-to-18 disjoint and byte-identical inverse; exact prior comparable 4/8 and nine C# sources parse. Sampling does not prove continuous clearance or printability. Native WinUI/Windows, slicer/printing and physical fit NOT RUN.

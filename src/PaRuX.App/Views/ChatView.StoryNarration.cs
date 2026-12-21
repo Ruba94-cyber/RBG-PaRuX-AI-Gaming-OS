@@ -396,11 +396,11 @@ public sealed partial class ChatView
                 ShowTransientStatus(T("Could not verify or play this local WAV.", "Non è stato possibile verificare o riprodurre questo WAV locale."));
             StopReadAloudIf(attempt);
         }
-
-        void ShowStaleNarration() => ShowTransientStatus(T(
-            "This narration is no longer linked to the active scene revision in this chat.",
-            "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
     }
+
+    private void ShowStaleNarration() => ShowTransientStatus(T(
+        "This narration is no longer linked to the active scene revision in this chat.",
+        "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
 
     private void StopDetachedNarrationRange(object sender, RoutedEventArgs args)
     {
