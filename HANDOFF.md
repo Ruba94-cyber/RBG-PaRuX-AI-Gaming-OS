@@ -1,3 +1,9 @@
+## 2026-12-21 — Open exact connected cards from an unsent workflow draft
+
+The local connected-step inspector shows typed existing input/consumer entries from the exact current ordered graph and can focus the already rendered current card only on explicit request. Changes, save or retirement revoke previous choices. No model or server operation/goal sampling, dispatch, permissions or mutation. Source-linked graph/controls 136/136 plus actual extracted priority/focus callbacks 14/14 versus prior 2/14; four sources parse. WinUI/FlaUI/native/live automation: NOT RUN.
+
+Integration parent 1bb24a3c.
+
 ## 2026-12-21 — Do not double-charge exact retained guided model partials against quota
 
 Aggregate quota charges remaining bytes only for a matching held file and exact repository, revision, URL, destination, length and SHA-256 metadata, explicitly counted once during the same managed quota scan. Unknown/unreadable/placeholder, changed or replaced files receive zero credit. Existing physical disk, final hashes, consent, network epoch, per-member and publication rules stay. Full portable Core built; real local quota + scoped inert transfer regression 69/69 vs unchanged 52/52, including same-sized post-sample replacement and exact 16 already counted out of 64. Native Windows custody/WinUI and actual download/GPU/release: NOT RUN.

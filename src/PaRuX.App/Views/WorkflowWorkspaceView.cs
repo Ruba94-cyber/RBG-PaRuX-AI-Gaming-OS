@@ -2324,6 +2324,13 @@ namespace PaRuX.Views
             bool saving = false;
             bool rangeVisitRetired = false;
             bool RangeVisitCurrent() => !saving && !rangeVisitRetired && ReconnectVisitCurrent();
+            Action? retireConnectionReview = null;
+            void ClearConnectionReview()
+            {
+                Action? retire = retireConnectionReview;
+                retireConnectionReview = null;
+                retire?.Invoke();
+            }
 
             var sampleInput = new TextBox
             {
@@ -2469,6 +2476,7 @@ namespace PaRuX.Views
             void RetireRangeVisit()
             {
                 rangeVisitRetired = true;
+                ClearConnectionReview();
                 draftDependencyReview.IsExpanded = false;
                 draftDependencyReview.IsEnabled = false;
                 ClearDraftDependencyReview();
@@ -2590,6 +2598,7 @@ namespace PaRuX.Views
             {
                 long rendered = ++editorRender;
                 ClearDraftDependencyReview();
+                ClearConnectionReview();
                 ClearDraftRoleReview();
                 ClearDraftInputResult();
                 cards.Children.Clear();
@@ -3049,7 +3058,6 @@ namespace PaRuX.Views
                 UpdateRangeUndo();
 
                 Action? refreshDependencyImpact = null;
-                TextBlock? visibleDependencyImpact = null;
                 for (int i = 0; i < steps.Count; i++)
                 {
                     int index = i;
@@ -3415,6 +3423,8 @@ namespace PaRuX.Views
                                     SetAvailable(later, position >= 0 && position < selected.Count - 1);
                                 }
 
+                                refreshDependencyImpact?.Invoke();
+
                                 static void SetAvailable(Button action, bool available)
                                 {
                                     action.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
@@ -3509,7 +3519,6 @@ namespace PaRuX.Views
                                     }
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
                                     UpdatePriorityActions();
-                                    refreshDependencyImpact?.Invoke();
                                 };
                                 check.Unchecked += (_, _) =>
                                 {
@@ -3523,7 +3532,6 @@ namespace PaRuX.Views
                                     }
                                     splice.Visibility = Visibility.Collapsed;
                                     UpdatePriorityActions();
-                                    refreshDependencyImpact?.Invoke();
                                 };
                                 splice.Click += (_, _) =>
                                 {
@@ -3732,42 +3740,112 @@ namespace PaRuX.Views
                     {
                         Content = T("Inspect connected steps", "Controlla i passaggi collegati")
                     };
-                    var impact = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                    var impact = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                    var connectedChoice = new ComboBox
+                    {
+                        Header = T("Connected draft step", "Passaggio collegato della bozza")
+                    };
+                    var connectedGo = new Button
+                    {
+                        Content = T("Go to selected connected step", "Vai al passaggio collegato selezionato"), IsEnabled = false
+                    };
+                    var connectedActions = new StackPanel
+                    {
+                        Spacing = 6, Visibility = Visibility.Collapsed, Children = { connectedChoice, connectedGo }
+                    };
+                    var connectedPanel = new StackPanel
+                    {
+                        Spacing = 4, Visibility = Visibility.Collapsed, Children = { impact, connectedActions }
+                    };
                     AutomationProperties.SetAutomationId(inspectImpact, "Workflows_InspectDownstream_" + index);
                     AutomationProperties.SetName(inspectImpact, T("Inspect connections of step ", "Controlla i collegamenti del passaggio ") + (index + 1));
                     AutomationProperties.SetAutomationId(impact, "Workflows_DownstreamImpact_" + index);
                     AutomationProperties.SetLiveSetting(impact, AutomationLiveSetting.Polite);
+                    AutomationProperties.SetAutomationId(connectedChoice, "Workflows_ConnectedStep_Choice_" + index);
+                    AutomationProperties.SetAutomationId(connectedGo, "Workflows_ConnectedStep_Go_" + index);
+
+                    WorkflowStepEditor.DraftConnectionReview? connectionReview = null;
+                    bool OwnsConnectionReview() => RangeVisitCurrent() && OwnsRenderedStep() && inspectImpact.IsLoaded;
+                    void ResetConnectedChoices()
+                    {
+                        connectionReview = null;
+                        connectedChoice.SelectedIndex = -1;
+                        connectedChoice.Items.Clear();
+                        connectedGo.IsEnabled = false;
+                        connectedActions.Visibility = Visibility.Collapsed;
+                    }
+                    void RetireImpact()
+                    {
+                        ResetConnectedChoices();
+                        impact.Text = string.Empty;
+                        connectedPanel.Visibility = Visibility.Collapsed;
+                    }
                     void RefreshImpact()
                     {
-                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        var review = WorkflowStepEditor.InspectDownstreamImpact(steps, index, step);
-                        var prerequisites = WorkflowStepEditor.InspectDraftPrerequisites(steps, index, step);
+                        if (!OwnsConnectionReview() || connectedPanel.Visibility != Visibility.Visible) return;
+                        if (connectionReview?.Matches(steps) == true) return;
+                        ResetConnectedChoices();
+                        connectionReview = WorkflowStepEditor.CaptureDraftConnections(steps, index, step);
                         string FormatPositions(IReadOnlyList<int> positions) => positions.Count == 0
                             ? T("none", "nessuno")
                             : string.Join(", ", positions.Select(position => (position + 1).ToString()));
-                        impact.Text = review is null || prerequisites is null
-                            ? T("Step connections are unavailable for this draft graph.",
-                                "I collegamenti tra passaggi non sono disponibili per questa bozza.")
-                            : T("Direct inputs (input order): ", "Input diretti (ordine di ingresso): ") + FormatPositions(prerequisites.Direct)
-                              + Environment.NewLine
-                              + T("Indirect prerequisites only: ", "Solo prerequisiti indiretti: ") + FormatPositions(prerequisites.IndirectOnly)
-                              + Environment.NewLine
-                              + T("Directly dependent steps: ", "Passaggi con dipendenza diretta: ") + FormatPositions(review.Direct)
-                              + Environment.NewLine
-                              + T("Indirectly dependent only: ", "Solo dipendenza indiretta: ") + FormatPositions(review.IndirectOnly);
+                        if (connectionReview is not { } review)
+                        {
+                            impact.Text = T("Step connections are unavailable for this draft graph.",
+                                "I collegamenti tra passaggi non sono disponibili per questa bozza.");
+                            return;
+                        }
+                        impact.Text = T("Direct inputs (input order): ", "Input diretti (ordine di ingresso): ") + FormatPositions(review.Prerequisites.Direct)
+                            + Environment.NewLine
+                            + T("Indirect prerequisites only: ", "Solo prerequisiti indiretti: ") + FormatPositions(review.Prerequisites.IndirectOnly)
+                            + Environment.NewLine
+                            + T("Directly dependent steps: ", "Passaggi con dipendenza diretta: ") + FormatPositions(review.Consumers.Direct)
+                            + Environment.NewLine
+                            + T("Indirectly dependent only: ", "Solo dipendenza indiretta: ") + FormatPositions(review.Consumers.IndirectOnly);
+                        foreach (var choice in review.Choices)
+                        {
+                            string kind = choice.Kind switch
+                            {
+                                WorkflowStepEditor.DraftConnectionKind.DirectInput => T("Direct input", "Input diretto"),
+                                WorkflowStepEditor.DraftConnectionKind.IndirectInput => T("Indirect input", "Input indiretto"),
+                                WorkflowStepEditor.DraftConnectionKind.DirectConsumer => T("Direct consumer", "Utilizzo diretto"),
+                                _ => T("Indirect consumer", "Utilizzo indiretto")
+                            };
+                            connectedChoice.Items.Add(new ComboBoxItem
+                            {
+                                Content = kind + " · " + T("Step ", "Passaggio ") + (choice.Index + 1),
+                                Tag = choice
+                            });
+                        }
+                        connectedActions.Visibility = review.Choices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     }
                     inspectImpact.Click += (_, _) =>
                     {
-                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        if (visibleDependencyImpact is not null && !ReferenceEquals(visibleDependencyImpact, impact))
-                            visibleDependencyImpact.Visibility = Visibility.Collapsed;
-                        impact.Visibility = Visibility.Visible;
-                        visibleDependencyImpact = impact;
+                        if (!OwnsConnectionReview()) return;
+                        ClearConnectionReview();
+                        retireConnectionReview = RetireImpact;
                         refreshDependencyImpact = RefreshImpact;
+                        connectedPanel.Visibility = Visibility.Visible;
                         RefreshImpact();
                     };
+                    connectedChoice.SelectionChanged += (_, _) =>
+                        connectedGo.IsEnabled = connectedChoice.SelectedItem is ComboBoxItem;
+                    connectedGo.Click += (_, _) =>
+                    {
+                        if (!OwnsConnectionReview() || !connectedGo.IsLoaded || connectedPanel.Visibility != Visibility.Visible
+                            || connectedChoice.SelectedItem is not ComboBoxItem { Tag: WorkflowStepEditor.DraftConnectionChoice choice } selected
+                            || !connectedChoice.Items.Contains(selected)
+                            || connectionReview?.CanNavigate(steps, choice) != true
+                            || choice.Index >= draftTargets.Count)
+                            return;
+                        var target = draftTargets[choice.Index];
+                        if (!ReferenceEquals(target.Step, choice.Step) || !cards.Children.Contains(target.Card)
+                            || !target.NameBox.IsLoaded || !target.Card.Children.Contains(target.NameBox)) return;
+                        target.NameBox.StartBringIntoView();
+                        target.NameBox.Focus(FocusState.Programmatic);
+                    };
                     fields.Children.Add(inspectImpact);
-                    fields.Children.Add(impact);
+                    fields.Children.Add(connectedPanel);
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
                     AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);
@@ -4329,6 +4407,7 @@ namespace PaRuX.Views
                 ClearDraftDependencyReview();
                 ClearDraftInputReview();
                 saving = true;
+                ClearConnectionReview();
                 scroll.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = false;
                 try

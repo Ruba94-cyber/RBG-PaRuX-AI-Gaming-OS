@@ -82,14 +82,22 @@ public sealed class WorkflowDownstreamImpactTests
         int end = view.IndexOf("var remove = new Button", Math.Max(0, start), StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         string section = view[start..end];
-        Assert.Contains("rendered != editorRender", section);
-        Assert.Contains("InspectDownstreamImpact(steps, index, step)", section);
-        Assert.Contains("review.Direct", section);
-        Assert.Contains("review.IndirectOnly", section);
+        Assert.Contains("RangeVisitCurrent() && OwnsRenderedStep() && inspectImpact.IsLoaded", section);
+        Assert.Contains("bool OwnsRenderedStep() => rendered == editorRender", view);
+        Assert.Contains("CaptureDraftConnections(steps, index, step)", section);
+        Assert.Contains("review.Consumers.Direct", section);
+        Assert.Contains("review.Consumers.IndirectOnly", section);
+        Assert.Contains("connectionReview?.CanNavigate(steps, choice) != true", section);
+        Assert.Contains("ReferenceEquals(target.Step, choice.Step)", section);
+        Assert.Contains("target.NameBox.Focus(FocusState.Programmatic)", section);
         Assert.DoesNotContain("SaveAsync", section);
         Assert.DoesNotContain("RunAsync", section);
+        Assert.DoesNotContain("WorkflowClient", section);
         Assert.Contains("refreshDependencyImpact = RefreshImpact;", section);
-        Assert.Equal(2, view.Split("refreshDependencyImpact?.Invoke();", StringSplitOptions.None).Length - 1);
+        int priority = view.IndexOf("void UpdatePriorityActions()", StringComparison.Ordinal);
+        int endPriority = view.IndexOf("for (int j = 0; j < index; j++)", priority, StringComparison.Ordinal);
+        Assert.Contains("refreshDependencyImpact?.Invoke();", view[priority..endPriority]);
+        Assert.Equal(1, view.Split("refreshDependencyImpact?.Invoke();", StringSplitOptions.None).Length - 1);
     }
 
     private static WorkflowStepTemplate Row(params int[] edges) => new() { DependsOnStepIndexes = [.. edges] };

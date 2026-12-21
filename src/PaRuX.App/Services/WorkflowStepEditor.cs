@@ -905,6 +905,46 @@ internal static class WorkflowStepEditor
         return dependents;
     }
 
+    internal enum DraftConnectionKind { DirectInput, IndirectInput, DirectConsumer, IndirectConsumer }
+
+    internal sealed record DraftConnectionChoice(int Index, WorkflowStepTemplate Step, DraftConnectionKind Kind);
+
+    internal sealed class DraftConnectionReview
+    {
+        private readonly ReconnectDraftEdges _graph;
+        internal DraftPrerequisites Prerequisites { get; }
+        internal DownstreamImpact Consumers { get; }
+        internal IReadOnlyList<DraftConnectionChoice> Choices { get; }
+
+        internal DraftConnectionReview(IReadOnlyList<WorkflowStepTemplate> steps, DraftPrerequisites prerequisites,
+            DownstreamImpact consumers)
+        {
+            _graph = new(steps);
+            Prerequisites = prerequisites;
+            Consumers = consumers;
+            Choices = Array.AsReadOnly(
+                Select(prerequisites.Direct, DraftConnectionKind.DirectInput)
+                .Concat(Select(prerequisites.IndirectOnly, DraftConnectionKind.IndirectInput))
+                .Concat(Select(consumers.Direct, DraftConnectionKind.DirectConsumer))
+                .Concat(Select(consumers.IndirectOnly, DraftConnectionKind.IndirectConsumer)).ToArray());
+
+            IEnumerable<DraftConnectionChoice> Select(IReadOnlyList<int> positions, DraftConnectionKind kind) =>
+                positions.Select(position => new DraftConnectionChoice(position, steps[position], kind));
+        }
+
+        internal bool Matches(IReadOnlyList<WorkflowStepTemplate> steps) => _graph.Matches(steps);
+
+        internal bool CanNavigate(IReadOnlyList<WorkflowStepTemplate> steps, DraftConnectionChoice choice) =>
+            Matches(steps) && Choices.Any(candidate => ReferenceEquals(candidate, choice));
+    }
+
+    internal static DraftConnectionReview? CaptureDraftConnections(IReadOnlyList<WorkflowStepTemplate> steps,
+        int index, WorkflowStepTemplate expected)
+    {
+        if (InspectDraftPrerequisites(steps, index, expected) is not { } prerequisites) return null;
+        return new(steps, prerequisites, CollectDownstreamImpact(steps, index));
+    }
+
     internal sealed record DownstreamImpact(IReadOnlyList<int> Direct, IReadOnlyList<int> IndirectOnly);
 
     internal static DownstreamImpact? InspectDownstreamImpact(IReadOnlyList<WorkflowStepTemplate> steps,
