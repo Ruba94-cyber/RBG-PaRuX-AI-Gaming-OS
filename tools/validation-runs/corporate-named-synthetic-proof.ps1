@@ -78,6 +78,7 @@ function Get-PaRuXCorporateNamedSyntheticBatches {
         @{ Name = 'corporate-native-identity'; Method = 'NativeSyntheticProtectedInstallUsesDpapiAndRefusesWrongOwnerOrSharedAcl'; Feature = '' }
         @{ Name = 'corporate-native-lifecycle'; Method = 'NativeSyntheticNamedAccountLifecycleUsesReviewedRoutesAcrossCoreRestart'; Feature = '' }
         @{ Name = 'corporate-native-operator'; Method = 'NativeSyntheticNamedOperatorChecksHeldMiniLmAssetAndRevocationRefuses'; Feature = '' }
+        @{ Name = 'corporate-native-chat-starter'; Method = 'NativeSyntheticNamedOperatorChecksOnlyConfiguredOfflineChatStarter'; Feature = '' }
         @{ Name = 'corporate-native-offline'; Method = 'NativeSyntheticHeldMiniLmProbeRefusesOfflineAttributedFile'; Feature = 'Offline' }
         @{ Name = 'corporate-native-reparse'; Method = 'NativeSyntheticHeldMiniLmProbeRefusesLeafAndAncestorReparse'; Feature = 'Reparse' }
     )

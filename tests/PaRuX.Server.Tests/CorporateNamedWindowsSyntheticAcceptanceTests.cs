@@ -100,6 +100,74 @@ public sealed partial class CorporateNamedAccountReviewTests
         }
     }
 
+    [OptInWindowsAcceptanceFact(NativeSynthetic, requiresOne: true)]
+    public async Task NativeSyntheticNamedOperatorChecksOnlyConfiguredOfflineChatStarter()
+    {
+        string sid = AssertNativeSyntheticHost();
+        using var sandbox = new Sandbox(sid);
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        _ = EnableNamed(vault, sandbox, "Viewer Fixture");
+        string models = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(sandbox.Server)!, "models")).FullName;
+        const string leaf = "fixture-starter_Q4.gguf";
+        string model = Path.Combine(models, leaf);
+        string marker = Path.Combine(models, ".corporate-default-model");
+        await using var app = WebApplication.CreateBuilder().Build();
+        // Exercise the product route and its shipped native held-file observer.
+        // The small synthetic header is not a loadable model and never starts inference.
+        app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+        string operatorGrant = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+
+        using (var decoy = new FileStream(Path.Combine(models, "fixture-decoy.gguf"), FileMode.CreateNew))
+        {
+            decoy.Write("GGUF"u8);
+            decoy.SetLength(65536);
+        }
+        Assert.Equal("unavailable", (await Starter(viewerGrant)).State);
+        Assert.Equal("missing", await Run());
+        File.WriteAllText(marker, "folder/" + leaf);
+        Assert.Equal("incomplete", await Run());
+        File.WriteAllText(marker, leaf + "\r\n");
+        Assert.Equal("missing", await Run());
+        NativeSyntheticSetLength(model, 65536);
+        Assert.Equal("incomplete", await Run());
+        using (var file = new FileStream(model, FileMode.Open, FileAccess.Write, FileShare.None))
+            file.Write("GGUF"u8);
+        var embedding = EmbeddingReply(await Embedding(app, EmbeddingRequest(operatorGrant)));
+        Assert.Equal("ready", embedding.State);
+        Assert.Equal("review-changed", (await Starter(operatorGrant, embedding.Review)).State);
+        Assert.Equal("present", await Run());
+        Assert.Equal(65536L, new FileInfo(model).Length);
+        Assert.Equal(leaf + "\r\n", File.ReadAllText(marker));
+
+        var pending = await Starter(operatorGrant);
+        Assert.Equal("ready", pending.State);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(sandbox.InstallationId(), vault.ReadReviewedAccounts(owner)!.Revision),
+            named.Id, named.SessionGeneration).Outcome);
+        Assert.Equal("unavailable", (await Starter(operatorGrant, pending.Review)).State);
+        Assert.Equal(200, (await Read(app, owner)).Status);
+
+        async Task<CorporateNamedEmbeddingAssetCheck> Starter(string cap, string? review = null)
+        {
+            var ctx = Principal("desktop");
+            var result = await Post(app, CorporateNamedEmbeddingAssetCheck.ChatStarterRoute,
+                EmbeddingRequest(cap, review), ctx);
+            return EmbeddingReply((result.Status, result.Body, ctx.Response.Headers.CacheControl.ToString()));
+        }
+
+        async Task<string> Run()
+        {
+            var review = await Starter(operatorGrant);
+            Assert.Equal("ready", review.State);
+            var outcome = await Starter(operatorGrant, review.Review);
+            Assert.Null(outcome.Review);
+            Assert.Equal("review-changed", (await Starter(operatorGrant, review.Review)).State);
+            return outcome.State;
+        }
+    }
+
     [OptInWindowsAcceptanceFact(OfflineFixture, requiresOne: true)]
     public void NativeSyntheticHeldMiniLmProbeRefusesOfflineAttributedFile()
     {

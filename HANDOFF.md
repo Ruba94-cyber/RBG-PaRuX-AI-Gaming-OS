@@ -1,3 +1,9 @@
+## 2026-12-21 — Require the named Corporate offline Chat check in native acceptance
+
+Added one mandatory exact case in the existing throttled Corporate synthetic lane, not another runner. Its native fixture exercises the product route and real held-file observer, refuses Viewer and a MiniLM review receipt, distinguishes missing and incomplete from the synthetic header, and refuses a revoked session. Portable PowerShell selection and exact no-skip TRX proof 12/12; exact earlier runner refuses the sixth required case; Roslyn syntax zero errors. Native Windows case, actual model load and live Corporate acceptance NOT RUN.
+
+Integration parent 8fc689be.
+
 ## 2026-12-21 — Verify one exact reviewed first-party PE and embedded publisher without signing
 
 The separate opt-in VerifyOnly pinned one-PE path requires a reviewed file length and SHA-256 plus a reviewed public signing certificate DER SHA-256. It refuses missing or mixed pins, wrong or catalog signers and changing paths/bytes; ordinary verification and signing are not relaxed. Portable inert PowerShell: 24/24 focused checks, 5/5 release source contracts; exact prior script rejects the new opt-in. Native Windows trust provider, package/signing, installation and publication NOT RUN.
