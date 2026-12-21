@@ -612,4 +612,69 @@ public sealed class CodingSavedDiffSearchTests
         Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(valid + malformed));
         Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(valid + File("FIRST.cs", "@@ -1 +1 @@\n-old\n+needle\n")));
     }
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(1025)]
+    public void Adjacent_search_witness_keeps_full_scope_counts_and_exact_rows_at_and_over_the_bound(int total)
+    {
+        const int earlier = 300;
+        int later = total - earlier;
+        string first = File("early.cs", $"@@ -0,0 +1,{earlier} @@\n" +
+            string.Concat(Enumerable.Repeat("+q\n", earlier)));
+        string last = File("late.cs", $"@@ -0,0 +1,{later} @@\n" +
+            string.Concat(Enumerable.Repeat("+q\n", later - 1)) + "+q\t \n" +
+            CodingHunkReviewPlanner.NoFinalNewline + "\n");
+        var snapshot = Assert.IsType<CodingHunkReviewPlanner.SavedDiffSnapshot>(
+            CodingHunkReviewPlanner.ReadSavedDiffSnapshot(first + last));
+        var page = snapshot.SearchChangedLines("q", CodingHunkReviewPlanner.SavedDiffSearchSide.Added)!;
+        Assert.Equal(total, page.Total);
+        Assert.Equal(new[]
+        {
+            new CodingHunkReviewPlanner.SavedDiffMatchingFile(1, "early.cs", earlier),
+            new CodingHunkReviewPlanner.SavedDiffMatchingFile(2, "late.cs", later)
+        }, page.MatchingFiles);
+        var second = page.AdjacentPage(forward: true)!;
+        Assert.Equal(129, second.Results[0].Line);
+        var end = page.GoToMatch(total.ToString(System.Globalization.CultureInfo.InvariantCulture))!.Value;
+        var lastRow = end.Page.Results[end.Index];
+        Assert.Equal(new("late.cs", later, true, @"+q\t\s", true), lastRow);
+        Assert.Equal(page.MatchingFiles, end.Page.MatchingFiles);
+        Assert.Equal(new(null, later, true, @"+q\t\s", true),
+            Assert.Single(snapshot.ReadMatchContext(lastRow)!, row => row.IsMatch));
+        Assert.False(end.Page.HasLaterPage);
+        Assert.Null(end.Page.AdjacentPage(forward: true));
+        Assert.Null(snapshot.ReadMatchContext(lastRow with { }));
+        Assert.Equal(page.Results.ToArray(), second.AdjacentPage(forward: false)!.Results.ToArray());
+    }
+
+    [Fact]
+    public void An_evicted_page_keeps_its_original_query_side_case_scope_and_snapshot()
+    {
+        const int count = 170;
+        string diff = File("first.cs", $"@@ -1,{count} +1,{count} @@\n"
+            + string.Concat(Enumerable.Repeat("-q old\n", count))
+            + string.Concat(Enumerable.Repeat("+Q new\n", count)))
+            + File("second.cs", "@@ -20 +20 @@\n-Q old in another file\n+q new in another file\n");
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var first = snapshot.SearchChangedLines("q", CodingHunkReviewPlanner.SavedDiffSearchSide.Removed,
+            fileScopeIndex: 1)!;
+        var other = snapshot.SearchChangedLines("Q", CodingHunkReviewPlanner.SavedDiffSearchSide.Added,
+            ignoreCase: true)!;
+        Assert.Equal(count + 1, other.Total);
+        var oldPage = first.AdjacentPage(forward: true)!;
+        Assert.Equal(count, oldPage.Total);
+        Assert.Empty(oldPage.MatchingFiles);
+        Assert.All(oldPage.Results, row =>
+        {
+            Assert.Equal("first.cs", row.FileLabel);
+            Assert.False(row.IsAddition);
+            Assert.Equal("-q old", row.EscapedRecord);
+        });
+        var context = snapshot.ReadMatchContext(oldPage.Results[0]);
+        Assert.Equal(129, Assert.Single(context!, row => row.IsMatch).OldLine);
+        Assert.Equal(129, first.GoToMatch("129")!.Value.Page.Results[0].Line);
+        Assert.True(Assert.Single(other.AdjacentPage(forward: true)!.MatchingFiles.Where(file => file.ScopeIndex == 2)).Total == 1);
+        Assert.Null(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!.ReadMatchContext(oldPage.Results[0]));
+    }
+
 }

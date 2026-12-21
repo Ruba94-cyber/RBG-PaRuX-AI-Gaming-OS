@@ -867,6 +867,14 @@ namespace PaRuX.Services
             private readonly ConditionalWeakTable<SavedDiffSearchResult, SearchBinding> _searchBindings = new();
             private sealed record SearchIntent(string Query, SavedDiffSearchSide Side, SavedRecordScope Scope, bool IgnoreCase);
             private sealed record SearchBinding(int FileScope, SearchIntent Intent);
+            // The snapshot is immutable and already bounded. Retain at most
+            // one exact multi-page search, without any second copy of row text.
+            internal const int MaximumRetainedSearchCoordinates = 1024;
+            private readonly record struct SearchCoordinate(CodingReviewHunk Hunk, int Offset, int Length,
+                int? OldLine, int? NewLine, bool HasNoFinalNewline);
+            private sealed record SearchCoordinates(SearchBinding Binding, IReadOnlyList<SearchCoordinate> Rows,
+                IReadOnlyList<SavedDiffMatchingFile> MatchingFiles);
+            private SearchCoordinates? _retainedSearchCoordinates;
             internal const int MaximumHunkReviewRows = 8;
             private readonly ConditionalWeakTable<SavedDiffHunkReviewPage, HunkReviewLocation> _hunkReviewLocations = new();
             private sealed record HunkReviewFrame(CodingReviewHunk Hunk, IReadOnlyList<ContextPosition> Rows,
@@ -1196,7 +1204,7 @@ namespace PaRuX.Services
 
             private SavedDiffSearchResult? SearchLines(string query, SavedDiffSearchSide side, int fileScopeIndex,
                 SavedRecordScope scope, bool ignoreCase, int firstOffset = 0,
-                int? requestedLine = null, bool oldSide = false)
+                int? requestedLine = null, bool oldSide = false, SearchBinding? continuation = null)
             {
                 if (firstOffset < 0 || firstOffset % MaximumSearchResults != 0
                     || (requestedLine is null && !IsLiteralQuery(query)) || side is not (SavedDiffSearchSide.Both or SavedDiffSearchSide.Added
@@ -1204,6 +1212,8 @@ namespace PaRuX.Services
                     || (fileScopeIndex > 0 && (NavigationFiles is null || fileScopeIndex > NavigationFiles.Count))) return null;
                 // The picker and this filter share the same admitted, ordinal file identities.
                 string? selectedFile = fileScopeIndex == 0 ? null : NavigationFiles![fileScopeIndex - 1].Path;
+                bool retain = requestedLine is null && continuation is null && firstOffset == 0;
+                var coordinates = retain ? new List<SearchCoordinate>() : null;
                 int total = 0;
                 var results = new List<SavedDiffChangedLine>();
                 var matchesByFile = selectedFile is null && NavigationFiles is not null
@@ -1243,12 +1253,13 @@ namespace PaRuX.Services
                         // matching file is never hidden by a busy earlier one.
                         if (matchesByFile is not null)
                             matchesByFile[hunk.RelativePath] = matchesByFile.GetValueOrDefault(hunk.RelativePath) + 1;
-                        if (total <= firstOffset || results.Count >= MaximumSearchResults) continue;
-                        var match = new SavedDiffChangedLine(_fileLabels[hunk.RelativePath], newLine ?? oldLine.GetValueOrDefault(),
-                            marker == '+', EscapeRecord(record), NextIsNoFinalNewline(rest))
-                            { OldContextLine = context ? oldLine : null };
-                        _matchLocations.Add(match, new(hunk, offset));
-                        results.Add(match);
+                        if (coordinates?.Count == MaximumRetainedSearchCoordinates) coordinates = null;
+                        bool onPage = total > firstOffset && results.Count < MaximumSearchResults;
+                        if (!onPage && coordinates is null) continue;
+                        var coordinate = new SearchCoordinate(hunk, offset, record.Length, oldLine, newLine,
+                            NextIsNoFinalNewline(rest));
+                        coordinates?.Add(coordinate);
+                        if (onPage) results.Add(MaterializeMatch(coordinate));
                     }
                 }
                 var matchingFiles = new List<SavedDiffMatchingFile>();
@@ -1257,18 +1268,63 @@ namespace PaRuX.Services
                         if (matchesByFile.TryGetValue(files[i].Path, out int count))
                             matchingFiles.Add(new(i + 1, files[i].Label, count));
                 if (firstOffset != 0 && results.Count == 0) return null;
-                // Keep only this page's escaped records. An adjacent page is
-                // reconstructed from the same immutable snapshot and search terms.
+                var binding = requestedLine is null
+                    ? continuation ?? new SearchBinding(fileScopeIndex, new(query, side, scope, ignoreCase))
+                    : null;
+                var fileCounts = matchingFiles.AsReadOnly();
+                var page = BindPage(total, results, firstOffset, fileCounts, binding);
+                if (retain)
+                {
+                    // A continuation never replaces a newer first search;
+                    // over-budget and single-page searches just retire the cache.
+                    var retained = binding is not null && coordinates is { Count: > MaximumSearchResults }
+                        ? new SearchCoordinates(binding, coordinates.AsReadOnly(), fileCounts) : null;
+                    System.Threading.Volatile.Write(ref _retainedSearchCoordinates, retained);
+                }
+                return page;
+            }
+
+            private SavedDiffSearchResult? ReadBoundSearchPage(SearchBinding binding, int firstOffset)
+            {
+                if (firstOffset < 0 || firstOffset % MaximumSearchResults != 0) return null;
+                var retained = System.Threading.Volatile.Read(ref _retainedSearchCoordinates);
+                if (retained is not null && ReferenceEquals(retained.Binding, binding))
+                {
+                    if (firstOffset >= retained.Rows.Count) return null;
+                    int count = Math.Min(MaximumSearchResults, retained.Rows.Count - firstOffset);
+                    var results = new List<SavedDiffChangedLine>(count);
+                    for (int i = 0; i < count; i++)
+                        results.Add(MaterializeMatch(retained.Rows[firstOffset + i]));
+                    return BindPage(retained.Rows.Count, results, firstOffset, retained.MatchingFiles, binding);
+                }
+
+                // Historical and oversized result pages retain the same exact
+                // rescan route, with no cached coordinates from another search.
+                return SearchLines(binding.Intent.Query, binding.Intent.Side, binding.FileScope,
+                    binding.Intent.Scope, binding.Intent.IgnoreCase, firstOffset, continuation: binding);
+            }
+
+            private SavedDiffSearchResult BindPage(int total, List<SavedDiffChangedLine> results, int firstOffset,
+                IReadOnlyList<SavedDiffMatchingFile> counts, SearchBinding? binding)
+            {
                 var page = new SavedDiffSearchResult(total, results.AsReadOnly())
                 {
-                    MatchingFiles = matchingFiles.AsReadOnly(),
+                    MatchingFiles = counts,
                     FirstOffset = firstOffset,
-                    ReadBoundPage = requestedLine is null
-                        ? offset => SearchLines(query, side, fileScopeIndex, scope, ignoreCase, offset) : null
+                    ReadBoundPage = binding is null ? null : offset => ReadBoundSearchPage(binding, offset)
                 };
-                if (requestedLine is null)
-                    _searchBindings.Add(page, new(fileScopeIndex, new(query, side, scope, ignoreCase)));
+                if (binding is not null) _searchBindings.Add(page, binding);
                 return page;
+            }
+
+            private SavedDiffChangedLine MaterializeMatch(SearchCoordinate row)
+            {
+                var record = row.Hunk.Text.AsSpan(row.Offset, row.Length);
+                var match = new SavedDiffChangedLine(_fileLabels[row.Hunk.RelativePath],
+                    row.NewLine ?? row.OldLine.GetValueOrDefault(), record[0] == '+', EscapeRecord(record),
+                    row.HasNoFinalNewline) { OldContextLine = record[0] == ' ' ? row.OldLine : null };
+                _matchLocations.Add(match, new(row.Hunk, row.Offset));
+                return match;
             }
 
             // The existing selected result may lie on a later page. Rebase

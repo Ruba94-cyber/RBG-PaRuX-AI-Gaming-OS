@@ -1,3 +1,9 @@
+## 2026-12-21 — Reuse immutable saved diff search coordinates across pages
+
+Portable semantics passed 157/157 on both candidate and exact prior. One deterministic synthetic search of 1000 matches followed by seven jumps scanned 1000 instead of 8000 records with identical results. A 1025-match case goes through the normal scan. Two sources parsed. No source reopening, actual editor execution, Windows, WinUI or elapsed benchmark ran; BIC-09 stays PARTIAL.
+
+Integration parent cb8368ac.
+
 ## 2026-12-21 — Explain a definite staged release envelope mismatch without recovering it
 
 Portable verification passed 40/40 vs 36/40 on the exact prior, plus 24/24 linked existing staged-review xUnit cases including unchanged installer-side rejection on synthetic bytes. No native Windows, MSI launch, UAC, actual certificate, signing, release or live network ran. BIC-07 stays PARTIAL.
