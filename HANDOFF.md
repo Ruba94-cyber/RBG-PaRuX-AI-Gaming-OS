@@ -1,3 +1,9 @@
+## 2026-12-21 — Explain a definite staged release envelope mismatch without recovering it
+
+Portable verification passed 40/40 vs 36/40 on the exact prior, plus 24/24 linked existing staged-review xUnit cases including unchanged installer-side rejection on synthetic bytes. No native Windows, MSI launch, UAC, actual certificate, signing, release or live network ran. BIC-07 stays PARTIAL.
+
+Integration parent f47cbe39.
+
 ## 2026-12-21 — Read complete visible PPTX slides from the existing authorized local Office source
 
 Portable verification passed 55/55 versus 32/33 exact-prior comparable controls using real synthetic held PPTX and the existing owner Settings and local search renderers. The exact predecessor did not admit the held synthetic deck. Eight sources parsed. No user/production contents, native Windows path custody, Office process, WinUI, API account or full suite was run.

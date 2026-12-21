@@ -491,12 +491,14 @@ namespace PaRuX.Services
                 // This is observation of these exact bytes, not a future reuse receipt.
                 await using FileStream? heldMsi = msi is not null ? OpenStagedRead(msiPath) : null;
                 await using FileStream? heldEnvelope = envelope is not null ? OpenStagedRead(envelopePath) : null;
-                if (heldEnvelope is not null) await VerifyExactEnvelopeBytesAsync(heldEnvelope, expected, ct).ConfigureAwait(false);
-                bool packageMismatch = heldMsi is not null
+                bool envelopeMismatch = heldEnvelope is not null
+                    && !await HeldReviewEnvelopeMatchesAsync(heldEnvelope, expected, ct).ConfigureAwait(false);
+                bool packageMismatch = !envelopeMismatch && heldMsi is not null
                     && !await MsiAppUpdatePackage.HeldStagedBytesMatchAsync(heldMsi, manifest, ct).ConfigureAwait(false);
                 if (ObserveStagedCacheLeaf(msiPath) != msi || ObserveStagedCacheLeaf(envelopePath) != envelope)
                     return StagedMsiReviewState.Unconfirmed;
                 ct.ThrowIfCancellationRequested();
+                if (envelopeMismatch) return StagedMsiReviewState.EnvelopeMismatch;
                 return packageMismatch ? StagedMsiReviewState.PackageMismatch : StagedFilesState(msi is not null, envelope is not null);
             }
             catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
@@ -514,8 +516,9 @@ namespace PaRuX.Services
                 ct.ThrowIfCancellationRequested();
                 await using FileStream? msi = openOptionalLeaf(msiName, ct);
                 await using FileStream? envelope = openOptionalLeaf(envelopeName, ct);
-                if (envelope is not null) await VerifyExactEnvelopeBytesAsync(envelope, expected, ct).ConfigureAwait(false);
-                bool packageMismatch = msi is not null
+                bool envelopeMismatch = envelope is not null
+                    && !await HeldReviewEnvelopeMatchesAsync(envelope, expected, ct).ConfigureAwait(false);
+                bool packageMismatch = !envelopeMismatch && msi is not null
                     && !await MsiAppUpdatePackage.HeldStagedBytesMatchAsync(msi, manifest, ct).ConfigureAwait(false);
 
                 await using FileStream? appearedMsi = msi is null ? openOptionalLeaf(msiName, ct) : null;
@@ -523,9 +526,27 @@ namespace PaRuX.Services
                 ct.ThrowIfCancellationRequested();
                 if (appearedMsi is not null || appearedEnvelope is not null)
                     return StagedMsiReviewState.Unconfirmed;
+                if (envelopeMismatch) return StagedMsiReviewState.EnvelopeMismatch;
                 return packageMismatch ? StagedMsiReviewState.PackageMismatch : StagedFilesState(msi is not null, envelope is not null);
             }
             catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
+        }
+
+        // This classification is only for the existing read-only review. Do
+        // not turn a length conflict, interrupted read or changed frame into a
+        // positive mismatch observation, and do not hash an MSI in this case.
+        private static async Task<bool> HeldReviewEnvelopeMatchesAsync(FileStream held, byte[] expected, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (held.Position != 0 || expected.Length is < 1 or > SignedAppUpdateVerifier.MaximumEnvelopeBytes
+                || held.Length != expected.Length)
+                throw new InvalidDataException("The staged envelope frame could not be observed.");
+            byte[] observed = new byte[expected.Length];
+            await held.ReadExactlyAsync(observed, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (held.ReadByte() != -1 || held.Length != observed.Length)
+                throw new InvalidDataException("The staged envelope frame changed during observation.");
+            return observed.AsSpan().SequenceEqual(expected);
         }
 
         private static StagedMsiReviewState StagedFilesState(bool msi, bool envelope) => (msi, envelope) switch
@@ -1018,7 +1039,7 @@ namespace PaRuX.Services
         }
     }
 
-    internal enum StagedMsiReviewState { Unconfirmed, NothingStaged, VerifiedPair, VerifiedMsiOnly, ExactEnvelopeOnly, PackageMismatch }
+    internal enum StagedMsiReviewState { Unconfirmed, NothingStaged, VerifiedPair, VerifiedMsiOnly, ExactEnvelopeOnly, PackageMismatch, EnvelopeMismatch }
 
     public sealed class AppReleaseStatus
     {

@@ -369,6 +369,10 @@ namespace PaRuX.Views
             "The cached MSI does not match the signed release’s size or checksum. Do not install this copy. No files were changed.",
             "La dimensione o l’impronta dell’MSI in cache non corrisponde al rilascio firmato. Non installare questa copia. Nessun file è stato modificato.");
 
+        private static string StagedEnvelopeMismatchCaption() => T(
+            "The cached envelope does not match the reviewed signed release. Do not use this cached copy. No files were changed.",
+            "La busta in cache non corrisponde al rilascio firmato esaminato. Non usare questa copia in cache. Nessun file è stato modificato.");
+
         private async Task RunReviewedActionAsync(object revision, Func<UpdateManagerSession.ActionLease, Task> run)
         {
             if (_session.BeginAction(revision) is not { } action) return;
@@ -417,6 +421,7 @@ namespace PaRuX.Views
                     StagedMsiReviewState.ExactEnvelopeOnly => T("The exact signed envelope is staged, but its MSI is not staged.",
                         "La busta firmata esatta è stata preparata, ma l’MSI non è stato preparato."),
                     StagedMsiReviewState.PackageMismatch => StagedPackageMismatchCaption(),
+                    StagedMsiReviewState.EnvelopeMismatch => StagedEnvelopeMismatchCaption(),
                     StagedMsiReviewState.NothingStaged => T("No staged files were found for this exact update.",
                         "Nessun file preparato trovato per questo aggiornamento esatto."),
                     _ => unconfirmed

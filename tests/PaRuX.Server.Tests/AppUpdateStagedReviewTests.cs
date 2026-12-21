@@ -40,7 +40,7 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Only_held_package_byte_mismatch_is_distinct_and_no_leaf_is_repaired(bool wrongEnvelope)
+    public async Task Held_package_or_envelope_byte_mismatch_is_distinct_and_no_leaf_is_repaired(bool wrongEnvelope)
     {
         Directory.CreateDirectory(Slot);
         byte[] selectedMsi = wrongEnvelope ? Package : [17, 18, 19, 99];
@@ -48,7 +48,7 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
         await File.WriteAllBytesAsync(Msi, selectedMsi);
         await File.WriteAllBytesAsync(EnvelopePath, selectedEnvelope);
 
-        Assert.Equal(wrongEnvelope ? StagedMsiReviewState.Unconfirmed : StagedMsiReviewState.PackageMismatch, await Observe());
+        Assert.Equal(wrongEnvelope ? StagedMsiReviewState.EnvelopeMismatch : StagedMsiReviewState.PackageMismatch, await Observe());
         Assert.Equal(selectedMsi, await File.ReadAllBytesAsync(Msi));
         Assert.Equal(selectedEnvelope, await File.ReadAllBytesAsync(EnvelopePath));
     }
@@ -142,6 +142,27 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
         }
         Assert.Equal(existing, await File.ReadAllBytesAsync(Msi));
         Assert.Equal(Envelope, await File.ReadAllBytesAsync(EnvelopePath));
+    }
+
+    [Theory]
+    [InlineData("different", "EnvelopeMismatch")]
+    [InlineData("short-file", "Unconfirmed")]
+    [InlineData("read-failure", "Unconfirmed")]
+    [InlineData("unexpected-eof", "Unconfirmed")]
+    [InlineData("size-changed", "Unconfirmed")]
+    public async Task Held_envelope_mismatch_requires_complete_stable_exact_frame_and_does_not_read_msi(
+        string scenario, string expectedState)
+    {
+        Directory.CreateDirectory(Slot);
+        byte[] existing = scenario == "short-file" ? [21, 22] : [21, 22, 99];
+        await File.WriteAllBytesAsync(Msi, Package);
+        await File.WriteAllBytesAsync(EnvelopePath, existing);
+        Assert.Equal(Enum.Parse<StagedMsiReviewState>(expectedState),
+            await AppUpdateClient.ObserveHeldStagedFilesAsync((name, _) => name == "msi"
+                ? new UnconfirmedFileRead(Msi, "read-failure") : new UnconfirmedFileRead(EnvelopePath, scenario),
+                "msi", "envelope", _manifest, Envelope, default));
+        Assert.Equal(Package, await File.ReadAllBytesAsync(Msi));
+        Assert.Equal(existing, await File.ReadAllBytesAsync(EnvelopePath));
     }
 
     private sealed class UnconfirmedFileRead(string path, string scenario)
