@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the exact admitted Sunshine task through a wait interruption
+
+Keep the original already-admitted host start task after caller timeout/cancel. Until settlement, no new start or recovery can reuse that ownership; failed or cancelled tasks expose no invented process. Existing rollback or exact reviewed Stop consumes only the eventual returned owned handle, preserving refused stop and stale-recovery boundaries. Actual linked service/journal/contracts 38/38; exact old 34/38 with four new failures. No application, display, driver or native Windows run; full suite NOT RUN.
+
+Integration parent 61dc5e74.
+
 ## 2026-12-21 — Add a passive non-target display control for Playnite startup
 
 The existing observer gains an opt-in case for the exact reviewed different display alias only, with one addition, no removals, same PaRuX instance, bracketed topology and fifteen seconds of coherent samples. A witnessed contradiction fails and gaps or ambiguous observation remain NOT RUN. Existing positive paths and the physical device attribution boundary are unchanged. Actual linked policy/wrapper and inherited portable controls 190/190; exact old inherited 141/141 but lacks the new wiring. No application, display or driver operations, and no native Windows/Playnite run.

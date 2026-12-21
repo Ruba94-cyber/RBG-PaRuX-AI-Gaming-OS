@@ -30,6 +30,104 @@ public sealed class StreamingModeServiceTests : IDisposable
         }
     }
 
+    private sealed class SettlingHost : IStreamingHost
+    {
+        public TaskCompletionSource<OwnedProcessHandle> Current { get; set; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Starts { get; private set; }
+        public List<OwnedProcessHandle> StopAttempts { get; } = new();
+        public bool StopConfirmed = true;
+        public SunshineProbe ProbeSunshine() => new(true, false);
+        public Task<OwnedProcessHandle> StartSunshineAsync(CancellationToken ct)
+        {
+            Starts++;
+            return Current.Task; // Simulates a start that cannot complete promptly when the caller leaves.
+        }
+        public Task<bool> StopOwnedSunshineAsync(OwnedProcessHandle h, CancellationToken ct)
+        {
+            StopAttempts.Add(h);
+            return Task.FromResult(StopConfirmed);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unsettled_admitted_start_blocks_a_successor_and_only_exact_late_handle_is_cleaned(bool cancel)
+    {
+        var host = new SettlingHost();
+        var display = new FakeDisplay();
+        var journal = new DisplayChangeJournal(JournalPath);
+        var svc = new StreamingModeService(host, display, journal, TimeSpan.FromMilliseconds(cancel ? 5000 : 35));
+        using var cts = new CancellationTokenSource();
+
+        Task<StreamingStatus> started = svc.StartAsync(Req(), cts.Token);
+        Assert.Equal(1, host.Starts);
+        if (cancel) cts.Cancel();
+        StreamingStatus abandoned = await started.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(StreamingState.Failed, abandoned.State);
+        Assert.False(abandoned.SunshineOwnedByPaRuX);
+        Assert.False(abandoned.DisplayRestorePending);
+        Assert.Contains(abandoned.Steps, step => step.Name == "start" &&
+            step.Outcome == (cancel ? StreamingStepOutcome.Cancelled : StreamingStepOutcome.TimedOut));
+        var review = svc.ObserveRecovery();
+        Assert.True(review.OwnedCleanupPending);
+        Assert.True(review.CanStop);
+        Assert.False(svc.RecoverAfterCrash().Clean);
+        Assert.Empty(journal.Pending());
+        Assert.Equal("off", display.Values["D1|Hdr"]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StartAsync(Req(), CancellationToken.None));
+        var awaitingHost = await svc.StopReviewedAsync(review.Revision);
+        Assert.True(awaitingHost.OwnedCleanupPending);
+        Assert.False(awaitingHost.DisplayRestorePending);
+        Assert.False(awaitingHost.IsClear);
+        Assert.Empty(host.StopAttempts);
+
+        var firstHandoff = new OwnedProcessHandle(4242, DateTime.UnixEpoch);
+        host.Current.SetResult(firstHandoff);
+        Assert.Empty(host.StopAttempts); // No background stop was scheduled.
+        Assert.False(svc.Status().SunshineOwnedByPaRuX); // Receipt is handed over only during exact rollback.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StopReviewedAsync(review.Revision));
+
+        host.StopConfirmed = false;
+        var unconfirmed = await svc.StopReviewedAsync(awaitingHost.Revision);
+        Assert.True(unconfirmed.OwnedCleanupPending);
+        Assert.True(svc.Status().SunshineOwnedByPaRuX);
+        Assert.Equal(firstHandoff, Assert.Single(host.StopAttempts));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StartAsync(Req(), CancellationToken.None));
+
+        host.StopConfirmed = true;
+        Assert.True((await svc.StopReviewedAsync(unconfirmed.Revision)).IsClear);
+        Assert.Equal(new[] { firstHandoff, firstHandoff }, host.StopAttempts);
+        var successor = new OwnedProcessHandle(firstHandoff.Pid, firstHandoff.StartedUtc.AddSeconds(3));
+        host.Current = new TaskCompletionSource<OwnedProcessHandle>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Current.SetResult(successor);
+        Assert.Equal(StreamingState.Active, (await svc.StartAsync(Req(disp: false), CancellationToken.None)).State);
+        Assert.Equal(2, host.Starts);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StopReviewedAsync(unconfirmed.Revision));
+        Assert.Equal(StreamingState.Idle, (await svc.StopAsync()).State);
+        Assert.Equal(new[] { firstHandoff, firstHandoff, successor }, host.StopAttempts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_start_without_a_handed_over_handle_never_guesses_a_cleanup_target(bool cancelledHost)
+    {
+        var host = new SettlingHost();
+        var svc = new StreamingModeService(host, new FakeDisplay(), new DisplayChangeJournal(JournalPath), TimeSpan.FromMilliseconds(35));
+        Assert.Equal(StreamingState.Failed, (await svc.StartAsync(Req(), CancellationToken.None)).State);
+        var review = svc.ObserveRecovery();
+        Assert.True(review.CanStop);
+        if (cancelledHost) host.Current.SetCanceled();
+        else host.Current.SetException(new IOException("fixture late host fault"));
+        Assert.True((await svc.StopReviewedAsync(review.Revision)).IsClear);
+        Assert.Empty(host.StopAttempts);
+        Assert.False(svc.Status().DisplayRestorePending);
+        Assert.Equal(1, host.Starts);
+    }
+
     private sealed class FakeDisplay : IStreamingDisplayController
     {
         public readonly Dictionary<string, string> Values = new() { ["D1|Hdr"] = "off", ["D1|RefreshRate"] = "60" };

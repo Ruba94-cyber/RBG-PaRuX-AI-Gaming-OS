@@ -65,6 +65,9 @@ internal sealed class StreamingModeService
     private StreamingState _state = StreamingState.Idle;
     private string _message = "Streaming mode is off.";
     private OwnedProcessHandle? _owned;
+    // A caller timeout only stops waiting. Keep the exact admitted host task
+    // until it hands back an owned handle or finishes without one.
+    private Task<OwnedProcessHandle>? _pendingSunshineStart;
     // WaitAsync bounds the caller's wait, not a synchronous native driver call.
     // Retain the task and its write-ahead record until the call really finishes.
     private Task<bool>? _pendingApply;
@@ -159,7 +162,7 @@ internal sealed class StreamingModeService
         lock (_gate)
             return new(_recoveryRevision, _state.ToString(),
                 _recovering || _pendingRestore is not null || _journal.Pending(JournalOwner).Count > 0,
-                _owned is not null, _recovering);
+                _owned is not null || _pendingSunshineStart is not null, _recovering);
     }
 
     /// <summary>Call at app start: restores display changes a crashed streaming session left behind.</summary>
@@ -168,7 +171,7 @@ internal sealed class StreamingModeService
         lock (_gate)
         {
             if (_recovering || _state is StreamingState.Starting or StreamingState.Active or StreamingState.Stopping ||
-                _pendingApply != null || _pendingRestore != null || _owned != null)
+                _pendingApply != null || _pendingRestore != null || _pendingSunshineStart != null || _owned != null)
                 return new DisplayRecoveryReport(0, 0, 1, false);
             _recovering = true;
             _recoveryRevision = Guid.NewGuid();
@@ -203,7 +206,7 @@ internal sealed class StreamingModeService
                 throw new InvalidOperationException("Streaming mode is already " + _state.ToString().ToLowerInvariant() + ".");
             if (_recovering)
                 throw new InvalidOperationException("Display recovery is still running. Try again when it finishes.");
-            if (_pendingApply != null || _pendingRestore != null || _owned != null ||
+            if (_pendingApply != null || _pendingRestore != null || _pendingSunshineStart != null || _owned != null ||
                 _journal.Pending(JournalOwner).Count > 0)
                 throw new InvalidOperationException("A previous session still has pending recovery. Use Stop before starting again.");
             _recoveryRevision = Guid.NewGuid();
@@ -240,8 +243,15 @@ internal sealed class StreamingModeService
                 return await FailAsync("Sunshine is not running and starting it needs your consent.", "sunshine", StreamingStepOutcome.Skipped);
             else
             {
-                OwnedProcessHandle h = await _host.StartSunshineAsync(ct).WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
-                lock (_gate) _owned = h;
+                Task<OwnedProcessHandle> start = _host.StartSunshineAsync(ct);
+                lock (_gate) _pendingSunshineStart = start;
+                OwnedProcessHandle h = await start.WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    _owned = h;
+                    _pendingSunshineStart = null;
+                }
+                ct.ThrowIfCancellationRequested();
                 AddStep("sunshine", StreamingStepOutcome.Done, "Started Sunshine (PaRuX owns this process).");
             }
 
@@ -333,7 +343,9 @@ internal sealed class StreamingModeService
         {
             _state = clean ? StreamingState.Idle : StreamingState.Failed;
             _message = clean ? "Streaming mode is off; no recorded display restoration is pending."
-                : "Streaming mode stopped, but display restoration or session cleanup was not confirmed. Review recovery before retrying.";
+                : _pendingSunshineStart is not null || _owned is not null
+                    ? "The Sunshine session cleanup was not confirmed. Review recovery before retrying."
+                    : "Streaming mode stopped, but display restoration or session cleanup was not confirmed. Review recovery before retrying.";
             // Snapshot before another Start, Stop or crash recovery can acquire this gate.
             return ObserveRecovery();
         }
@@ -346,7 +358,9 @@ internal sealed class StreamingModeService
         lock (_gate)
         {
             _state = StreamingState.Failed;
-            _message = clean ? message : message + " Rollback was incomplete; restore points stay recorded.";
+            _message = clean ? message : message + (_pendingSunshineStart is not null || _owned is not null
+                ? " Sunshine session cleanup is still pending. Use Stop again after the host responds."
+                : " Rollback was incomplete; restore points stay recorded.");
         }
         return Status();
     }
@@ -425,6 +439,27 @@ internal sealed class StreamingModeService
                 }
             }
         }
+        Task<OwnedProcessHandle>? pendingSunshine;
+        lock (_gate) pendingSunshine = _pendingSunshineStart;
+        if (pendingSunshine is { IsCompleted: false })
+        {
+            clean = false;
+            AddStep("sunshine-stop", StreamingStepOutcome.TimedOut,
+                "The existing Sunshine start is still settling. Use Stop again when it responds.");
+        }
+        else if (pendingSunshine is not null)
+        {
+            OwnedProcessHandle? handedOver = null;
+            // Keep the host's failure observed; it handed over no handle.
+            try { handedOver = await pendingSunshine.ConfigureAwait(false); }
+            catch (Exception) when (!pendingSunshine.IsCompletedSuccessfully) { }
+            lock (_gate)
+            {
+                _owned = handedOver;
+                _pendingSunshineStart = null;
+            }
+        }
+
         OwnedProcessHandle? owned;
         lock (_gate) owned = _owned;
         if (owned is not null)
