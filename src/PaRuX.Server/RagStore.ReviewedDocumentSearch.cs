@@ -13,6 +13,10 @@ public sealed partial class RagStore
     internal T? WithEnabledDocumentSources<T>(Func<IReadOnlyList<string>, T> search, CancellationToken ct) where T : class
         => WithEnabledRegistrations(rows => search(rows.Select(source => source.Id).ToArray()), ct);
 
+    internal T? WithEnabledDocumentPinBatch<T>(Func<IReadOnlyList<string>, Func<bool>, T?> read, CancellationToken ct)
+        where T : class => WithEnabledRegistrations(
+            (rows, isCurrent) => read(rows.Select(source => source.Id).ToArray(), isCurrent), ct);
+
     internal IReadOnlyList<Knowledge.KnowledgeHit>? WithEnabledDocumentSearch(
         Func<IReadOnlyList<string>, IReadOnlyList<Knowledge.KnowledgeHit>> search, CancellationToken ct, IReadOnlySet<string>? selected = null)
         => WithEnabledDocumentSearch((ids, _) => search(ids), ct, selected);
@@ -45,6 +49,10 @@ public sealed partial class RagStore
     }
 
     private T? WithEnabledRegistrations<T>(Func<EnabledRegistration[], T?> search, CancellationToken ct) where T : class
+        => WithEnabledRegistrations((rows, _) => search(rows), ct);
+
+    private T? WithEnabledRegistrations<T>(Func<EnabledRegistration[], Func<bool>, T?> search,
+        CancellationToken ct) where T : class
     {
         ct.ThrowIfCancellationRequested();
         EnabledRegistration[] before;
@@ -55,8 +63,14 @@ public sealed partial class RagStore
             before = ReadEnabledRegistrations(ct);
         }
 
-        // Do not hold the registry lock/connection across inference.
-        T? result = search(before);
+        bool StillCurrent()
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (Gate) return generation == _enabledDocumentSourceGeneration;
+        }
+
+        // Do not hold the registry lock/connection across indexing or inference.
+        T? result = search(before, StillCurrent);
         ct.ThrowIfCancellationRequested();
         lock (Gate)
         {

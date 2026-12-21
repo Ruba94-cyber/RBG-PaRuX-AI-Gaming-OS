@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep selected workspace pins within one reviewed source scope
+
+The existing ordinary pin context batches its already authorized indexed reads under one observed enabled registry scope. Retirement before a later pin, during planning or before release excludes all selected pin text, stops later reads and gives an explicit localized unconfirmed result, not a no-content claim. Template and ordinary retrieval stay unchanged. Actual linked registry, workspace composition and local SQLite 28/28 vs exact prior 23/28, five sources parse. Native Windows, real documents, inference and full suite NOT RUN.
+
+Integration parent 423d4477.
+
 ## 2026-12-21 — Reconfirm exact paired acceptance artifacts before writing a receipt
 
 Reobserve only the exact previously reviewed ordinary APK/Desktop/Core file bytes at the end of the existing local guided test. If their digests changed or observation failed, create no receipt; preserve a redacted reported privacy FAIL, otherwise NOT RUN. No difference to the receipt format, no installed build claims or archive access behavior. Actual portable 18 guided, 14 assessor, 6 synthetic archive cases; exact prior writes stale qualifying receipts, first candidate loses reported FAIL. Native Windows/phone/test observations and actual exports NOT RUN.

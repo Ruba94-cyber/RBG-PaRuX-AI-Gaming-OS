@@ -8,6 +8,7 @@ public sealed record PinCandidate(string Name, string? Text, bool Found)
     public bool PreviousIndexedVersion { get; init; }
     public bool IndexedPrefixClipped { get; init; }
     public bool ConflictingIndex { get; init; }
+    public bool ScopeUnconfirmed { get; init; }
 }
 
 public sealed record PinnedDocumentPlan(string Name, bool Included, bool Truncated, int Tokens, string Text, string? Problem);
@@ -41,10 +42,10 @@ public static class DocumentPinPolicy
         bool exceeds = pins.Count > MaxPins;
         foreach (PinCandidate pin in pins.Take(MaxPins))
         {
-            if (pin.Ambiguous || pin.PreviousIndexedVersion || pin.ConflictingIndex || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
+            if (pin.ScopeUnconfirmed || pin.Ambiguous || pin.PreviousIndexedVersion || pin.ConflictingIndex || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
             {
                 docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty,
-                    pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
+                    pin.ScopeUnconfirmed ? "pin_scope_unconfirmed" : pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
                         : pin.ConflictingIndex ? "conflicting_index" : pin.Found ? "empty" : "not_found"));
                 continue;
             }
@@ -96,6 +97,10 @@ public static class DocumentPinPolicy
                 ? string.Create(culture, $"I documenti fissati superano il budget di {plan.BudgetTokens:N0} token ({approx}{plan.UsedTokens:N0} usati): ")
                 : string.Create(culture, $"Pinned documents exceed the {plan.BudgetTokens:N0}-token budget ({approx}{plan.UsedTokens:N0} used): "));
         var notes = new List<string>();
+        if (plan.Documents.Any(d => d.Problem == "pin_scope_unconfirmed"))
+            notes.Add(italian
+                ? "Documenti fissati non inclusi: non è stato possibile confermare le fonti selezionate; riprova"
+                : "Pinned documents withheld: the selected sources could not be confirmed; retry");
         foreach (PinnedDocumentPlan d in plan.Documents)
         {
             switch (d.Problem)

@@ -193,6 +193,108 @@ UPDATE kn_chunks SET text='Competing retained text.';";
     }
 
     [Theory]
+    [InlineData("stable")]
+    [InlineData("already-disabled")]
+    [InlineData("disable-between")]
+    [InlineData("re-enable-between")]
+    [InlineData("replace-between")]
+    [InlineData("identical-registry-restore")]
+    [InlineData("disable-during-final-plan")]
+    public void Workspace_pin_batch_releases_only_one_still_current_scope_and_preserves_the_template(string mode)
+    {
+        const string firstText = "First verified synthetic pin.";
+        const string nextText = "Second verified synthetic pin.";
+        const string lastText = "Third verified synthetic pin.";
+        using var index = Open();
+        var rag = new RagStore(new EmbeddingService(Path.Combine(_root.FullName, "embedding")),
+            Path.Combine(_root.FullName, "rag"));
+        var first = rag.AddSource(_root.CreateSubdirectory("first").FullName);
+        var next = rag.AddSource(_root.CreateSubdirectory("second").FullName);
+        var last = rag.AddSource(_root.CreateSubdirectory("third").FullName);
+        string replacement = _root.CreateSubdirectory("replacement").FullName;
+        Seed(first.Id, Path.Combine(first.FolderPath, "first.md"), "first.md", firstText);
+        Seed(next.Id, Path.Combine(next.FolderPath, "second.md"), "second.md", nextText);
+        Seed(last.Id, Path.Combine(last.FolderPath, "third.md"), "third.md", lastText);
+        using var knowledge = new KnowledgeJobService(rag,
+            new KnowledgeSettingsStore(Path.Combine(_root.FullName, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture"));
+        var docs = new KnowledgePinnedDocumentSource(knowledge);
+        var settings = new ProjectChatSettingsDto
+        {
+            SystemPromptTemplate = "Ordinary workspace fixture.",
+            PinnedDocuments = [new() { Name = "first.md", SourceId = first.Id },
+                new() { Name = "second.md", SourceId = next.Id },
+                new() { Name = "third.md", SourceId = last.Id }]
+        };
+        bool initiallyDisabled = mode == "already-disabled";
+        if (initiallyDisabled) rag.SetSourceEnabled(first.Id, false);
+        int reads = 0, changes = 0;
+        index.ConfigureConnectionForTests = _ =>
+        {
+            if (++reads != 2) return;
+            switch (mode)
+            {
+                case "disable-between": rag.SetSourceEnabled(first.Id, false); changes++; break;
+                case "re-enable-between":
+                    rag.SetSourceEnabled(first.Id, false);
+                    rag.SetSourceEnabled(first.Id, true);
+                    changes++;
+                    break;
+                case "replace-between":
+                    rag.ReplaceSources([new RagSourceDto { Id = first.Id, FolderPath = replacement,
+                        AddedUtc = first.AddedUtc, Enabled = true }, next, last]);
+                    changes++;
+                    break;
+                case "identical-registry-restore":
+                    rag.ReplaceSources([first, next, last]);
+                    changes++;
+                    break;
+            }
+        };
+        int Count(string text)
+        {
+            if (mode == "disable-during-final-plan" && changes == 0)
+            {
+                rag.SetSourceEnabled(first.Id, false);
+                changes++;
+            }
+            return text.Length;
+        }
+
+        var result = ProjectChatContext.Compose(new ProjectDto(), settings, docs, DateTimeOffset.UnixEpoch, "en", Count);
+
+        Assert.Equal("Ordinary workspace fixture.", result.SystemPromptText);
+        Assert.Equal(result.SystemPromptText, result.Preview.ExpandedSystemPrompt);
+        Assert.Equal(new[] { "first.md", "second.md", "third.md" }, result.Preview.Pins.Select(pin => pin.Name));
+        if (mode is "stable" or "already-disabled")
+        {
+            Assert.Equal(0, changes);
+            Assert.Equal(initiallyDisabled ? 2 : 3, reads);
+            Assert.Equal(!initiallyDisabled, result.PinnedText.Contains(firstText, StringComparison.Ordinal));
+            Assert.Contains(nextText, result.PinnedText);
+            Assert.Contains(lastText, result.PinnedText);
+            Assert.Equal(initiallyDisabled ? "not_found" : null, result.Preview.Pins[0].Problem);
+            Assert.True(result.Preview.Pins[1].Included);
+            return;
+        }
+
+        Assert.Equal(1, changes);
+        Assert.Empty(result.PinnedText);
+        Assert.Equal(mode == "disable-during-final-plan" ? 3 : 2, reads);
+        Assert.Equal(0, result.Preview.PinUsedTokens);
+        Assert.All(result.Preview.Pins, pin =>
+        {
+            Assert.False(pin.Included);
+            Assert.Equal("pin_scope_unconfirmed", pin.Problem);
+        });
+        Assert.Contains("selected sources could not be confirmed", result.Preview.PinWarning);
+        Assert.DoesNotContain(_root.FullName, result.Preview.PinWarning);
+        var plan = new DocumentPinPlan(result.Preview.Pins.Select(pin => new PinnedDocumentPlan(
+            pin.Name, pin.Included, pin.Truncated, pin.Tokens, "", pin.Problem)).ToList(), 2000, 0, false, false);
+        Assert.Contains("non è stato possibile confermare le fonti selezionate", DocumentPinPolicy.FormatWarning(plan, true));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Indexed_pin_character_bound_preserves_non_bmp_and_reports_only_a_real_clipped_prefix(bool exceeds)
