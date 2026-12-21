@@ -212,6 +212,21 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             Assert.Equal(receipt, service.GetControllerSession());
         }
 
+        // A later process queried for the same static row is not a
+        // confirmed departure of the exact registered generation.
+        source.AfterCapture = () =>
+        {
+            source.AfterCapture = null;
+            source.Add(44, 1, "NativeGame.exe", 14.1, path: game);
+        };
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+        Assert.Single(pad.Registered);
+        source.Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        await service.TickAsync(default);
+        Assert.Equal(receipt, service.GetControllerSession());
+
         // A contradictory path with the same numeric PID and start stamp
         // is not a trusted mapping readback or proof of the old game exiting.
         source.Add(44, root.Id, "NativeGame.exe", 10, path: Path.Combine(_dir, "OtherGame.exe"));
@@ -829,7 +844,11 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         var service = new PlayniteSessionService(_settings, new PlayniteLocator(env),
             new PlayniteLauncher(_host, env, _ => true), _world, _target,
             clock: () => _now, elapsedClock: () => elapsed);
-        _world.Add(200, 100, "game.exe", 10);
+        // Keep both fixture creation timestamps before every simulated
+        // display UTC. This test isolates monotonic debounce/retry timing;
+        // contradictory process custody is covered independently.
+        _world.Add(100, 1, "Playnite.FullscreenApp.exe", -7_200)
+            .Add(200, 100, "game.exe", -7_100);
         _target.EnterFailures = 1;
         _target.ExitFailures = 1;
 
@@ -854,6 +873,47 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         await Tick(3610, 16, 2, 1);
         await Tick(-3590, 17, 2, 2);
         Assert.Equal("AiReady", _target.CurrentState);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_process_cannot_borrow_the_static_snapshot_parents_ancestry(bool nextSnapshotIsOwned)
+    {
+        const int pid = 200;
+        _world.Add(pid, 100, "game.exe", 0);
+        _world.AfterCapture = () =>
+        {
+            _world.AfterCapture = null;
+            // Keep the numeric PID and name, but replace the actual process
+            // after the old parent relationship was captured.
+            _world.Add(pid, nextSnapshotIsOwned ? 100 : 1, "game.exe", 10.1);
+        };
+
+        await Run(10, 14);
+        Assert.Equal(0, _target.EnterCalls);
+        await Run(15, 16);
+        Assert.Equal(nextSnapshotIsOwned ? 1 : 0, _target.EnterCalls);
+        Assert.Equal(nextSnapshotIsOwned, _service.GameRunning);
+    }
+
+    [Fact]
+    public async Task Utc_moving_backward_during_a_snapshot_withholds_the_exact_observation()
+    {
+        _world.Add(200, 100, "game.exe", 0);
+        await Run(10, 13);
+        _world.AfterCapture = () =>
+        {
+            _world.AfterCapture = null;
+            _now = FakeProcessWorld.T0.AddSeconds(12);
+        };
+        await Run(14, 14);
+        Assert.True(_service.GetSession().ProcessSnapshotUnavailable);
+        Assert.Equal(0, _target.EnterCalls);
+
+        await Run(15, 19);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.False(_service.GetSession().ProcessSnapshotUnavailable);
     }
 
     [Fact]
@@ -989,6 +1049,55 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         await Run(31, 80);
         Assert.Equal(3, _target.ExitCalls);
         Assert.Equal("idle", _service.GetSession().State);
+    }
+
+    [Fact]
+    public async Task The_final_restore_probe_cannot_use_an_outside_replacement_to_dismiss_a_captured_root()
+    {
+        const int ambiguousRoot = 101;
+        var env = new FakeEnv();
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        File.WriteAllText(playnite, "fixture only");
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        _world.Add(100, 1, "Playnite.FullscreenApp.exe", -60, path: playnite)
+            .Add(200, 100, "first-game.exe", 10);
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env),
+            new PlayniteLauncher(_host, env, _ => true), _world, _target,
+            clock: () => _now, elapsedClock: () => _now - FakeProcessWorld.T0);
+
+        async Task TickThrough(int first, int last)
+        {
+            for (int tick = first; tick <= last; tick++)
+            {
+                _now = FakeProcessWorld.T0.AddSeconds(tick);
+                await service.TickAsync(default);
+            }
+        }
+
+        await TickThrough(10, 30);
+        Assert.Equal(1, _target.EnterCalls);
+        _world.Remove(200);
+        _target.BeforeFreshRestoreProbe = () =>
+        {
+            if (_target.ExitCalls != 1) return;
+            _world.Add(ambiguousRoot, 1, "Playnite.FullscreenApp.exe", 36, path: playnite)
+                .Add(201, ambiguousRoot, "possible-game.exe", 37);
+            _world.AfterCapture = () =>
+            {
+                _world.AfterCapture = null;
+                _world.Add(ambiguousRoot, 1, "Playnite.FullscreenApp.exe", 39.1,
+                    path: Path.Combine(Path.GetTempPath(), "fixture-other-playnite", "Playnite.FullscreenApp.exe"));
+            };
+        };
+
+        await TickThrough(31, 39);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Equal(0, _target.OpenedAi);
+        Assert.Equal("restore-deferred", service.GetSession().State);
+        await TickThrough(40, 50);
+        Assert.Equal(1, _target.OpenedAi);
+        Assert.Equal("idle", service.GetSession().State);
     }
 
     [Theory]

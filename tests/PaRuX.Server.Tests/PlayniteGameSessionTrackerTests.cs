@@ -11,6 +11,7 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     public int IdentifyCalls;
     public bool SnapshotUnavailable;
     public int? UnreadablePid;
+    public Action? AfterCapture;
 
     public FakeProcessWorld Add(int pid, int parent, string name, double startSeconds = 0, bool window = true, string? path = null)
     {
@@ -20,7 +21,16 @@ internal sealed class FakeProcessWorld : IProcessSnapshotSource
     }
 
     public FakeProcessWorld Remove(params int[] pids) { foreach (int p in pids) _procs.Remove(p); return this; }
-    public IReadOnlyList<ProcEntry>? Capture() => SnapshotUnavailable ? null : CapturePresent();
+    public IReadOnlyList<ProcEntry>? Capture()
+    {
+        if (SnapshotUnavailable) return null;
+        IReadOnlyList<ProcEntry> rows = CapturePresent();
+        AfterCapture?.Invoke();
+        return rows;
+    }
+    public bool AnyProcessNamed(HashSet<string> baseNames) => SnapshotUnavailable ||
+        CapturePresent().Any(row => baseNames.Contains(PlayniteGameSessionTracker.BaseName(row.Name)));
+
     public IReadOnlyList<ProcEntry> CapturePresent() => _procs.Values.Select(v => v.Entry).ToList();
     public ProcDetail? Identify(int pid) { IdentifyCalls++; return pid != UnreadablePid && _procs.TryGetValue(pid, out var v) ? v.Detail : null; }
 }

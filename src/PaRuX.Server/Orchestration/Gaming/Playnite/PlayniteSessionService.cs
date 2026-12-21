@@ -262,14 +262,15 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
         else
         {
+            DateTime captureStartedUtc = _clock();
             IReadOnlyList<ProcEntry>? table = _source.Capture();
-            if (table is null)
+            if (table is null || _clock() < captureStartedUtc)
             {
                 _tracker.InterruptObservation();
                 lock (_gate) { _snapshotUnavailable = true; _padRetry = null; }
                 return;
             }
-            result = _tracker.Sample(table, now, elapsed, _source.Identify, component.Folder, _launcher.OwnedIdentity);
+            result = _tracker.Sample(table, now, elapsed, _source.Identify, component.Folder, _launcher.OwnedIdentity, captureStartedUtc);
         }
         lock (_gate)
         {
@@ -636,12 +637,14 @@ internal sealed class PlayniteSessionService : BackgroundService
             }
 
             var owner = _launcher.OwnedIdentity;
+            DateTime captureStartedUtc = _clock();
             var capture = _source.Capture();
+            DateTime captureFinishedUtc = _clock();
             // The synchronous snapshot cannot be interrupted. A late capture
             // never authorizes reopening and does not spawn another probe.
-            return Fresh() && capture is not null &&
-                _tracker.ConfirmRestoreIdle(capture, _clock(), _elapsedClock(),
-                    pid => Fresh() ? _source.Identify(pid) : null, installFolder, owner)
+            return Fresh() && capture is not null && captureFinishedUtc >= captureStartedUtc &&
+                _tracker.ConfirmRestoreIdle(capture, captureFinishedUtc, _elapsedClock(),
+                    pid => Fresh() ? _source.Identify(pid) : null, installFolder, owner, captureStartedUtc)
                 && _launcher.OwnedIdentity == owner && Fresh();
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException

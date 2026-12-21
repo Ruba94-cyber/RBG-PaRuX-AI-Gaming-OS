@@ -105,7 +105,7 @@ internal sealed class PlayniteGameSessionTracker
     /// <param name="observationTime">Elapsed time from a single monotonic clock for this tracker.</param>
     /// <param name="installFolder">When known, only Playnite executables from this folder count as Playnite.</param>
     public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime, Func<int, ProcDetail?> identify,
-        string? installFolder = null, (int Pid, DateTime StartUtc)? ownedPlaynite = null)
+        string? installFolder = null, (int Pid, DateTime StartUtc)? ownedPlaynite = null, DateTime? captureStartedUtc = null)
     {
         // The watcher normally samples candidate/active sessions every second.
         // Tolerate a delayed poll within one configured
@@ -130,7 +130,17 @@ internal sealed class PlayniteGameSessionTracker
         ProcDetail? Detail(int pid)
         {
             if (!details.TryGetValue(pid, out ProcDetail? detail))
-                details[pid] = detail = identify(pid);
+            {
+                detail = identify(pid);
+                // The static PID/parent/name row and this later process query
+                // do not share a handle. A creation after capture began cannot
+                // prove that it owned the observed row; keep it unknown until
+                // a fresh snapshot. Use the start rather than the end of the
+                // capture so time spent enumerating cannot bridge two processes.
+                if (detail is not null && captureStartedUtc is { } began && detail.StartUtc > began)
+                    detail = null;
+                details[pid] = detail;
+            }
             return detail;
         }
 
@@ -350,7 +360,7 @@ internal sealed class PlayniteGameSessionTracker
     /// empty game cohort. Inspect using the same classification, without
     /// advancing live debounces, controller state, or process ownership.</summary>
     internal bool ConfirmRestoreIdle(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime,
-        Func<int, ProcDetail?> identify, string? installFolder, (int Pid, DateTime StartUtc)? ownedPlaynite)
+        Func<int, ProcDetail?> identify, string? installFolder, (int Pid, DateTime StartUtc)? ownedPlaynite, DateTime? captureStartedUtc = null)
     {
         if (_tracked.Count != 0 || _active || table.Count is < 1 or > 32_768) return false;
         var seen = new HashSet<int>();
@@ -359,7 +369,7 @@ internal sealed class PlayniteGameSessionTracker
                 || !seen.Add(entry.Pid)) return false;
         var detached = new PlayniteGameSessionTracker(_selfPid, _startDebounce, _endGrace);
         foreach (var entry in _agedWindowless) detached._agedWindowless.Add(entry.Key, entry.Value);
-        PlayniteTrackerResult sample = detached.Sample(table, nowUtc, observationTime, identify, installFolder, ownedPlaynite);
+        PlayniteTrackerResult sample = detached.Sample(table, nowUtc, observationTime, identify, installFolder, ownedPlaynite, captureStartedUtc);
         return !sample.RestoreEvidenceIncomplete && sample.Game.Count == 0;
     }
 

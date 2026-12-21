@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Playnite process details within their captured observation
+
+The existing process table and later detailed process query share no handle. Details newer than the existing capture start are unknown until a fresh coherent snapshot, and a wall-clock regression across capture refuses that observation; monotonic debounces and exact tracked owners remain. No extra process queries or controls are introduced. Actual managed watcher and tracker replay: 144/144; the same fixtures on the exact prior implementation passed 135/144. Native Toolhelp, Playnite, controllers, Gaming restoration and Windows: NOT RUN.
+
+Integration parent 6484ce7e.
+
 ## 2026-12-21 — Recheck the exact staged Wan speech package without rendering
 
 The explicit --verify-speech-package mode requires the preserved full-preparation receipt, exact canonical graph, image and PCM and all four existing pinned file lengths and digests. Native opens refuse redirected or deferred files; the cooperative bounded check writes nothing and its report explicitly excludes renderer/native execution. Focused source-linked checks: 84/84, including four simultaneously held fixture streams, same-size role swaps and malformed/legacy receipt refusals. The actual CLI built; Linux correctly returns BLOCKED/2 before reading inputs. Windows handle behavior, actual package, GPU, ComfyUI and produced video: NOT RUN.
