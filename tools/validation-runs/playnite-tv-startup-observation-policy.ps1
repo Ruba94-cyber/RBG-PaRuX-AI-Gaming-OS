@@ -324,3 +324,59 @@ function Close-PlayniteObservationProcesses {
     foreach ($process in $Lease) { $process.Dispose() }
     $Lease.Clear()
 }
+
+function Update-PlayniteNonTargetHotPlugObservation {
+    param(
+        [hashtable]$State,
+        [string[]]$Baseline,
+        [string]$ExpectedAddedDisplay,
+        [string]$ExcludedSelectedDisplay,
+        [string[]]$Before,
+        [string[]]$After,
+        [bool]$SamePaRuX,
+        [int]$PlayniteCount,
+        [double]$Started,
+        [double]$Completed,
+        [double]$Deadline
+    )
+
+    if (-not $SamePaRuX) { return 'NOT RUN:parux-hotplug-identity-changed' }
+    if ($Baseline.Count -eq 0 -or $ExpectedAddedDisplay -ieq $ExcludedSelectedDisplay -or
+        $ExpectedAddedDisplay -in $Baseline -or $ExcludedSelectedDisplay -in $Baseline) {
+        return 'NOT RUN:non-target-baseline-unavailable'
+    }
+    if (-not [double]::IsFinite($Started) -or -not [double]::IsFinite($Completed) -or
+        $Started -lt 0 -or $Completed -lt $Started -or $Completed - $Started -gt 1 -or
+        $Completed -ge $Deadline -or ($null -ne $State.last -and
+            ($Started -lt $State.last -or $Completed -le $State.last -or $Completed - $State.last -gt 1))) {
+        return 'NOT RUN:non-target-continuous-sampling-unavailable'
+    }
+
+    if ($ExcludedSelectedDisplay -in $Before -or $ExcludedSelectedDisplay -in $After) {
+        return 'NOT RUN:reviewed-excluded-alias-appeared'
+    }
+    if (@(Compare-Object $Baseline $Before).Count -ne 0 -or @(Compare-Object $Baseline $After).Count -ne 0) {
+        $allowed = @($Baseline) + $ExpectedAddedDisplay
+        if (@(Compare-Object $allowed $Before).Count -ne 0 -or @(Compare-Object $allowed $After).Count -ne 0) {
+            # A change in flight before any qualifying observation may be the correctly
+            # added display. Do not credit it or use its process list for attribution.
+            if ($null -eq $State.since -and $PlayniteCount -eq 0 -and
+                @(Compare-Object $Baseline $Before).Count -eq 0 -and
+                @(Compare-Object $allowed $After).Count -eq 0) {
+                $State.last = $Completed
+                return
+            }
+            return 'NOT RUN:non-target-topology-unconfirmed-or-changed'
+        }
+        $State.addedObserved = $true
+        if ($PlayniteCount -gt 0) { return 'FAIL:playnite-observed-with-only-the-reviewed-non-target-added' }
+        if ($null -eq $State.since) { $State.since = $Completed }
+    } else {
+        if ($null -ne $State.since) { return 'NOT RUN:non-target-topology-unconfirmed-or-changed' }
+        if ($PlayniteCount -gt 0) { return 'NOT RUN:playnite-observed-before-non-target-addition' }
+    }
+    $State.last = $Completed
+    if ($null -ne $State.since -and $Completed - $State.since -ge 15) {
+        return 'PASS:no-playnite-observed-in-bounded-non-target-dwell'
+    }
+}

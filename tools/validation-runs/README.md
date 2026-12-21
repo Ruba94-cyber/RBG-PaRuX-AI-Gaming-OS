@@ -599,7 +599,7 @@ pass rate, coverage, FPS or Windows/phone readiness from this rehearsal.
 
 ### Read-only Playnite TV observation
 
-Hot-plug, startup and controller switch/return are separate observations.
+Hot-plug, non-target hot-plug, startup and controller switch/return are separate observations.
 None of these commands starts or configures PaRuX, Playnite, games or displays.
 
 - **Hot-plug:** On an interactive Windows desktop, leave PaRuX running and
@@ -614,6 +614,30 @@ None of these commands starts or configures PaRuX, Playnite, games or displays.
   remain present, and window placement must then stay on the new display for
   three seconds. Display aliases and passive process observations do not prove
   physical identity or automatic launch attribution.
+- **Non-target hot-plug (negative control):** Use a controlled Windows
+  interactive session and review two distinct Windows display aliases for this
+  trial: the non-selected display expected to appear and the selected-TV alias
+  expected to stay absent. Leave the existing PaRuX selected-TV preference
+  configured; both aliases must be absent at baseline. Keep one PaRuX instance
+  running with Playnite closed. If either alias cannot be identified for this
+  trial, or Windows renumbers an alias, leave this result unconfirmed.
+
+  ```powershell
+  pwsh -File tools/validation-runs/watch-playnite-tv-connection.ps1 -Scenario NonTargetHotPlug -TargetDisplayDevice '\\.\DISPLAY2' -ExcludedSelectedDisplay '\\.\DISPLAY3' -ConfiguredForTest
+  ```
+
+  Substitute your reviewed aliases. At **ARMED**, connect only the non-selected
+  display. Do not start Playnite manually or change any other display. The exact
+  reviewed addition (no removals), same PaRuX instance and absence of either
+  Playnite process must remain coherent at observed samples for 15 seconds
+  after the first complete post-addition sample. Leave enough time within the
+  configured deadline. Playnite observed inside the exact wrong-target scope
+  is a failed observation. Ambiguous topology, an unobserved sampling gap or a
+  missing/mixed trial is NOT RUN. The receipt is bounded and passive: it does
+  not prove which hardware the alias belongs to, which option PaRuX applied,
+  attribution, or absence between samples. Run the separate positive
+  chosen-TV trial as well.
+
 - **PaRuX startup:** With the TV active, note its current Windows display alias
   from its PaRuX Console / TV display card (it can change between sessions).
   Choose the output in Playnite and enable the chosen-TV startup option in

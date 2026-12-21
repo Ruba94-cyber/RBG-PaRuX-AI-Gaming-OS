@@ -4,11 +4,12 @@ param(
     [ValidateRange(10, 180)]
     [int]$TimeoutSeconds = 45,
     [switch]$ConfiguredForTest,
-    [ValidateSet('HotPlug', 'PaRuXStartup', 'ControllerSwitchReturn')]
+    [ValidateSet('HotPlug', 'PaRuXStartup', 'ControllerSwitchReturn', 'NonTargetHotPlug')]
     [string]$Scenario = 'HotPlug',
     [Alias('TargetDisplayDevice')]
     [string]$StartupDisplayDevice,
-    [string]$ExpectedRemovedDisplay
+    [string]$ExpectedRemovedDisplay,
+    [string]$ExcludedSelectedDisplay
 )
 
 Set-StrictMode -Version Latest
@@ -36,6 +37,19 @@ if ($Scenario -eq 'PaRuXStartup') {
     $report.paRuXStartupObserved = $false
     $report.visibleWindowOnTarget = $false
     $report.windowsBootAndControllerAcceptance = 'NOT RUN'
+}
+
+if ($Scenario -eq 'NonTargetHotPlug') {
+    $report = [ordered]@{
+        schema = 1
+        scenario = 'reviewed-non-target-display-hotplug-observation'
+        status = 'NOT RUN'
+        reason = 'native-windows-interactive-session-required'
+        reviewedNonTargetAdditionObserved = $false
+        playniteObservedDuringReviewedAddition = $false
+        observationScope = 'bounded-sampled-process-absence-windows-display-aliases-only'
+        requiredDwellSeconds = 15
+    }
 }
 
 if ($Scenario -eq 'ControllerSwitchReturn') {
@@ -87,9 +101,19 @@ if ($expectsRemoval -and ($Scenario -ne 'HotPlug' -or
     $ExpectedRemovedDisplay -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$')) {
     Complete-Observation 'NOT RUN' 'expected-removal-requires-exact-hotplug-display-alias' 2
 }
+if ($Scenario -eq 'NonTargetHotPlug') {
+    if ($ExcludedSelectedDisplay -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$' -or
+        $ExcludedSelectedDisplay -ieq $StartupDisplayDevice -or $TimeoutSeconds -le 15) {
+        Complete-Observation 'NOT RUN' 'distinct-reviewed-non-target-and-excluded-aliases-and-post-add-time-required' 2
+    }
+} elseif ($PSBoundParameters.ContainsKey('ExcludedSelectedDisplay')) {
+    Complete-Observation 'NOT RUN' 'excluded-selected-alias-requires-non-target-scenario' 2
+}
 if (-not $ConfiguredForTest) {
     if ($Scenario -eq 'ControllerSwitchReturn') {
         Write-Information 'Open PaRuX and one authorized Playnite Desktop instance. Configure the chosen connected TV and the controller Switch binding beforehand. Rerun with -ConfiguredForTest and -TargetDisplayDevice. Do not open apps, launch a game, or change display configuration during observation.' -InformationAction Continue
+    } elseif ($Scenario -eq 'NonTargetHotPlug') {
+        Write-Information 'Leave PaRuX running and Playnite closed with both reviewed displays absent. Use the existing selected-TV preference and connect only the distinct non-selected display after ARMED.' -InformationAction Continue
     } elseif ($Scenario -eq 'PaRuXStartup') {
         Write-Information 'Choose the connected TV in PaRuX and in Playnite, enable only the PaRuX startup-on-TV option, disable standalone Playnite autostart and quit PaRuX and Playnite. Rerun with -ConfiguredForTest. At ARMED, start only PaRuX normally, with no launcher arguments.' -InformationAction Continue
     } else {
@@ -397,6 +421,9 @@ public static class ParuxPlayniteTvObservation
     }
     $paruxIdentity = Get-ObservedProcessIdentity $baselinePaRuX[0]
     $monitors = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+    if ($Scenario -eq 'NonTargetHotPlug' -and ($StartupDisplayDevice -in $monitors -or $ExcludedSelectedDisplay -in $monitors)) {
+        Complete-Observation 'NOT RUN' 'both-reviewed-display-aliases-must-be-absent-at-baseline' 2
+    }
     $expectedHotPlugDisplay = if ($expectsHotPlugTarget) { $StartupDisplayDevice } else { '' }
     $targetBaselineFailure = Get-PlayniteHotPlugTargetBaselineIssue $monitors $expectedHotPlugDisplay $ExpectedRemovedDisplay
     if ($targetBaselineFailure) { Complete-Observation 'NOT RUN' $targetBaselineFailure 2 }
@@ -413,6 +440,35 @@ public static class ParuxPlayniteTvObservation
         @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0 -or
         @(Get-ObservedPlaynite).Count -ne 0) {
         Complete-Observation 'NOT RUN' 'baseline-not-stable' 2
+    }
+
+    if ($Scenario -eq 'NonTargetHotPlug') {
+        $state = @{ since = $null; last = $null; addedObserved = $false }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Write-Information 'ARMED. Connect only the reviewed non-selected display; keep the selected TV absent and do not open Playnite manually.' -InformationAction Continue
+        while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+            Close-PlayniteObservationProcesses $processLease
+            Start-Sleep -Milliseconds 300
+            $started = $clock.Elapsed.TotalSeconds
+            $before = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+            $firstApp = @(Get-ObservedPaRuX)
+            $playnite = @(Get-ObservedPlaynite)
+            $lastApp = @(Get-ObservedPaRuX)
+            $after = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+            $sameApp = $firstApp.Count -eq 1 -and $lastApp.Count -eq 1 -and
+                (Get-ObservedProcessIdentity $firstApp[0]) -ceq $paruxIdentity -and
+                (Get-ObservedProcessIdentity $lastApp[0]) -ceq $paruxIdentity
+            $verdict = Update-PlayniteNonTargetHotPlugObservation $state $monitors $StartupDisplayDevice $ExcludedSelectedDisplay `
+                $before $after $sameApp $playnite.Count $started $clock.Elapsed.TotalSeconds $TimeoutSeconds
+            $report.reviewedNonTargetAdditionObserved = $state.addedObserved
+            if ($verdict) {
+                $status, $reason = $verdict -split ':', 2
+                $report.playniteObservedDuringReviewedAddition = $status -ceq 'FAIL'
+                $exitCodes = @{ 'PASS' = 0; 'FAIL' = 1; 'NOT RUN' = 2 }
+                Complete-Observation $status $reason $exitCodes[$status]
+            }
+        }
+        Complete-Observation 'NOT RUN' 'reviewed-non-target-dwell-not-complete-within-deadline' 2
     }
 
     if ($expectsRemoval) {

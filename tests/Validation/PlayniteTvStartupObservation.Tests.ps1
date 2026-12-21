@@ -512,3 +512,72 @@ Assert-Result 'HotPlug live PASS runs only through the final same-window confirm
     $source.Contains('Get-ObservedStartupWindow $process $identity $tv') -and
     $source.Contains('Get-ObservedStartupWindow $runningPlaynite[0] $identity $tv') -and
     -not $source.Contains("Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor'")) $true
+
+# Direct passive non-target playback, never start the native observer.
+$selectedAliasCheck = $observerAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Inotmatch -and
+        $node.Left.Extent.Text -ceq '$ExcludedSelectedDisplay'
+}, $true)
+Assert-Result 'Explicit excluded alias uses the same canonical Windows alias syntax' (
+    $null -ne $selectedAliasCheck -and $selectedAliasCheck.Right.SafeGetValue() -ceq $aliasPattern) $true
+
+function New-NonTargetFixtureState { @{ since = $null; last = $null; addedObserved = $false } }
+function Read-NonTargetFixture {
+    param([hashtable]$State, [string[]]$Before = @('base','added'), [string[]]$After = @('base','added'),
+        [double]$Started = 1, [double]$Completed = 1.1, [int]$Processes = 0,
+        [bool]$SamePaRuX = $true, [double]$Deadline = 45,
+        [string[]]$Baseline = @('base'))
+    Update-PlayniteNonTargetHotPlugObservation $State $Baseline 'added' 'excluded' $Before $After `
+        $SamePaRuX $Processes $Started $Completed $Deadline
+}
+$initialNegative = New-NonTargetFixtureState
+Assert-Result 'Non-target absence with no observed addition does not count' (
+    Read-NonTargetFixture $initialNegative -Before @('base') -After @('base')) $null
+Assert-Result 'Coherent in-flight reviewed addition earns no dwell' (
+    Read-NonTargetFixture $initialNegative -Before @('base') -After @('base','added') -Started 1.3 -Completed 1.4) $null
+Assert-Result 'In-flight addition was not confirmed' $initialNegative.addedObserved $false
+Assert-Result 'A complete same-scope sample starts the clock' (
+    Read-NonTargetFixture $initialNegative -Started 1.6 -Completed 1.7) $null
+Assert-Result 'Only the reviewed non-target addition was observed' $initialNegative.addedObserved $true
+for ($i = 1; $i -lt 30; $i++) {
+    Assert-Result "Non-target half-second sample $i cannot pass early" (
+        Read-NonTargetFixture $initialNegative -Started (1.6 + $i / 2.0) -Completed (1.7 + $i / 2.0)) $null
+}
+Assert-Result '15 seconds of coherent samples qualifies only bounded absence' (
+    Read-NonTargetFixture $initialNegative -Started 16.6 -Completed 16.7) 'PASS:no-playnite-observed-in-bounded-non-target-dwell'
+Assert-Result 'A confirmed process on the exact wrong-target scope contradicts the observation' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Processes 1) 'FAIL:playnite-observed-with-only-the-reviewed-non-target-added'
+Assert-Result 'A process before the wrong-target addition is ambiguous' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Before @('base') -After @('base') -Processes 1) 'NOT RUN:playnite-observed-before-non-target-addition'
+Assert-Result 'A selected alias even in just the second bracket invalidates attribution' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -After @('base','added','excluded') -Processes 1) 'NOT RUN:reviewed-excluded-alias-appeared'
+Assert-Result 'A different new alias cannot supply this observation' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Before @('base','other') -After @('base','other')) 'NOT RUN:non-target-topology-unconfirmed-or-changed'
+Assert-Result 'A removed companion disqualifies this one-addition lane' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Before @('added') -After @('added')) 'NOT RUN:non-target-topology-unconfirmed-or-changed'
+Assert-Result 'A reviewed alias already in the baseline is disqualified' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Baseline @('base','added')) 'NOT RUN:non-target-baseline-unavailable'
+Assert-Result 'Process observation by a replaced PaRuX instance cannot pass or fail' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -SamePaRuX $false -Processes 1) 'NOT RUN:parux-hotplug-identity-changed'
+Assert-Result 'An overlong sample cannot count even with matching alias brackets' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Completed 2.1) 'NOT RUN:non-target-continuous-sampling-unavailable'
+Assert-Result 'A reached deadline cannot confirm' (
+    Read-NonTargetFixture (New-NonTargetFixtureState) -Deadline 1.1) 'NOT RUN:non-target-continuous-sampling-unavailable'
+Assert-Result 'A post-add unobserved gap is not credited' (
+    Read-NonTargetFixture @{ since = 1.1; last = 1.1; addedObserved = $true } -Started 2.5 -Completed 2.6) 'NOT RUN:non-target-continuous-sampling-unavailable'
+Assert-Result 'A replaced topology cannot merely restart a positive witness' (
+    Read-NonTargetFixture @{ since = 1.1; last = 1.1; addedObserved = $true } -Started 1.3 -Completed 1.4 -Before @('base') -After @('base')) 'NOT RUN:non-target-topology-unconfirmed-or-changed'
+Assert-Result 'A backward clock cannot complete a dwell' (
+    Read-NonTargetFixture @{ since = 1.1; last = 2; addedObserved = $true } -Started 1.8 -Completed 1.9) 'NOT RUN:non-target-continuous-sampling-unavailable'
+
+$productionScope = $source.Substring($source.IndexOf('$state = @{ since = $null; last = $null; addedObserved = $false }'))
+$productionScope = $productionScope.Substring(0,$productionScope.IndexOf('if ($expectsRemoval)'))
+$readBefore = $productionScope.IndexOf('$before = @([ParuxPlayniteTvObservation]::ActiveMonitors())')
+$processRead = $productionScope.IndexOf('$playnite = @(Get-ObservedPlaynite)')
+$readAfter = $productionScope.IndexOf('$after = @([ParuxPlayniteTvObservation]::ActiveMonitors())')
+$verdictRead = $productionScope.IndexOf('Update-PlayniteNonTargetHotPlugObservation $state $monitors')
+Assert-Result 'Live non-target lane brackets the process inventory and uses exactly the tested policy' (
+    $readBefore -ge 0 -and $processRead -gt $readBefore -and $readAfter -gt $processRead -and $verdictRead -gt $readAfter -and
+    -not $productionScope.Contains("Complete-Observation 'PASS'")) $true

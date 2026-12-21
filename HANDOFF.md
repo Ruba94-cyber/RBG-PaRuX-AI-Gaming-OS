@@ -1,3 +1,9 @@
+## 2026-12-21 — Add a passive non-target display control for Playnite startup
+
+The existing observer gains an opt-in case for the exact reviewed different display alias only, with one addition, no removals, same PaRuX instance, bracketed topology and fifteen seconds of coherent samples. A witnessed contradiction fails and gaps or ambiguous observation remain NOT RUN. Existing positive paths and the physical device attribution boundary are unchanged. Actual linked policy/wrapper and inherited portable controls 190/190; exact old inherited 141/141 but lacks the new wiring. No application, display or driver operations, and no native Windows/Playnite run.
+
+Integration parent c30dca07.
+
 ## 2026-12-21 — Keep Playnite Locate and display restore reachable at narrow sizes
 
 Use the existing measured action panel for streaming start/stop and let Locate follow its width-constrained path field vertically, preserving existing identities, event handlers, tab order and settings. Actual source-linked layout/card and inert callback tests 42/42 versus 24/42 prior; four contracts and two syntax passes. No launch, streaming or system changes made; Windows/WinUI/DPI and actual Playnite/display remain NOT RUN.
