@@ -24,7 +24,8 @@ public sealed class MediaIdleReleaseServiceTests
         public readonly MediaIdleReleaseService Service;
 
         public Rig(Func<DateTime>? utcNow = null, Func<Func<bool>>? captureEpoch = null,
-            Func<Func<bool>?>? captureDrain = null)
+            Func<Func<bool>?>? captureDrain = null, Func<CancellationToken>? captureGamingCancellation = null,
+            Func<Task, CancellationToken, Task>? waitDelay = null)
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
@@ -51,11 +52,12 @@ public sealed class MediaIdleReleaseServiceTests
                         Durations.Add(delay);
                         Delays.Add(tcs);
                     }
-                    return tcs.Task.WaitAsync(ct);
+                    return waitDelay is null ? tcs.Task.WaitAsync(ct) : waitDelay(tcs.Task, ct);
                 },
                 utcNow ?? (() => DateTime.UtcNow),
                 MediaIdleReleaseService.IdleExpiry, captureEpoch, Coordinator.ReadExplicitMediaStartProof,
-                captureDrain is null ? null : Coordinator.ReadPassiveAssistantDrainProof));
+                captureDrain is null ? null : Coordinator.ReadPassiveAssistantDrainProof,
+                CaptureGamingCancellation: captureGamingCancellation));
             if (captureDrain is not null) Coordinator.RegisterPassiveAssistantDrainCapture(captureDrain);
             Coordinator.MediaLeaseChanged += Service.OnLeaseChanged;
         }
@@ -1030,6 +1032,98 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal("gpu-busy", rig.Service.Snapshot().NotAttemptedReason);
         Assert.Null(status.CachedModelsReleased);
         Assert.Null(status.AssistantUnloaded);
+    }
+
+    [Theory]
+    [InlineData("initial", 0, null)]
+    [InlineData("admission-retry", 0, null)]
+    [InlineData("assistant-retry", 1, true)]
+    public async Task Gaming_epoch_cancels_the_exact_wait_without_elapsed_time_or_repeating_cleanup(
+        string phase, int expectedFree, bool? cache)
+    {
+        using var oldEpoch = new CancellationTokenSource();
+        using var desktopEpoch = new CancellationTokenSource();
+        CancellationToken epoch = oldEpoch.Token;
+        var rig = new Rig(captureGamingCancellation: () => epoch) { AssistantResult = true };
+        int retries = 0;
+        if (phase == "assistant-retry")
+            rig.AssistantAttempt = () => MediaIdleReleaseService.AssistantReleaseAttempt.BusySlotsBeforeStop(_ =>
+            {
+                retries++;
+                return Task.FromResult(new MediaIdleReleaseService.AssistantReleaseAttempt(true));
+            });
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        long? cycle = rig.Service.Snapshot().Cycle;
+        Task retired = rig.Service.WhenIdleForTests();
+        using var reader = phase == "admission-retry"
+            ? await rig.Coordinator.AcquireTextAsync("chat", default) : null;
+        var originalDelay = await rig.WaitForDelayAsync(0);
+        if (phase != "initial") originalDelay.SetResult();
+        var interrupted = await rig.WaitForDelayAsync(phase == "initial" ? 0 : 1);
+
+        rig.Gaming = true;
+        oldEpoch.Cancel();
+        epoch = desktopEpoch.Token;
+        rig.Gaming = false;
+        Assert.Equal("skipped", rig.Service.Snapshot().State);
+        await retired.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(interrupted.Task.IsCompleted);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("skipped", status.State);
+        Assert.Equal(cycle, status.Cycle);
+        Assert.Equal(cache, status.CachedModelsReleased);
+        Assert.Null(status.AssistantUnloaded);
+        Assert.Equal(expectedFree, rig.FreeCalls);
+        Assert.Equal(expectedFree, rig.AssistantCalls);
+        Assert.Equal(0, retries);
+    }
+
+    [Fact]
+    public async Task An_old_gaming_cancellation_continuation_cannot_retire_a_new_media_timer()
+    {
+        using var firstEpoch = new CancellationTokenSource();
+        using var desktopEpoch = new CancellationTokenSource();
+        CancellationToken epoch = firstEpoch.Token;
+        var observedCancellation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restoreContinuation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task HoldCancellation(Task delay, CancellationToken token)
+        {
+            try { await delay.WaitAsync(token); }
+            catch (OperationCanceledException)
+            {
+                observedCancellation.TrySetResult();
+                await restoreContinuation.Task;
+                throw;
+            }
+        }
+        var rig = new Rig(captureGamingCancellation: () => epoch, waitDelay: HoldCancellation) { AssistantResult = true };
+        await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+        var retired = rig.Service.WhenIdleForTests();
+        var oldDelay = await rig.WaitForDelayAsync(0);
+        firstEpoch.Cancel();
+        epoch = desktopEpoch.Token;
+        try
+        {
+            await observedCancellation.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal("skipped", rig.Service.Snapshot().State);
+            await using (await rig.Coordinator.AcquireAsync("media:image", default)) { }
+            var successor = rig.Service.Snapshot();
+            var successorDelay = await rig.WaitForDelayAsync(1);
+            restoreContinuation.TrySetResult();
+            await retired.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(successor, rig.Service.Snapshot());
+            Assert.Equal("armed", successor.State);
+            Assert.False(oldDelay.Task.IsCompleted);
+            Assert.Equal(0, rig.FreeCalls);
+            Assert.Equal(0, rig.AssistantCalls);
+            successorDelay.SetResult();
+            await rig.Service.WhenIdleForTests().WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal("released", rig.Service.Snapshot().State);
+            Assert.Equal(successor.Cycle, rig.Service.Snapshot().Cycle);
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.Equal(1, rig.AssistantCalls);
+        }
+        finally { restoreContinuation.TrySetResult(); }
     }
 
     [Fact]

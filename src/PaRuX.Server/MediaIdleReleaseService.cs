@@ -112,9 +112,9 @@ public sealed class MediaIdleReleaseService
     {
         lock (_gate)
         {
-            // A historical acknowledgement may still be true, but Gaming makes it
-            // unusable as passive-only evidence for whole-adapter recovery.
-            if (_status.State is "released" or "partially-released"
+            // Do not display a retired timer as armed while cancellation settles.
+            // Historical acknowledgements are not passive-only recovery evidence.
+            if (_status.State is "armed" or "released" or "partially-released"
                 && _gamingEpochRetired?.Invoke() == true)
                 return _status with { State = "skipped", Message = GamingInterruptedObservation, ExitedAssistant = null };
             return _status;
@@ -354,7 +354,7 @@ public sealed class MediaIdleReleaseService
 
         try
         {
-            await _hooks.Delay(_hooks.IdleExpiry, timer.Token).ConfigureAwait(false);
+            if (!await WaitBeforeFurtherWork(_hooks.IdleExpiry, null).ConfigureAwait(false)) return;
             // Idle eviction must never join the writer-priority generation queue. Retry only
             // busy admission, not a release that already ran and returned an unconfirmed result.
             MediaExecutionCoordinator.Lease? acquired;
@@ -387,7 +387,7 @@ public sealed class MediaIdleReleaseService
                     break;
                 }
 
-                await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
+                if (!await WaitBeforeFurtherWork(BusyRetryDelay, null).ConfigureAwait(false)) return;
             }
 
             bool freed = false;
@@ -425,7 +425,7 @@ public sealed class MediaIdleReleaseService
             {
                 // Do not hold maintenance capacity while the foreground
                 // transition settles. Re-admit the same ended job, never ComfyUI.
-                await _hooks.Delay(BusyRetryDelay, timer.Token).ConfigureAwait(false);
+                if (!await WaitBeforeFurtherWork(BusyRetryDelay, freed).ConfigureAwait(false)) return;
                 if (!CanContinue(GamingInterruptedObservation, freed)) return;
                 var admission = _hooks.TryAcquireLease(endedTransition);
                 if (admission.Outcome is MediaExecutionCoordinator.IdleReleaseAdmission.Superseded
@@ -512,6 +512,30 @@ public sealed class MediaIdleReleaseService
                 {
                     Publish(timer, "skipped", GamingInterruptedObservation);
                     return null;
+                }
+            }
+
+            async Task<bool> WaitBeforeFurtherWork(TimeSpan delay, bool? cache)
+            {
+                if (!gamingCancellation.CanBeCanceled)
+                {
+                    await _hooks.Delay(delay, timer.Token).ConfigureAwait(false);
+                    return true;
+                }
+
+                // Retire idle waits, not cache requests or an already admitted
+                // assistant probe/stop. Those keep their exact action fences.
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, gamingCancellation);
+                try
+                {
+                    wait.Token.ThrowIfCancellationRequested();
+                    await _hooks.Delay(delay, wait.Token).ConfigureAwait(false);
+                    return true;
+                }
+                catch (OperationCanceledException) when (!timer.IsCancellationRequested && gamingCancellation.IsCancellationRequested)
+                {
+                    Publish(timer, "skipped", GamingInterruptedObservation, cache);
+                    return false;
                 }
             }
 

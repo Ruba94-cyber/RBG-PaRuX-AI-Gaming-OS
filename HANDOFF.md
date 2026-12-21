@@ -1,3 +1,9 @@
+## 2026-12-21 — Retire the exact passive 4B wait when Gaming interrupts it
+
+The existing passive 4B initial and retry waits now stop when their captured Gaming epoch retires. Unrelated or later cycles cannot inherit the cancelled continuation, and native cache or assistant actions already in progress keep their prior independent custody. An earlier confirmed cache acknowledgement stays distinct from assistant unloading. Replayed 128 linked service, coordinator and passive release cases with managed synthetic timers (124 before, four new reds). Native Windows, real process exit and VRAM recovery: NOT RUN.
+
+Integration parent 5f5a7abd.
+
 ## 2026-12-21 — Compare an exact numbered reference with a saved scene still
 
 A localized ordinary Chat command selects one exact numbered existing reference and one exact saved scene still for side-by-side review. The same ordinary durable chat row and selected file evidence must be verified before and after bounded reads, and stale, changed, private or replaced evidence refuses. It does not re-pin, edit, render or infer a causal link. Replayed 194 actual linked and synthetic PNG and SQLite fixtures; exact differential 178 after versus 175 plus three targeted refusals before. Native Windows, WinUI/WIC and inference: NOT RUN.
