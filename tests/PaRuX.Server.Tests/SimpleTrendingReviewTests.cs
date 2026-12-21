@@ -35,6 +35,112 @@ public sealed class SimpleTrendingReviewTests
             candidates.ToDictionary(c => c.Key, Row));
     }
 
+    [Fact]
+    public async Task Other_installed_uses_exact_saved_measurements_without_treating_the_file_as_Trending()
+    {
+        var (catalog, rows) = Fixture();
+        var candidate = catalog.Candidates[0];
+        candidate.DiscoveryCohorts = ["new"];
+        catalog.BroadRefreshFailed = true; // No usable Trending comparison.
+        Assert.Null(SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        var options = Assert.IsType<SimpleTrendingReview>(SimpleTrendingReview.CaptureOtherInstalledOptions(
+            catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.False(options.IsTrending);
+        Assert.Equal(new[] { "fixture/model-a · a.gguf" }, options.Labels);
+        var selected = Assert.IsType<SimpleTrendingReview>(options.Select([0]));
+        Assert.False(selected.IsTrending);
+
+        int reads = 0;
+        var measured = Now.AddDays(-2);
+        var summary = await selected.CompareAsync(true, () => selected.Matches(catalog, Now, rows.GetValueOrDefault),
+            (requests, _) =>
+            {
+                reads++;
+                var request = Assert.Single(requests);
+                Assert.Equal(candidate.Key, request.CandidateKey);
+                Assert.Equal("a.gguf", request.ManagedFileName);
+                Assert.Equal(candidate.DeclaredSha256, request.ReviewedPublisherSha256);
+                Assert.Equal(128L, request.ReviewedPublisherSizeBytes);
+                return Task.FromResult(new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+                    [new(candidate.Key, false, 24, measured, true) { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(request) },
+                     new(new string('f', 64), true, 12, measured, false)],
+                    Now, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+                    CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, candidate.Key));
+            }, false, default, utcNow: () => Now);
+        Assert.Contains("24 tok/s", summary);
+        Assert.Equal(1, reads);
+    }
+
+    [Theory]
+    [InlineData("non-trending", true)]
+    [InlineData("exact-only", true)]
+    [InlineData("boundary", true)]
+    [InlineData("expired", false)]
+    [InlineData("future", false)]
+    [InlineData("unknown-cohort", false)]
+    [InlineData("trending", false)]
+    [InlineData("alias-sha", false)]
+    [InlineData("duplicate-key", false)]
+    [InlineData("unlisted", false)]
+    [InlineData("ignored", false)]
+    [InlineData("stale", false)]
+    [InlineData("size", false)]
+    [InlineData("missing-row", false)]
+    [InlineData("nonstandard", false)]
+    public void Other_installed_requires_a_current_exact_unambiguous_Standard_file(string condition, bool eligible)
+    {
+        var (catalog, rows) = Fixture();
+        var candidate = catalog.Candidates[0];
+        candidate.DiscoveryCohorts = ["new"];
+        switch (condition)
+        {
+            case "exact-only": candidate.DiscoveryCohorts = []; break;
+            case "boundary": candidate.LastSeenUtc = Now.AddHours(-24); break;
+            case "expired": candidate.LastSeenUtc = Now.AddHours(-24).AddTicks(-1); break;
+            case "future": candidate.LastSeenUtc = Now.AddTicks(1); break;
+            case "unknown-cohort": candidate.DiscoveryCohorts = ["contradictory"]; break;
+            case "trending": candidate.DiscoveryCohorts = ["new", "trending"]; break;
+            case "alias-sha": catalog.Candidates[1].DeclaredSha256 = candidate.DeclaredSha256; break;
+            case "duplicate-key": catalog.Candidates.Add(candidate); break;
+            case "unlisted": candidate.PublicUngatedVerified = false; break;
+            case "ignored": candidate.IgnoredUtc = Now; break;
+            case "stale": candidate.Disposition = "stale"; break;
+            case "size": candidate.DeclaredSizeBytes = 127; break;
+            case "nonstandard": candidate.DeclaredPipelineTag = "feature-extraction"; break;
+        }
+        rows[candidate.Key] = Row(candidate);
+        if (condition == "missing-row") rows.Remove(candidate.Key);
+        Assert.Equal(eligible, SimpleTrendingReview.CaptureOtherInstalledOptions(
+            catalog, Now, Peer, rows.GetValueOrDefault) is not null);
+    }
+
+    [Fact]
+    public async Task Other_installed_cannot_publish_after_selection_changes_during_read()
+    {
+        var (catalog, rows) = Fixture();
+        var candidate = catalog.Candidates[0];
+        candidate.DiscoveryCohorts = ["recently_updated"];
+        var options = Assert.IsType<SimpleTrendingReview>(SimpleTrendingReview.CaptureOtherInstalledOptions(
+            catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Null(options.Select([]));
+        Assert.Null(options.Select([0, 0]));
+        var selected = Assert.IsType<SimpleTrendingReview>(options.Select([0]));
+        int reads = 0;
+        Task<CandidateMeasuredShortlistRead> Read(
+            IReadOnlyList<CandidateUtilityComparisonRequest> requests, CancellationToken _)
+        {
+            reads++;
+            candidate.DiscoveryCohorts = ["trending"];
+            return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                [], null, null, null, null));
+        }
+        bool IsCurrent() => selected.Matches(catalog, Now, rows.GetValueOrDefault);
+        Assert.Null(await selected.CompareAsync(false, IsCurrent, Read, false, default));
+        Assert.Null(await selected.CompareAsync(true, IsCurrent, Read, false, default));
+        Assert.Equal(1, reads);
+        Assert.False(IsCurrent());
+    }
+
     [Theory]
     [InlineData("weights/text-draft-head.gguf")]
     [InlineData("weights/Draft/plain-name.gguf")]

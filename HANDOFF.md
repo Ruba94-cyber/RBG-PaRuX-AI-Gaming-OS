@@ -1,3 +1,9 @@
+## 2026-12-21 — Compare saved measurements for installed Chat models outside Trending
+
+The existing Simple Start exposes a distinct bounded non-Trending installed picker. Fresh exact publisher identities, installed pins and same attested Core are required throughout. The ordinary measured comparison returns its existing reviewed outcome or NoWinner; Trending continues independently. No default selection, unsolicited Core start, benchmark, download, activation, recommendation or AUTO change. Focused source-linked checks: 661/661 versus exact inherited 637/637; unchanged Core measured shortlist fixtures 76/76. Native WinUI, live publisher, actual GPU timings and release: NOT RUN.
+
+Integration parent 42cc1bc7.
+
 ## 2026-12-21 — Open the exact containing saved hunk from a Coding search result
 
 The bounded in-memory snapshot joins the selected owned match to its original hunk and page and preserves the current before/after display choice. Unscoped multi-file, stale/foreign or retired results cannot dispatch; no live source read, Apply, Git or source scope change. Actual focused managed and extracted review callbacks 167/167, same matrix 160/167 on the earlier code. Five sources parse. Native WinUI, accessibility and Windows acceptance: NOT RUN.

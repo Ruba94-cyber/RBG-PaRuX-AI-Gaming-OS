@@ -12,16 +12,19 @@ internal sealed class SimpleTrendingReview
 {
     private readonly GeneralChatCandidateReview[] _rows;
     private int _consumed;
+    internal bool IsTrending { get; }
     internal DateTime ObservedUtc { get; }
     internal WorkflowQueueIdentity Peer { get; }
     internal IEnumerable<string> Labels => _rows.Select(row => row.File.RepoId + " · " + row.File.LocalFile.FileName);
     internal GeneralChatCandidateReview? ReviewedAt(int index) => index >= 0 && index < _rows.Length ? _rows[index] : null;
 
-    private SimpleTrendingReview(DateTime observed, WorkflowQueueIdentity peer, GeneralChatCandidateReview[] rows)
+    private SimpleTrendingReview(DateTime observed, WorkflowQueueIdentity peer, GeneralChatCandidateReview[] rows,
+        bool isTrending = true)
     {
         ObservedUtc = observed;
         Peer = peer;
         _rows = rows;
+        IsTrending = isTrending;
     }
 
     internal SimpleTrendingReview? Select(IReadOnlyList<int> indices)
@@ -29,7 +32,7 @@ internal sealed class SimpleTrendingReview
         if (indices.Count is < 1 or > 2 || indices.Distinct().Count() != indices.Count
             || indices.Any(index => index < 0 || index >= _rows.Length))
             return null;
-        return new(ObservedUtc, Peer, indices.Select(index => _rows[index]).ToArray());
+        return new(ObservedUtc, Peer, indices.Select(index => _rows[index]).ToArray(), IsTrending);
     }
 
     internal static DateTime? CurrentObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
@@ -93,6 +96,46 @@ internal sealed class SimpleTrendingReview
         return rows.Count == 0 ? null : new(observation, peer, rows.ToArray());
     }
 
+    // Non-Trending review uses the age of the exact publisher row, never the age of a
+    // different repository or the breadth/health of the unrelated Trending feed.
+    private static DateTime? CurrentInstalledCatalog(ModelDiscoveryCatalog? catalog, DateTime nowUtc) =>
+        catalog?.LastSuccessUtc is { Kind: DateTimeKind.Utc } observed
+        && nowUtc.Kind == DateTimeKind.Utc && observed > DateTime.UnixEpoch
+        && observed <= nowUtc && nowUtc - observed <= TimeSpan.FromHours(24) ? observed : null;
+
+    internal static SimpleTrendingReview? CaptureOtherInstalledOptions(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read)
+    {
+        if (CurrentInstalledCatalog(catalog, nowUtc) is not { } observation) return null;
+        var rows = catalog!.Candidates.GroupBy(candidate => candidate.Key, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Single())
+            .OrderBy(candidate => candidate.RepoId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(candidate => candidate.RepoFilePath, StringComparer.Ordinal)
+            .ThenBy(candidate => candidate.Key, StringComparer.Ordinal)
+            .Select(candidate => ReadCurrentOtherInstalled(catalog, candidate, nowUtc, read))
+            .OfType<GeneralChatCandidateReview>().Take(6).ToArray();
+        return rows.Length == 0 ? null : new(observation, peer, rows, isTrending: false);
+    }
+
+    private static GeneralChatCandidateReview? ReadCurrentOtherInstalled(ModelDiscoveryCatalog catalog,
+        ModelDiscoveryCandidate candidate, DateTime nowUtc, Func<string, GeneralChatCandidateReview?> read)
+    {
+        if (candidate is not { Lifecycle: "Candidate", Disposition: "active", IgnoredUtc: null,
+                DiscoveryCohorts: { } cohorts } || !ModelDiscoveryObservation.IsValidBroadCohortObservation(cohorts)
+            || cohorts.Contains("trending", StringComparer.Ordinal)
+            || ModelDiscoveryObservation.CandidateMetadataUtc(catalog, candidate, nowUtc) is not { } seen
+            || seen <= DateTime.UnixEpoch || nowUtc - seen > TimeSpan.FromHours(24)
+            || CandidateManualChatReview.Eligible(candidate, read(candidate.Key), nowUtc) is not { } row
+            || !new CandidateUtilityReviewedPublisherPin(row.File.Sha256, row.File.LocalFile.SizeBytes).IsValid()
+            || candidate.DeclaredSizeBytes != row.File.LocalFile.SizeBytes)
+            return null;
+
+        // A second publisher identity using the same bytes must not alias a picker option.
+        return catalog.Candidates.Any(other => !ReferenceEquals(other, candidate) && other.IgnoredUtc is null
+            && string.Equals(other.DeclaredSha256, row.File.Sha256, StringComparison.OrdinalIgnoreCase))
+            ? null : row;
+    }
+
     internal static SimpleTrendingReview? CaptureEvaluatedFile(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
         WorkflowQueueIdentity peer, GeneralChatCandidateReview expected, Func<string, GeneralChatCandidateReview?> read)
     {
@@ -111,11 +154,14 @@ internal sealed class SimpleTrendingReview
     internal bool Matches(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
         Func<string, GeneralChatCandidateReview?> read)
     {
-        if (CurrentObservation(catalog, nowUtc) != ObservedUtc) return false;
+        if ((IsTrending ? CurrentObservation(catalog, nowUtc) : CurrentInstalledCatalog(catalog, nowUtc)) != ObservedUtc)
+            return false;
         foreach (var row in _rows)
         {
             var candidates = catalog!.Candidates.Where(c => c.Key == row.File.CandidateKey).Take(2).ToArray();
-            if (candidates.Length != 1 || ReadCurrent(catalog!, candidates[0], ObservedUtc, nowUtc, read) != row)
+            if (candidates.Length != 1 || (IsTrending
+                ? ReadCurrent(catalog!, candidates[0], ObservedUtc, nowUtc, read)
+                : ReadCurrentOtherInstalled(catalog!, candidates[0], nowUtc, read)) != row)
                 return false;
         }
         return true;

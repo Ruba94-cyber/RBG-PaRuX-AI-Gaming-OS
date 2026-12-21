@@ -22,12 +22,20 @@ public sealed partial class ModelHubView
         var panel = new StackPanel { Spacing = 4 };
         var button = new Button
         {
-            Content = T("Compare saved Chat measurements…", "Confronta misure Chat salvate…"),
+            Content = T("Compare saved Trending Chat measurements…", "Confronta misure Chat salvate dalle Tendenze…"),
             MinHeight = 40
         };
         AutomationProperties.SetAutomationId(button, "ModelHub_Start_CompareSavedTrending");
         button.Click += async (_, _) => await ReviewSimpleTrendingAsync(button);
         panel.Children.Add(button);
+        var otherInstalled = new Button
+        {
+            Content = T("Compare other installed Chat models…", "Confronta altri modelli Chat installati…"),
+            MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(otherInstalled, "ModelHub_Start_CompareOtherInstalledChat");
+        otherInstalled.Click += async (_, _) => await ReviewSimpleTrendingAsync(otherInstalled, otherInstalled: true);
+        panel.Children.Add(otherInstalled);
         panel.Children.Add(BuildSimpleEvaluationButton());
         _simpleTrendingResult = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(_simpleTrendingResult);
@@ -43,13 +51,16 @@ public sealed partial class ModelHubView
         RetireSimpleEvaluation();
     }
 
-    private async Task ReviewSimpleTrendingAsync(Button source, SimpleEvaluationComparison? completed = null)
+    private async Task ReviewSimpleTrendingAsync(Button source, SimpleEvaluationComparison? completed = null,
+        bool otherInstalled = false)
     {
-        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || XamlRoot is not { } root || _simpleTrendingResult is not { } result)
+        if ((otherInstalled && completed is not null) || _simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || XamlRoot is not { } root || _simpleTrendingResult is not { } result)
             return;
         bool OwnsStart() => !_isAdvancedMode && !CorporateMode.IsActive && _activeTab == ModelHubTab.Start
             && IsLoaded && Visibility == Visibility.Visible && source.IsLoaded && ReferenceEquals(root, XamlRoot)
-            && ReferenceEquals(root, source.XamlRoot);
+            && ReferenceEquals(root, source.XamlRoot)
+            && (!otherInstalled || (ReferenceEquals(result, _simpleTrendingResult)
+                && _simpleTrendingPanel?.Children.Contains(source) == true));
         if (!OwnsStart()) return;
         result.Text = string.Empty;
         if (_refreshBusy || _catalogStale || TryGetShortlistInventoryPeer() is not { } peer
@@ -65,14 +76,20 @@ public sealed partial class ModelHubView
             && completed.Receipt == _simpleEvaluationReceipt && completed.Receipt.Peer == peer;
         if (!OwnsCompletedStatus()) return;
         var offered = completed is null
-            ? SimpleTrendingReview.CaptureBatchOptions(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview)
+            ? otherInstalled
+                ? SimpleTrendingReview.CaptureOtherInstalledOptions(_discoveryCatalog, DateTime.UtcNow, peer,
+                    GetCandidateManualChatReview)
+                : SimpleTrendingReview.CaptureBatchOptions(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview)
             : SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, peer,
                 completed.File, GetCandidateManualChatReview);
         if (offered is null)
         {
             result.Text = completed is null
-                ? T("No current installed Standard shortlist from Trending. No comparison was made.",
-                    "Nessuna selezione Standard installata dalle Tendenze correnti. Nessun confronto eseguito.")
+                ? otherInstalled
+                    ? T("No other installed Standard Chat file has a current verified publisher listing. No comparison was made.",
+                        "Nessun altro file Chat Standard installato ha una scheda verificata e attuale. Nessun confronto eseguito.")
+                    : T("No current installed Standard shortlist from Trending. No comparison was made.",
+                        "Nessuna selezione Standard installata dalle Tendenze correnti. Nessun confronto eseguito.")
                 : T("The evaluated file or its Trending observation is no longer current. No comparison was made.",
                     "Il file valutato o la sua osservazione tra le Tendenze non è più attuale. Nessun confronto eseguito.");
             return;
@@ -99,10 +116,15 @@ public sealed partial class ModelHubView
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close
             };
-            AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_SavedTrendingReview");
+            AutomationProperties.SetAutomationId(dialog, otherInstalled
+                ? "ModelHub_Start_OtherInstalledChatReview" : "ModelHub_Start_SavedTrendingReview");
             Func<SimpleTrendingReview?> reviewedSelection;
             string description = T("Compare the selected exact installed files against the currently verified reference. This does not start an evaluation, choose a model for Chat, download anything or change routing.",
                 "Confronta i file installati selezionati con il riferimento verificato al momento. Non avvia valutazioni, non sceglie un modello per la chat, non scarica nulla e non cambia l’instradamento.");
+            if (otherInstalled)
+                description += "\n\n" + T(
+                    "Shows up to six eligible non-Trending files with publisher evidence from the past 24 hours. Measurements are saved results, not a live benchmark.",
+                    "Mostra fino a sei file idonei fuori dalle Tendenze con dati verificati del publisher delle ultime 24 ore. Le misure sono salvate, non un benchmark dal vivo.");
             if (completed is null)
                 reviewedSelection = BuildSavedTrendingPicker(dialog, offered, description);
             else
@@ -125,7 +147,7 @@ public sealed partial class ModelHubView
             Task<CandidateMeasuredShortlistRead> ReadComparison(
                 IReadOnlyList<CandidateUtilityComparisonRequest> requests,
                 CancellationToken cancel) => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, review.Peer,
-                    cancel, trending: true);
+                    cancel, trending: review.IsTrending);
             string? summary = completed is null
                 ? await review.CompareAsync(true, ReviewCurrent, ReadComparison, StartItalian, operation.Token)
                 : await completed.CompareAsync(true, review, ReviewCurrent,
@@ -148,7 +170,7 @@ public sealed partial class ModelHubView
         var first = new ComboBox
         {
             Header = T("First file", "Primo file"), ItemsSource = labels,
-            SelectedIndex = labels.Length == 1 ? 0 : -1,
+            SelectedIndex = offered.IsTrending && labels.Length == 1 ? 0 : -1,
             MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var second = new ComboBox
@@ -157,8 +179,10 @@ public sealed partial class ModelHubView
             ItemsSource = new[] { T("No second file", "Nessun secondo file") }.Concat(labels).ToArray(),
             SelectedIndex = 0, MaxDropDownHeight = 220, HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        AutomationProperties.SetAutomationId(first, "ModelHub_Start_SavedTrendingFirstFile");
-        AutomationProperties.SetAutomationId(second, "ModelHub_Start_SavedTrendingSecondFile");
+        AutomationProperties.SetAutomationId(first, offered.IsTrending
+            ? "ModelHub_Start_SavedTrendingFirstFile" : "ModelHub_Start_OtherInstalledChatFirstFile");
+        AutomationProperties.SetAutomationId(second, offered.IsTrending
+            ? "ModelHub_Start_SavedTrendingSecondFile" : "ModelHub_Start_OtherInstalledChatSecondFile");
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var panel = new StackPanel
         {
@@ -175,14 +199,15 @@ public sealed partial class ModelHubView
             : null;
 
         string Pin(GeneralChatCandidateReview row) => row.File.RepoId + " · " + row.File.LocalFile.FileName
-            + "\n" + T("Publisher revision: ", "Revisione del publisher: ") + row.File.Revision + "\nSHA-256: " + row.File.Sha256;
+            + "\n" + T("Publisher revision: ", "Revisione del publisher: ") + row.File.Revision + "\nSHA-256: " + row.File.Sha256
+            + (offered.IsTrending ? string.Empty : "\n" + row.CandidateObservedUtc.ToString("u"));
         void Update()
         {
             var selected = ReadSelection(CurrentIndices());
             dialog.IsPrimaryButtonEnabled = selected is not null;
             details.Text = selected?.ReviewedAt(0) is { } one
                 ? Pin(one) + (selected.ReviewedAt(1) is { } two ? "\n\n" + Pin(two) : string.Empty)
-                    + "\n\n" + offered.ObservedUtc.ToString("u")
+                    + (offered.IsTrending ? "\n\n" + offered.ObservedUtc.ToString("u") : string.Empty)
                 : T("Choose one file, or two different files.", "Scegli un file oppure due file diversi.");
         }
         (int First, int Second)? confirmed = null;
