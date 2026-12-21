@@ -46,6 +46,8 @@ if ($PSBoundParameters.ContainsKey('EvidenceInvocationId') -and
     throw 'The Corporate evidence invocation ID is invalid.'
 }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Net.Http
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
 
 # Keep the evidence checks conservative: a retrieved source is not itself a citation,
 # and an answer to a multi-part question must contain every requested fact.
@@ -229,6 +231,7 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
             throw 'Corporate ZIP inventory contains a non-file or colliding path.'
         }
     }
+    Assert-PaRuXCorporateNoMachineLocalMembers -Names @($archiveFiles.Keys)
     foreach ($relative in $archiveFiles.Keys) {
         for ($last = $relative.LastIndexOf('/'); $last -gt 0; $last = $relative.LastIndexOf('/', $last - 1)) {
             if ($archiveFiles.ContainsKey($relative.Substring(0, $last))) {
@@ -473,7 +476,6 @@ if ($InspectArchiveOnly) {
     }
     $held = $null
     try {
-        $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
         . (Join-Path $repoRoot 'tools/validation-runs/corporate-local-package-path.ps1')
         $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
         if ($ZipPath -match '(?:^|[\\/])\.{1,2}(?:[\\/]|$)' -or (!$windows -and $ZipPath.Contains([char]92))) {
@@ -511,7 +513,6 @@ if ($InspectArchiveOnly) {
 
 $bindingRequested = Test-CorporateBindingRequested ($PSBoundParameters.ContainsKey('ExpectedZipSha256')) `
     ($PSBoundParameters.ContainsKey('ExpectedSourceCommit')) $ZipPath
-$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $ZipPath) {
     # The ZIP is a build artifact (not in Git); look in this checkout, then in the main checkout of the same repository.
     $cands = @((Join-Path $repoRoot "artifacts\corporate-lite\PaRuX-Corporate-Lite-Offline-win-x64.zip"))

@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep machine-local identity and account state out of Corporate distributions
+
+The Corporate staged producer and exact held archive verification now share the same bounded canonical name policy for known machine-local state, named account vaults, anchors, locks, sidecars and observed staging forms. Reserved member bytes are not opened for member verification; ordinary neighboring assets remain supported. An otherwise correctly bound synthetic archive with a reserved fixture was accepted before and is refused now. Replayed 80 real PowerShell package assertions and five producer/process guard checks. No real account data, signed package, native Windows install or release: NOT RUN.
+
+Integration parent 4062543c.
+
 ## 2026-12-21 — Choose an exact optional seed for ordinary Create Video
 
 The advanced optional first-clip seed preserves positive Int64 precision, reserves room for the existing 128-clip range and is bound by the existing draft and consent checks. Blank keeps automatic seeding. An unchanged owned successful result displays only the exact returned positive first seed, not a local fallback. Replayed 59 cases with actual Core seed allocation and extracted authoring and receipt callbacks. Native WinUI, Core transport, resident Diffusers video, ComfyUI, GPU and deterministic render validation: NOT RUN.

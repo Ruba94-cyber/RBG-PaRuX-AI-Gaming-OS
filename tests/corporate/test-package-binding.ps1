@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'), [ref]$tokens, [ref]$errors)
@@ -247,10 +249,62 @@ $retrieval = @('PaRuXData/settings.json', 'PaRuXData/ai-runtimes/embeddings/mode
     'PaRuXData/ai-runtimes/reranker/vocab.txt')
 $ggufPayload = [byte[]]::new(65536)
 [Text.Encoding]::ASCII.GetBytes('GGUF').CopyTo($ggufPayload, 0)
+# Names alone must reject embedded machine state before any member hash
+# can credit the archive. Keep valid lookalike names distinct.
+$guidText = 'a' * 32
+$reservedNames = @(
+    'PaRuXData/server/synthetic-metadata.json',
+    'PaRuXData/HISTORY/synthetic.json',
+    'PaRuXData/Attachments/synthetic.bin',
+    'PaRuXData/parux.db',
+    'PaRuXData/parux.db.import-tmp',
+    'PaRuXData/PARUX.DB-WAL',
+    'app/PaRuX.Server/bootstrap.json',
+    'docs/rag.db-shm',
+    'app/knowledge.db',
+    'app/CoRpOrAtE-HuMaNs/unknown-filename',
+    "docs/corporate-humans.init-$guidText/unknown-filename",
+    'docs/corporate-human-installation.v1',
+    'docs/Corporate-Human-Installation.Lock',
+    'app/corporate-human-accounts.db',
+    'app/corporate-human-accounts.db-shm',
+    'app/PaRuX.Server/corporate-human-accounts.db-journal',
+    "docs/corporate-human-accounts.db.$guidText.init",
+    "docs/corporate-human-accounts.db.$guidText.init-journal"
+)
+foreach ($reserved in $reservedNames) {
+    $paths = $requiredPaths + @($reserved)
+    $state = New-InertManifest $source $paths
+    # Deliberately wrong member evidence alongside the forbidden path:
+    # rejection must occur before the normal member hash loop can observe it.
+    $state.files[0].sha256 = 'f' * 64
+    $blob = New-InertZip ($state | ConvertTo-Json -Depth 4 -Compress) -Paths $paths
+    try {
+        $currentHash = (Get-FileHash -InputStream $blob -Algorithm SHA256).Hash.ToLowerInvariant()
+        $observed = @{}
+        Assert-Refused { Read-CorporateBoundManifest $blob $currentHash $source $observed } 'reserved machine-local state'
+        if ($observed.bindingStatus -cne 'FAIL' -or $observed.memberHashesVerified) {
+            throw 'A reserved machine-local member cannot yield verified inventory.'
+        }
+    } finally { $blob.Dispose() }
+}
+$lookalikes = @('PaRuXData/models/attachments-demo.gguf', 'docs/bootstrap.json.example', 'docs/corporate-human-accounts.db.guide.txt',
+    'docs/corporate-humans-guide/README.txt', 'docs/knowledge.db-example', 'app/server-sample.json')
+$ordinaryPaths = $requiredPaths + $lookalikes
+$ordinary = New-InertZip (New-InertManifest $source $ordinaryPaths | ConvertTo-Json -Depth 4 -Compress) -Paths $ordinaryPaths
+try {
+    $ordinaryHash = (Get-FileHash -InputStream $ordinary -Algorithm SHA256).Hash.ToLowerInvariant()
+    $observed = @{}
+    $null = Read-CorporateBoundManifest $ordinary $ordinaryHash $source $observed
+    if (-not $observed.memberHashesVerified) { throw 'Ordinary neighboring filenames must remain supported.' }
+    $checked++
+} finally { $ordinary.Dispose() }
+
 $strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu)
 $defects = @()
 $inspectionZip = $null
 $invalidInspectionZip = $null
+$machineStateInspectionZip = $null
 foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker',
     'missing-cpu', 'short-cpu', 'multiple-cpu', 'missing-marker', 'invalid-utf8-marker',
     'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag')) {
@@ -289,7 +343,19 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
     $zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Paths $paths -Payloads $payloads
     try {
         $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($case -ceq 'valid') { $inspectionZip = $zip.ToArray() }
+        if ($case -ceq 'valid') {
+            $inspectionZip = $zip.ToArray()
+            $reserved = 'docs/corporate-human-accounts.db-journal'
+            $withState = New-InertManifest $source ($paths + @($reserved))
+            $withState.modelIncluded = $withState.embeddingIncluded = $withState.rerankerIncluded = $true
+            foreach ($row in $withState.files) {
+                if (-not $payloads.ContainsKey($row.path)) { continue }
+                $row.size = $payloads[$row.path].Length
+                $row.sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($payloads[$row.path])).ToLowerInvariant()
+            }
+            $withStateArchive = New-InertZip ($withState | ConvertTo-Json -Depth 4 -Compress) -Paths ($paths + @($reserved)) -Payloads $payloads
+            try { $machineStateInspectionZip = $withStateArchive.ToArray() } finally { $withStateArchive.Dispose() }
+        }
         elseif ($case -ceq 'wrong-gguf-header') { $invalidInspectionZip = $zip.ToArray() }
         $diagnostic = @{}
         $null = Read-CorporateBoundManifest $zip $sha $source $diagnostic
@@ -317,11 +383,14 @@ $inspectionRoot = [IO.Directory]::CreateTempSubdirectory('parux-corporate-inspec
 try {
     $package = Join-Path $inspectionRoot.FullName 'private fixture.zip'
     $invalid = Join-Path $inspectionRoot.FullName 'invalid startup.zip'
+    $machineState = Join-Path $inspectionRoot.FullName 'private machine state.zip'
     $noResults = Join-Path $inspectionRoot.FullName 'must-not-write'
     [IO.File]::WriteAllBytes($package, $inspectionZip)
     [IO.File]::WriteAllBytes($invalid, $invalidInspectionZip)
+    [IO.File]::WriteAllBytes($machineState, $machineStateInspectionZip)
     $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
     $badDigest = (Get-FileHash -LiteralPath $invalid -Algorithm SHA256).Hash.ToLowerInvariant()
+    $machineStateDigest = (Get-FileHash -LiteralPath $machineState -Algorithm SHA256).Hash.ToLowerInvariant()
     $runner = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
     $shell = (Get-Process -Id $PID).Path
     function Assert-Inspection([int]$Exit, [string]$Status, [string]$Label, [string[]]$Arguments) {
@@ -330,7 +399,7 @@ try {
         $result = ConvertFrom-Json -InputObject $raw
         if ($result.archiveValidation -cne $Status -or $result.nativeAcceptance -cne 'NOT RUN' -or
             $result.signing -cne 'NOT RUN' -or $result.releaseReadiness -cne 'NOT EVALUATED' -or
-            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write') {
+            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write|private machine state|corporate-human-accounts') {
             throw "Archive inspection reported incorrect or non-redacted evidence for $Label."
         }
         if ($Status -ceq 'PASS' -and ($result.sha256 -cne $digest -or $result.expectedSourceCommit -cne $source -or
@@ -342,6 +411,7 @@ try {
     Assert-Inspection 1 'FAIL' 'bad outer digest' @('-ZipPath', $package, '-ExpectedZipSha256', ('f' * 64), '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'FAIL' 'different declared source' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $otherSource)
     Assert-Inspection 1 'FAIL' 'bound archive missing valid strict startup' @('-ZipPath', $invalid, '-ExpectedZipSha256', $badDigest, '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'FAIL' 'bound held archive with named machine state' @('-ZipPath', $machineState, '-ExpectedZipSha256', $machineStateDigest, '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'BLOCKED' 'missing exact inputs' @('-ZipPath', $package)
     Assert-Inspection 1 'BLOCKED' 'mixed report path' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-ResultsDir', $noResults)
     Assert-Inspection 1 'BLOCKED' 'mixed runtime option' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-EnforceAcceptance')
@@ -354,7 +424,7 @@ try {
             Assert-Inspection 1 'BLOCKED' 'symbolic alias' @('-ZipPath', $link, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
         } finally { [IO.File]::Delete($link) }
     }
-    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 2 -or (Test-Path -LiteralPath $noResults)) {
+    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 3 -or (Test-Path -LiteralPath $noResults)) {
         throw 'Archive inspection wrote an unexpected file or directory.'
     }
     $checked++
@@ -373,5 +443,16 @@ if ($code.IndexOf('if ($InspectArchiveOnly)') -lt 0 -or
     $code -notmatch 'if \(\$packageLaunchAttempted\)') {
     throw 'Package identity must precede top-level extraction and launch; cleanup must not start an unlaunched package.'
 }
+$builder = Get-Content -LiteralPath (Join-Path $repoRoot 'scripts/build-corporate-lite.ps1') -Raw
+$producerGate = $builder.IndexOf('Assert-PaRuXCorporateNoMachineLocalMembers -Names @($stageFiles', [StringComparison]::Ordinal)
+$manifestStarts = $builder.IndexOf('$files = $stageFiles |', [StringComparison]::Ordinal)
+$zipStarts = $builder.IndexOf('$zip = New-Object IO.Compression.ZipArchive', [StringComparison]::Ordinal)
+$consumerGate = $code.IndexOf('Assert-PaRuXCorporateNoMachineLocalMembers -Names @($archiveFiles.Keys)', [StringComparison]::Ordinal)
+$consumerOpen = $code.IndexOf('$reader = $entry.Open()', [StringComparison]::Ordinal)
+if ($producerGate -lt 0 -or $manifestStarts -le $producerGate -or $zipStarts -le $manifestStarts -or $consumerGate -lt 0 -or
+    $consumerOpen -le $consumerGate -or -not $builder.Contains('Assert-PaRuXCorporateNoMachineLocalMembers -Names $rel')) {
+    throw 'The shared exclusion must gate producer hashing/packaging and consumer member reads.'
+}
+$checked++
 $checked++
 Write-Host "Corporate portable package-binding checks: $checked PASS. Native acceptance NOT RUN."

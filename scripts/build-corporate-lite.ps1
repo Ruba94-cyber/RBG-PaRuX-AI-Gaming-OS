@@ -68,6 +68,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "portable-layout.ps1")
+. (Join-Path $PSScriptRoot "corporate-package-member-policy.ps1")
 # Windows PowerShell 5.1 renders a progress bar for every Invoke-WebRequest chunk, which cuts multi-GB model downloads to ~1 MB/s.
 $ProgressPreference = "SilentlyContinue"
 Set-StrictMode -Version Latest
@@ -581,7 +582,11 @@ Importa nuovi GGUF e scegli il modello da Chat. Solo con consenso IT usa "Start 
 Copy-Item -LiteralPath (Join-Path $repoRoot "packaging\corporate\LEGGIMI-LOG.txt") -Destination (Join-Path $docsStage "LEGGIMI-LOG.txt") -Force
 
 # --- 4. Manifest with hashes -----------------------------------------------------------------------------------------------
-$files = Get-ChildItem $stage -Recurse -File | ForEach-Object {
+$stageFiles = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+Assert-PaRuXCorporateNoMachineLocalMembers -Names @($stageFiles | ForEach-Object {
+    $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+})
+$files = $stageFiles | ForEach-Object {
     [ordered]@{ path = $_.FullName.Substring($stage.Length + 1).Replace('\', '/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 $manifest = [ordered]@{
@@ -652,6 +657,7 @@ try {
     }
     $rel = @($names | ForEach-Object { $_.Substring("PaRuX-Corporate-Lite/".Length) })
     # Root = ONLY PaRuX.exe + app/, PaRuXData/, docs/, launchers/ (the build fails on anything else).
+    Assert-PaRuXCorporateNoMachineLocalMembers -Names $rel
     Assert-PaRuXPackageLayout -Names $rel -Label "Corporate Lite ZIP"
     foreach ($req in "PaRuX.exe", "app/PaRuX.exe", "app/PaRuX.Server/PaRuX.Server.exe", "app/parux.corporate", "launchers/Start PaRuX Corporate Lite.cmd", "docs/MANIFEST.json", "docs/LICENSE.txt",
         "PaRuXData/settings.json", "launchers/Start PaRuX Corporate Model Downloads.cmd", "launchers/Start PaRuX Corporate Lite (CPU only).cmd", "docs/README-corporate-lite.txt", "docs/LEGGIMI-LOG.txt") { if ($rel -notcontains $req) { throw "Missing $req" } }
