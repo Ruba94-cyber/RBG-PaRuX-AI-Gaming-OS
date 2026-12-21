@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the exact Corporate MiniLM leaf on approved removable installations
+
+Portable verification passed 17/17 vs 12/17 exact prior with actual linked role/root/held admission and inert native boundaries, plus 11/11 xUnit. No model contents, launch, credentials, data root changes, real Windows/removable volume or native ACL and DPAPI tests ran.
+
+Integration parent 3a048939.
+
 ## 2026-12-21 — Review and save a local dataset from selected physical PDF pages
 
 Portable verification passed 18/18 using real PdfPig synthetic PDFs, exact preview and stored JSONL plus actual owner filter and inert Core receipt, versus 5/5 exact prior legacy checks with no selected-page route. Source or range changes, browser and paired clients refuse. Six C# sources parsed. No user file, training, native Windows handles, WinUI or live Core was run.

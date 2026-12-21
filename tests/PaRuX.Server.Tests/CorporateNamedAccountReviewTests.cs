@@ -2770,4 +2770,61 @@ public sealed partial class CorporateNamedAccountReviewTests
 
         public void Dispose() => _root.Delete(recursive: true);
     }
+    [Theory]
+    [InlineData(DriveType.Fixed, true)]
+    [InlineData(DriveType.Removable, true)]
+    [InlineData(DriveType.Network, false)]
+    [InlineData(DriveType.CDRom, false)]
+    [InlineData(DriveType.Ram, false)]
+    [InlineData(DriveType.Unknown, false)]
+    public void Named_mini_lm_presence_only_accepts_vault_supported_drive_types(DriveType drive, bool allowed)
+    {
+        int calls = 0;
+        string result = LocalDepthPackStorage.ObserveCorporateMiniLmOnVolume(() => drive, expected =>
+        {
+            Assert.Equal(drive, expected);
+            calls++;
+            return LocalDepthPackStorage.ObserveHeldCorporateMiniLmFile(() => true,
+                () => CorporateOfflineReadiness.MinimumMiniLmModelBytes, default);
+        }, default);
+        Assert.Equal(allowed ? CorporateNamedEmbeddingAssetCheck.Present : CorporateNamedEmbeddingAssetCheck.Unconfirmed, result);
+        Assert.Equal(allowed ? 1 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Named_mini_lm_length_receipt_requires_same_held_ordinary_single_leaf_on_both_sides(
+        bool prior, bool after)
+    {
+        int reads = 0, checks = 0;
+        string result = LocalDepthPackStorage.ObserveHeldCorporateMiniLmFile(() => ++checks == 1 ? prior : after,
+            () => { reads++; return CorporateOfflineReadiness.MinimumMiniLmModelBytes - 1; }, default);
+        Assert.Equal(prior && after ? CorporateNamedEmbeddingAssetCheck.Incomplete : CorporateNamedEmbeddingAssetCheck.Unconfirmed, result);
+        Assert.Equal(prior ? 1 : 0, reads);
+        Assert.Equal(prior ? 2 : 1, checks);
+    }
+
+    [Fact]
+    public void Named_mini_lm_missing_receipt_is_not_published_after_the_volume_changes()
+    {
+        int observed = 0;
+        string result = LocalDepthPackStorage.ObserveCorporateMiniLmOnVolume(
+            () => ++observed == 1 ? DriveType.Removable : DriveType.Network,
+            _ => CorporateNamedEmbeddingAssetCheck.Missing, default);
+        Assert.Equal(CorporateNamedEmbeddingAssetCheck.Unconfirmed, result);
+        Assert.Equal(2, observed);
+    }
+
+    [Fact]
+    public void Named_mini_lm_cancelled_after_length_does_not_read_again_or_publish()
+    {
+        using var cts = new CancellationTokenSource();
+        int checks = 0;
+        Assert.Throws<OperationCanceledException>(() => LocalDepthPackStorage.ObserveHeldCorporateMiniLmFile(
+            () => { checks++; return true; },
+            () => { cts.Cancel(); return CorporateOfflineReadiness.MinimumMiniLmModelBytes; }, cts.Token));
+        Assert.Equal(1, checks);
+    }
 }

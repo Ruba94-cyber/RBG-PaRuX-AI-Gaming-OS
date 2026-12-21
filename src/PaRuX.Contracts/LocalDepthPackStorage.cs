@@ -88,7 +88,7 @@ public static class LocalDepthPackStorage
         catch (Exception ex) when (IsReadFailure(ex)) { return true; }
     }
 
-    /// <summary>Observe only the length of the existing fixed Corporate MiniLM leaf.
+    /// <summary>Observe only the length of the exact installed Corporate MiniLM leaf.
     /// No directory enumeration or content read; each path component is held locally
     /// and recall, reparse, replacement and other file types are refused.</summary>
     internal static string ObserveCorporateMiniLmFile(string approvedDataRoot, CancellationToken ct)
@@ -98,25 +98,64 @@ public static class LocalDepthPackStorage
         try
         {
             string embeddingDirectory = System.IO.Path.Combine(approvedDataRoot, "ai-runtimes", "embeddings");
-            using var directory = FolderLease.Open(embeddingDirectory, createMissing: false, ct);
-            ct.ThrowIfCancellationRequested();
-            using var file = OpenExact(System.IO.Path.Combine(directory.Path, "model.onnx"),
-                GenericRead, ShareRead, OpenExisting, directory: false);
-            ct.ThrowIfCancellationRequested();
-            long size = RandomAccess.GetLength(file);
-            ct.ThrowIfCancellationRequested();
-            return CorporateNamedEmbeddingAssetCheck.ClassifyLength(size);
-        }
-        catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
-        {
-            ct.ThrowIfCancellationRequested();
-            return CorporateNamedEmbeddingAssetCheck.Missing;
+            string root = System.IO.Path.GetPathRoot(embeddingDirectory) ?? throw InvalidLocation();
+            DriveType CurrentVolume() => new DriveInfo(root).DriveType;
+            return ObserveCorporateMiniLmOnVolume(CurrentVolume, ObserveExactLeaf, ct);
+
+            string ObserveExactLeaf(DriveType expectedVolume)
+            {
+                try
+                {
+                    using var directory = FolderLease.Open(embeddingDirectory, createMissing: false, ct,
+                        expectedNamedMiniLmVolume: expectedVolume);
+                    ct.ThrowIfCancellationRequested();
+                    using var file = OpenExact(System.IO.Path.Combine(directory.Path, "model.onnx"),
+                        GenericRead, ShareRead, OpenExisting, directory: false);
+                    return ObserveHeldCorporateMiniLmFile(() => HasExactlyOneOrdinaryLink(file)
+                            && CurrentVolume() == expectedVolume,
+                        () => RandomAccess.GetLength(file), ct);
+                }
+                catch (DepthPackException ex) when (IsMissingError(ex.NativeError))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return CorporateNamedEmbeddingAssetCheck.Missing;
+                }
+            }
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
             ct.ThrowIfCancellationRequested();
             return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
         }
+    }
+
+    private static bool IsNamedMiniLmVolume(DriveType drive) => drive is DriveType.Fixed or DriveType.Removable;
+
+    internal static string ObserveCorporateMiniLmOnVolume(Func<DriveType> currentVolume,
+        Func<DriveType, string> observeExactLeaf, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        DriveType expected = currentVolume();
+        if (!IsNamedMiniLmVolume(expected)) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        ct.ThrowIfCancellationRequested();
+        string result = observeExactLeaf(expected);
+        ct.ThrowIfCancellationRequested();
+        // Missing observations have no held leaf; don't publish missing if the
+        // admitted volume is no longer observed after that exact failed open.
+        return result != CorporateNamedEmbeddingAssetCheck.Missing || currentVolume() == expected
+            ? result : CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+    }
+
+    internal static string ObserveHeldCorporateMiniLmFile(Func<bool> currentOrdinaryLinkAndVolume,
+        Func<long> length, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!currentOrdinaryLinkAndVolume()) return CorporateNamedEmbeddingAssetCheck.Unconfirmed;
+        ct.ThrowIfCancellationRequested();
+        long size = length();
+        ct.ThrowIfCancellationRequested();
+        return currentOrdinaryLinkAndVolume() ? CorporateNamedEmbeddingAssetCheck.ClassifyLength(size)
+            : CorporateNamedEmbeddingAssetCheck.Unconfirmed;
     }
 
     /// <summary>Checks only the configured fallback marker and the one local model leaf it names.
@@ -811,13 +850,17 @@ public static class LocalDepthPackStorage
         private FolderLease(string path) => Path = path;
 
         internal static FolderLease Open(string requested, bool createMissing, CancellationToken ct,
-            bool corporateReadOnlyVolume = false)
+            bool corporateReadOnlyVolume = false, DriveType? expectedNamedMiniLmVolume = null)
         {
             string path = NormalizeDirectory(requested);
             string root = System.IO.Path.GetPathRoot(path) ?? throw InvalidLocation();
-            // The fixed Corporate bundle observer uses the existing Corporate
-            // local-volume policy, not the depth importer/other held readers' fixed-only policy.
-            bool approved = corporateReadOnlyVolume
+            // Named MiniLM observes exactly the same fixed/removable local
+            // volume kinds as the existing protected named-account store.
+            // Other held readers keep their own volume policy.
+            bool approved = expectedNamedMiniLmVolume is { } expected
+                ? !createMissing && !corporateReadOnlyVolume && IsNamedMiniLmVolume(expected)
+                    && new DriveInfo(root).DriveType == expected
+                : corporateReadOnlyVolume
                 ? !createMissing && CorporateModelImportPolicy.GetApprovedLocalPath(path) == path
                 : new DriveInfo(root).DriveType == DriveType.Fixed;
             if (!approved) throw InvalidLocation();
