@@ -659,8 +659,26 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
         }
     }
 
+    // Existing symbol metadata, not a second store or schema. This marker
+    // describes an Acornima binding location, never a proven call target.
+    internal const string JavaScriptNavigationBindingMarker = "\"jsBindingNavigationOnly\":true";
+    private const string CallCandidateFilterSql = " AND substr(source, -4) <> '.pyi' COLLATE NOCASE"
+        + " AND NOT ((lower(substr(source, -3)) = '.js' OR lower(substr(source, -4)) IN ('.mjs','.cjs'))"
+        + " AND instr(coalesce(metadata_json,''), '" + JavaScriptNavigationBindingMarker + "') > 0)";
+
+    internal static bool IsJavaScriptNavigationBinding(ContextEntityDto row) =>
+        JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(row.Source ?? string.Empty).ToLowerInvariant())
+        && row.MetadataJson?.Contains(JavaScriptNavigationBindingMarker, StringComparison.Ordinal) == true;
+
     /// <summary>Entities of one type whose source starts with <paramref name="sourcePrefix"/>, via the source index.</summary>
-    internal List<ContextEntityDto> ListEntitiesBySourcePrefix(string entityType, string sourcePrefix)
+    internal List<ContextEntityDto> ListEntitiesBySourcePrefix(string entityType, string sourcePrefix) =>
+        ListEntitiesBySourcePrefixCore(entityType, sourcePrefix, callCandidatesOnly: false);
+
+    internal List<ContextEntityDto> ListCallCandidatesBySourcePrefix(string sourcePrefix) =>
+        ListEntitiesBySourcePrefixCore("symbol", sourcePrefix, callCandidatesOnly: true);
+
+    private List<ContextEntityDto> ListEntitiesBySourcePrefixCore(string entityType, string sourcePrefix,
+        bool callCandidatesOnly)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePrefix);
         lock (_gate)
@@ -668,7 +686,8 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"SELECT id, entity_type, name, metadata_json, source, created_utc, updated_utc
-FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql + " ORDER BY created_utc DESC;";
+FROM context_entities WHERE +entity_type = $type AND " + ScopeRangeSql
+                + (callCandidatesOnly ? CallCandidateFilterSql : "") + " ORDER BY created_utc DESC;";
             command.Parameters.AddWithValue("$type", entityType);
             AddScopeRange(command, sourcePrefix);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -949,7 +968,7 @@ LIMIT $limit;";
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"SELECT id, entity_type, name, metadata_json, source, created_utc, updated_utc
 FROM context_entities WHERE entity_type = 'symbol' AND " + ScopeRangeSql + @"
-AND name = $name COLLATE NOCASE AND substr(source, -4) <> '.pyi' COLLATE NOCASE LIMIT 2;";
+AND name = $name COLLATE NOCASE" + CallCandidateFilterSql + " LIMIT 2;";
             AddScopeRange(command, sourcePrefix);
             command.Parameters.AddWithValue("$name", name);
             using SqliteDataReader reader = command.ExecuteReader();
@@ -975,7 +994,7 @@ AND name = $name COLLATE NOCASE AND substr(source, -4) <> '.pyi' COLLATE NOCASE 
             {
                 using SqliteCommand command = connection.CreateCommand();
                 command.CommandText = @"SELECT source FROM context_entities WHERE entity_type = 'symbol' AND " + ScopeRangeSql + @"
-AND name = $name COLLATE NOCASE AND substr(source, -4) <> '.pyi' COLLATE NOCASE LIMIT " + (excludedSources.Count + 2) + ";";
+AND name = $name COLLATE NOCASE" + CallCandidateFilterSql + " LIMIT " + (excludedSources.Count + 2) + ";";
                 AddScopeRange(command, sourcePrefix);
                 command.Parameters.AddWithValue("$name", name);
                 int outside = 0;

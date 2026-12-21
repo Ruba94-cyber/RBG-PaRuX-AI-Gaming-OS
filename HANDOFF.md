@@ -1,3 +1,9 @@
+## 2026-12-21 — Find ordinary JavaScript binding declarations without inventing calls
+
+Portable source-linked pinned Acornima and SQLite verification passed 125/126 versus 120/126 on the exact prior, with all five new cold/no-op/incremental navigation and function-shadow cases green. The single inherited unchanged failure is JavaScriptDestructuredRequireNavigationTests.Top_level_const_destructuring_appends_exact_literal_edges_without_suppressing_earlier_hints: existing utility.js/legacy.cjs order differs from its expectation in both runs. Five C# sources parsed. No LSP, WinUI, actual project indexing, full suite or 50000-file benchmark ran. BIC-10 stays PARTIAL.
+
+Integration parent dd115b81.
+
 ## 2026-12-21 — Keep the controller Playnite switch with one exact Core
 
 Portable checks passed 18/18 versus 6/18 on the exact prior using actual extracted controller action and typed DTO, reviewed and bootstrap logic with inert transport. The previous positive flow entered EnsureRunning twice; no actual launches were made. Five C# sources parsed. Playnite, native Core startup, TV, Windows and physical controller were NOT RUN.

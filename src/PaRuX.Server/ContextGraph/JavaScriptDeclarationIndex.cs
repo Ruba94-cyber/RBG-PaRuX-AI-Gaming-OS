@@ -13,6 +13,7 @@ internal static class JavaScriptDeclarationIndex
     private const int MaxTokens = 24 * 1024;
     private const int MaxDeclarations = 1024;
     private const int MaxNameCharacters = 240;
+    internal const string NavigationBindingKind = "javascript binding";
 
     /// <summary>One synchronous projection's exact source only; never shared across files or witnesses.</summary>
     internal sealed class FileSyntax(string extension, string[] lines, CancellationToken cancellationToken,
@@ -43,7 +44,8 @@ internal static class JavaScriptDeclarationIndex
             ? fileSyntax.GetOrParse() : Parse(extension, lines, ct);
 
     internal static List<(string Name, string Signature, int LineNumber)>? TryRead(
-        string extension, string[] lines, CancellationToken cancellationToken, FileSyntax? fileSyntax = null)
+        string extension, string[] lines, CancellationToken cancellationToken, FileSyntax? fileSyntax = null,
+        int navigationBindingBudget = 0)
     {
         var syntax = SyntaxFor(extension, lines, cancellationToken, fileSyntax);
         if (syntax == null) return null;
@@ -244,8 +246,80 @@ internal static class JavaScriptDeclarationIndex
                 if (eligible && classOwnerCounts[binding.Name] == 1)
                     AppendClassMembers(binding, body, isStatic: true, callableFields: true);
             }
+        if (rows.Count < Math.Min(navigationBindingBudget, MaxDeclarations))
+            AppendNavigationBindings();
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
+
+        void AppendNavigationBindings()
+        {
+            // Keep the entire earlier projection's order and budget. Count
+            // declaration names before appending, so an overflow or duplicate
+            // cannot make another declaration look like its unique binding.
+            var bindings = new List<Identifier>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int inspectedNodes = 0;
+            foreach (Statement topLevel in syntax.Body)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Node? node = topLevel is ExportNamedDeclaration named ? named.Declaration : topLevel;
+                if (node is not VariableDeclaration { Kind: VariableDeclarationKind.Const or
+                    VariableDeclarationKind.Let or VariableDeclarationKind.Var } variables) continue;
+                foreach (VariableDeclarator declaration in variables.Declarations)
+                    if (!ReadBinding(declaration.Id, declaration.Init is not
+                        (ArrowFunctionExpression or FunctionExpression or ClassExpression), depth: 0))
+                        return;
+            }
+
+            var existing = rows.Select(row => row.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (Identifier binding in bindings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count >= Math.Min(navigationBindingBudget, MaxDeclarations)) break;
+                if (counts[binding.Name] == 1 && !existing.Contains(binding.Name)
+                    && binding.End - binding.Start == binding.Name.Length
+                    && SavedRepoSymbolSearchPolicy.IsSafeName(binding.Name))
+                    Add(binding, NavigationBindingKind);
+            }
+
+            bool ReadBinding(Node? binding, bool offer, int depth)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (binding is null) return true; // array elision is not a declaration
+                if (depth > 16 || ++inspectedNodes > MaxTokens) return false;
+                switch (binding)
+                {
+                    case Identifier name:
+                        counts[name.Name] = counts.GetValueOrDefault(name.Name) + 1;
+                        if (offer)
+                        {
+                            if (bindings.Count == MaxDeclarations) return false;
+                            bindings.Add(name);
+                        }
+                        return true;
+                    case AssignmentPattern assignment:
+                        return ReadBinding(assignment.Left, offer, depth + 1);
+                    case RestElement rest:
+                        return ReadBinding(rest.Argument, offer, depth + 1);
+                    case ObjectPattern obj:
+                        foreach (Node property in obj.Properties)
+                        {
+                            if (property is AssignmentProperty item)
+                            {
+                                if (!ReadBinding(item.Value, offer, depth + 1)) return false;
+                            }
+                            else if (property is not RestElement || !ReadBinding(property, offer, depth + 1)) return false;
+                        }
+                        return true;
+                    case ArrayPattern array:
+                        foreach (Node? element in array.Elements)
+                            if (!ReadBinding(element, offer, depth + 1)) return false;
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        }
 
         void RememberStaticClassOwner(Identifier binding, ClassBody body, bool eligible)
         {

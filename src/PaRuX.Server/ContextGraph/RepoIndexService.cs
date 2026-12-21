@@ -391,7 +391,8 @@ public sealed class RepoIndexService
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
                 if (!IsPythonStubExtension(Path.GetExtension(path)))
-                    priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
+                    priorSymbolNames.UnionWith(oldSymbols.Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity))
+                        .Select(entity => entity.Name));
             }
 
             AddSourcePaths(affectedSources, scope, _graph.ListTopologyNeighborSources(scope, priorEntityIds, TopologyRelationTypes));
@@ -465,7 +466,8 @@ public sealed class RepoIndexService
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
                 if (!IsPythonStubExtension(Path.GetExtension(path)))
-                    priorSymbolNames.UnionWith(oldSymbols.Select(entity => entity.Name));
+                    priorSymbolNames.UnionWith(oldSymbols.Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity))
+                        .Select(entity => entity.Name));
             }
             AddSourcePaths(affectedSources, scope, _graph.ListTopologyNeighborSources(scope, priorEntityIds, TopologyRelationTypes));
             AddSourcePaths(affectedSources, scope, _graph.FindTopologyCallReferrers(scope, _graph.FilterNamesStillResolvable(scope, priorSymbolNames, SeedSources(repoRoot, seedPaths))));
@@ -497,7 +499,8 @@ public sealed class RepoIndexService
         {
             var changedSymbolNames = new HashSet<string>(priorSymbolNames, StringComparer.OrdinalIgnoreCase);
             foreach (string relativePath in changed.Where(path => !IsPythonStubExtension(Path.GetExtension(path))))
-                changedSymbolNames.UnionWith(_graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, relativePath)).Select(entity => entity.Name));
+                changedSymbolNames.UnionWith(_graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, relativePath))
+                    .Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity)).Select(entity => entity.Name));
             AddSourcePaths(affectedSources, scope, _graph.FindTopologyCallReferrers(scope, _graph.FilterNamesStillResolvable(scope, changedSymbolNames, SeedSources(repoRoot, seedPaths))));
             AddImportReferrerPaths(affectedSources, root, scope, seedPaths);
         }
@@ -666,7 +669,7 @@ public sealed class RepoIndexService
             ? new JavaScriptDeclarationIndex.FileSyntax(extension, lines, ct) : null;
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? ProjectPythonDeclarations(pythonSyntax, lines, maxSymbols, ct)
-            : ExtractSymbols(relativePath, lines, ct, jsSyntax, maxSymbols);
+            : ExtractSymbols(relativePath, lines, ct, jsSyntax, maxSymbols, includeNavigationBindings: true);
         JvmQualifiedDeclarationIndex.Declaration? qualifiedJvm = JvmQualifiedDeclarationIndex.TryRead(relativePath, extension, lines, ct);
         bool hasJvmAlias = qualifiedJvm is not null && declarations.Count < maxSymbols;
         if (hasJvmAlias)
@@ -675,7 +678,9 @@ public sealed class RepoIndexService
         foreach ((string name, string signature, int lineNumber) in declarations)
         {
             ct.ThrowIfCancellationRequested();
-            string? embeddingBase64 = _embeddings != null
+            bool navigationBinding = JavaScriptDeclarationIndex.SupportsExtension(extension)
+                && signature == JavaScriptDeclarationIndex.NavigationBindingKind + " " + name;
+            string? embeddingBase64 = !navigationBinding && _embeddings != null
                 ? EncodeBase64OrNull(_embeddings.TryEmbed(signature))
                 : null;
             string metadata = "{\"relativePath\":" + JsonQuote(relativePath)
@@ -686,6 +691,7 @@ public sealed class RepoIndexService
                 + (hasJvmAlias && qualifiedJvm!.QualifiedName == name
                     ? ",\"jvmQualifiedDeclarationVersion\":" + JvmQualifiedDeclarationIndex.Version
                     : string.Empty)
+                + (navigationBinding ? "," + ContextGraphStore.JavaScriptNavigationBindingMarker : string.Empty)
                 + historyMetadata
                 + (embeddingBase64 == null ? string.Empty : ",\"embeddingBase64\":" + JsonQuote(embeddingBase64))
                 + "}";
@@ -910,8 +916,7 @@ public sealed class RepoIndexService
         string scope = RepoScope(repoRoot);
 
         long topoStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        Dictionary<string, ContextEntityDto> uniqueSymbols = _graph.ListEntitiesBySourcePrefix(EntityTypeSymbol, scope)
-            .Where(symbol => symbol.Source is null || !IsPythonStubExtension(Path.GetExtension(symbol.Source)))
+        Dictionary<string, ContextEntityDto> uniqueSymbols = _graph.ListCallCandidatesBySourcePrefix(scope)
             .GroupBy(symbol => symbol.Name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
@@ -2349,14 +2354,15 @@ public sealed class RepoIndexService
 
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
         string relativePath, string[] lines, CancellationToken cancellationToken = default,
-        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, int maxSymbols = int.MaxValue)
+        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, int maxSymbols = int.MaxValue,
+        bool includeNavigationBindings = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
         if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines, cancellationToken) is { } parsed)
             return parsed;
         if (JavaScriptDeclarationIndex.SupportsExtension(extension)
-            && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken, jsSyntax) is { } jsDeclarations)
+            && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken, jsSyntax, includeNavigationBindings ? maxSymbols : 0) is { } jsDeclarations)
             return jsDeclarations;
         var textual = ExtractTextualSymbols(extension, lines, cancellationToken, maxSymbols);
         if (extension == ".go")

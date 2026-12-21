@@ -59,7 +59,7 @@ public sealed partial class SemanticIndexV2Service
     private const int CSharpProjectionEpoch = 39;
     private const int GoProjectionEpoch = 13;
     private const int JvmQualifiedProjectionEpoch = JvmQualifiedDeclarationIndex.Version;
-    private const int JavaScriptProjectionEpoch = 11;
+    private const int JavaScriptProjectionEpoch = 12;
     private const int JavaScriptTopologyEpoch = 6;
     private const int OwnedJavaScriptTopologyEpoch = 1;
     // Bump when the pinned optional compiler or its declaration projection changes.
