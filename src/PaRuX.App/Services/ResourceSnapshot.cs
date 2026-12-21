@@ -10,6 +10,7 @@ namespace PaRuX.Services
     {
         public bool GpuAvailable { get; set; }
         internal bool GpuInventoryConflict { get; set; }
+        internal bool SelectedNvidiaAdapterUnconfirmed { get; set; }
         public string GpuName { get; set; } = string.Empty;
         public long VramUsedMb { get; set; }
         public long VramTotalMb { get; set; }

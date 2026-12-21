@@ -114,8 +114,10 @@ internal static class RuntimeHardwareAdvisorPresenter
             && (legacyProbeEvidence || accelerator?.GpuPresent == true);
         bool probeOnly = !inventoryComplete && legacyProbeEvidence;
         bool observedWindowsVulkan = accelerator is { InventorySource: "dxgi", Backend: "text-vulkan", Vendor: "amd" or "intel" };
-        bool selectedAdapterMatches = !observedWindowsVulkan
-            || ResourceHardwareSnapshotMapper.MatchSelectedWindowsVulkanAdapter(inventory, accelerator!) is not null;
+        bool selectedNvidiaUnconfirmed = ResourceHardwareSnapshotMapper.RequiresSelectedNvidiaInventory(accelerator)
+            && ResourceHardwareSnapshotMapper.MatchSelectedWindowsNvidiaAdapter(inventory, accelerator!) is null;
+        bool selectedAdapterMatches = !selectedNvidiaUnconfirmed && (!observedWindowsVulkan
+            || ResourceHardwareSnapshotMapper.MatchSelectedWindowsVulkanAdapter(inventory, accelerator!) is not null);
         // A normalized profile cannot certify current tuning eligibility if
         // physical enumeration is missing, incomplete or contradictory.
         string? backend = inventoryHasPhysicalGpu && selectedAdapterMatches
@@ -134,6 +136,9 @@ internal static class RuntimeHardwareAdvisorPresenter
         else if (probeOnly)
             recommendations.Add(T("Hardware: GPU inventory is unavailable. The NVIDIA probe provides GPU evidence that may be cached; a current physical GPU and an eligible text backend are not confirmed.",
                 "Hardware: l’inventario GPU non è disponibile. Il rilevamento NVIDIA può provenire dalla cache; non sono confermati né una GPU fisica presente né un backend idoneo per il testo."));
+        else if (selectedNvidiaUnconfirmed)
+            recommendations.Add(T("Hardware: the current inventory does not confirm the selected NVIDIA adapter and its memory. No eligible text backend is confirmed for that selection.",
+                "Hardware: l’inventario attuale non conferma l’adattatore NVIDIA selezionato e la sua memoria. Non è confermato un backend per il testo per questa selezione."));
         else if (backend != null)
         {
             recommendations.Add(T($"Hardware: {backend} is eligible for text acceleration. This does not confirm that inference is currently using the GPU.",
@@ -158,7 +163,7 @@ internal static class RuntimeHardwareAdvisorPresenter
         RuntimeDedicatedVramUsage? memory = hardware.DedicatedVramUsage;
         if (memory is null && hardware.TextLoad is { VramUsedMib: int legacy, VramUsedSource: "nvidia-device-telemetry" })
             memory = new(legacy, "nvidia-device-telemetry");
-        if (!inventoryConflict && accelerator?.SharedMemoryPrimary != true &&
+        if (!inventoryConflict && !selectedNvidiaUnconfirmed && accelerator?.SharedMemoryPrimary != true &&
             memory is { UsedMib: >= 0 and int used, Source: "nvidia-device-telemetry" or "windows-system-dedicated-usage" }
             && (memory.Source == "nvidia-device-telemetry"
                 || ResourceHardwareSnapshotMapper.ReadSelectedWindowsDedicatedUsage(hardware, inventory) == used))

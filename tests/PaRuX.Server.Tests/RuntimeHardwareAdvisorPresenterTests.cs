@@ -651,6 +651,73 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         };
     }
 
+    [Theory]
+    [InlineData("matched", "text-cuda", true)]
+    [InlineData("matched", "text-vulkan", true)]
+    [InlineData("detached", "text-cuda", false)]
+    [InlineData("detached", "text-vulkan", false)]
+    [InlineData("other-nvidia", "text-cuda", false)]
+    [InlineData("capacity", "text-cuda", false)]
+    [InlineData("duplicate", "text-cuda", false)]
+    [InlineData("unknown-name", "text-cuda", false)]
+    [InlineData("partial", "text-cuda", false)]
+    [InlineData("uma-profile", "text-vulkan", false)]
+    public void Actual_advisory_surfaces_do_not_present_an_unconfirmed_selected_nvidia_adapter(
+        string scenario, string backend, bool accepted)
+    {
+        const long gib = 1024L * 1024 * 1024;
+        var hardware = NvidiaHardware();
+        hardware.AcceleratorProfile!.Vendor = "nvidia";
+        hardware.AcceleratorProfile.InventorySource = "dxgi";
+        hardware.AcceleratorProfile.Backend = backend;
+        hardware.AcceleratorProfile.AdapterName = "NVIDIA Fixture eGPU";
+        hardware.AcceleratorProfile.DedicatedVideoMemoryBytes = 16 * gib;
+        var discrete = new GpuAdapterStatus
+        {
+            Index = 1, VendorId = 0x10de, Name = " NVIDIA  Fixture eGPU ", DedicatedVideoMemoryBytes = 16 * gib
+        };
+        hardware.GpuAdapters =
+        [
+            new() { Index = 0, VendorId = 0x1002, Name = "AMD Radeon 780M Graphics", SharedSystemMemoryBytes = 12 * gib },
+            discrete
+        ];
+        hardware.DedicatedVramUsage = null;
+        hardware.TextLoad = new() { VramUsedMib = 1111, VramUsedSource = "nvidia-device-telemetry" };
+        switch (scenario)
+        {
+            case "detached": hardware.GpuAdapters.RemoveAt(1); break;
+            case "other-nvidia": discrete.Name = "A different NVIDIA fixture"; break;
+            case "capacity": discrete.DedicatedVideoMemoryBytes = 12 * gib; break;
+            case "duplicate": hardware.GpuAdapters.Add(new() { Index = 2, VendorId = 0x10de, Name = "NVIDIA Fixture eGPU",
+                DedicatedVideoMemoryBytes = 16 * gib }); break;
+            case "unknown-name": hardware.GpuAdapters.Add(new() { Index = 2, VendorId = 0x10de, Name = "" }); break;
+            case "partial": hardware.GpuInventoryError = "unavailable"; break;
+            case "uma-profile": hardware.AcceleratorProfile.SharedMemoryPrimary = true; break;
+        }
+
+        string advisory = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: false);
+        string managed = RuntimeHardwareAdvisorPresenter.BuildManagedLibraryStatus(hardware, italian: false);
+        var resources = new ResourceSnapshot();
+        var sample = ResourceHardwareSnapshotMapper.ReadNvidiaSample("NVIDIA Fixture eGPU, 50, 16384, 0")!;
+        sample.PopulateStandalone(resources);
+        ResourceHardwareSnapshotMapper.Apply(resources, hardware, sample);
+        string diagnostic = ResourceHardwareSnapshotMapper.DescribeGpu(resources);
+        Assert.Equal(accepted, advisory.Contains("Optimize for this PC", StringComparison.Ordinal));
+        Assert.Equal(accepted, advisory.Contains("1,111 MiB of dedicated VRAM in use", StringComparison.Ordinal));
+        Assert.Equal(accepted, managed.Contains("16,384 MiB dedicated VRAM", StringComparison.Ordinal));
+        Assert.Equal(accepted, diagnostic.Contains("16,384 MiB dedicated VRAM", StringComparison.Ordinal));
+        Assert.Equal(accepted, resources.GpuUsageMeasured);
+        if (!accepted)
+        {
+            Assert.Null(resources.GpuBackendEligible);
+            Assert.Equal(0, resources.VramUsedMb);
+            Assert.DoesNotContain("NVIDIA Fixture eGPU", managed);
+            Assert.DoesNotContain("NVIDIA Fixture eGPU", diagnostic);
+        }
+        if (scenario == "detached")
+            Assert.Contains("AMD Radeon 780M Graphics", RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(hardware, false));
+    }
+
     private static RuntimeManagerHardwareStatus NvidiaHardware() => new()
     {
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",

@@ -1,3 +1,9 @@
+## 2026-12-21 — Withhold unconfirmed selected NVIDIA advisory data
+
+Runtime Advisor, Managed Models and Desktop Diagnostics share one conservative read-only selected NVIDIA check for explicit DXGI CUDA/Vulkan profiles using the existing complete current inventory. Missing, detached, ambiguous or contradictory rows withhold selected metrics and tuning without hiding other inventory. AMD/Intel and implicit legacy semantics unchanged. Actual linked replay 187/187 vs 179/187 exact baseline; four changed sources parse. Windows driver, real eGPU attach/detach, hardware and full suite NOT RUN.
+
+Integration parent 5ae9e226.
+
 ## 2026-12-21 — Preserve the exact saved diff match when narrowing its file
 
 The existing Narrow action repositions only the same frozen saved diff/literal search and exact scoped file, verifying the same private hunk and raw record offset at the destination before preserving open context. Different or unverifiable target retains the existing clean first-match view. No source, Git, code execution or apply. Actual source-linked parser and extracted UI callbacks 170/170 including page boundary; exact prior comparable 168/169, with the old first-match behavior reproduced and different-file behavior unchanged. Native WinUI/Windows/full suite NOT RUN.

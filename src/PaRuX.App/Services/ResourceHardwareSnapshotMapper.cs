@@ -132,10 +132,25 @@ namespace PaRuX.Services
             ArgumentNullException.ThrowIfNull(status);
             snapshot.CoreHardware = status;
             snapshot.GpuInventoryConflict = false;
+            snapshot.SelectedNvidiaAdapterUnconfirmed = false;
 
             RuntimeAcceleratorProfile? profile = status.AcceleratorProfile;
             if (profile != null)
             {
+                if (RequiresSelectedNvidiaInventory(profile))
+                {
+                    var current = CompleteDxgiInventory(status);
+                    if (MatchSelectedWindowsNvidiaAdapter(current, profile) is null)
+                    {
+                        // An installed runtime or a second physical adapter
+                        // does not corroborate the selected NVIDIA profile.
+                        ClearGpuTelemetry(snapshot);
+                        snapshot.SelectedNvidiaAdapterUnconfirmed = true;
+                        snapshot.GpuBackendEligible = null;
+                        snapshot.GpuAvailable = current?.Any(adapter => !adapter.IsSoftware) == true;
+                        return;
+                    }
+                }
                 // A normalized CPU profile does not make conflicting physical
                 // observations agree. Capture the standalone evidence before
                 // clearing its unattributed counters.
@@ -233,6 +248,33 @@ namespace PaRuX.Services
         private static bool ConfirmsNoPhysicalAdapter(RuntimeManagerHardwareStatus? status) =>
             CompleteDxgiInventory(status)?.All(adapter => adapter.IsSoftware) == true;
 
+        internal static bool RequiresSelectedNvidiaInventory(RuntimeAcceleratorProfile? profile) =>
+            profile is { InventorySource: "dxgi", Vendor: "nvidia", Backend: "text-cuda" or "text-vulkan" };
+
+        // This read-only status check joins the reported name/capacity to one
+        // physical row in a complete snapshot, not to an active runtime or LUID.
+        internal static GpuAdapterStatus? MatchSelectedWindowsNvidiaAdapter(
+            IReadOnlyList<GpuAdapterStatus>? completeInventory, RuntimeAcceleratorProfile profile)
+        {
+            if (!RequiresSelectedNvidiaInventory(profile) || completeInventory is null
+                || profile is not { GpuPresent: true, AcceleratorEligible: true, SharedMemoryPrimary: false,
+                    DedicatedVideoMemoryBytes: > 0 }
+                || NormalizedName(profile.AdapterName) is not { } expected)
+                return null;
+
+            GpuAdapterStatus? match = null;
+            foreach (var adapter in completeInventory)
+            {
+                if (adapter.IsSoftware || adapter.VendorId != 0x10de) continue;
+                if (NormalizedName(adapter.Name) is not { } actual) return null;
+                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) continue;
+                if (match is not null || adapter.DedicatedVideoMemoryBytes != profile.DedicatedVideoMemoryBytes)
+                    return null;
+                match = adapter;
+            }
+            return match;
+        }
+
         // Core only emits the root Windows metric after binding the counter to
         // the selected device. The client confirms that same status projection,
         // never promotes older nested usage, and makes no live inference claim.
@@ -297,6 +339,9 @@ namespace PaRuX.Services
             if (snapshot.GpuInventoryConflict)
                 return T("GPU observations disagree; current adapter and VRAM use not confirmed",
                     "Le rilevazioni GPU sono discordanti; adattatore attuale e utilizzo della VRAM non confermati");
+            if (snapshot.SelectedNvidiaAdapterUnconfirmed)
+                return T("Selected NVIDIA adapter and its memory are not confirmed by the current inventory",
+                    "L’inventario attuale non conferma l’adattatore NVIDIA selezionato e la sua memoria");
             if (!snapshot.GpuAvailable)
                 return ConfirmsNoPhysicalAdapter(snapshot.CoreHardware)
                     && snapshot.CoreHardware?.AcceleratorProfile?.GpuPresent != true
@@ -325,7 +370,8 @@ namespace PaRuX.Services
         internal static string DescribeDedicatedUsage(ResourceSnapshot snapshot, bool italian)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
-            if (!snapshot.GpuAvailable || snapshot.GpuInventoryConflict) return string.Empty;
+            if (!snapshot.GpuAvailable || snapshot.GpuInventoryConflict || snapshot.SelectedNvidiaAdapterUnconfirmed)
+                return string.Empty;
             var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
             if (snapshot.GpuUsageMeasured && !snapshot.GpuMemoryIsShared)
                 return snapshot.VramUsedMb.ToString("N0", culture)
