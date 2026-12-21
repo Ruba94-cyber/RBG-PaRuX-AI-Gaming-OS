@@ -1,11 +1,13 @@
 # Testable source identity and CPU budget for the native Windows batch runner.
 function Get-PaRuXThrottledSource {
-    param([Parameter(Mandatory)][string]$Repo)
-    $head = @(& git -C $Repo rev-parse --verify HEAD)
+    param([Parameter(Mandatory)][string]$Repo, [switch]$NoOptionalLocks)
+    [string[]]$gitOptions = @()
+    if ($NoOptionalLocks) { $gitOptions += @('--no-optional-locks', '-c', 'core.fsmonitor=false') }
+    $head = @(& git @gitOptions -C $Repo rev-parse --verify HEAD)
     if ($LASTEXITCODE -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '^[0-9a-f]{40}$') {
         throw 'Cannot identify the exact source commit for this batch.'
     }
-    $status = @(& git -C $Repo status --porcelain --untracked-files=normal)
+    $status = @(& git @gitOptions -C $Repo status --porcelain --untracked-files=normal)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read the source checkout status for this batch.' }
     [pscustomobject]@{ Commit = $head[0]; Clean = ($status.Count -eq 0) }
 }

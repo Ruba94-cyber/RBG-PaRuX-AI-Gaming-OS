@@ -8,7 +8,8 @@
 #   pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -DedicatedGpuMemory AMD
 # The dedicated GPU lane uses existing restored dependencies; choose AMD or Intel based on your installed discrete hardware.
 # A 50k run is opt-in, measures synthetic indexing only, and runs one cohort on the shared throttled slot.
-# TypeScript and MixedAst use the existing pinned local parser prerequisites; nothing is downloaded by the benchmark.
+# TypeScript and MixedAst use explicitly selected local parser prerequisites.
+# Add -SemanticIndexPreflightOnly to those Release lanes to review prerequisites without build, parser or test execution.
 # Every fresh receipt stays under .ai/artifacts/semantic-index-50k and is not a release gate.
 [CmdletBinding()]
 param(
@@ -19,6 +20,7 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [switch]$Restart,
     [ValidateSet('Legacy', 'JavaScript', 'TypeScript', 'MixedAst')][string]$SemanticIndex50k,
+    [switch]$SemanticIndexPreflightOnly,
     [switch]$CorporateNamedSynthetic,
     [ValidateSet('AMD', 'Intel')][string]$DedicatedGpuMemory,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$InvocationId
@@ -35,6 +37,31 @@ Assert-PaRuXNativeWindowsAmd64
 if (@($CorporateNamedSynthetic, $SemanticIndex50k, $DedicatedGpuMemory | Where-Object { $_ }).Count -gt 1) {
     throw 'Select only one opt-in throttled lane.'
 }
+$needsParserPreflight = $SemanticIndex50k -in @('TypeScript', 'MixedAst')
+if ($SemanticIndexPreflightOnly -and (!$needsParserPreflight -or $Restart -or $InvocationId)) {
+    throw 'Select only a TypeScript or MixedAst Release benchmark for read-only parser preflight.'
+}
+$benchmark = if ($SemanticIndex50k) { Get-PaRuXSemanticBenchmarkSpec -Cohort $SemanticIndex50k }
+$parserPrerequisites = $null
+$earlyBenchmarkSource = $null
+if ($needsParserPreflight) {
+    if ($Configuration -cne 'Release') { throw 'The 50k benchmark requires Release configuration.' }
+    $previewRepo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    $earlyBenchmarkSource = Get-PaRuXThrottledSource -Repo $previewRepo -NoOptionalLocks
+    if (!$earlyBenchmarkSource.Clean) { throw 'Run the 50k benchmark from a clean checkout.' }
+    . (Join-Path $previewRepo 'scripts/pre-signing-receipt.ps1')
+    . (Join-Path $PSScriptRoot 'semantic-index-parser-prerequisites.ps1')
+    $parserPrerequisites = @(Get-PaRuXSemanticParserPrerequisites $benchmark)
+    if ($SemanticIndexPreflightOnly) {
+        [pscustomobject]@{
+            status = 'LOCAL_PARSER_FILES_OBSERVED'; cohort = $benchmark.Name; sourceCommit = $earlyBenchmarkSource.Commit
+            requiredFilesObserved = $parserPrerequisites.Count
+            parserExecution = 'NOT RUN'; benchmark = 'NOT RUN'; nativeHardwareAcceptance = 'NOT RUN'
+        } | ConvertTo-Json
+        return
+    }
+}
+
 # All configurations and checkouts in this Windows instance share one slot.
 $runGate = Enter-PaRuXThrottledRun -Name 'Global\PaRuX.ServerThrottled.Validation.v1'
 $previousBenchmarkEnvironment = @{}
@@ -46,7 +73,12 @@ try {
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $project = Join-Path $repo 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
 $source = Get-PaRuXThrottledSource -Repo $repo
-$benchmark = if ($SemanticIndex50k) { Get-PaRuXSemanticBenchmarkSpec -Cohort $SemanticIndex50k }
+if ($needsParserPreflight) {
+    if (!$source.Clean -or $source.Commit -cne $earlyBenchmarkSource.Commit) {
+        throw 'BLOCKED: the source changed after parser preflight.'
+    }
+    Assert-PaRuXSemanticParserPrerequisitesUnchanged $benchmark $parserPrerequisites
+}
 if ($null -ne $benchmark) {
     if (-not $source.Clean) { throw 'Run the 50k benchmark from a clean checkout.' }
     if ($Configuration -cne 'Release') { throw 'The 50k benchmark requires Release configuration.' }
@@ -280,6 +312,14 @@ try {
             continue
         }
         if (-not (Test-FreeMemory)) { Save-RunSummary 'BLOCKED' 'batch-memory'; exit 3 }
+        if ($needsParserPreflight) {
+            try { Assert-PaRuXSemanticParserPrerequisitesUnchanged $benchmark $parserPrerequisites }
+            catch {
+                Save-RunSummary 'BLOCKED' 'benchmark-parser-prerequisites'
+                Write-Host $_.Exception.Message
+                exit 3
+            }
+        }
         foreach ($old in @($done, $report)) {
             if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old }
         }

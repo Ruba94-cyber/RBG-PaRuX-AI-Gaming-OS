@@ -1,3 +1,9 @@
+## 2026-12-21 — Check 50k parser prerequisites before throttled work
+
+The existing throttled TypeScript and MixedAst Release cohorts require their explicit ordinary local parser inputs before leasing or building, with repeat same-selection/metadata observations under the lease and before dispatch. The opt-in read-only preflight reports metadata-only NOT RUN; it never starts a parser or modifies state. Ordinary and other benchmark lanes are unchanged. Portable PowerShell/inert wrapper 24/24 and 94/94 inherited proof/source/CPU/lease checks; exact previous reaches the lease without those prerequisites. Native Windows, real parser, 50k, throughput, LSP and full suite NOT RUN.
+
+Integration parent b838f59a.
+
 ## 2026-12-21 — Review bounded local Corporate owner account activity
 
 The explicit Settings action reads a bounded chronological cross-account window from the same installation, registry revision and SQLite vault transaction. The response protects the existing owner/same-Core scope, shows only current account labels and fixed local desktop owner provenance, and refuses changed ownership, stale review or unsupported responses without mutating or exporting history. Actual isolated SQLite 33/33; mapped ASP.NET route 1/1 vs 0/1 prior; exact UI callback 9/9; eleven C# files parse. Reconciled stale missing-persistence wording without closing wider named-human authorization or native gates. Windows WinUI, DPAPI, actual user vault and full suite NOT RUN.
