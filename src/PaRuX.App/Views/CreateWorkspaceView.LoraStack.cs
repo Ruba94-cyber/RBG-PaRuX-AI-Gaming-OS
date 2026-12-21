@@ -56,8 +56,8 @@ namespace PaRuX.Views
                 AutomationProperties.SetName(slider, T("LoRA ", "LoRA ") + (index + 1) + T(" strength", " intensità"));
                 AutomationProperties.SetAutomationId(text, CreateLoraStackPresenter.SlotStrengthText(index));
                 AutomationProperties.SetAutomationId(remove, CreateLoraStackPresenter.SlotRemove(index));
-                slider.ValueChanged += (_, _) => { text.Text = CreateLoraStackPresenter.StrengthText(slider.Value); UpdateLoraStackStatus(); };
-                combo.SelectionChanged += (_, _) => UpdateLoraStackStatus();
+                slider.ValueChanged += (_, _) => { RetireImageDraft(); text.Text = CreateLoraStackPresenter.StrengthText(slider.Value); UpdateLoraStackStatus(); };
+                combo.SelectionChanged += (_, _) => { if (!_loraStackLoading) RetireImageDraft(); UpdateLoraStackStatus(); };
                 remove.Click += (_, _) => RemoveLoraStackSlot(index);
                 text.Text = CreateLoraStackPresenter.StrengthText(slider.Value);
 
@@ -76,7 +76,11 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_loraStackAdd, CreateLoraStackPresenter.AddButton);
             _loraStackAdd.Click += (_, _) =>
             {
-                if (_loraStackVisibleRows < CreateLoraStackPresenter.MaxSlots) _loraStackVisibleRows++;
+                if (_loraStackVisibleRows < CreateLoraStackPresenter.MaxSlots)
+                {
+                    _loraStackVisibleRows++;
+                    RetireImageDraft();
+                }
                 ApplyLoraStackRowVisibility();
             };
             var refresh = new Button { Content = T("Refresh LoRAs", "Aggiorna le LoRA") };
@@ -114,6 +118,7 @@ namespace PaRuX.Views
 
         private void RemoveLoraStackSlot(int index)
         {
+            RetireImageDraft();
             _loraStackCombos[index].SelectedIndex = 0;
             _loraStackStrengths[index].Value = CreateLoraStackPresenter.DefaultStrength;
             if (index > 0 && index == _loraStackVisibleRows - 1) _loraStackVisibleRows--;
@@ -164,6 +169,8 @@ namespace PaRuX.Views
                     string? keep = i < previous.Count ? previous[i] : null;
                     combo.SelectedIndex = Math.Max(0, combo.Items.OfType<ComboBoxItem>().ToList().FindIndex(c => (c.Tag as string) == keep && c.IsEnabled));
                 }
+                if (!CurrentLoraSlots().Select(slot => slot.Name).SequenceEqual(previous))
+                    RetireImageDraft();
                 UpdateLoraStackStatus();
                 _loraStackLoadedOk = true;
             }

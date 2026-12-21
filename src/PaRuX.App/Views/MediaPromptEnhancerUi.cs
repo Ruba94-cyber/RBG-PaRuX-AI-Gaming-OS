@@ -34,7 +34,7 @@ namespace PaRuX.Views
 
         /// <summary>Returns null when the user cancels generation.</summary>
         public static async Task<Outcome?> ReviewAsync(XamlRoot root, string kind, string prompt, CancellationToken ct,
-            Func<bool>? stillCurrent = null)
+            Func<bool>? stillCurrent = null, bool closeOnCancellation = false)
         {
             ct.ThrowIfCancellationRequested();
             if (stillCurrent?.Invoke() == false) return null;
@@ -90,6 +90,13 @@ namespace PaRuX.Views
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Secondary
             };
+            var dispatcher = dialog.DispatcherQueue;
+            using var close = closeOnCancellation ? ct.Register(() => dispatcher.TryEnqueue(() =>
+            {
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            })) : default;
+            ct.ThrowIfCancellationRequested();
             ContentDialogResult choice = await dialog.ShowAsync();
             ct.ThrowIfCancellationRequested();
             if (stillCurrent?.Invoke() == false || choice == ContentDialogResult.None) return null;

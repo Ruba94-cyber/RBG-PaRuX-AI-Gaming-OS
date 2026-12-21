@@ -26,10 +26,18 @@ namespace PaRuX.Services
         public string? RepositoryRoot { get; private set; }
         public event EventHandler? Changed;
 
+        internal sealed record ArtifactProjectSelection(string? ProjectId);
+        private volatile ArtifactProjectSelection _artifactProjectSelection = new(null);
+
+        internal ArtifactProjectSelection CaptureArtifactProjectSelection() => _artifactProjectSelection;
+        internal bool IsCurrentArtifactProjectSelection(ArtifactProjectSelection selection) =>
+            ReferenceEquals(_artifactProjectSelection, selection);
+
         public void Select(string projectId, string goal)
         {
             string? nextId = string.IsNullOrWhiteSpace(projectId) ? null : projectId.Trim();
             bool projectChanged = !string.Equals(ProjectId, nextId, StringComparison.Ordinal);
+            if (projectChanged) _artifactProjectSelection = new(nextId);
             ProjectId = nextId;
             Goal = ProjectId == null ? null : goal;
             if (projectChanged) RepositoryRoot = null;
@@ -55,6 +63,7 @@ namespace PaRuX.Services
         public void Clear()
         {
             if (ProjectId == null && RepositoryRoot == null) return;
+            if (ProjectId is not null) _artifactProjectSelection = new(null);
             ProjectId = null;
             Goal = null;
             RepositoryRoot = null;

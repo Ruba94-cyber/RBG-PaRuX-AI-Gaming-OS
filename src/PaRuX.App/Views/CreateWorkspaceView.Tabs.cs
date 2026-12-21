@@ -126,7 +126,11 @@ namespace PaRuX.Views
             }
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;
-            if (_selectedMode != selected) ++_createModeVisit;
+            if (_selectedMode != selected)
+            {
+                ++_createModeVisit;
+                if (_selectedMode == "Image") RetireImageDraft();
+            }
             _selectedMode = selected;
             RefreshInpaintStampControls();
             if (selected is not null && _modeInputTargets.TryGetValue(selected, out var input))

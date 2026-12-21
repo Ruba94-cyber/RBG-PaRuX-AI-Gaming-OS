@@ -552,6 +552,7 @@ namespace PaRuX.Views
                 RefreshInpaintStampControls();
                 return;
             }
+            RetireImageDraft();
             RetireInpaintStampControls();
             // A start-image preflight must not resume on returning from Gaming.
             ++_videoInputVisit;

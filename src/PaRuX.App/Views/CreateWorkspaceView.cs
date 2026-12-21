@@ -73,6 +73,23 @@ namespace PaRuX.Views
         private long _videoInputVisit;
         private long _videoStartImageRevision;
         private long _videoDraftRevision;
+        private long _imageDraftRevision;
+        private CancellationTokenSource? _imageEnhancement;
+        private Func<bool>? _ownsImageEnhancement;
+
+        private void RetireImageDraft()
+        {
+            Interlocked.Increment(ref _imageDraftRevision);
+            CancelRetiredImageEnhancement();
+        }
+
+        private void CancelRetiredImageEnhancement()
+        {
+            if (_imageEnhancement is not { } preparing || _ownsImageEnhancement?.Invoke() == true) return;
+            try { preparing.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+        }
+
         private (int Width, int Height)? _videoStartImageHeader;
         private readonly TextBlock _videoStartLabel = new TextBlock { Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video"), FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _videoStartCheck = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -148,6 +165,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) =>
             {
                 _createLoaded = false;
+                RetireImageDraft();
                 RetireInpaintStampControls();
                 Interlocked.Increment(ref _musicReviewVisit);
                 RetireLoraSearch();
@@ -189,6 +207,7 @@ namespace PaRuX.Views
             if (Visibility == Visibility.Visible) RetireStaleChatVideoStart(_stagedChatVideoStart);
             if (Visibility != Visibility.Visible)
             {
+                RetireImageDraft();
                 Interlocked.Increment(ref _musicReviewVisit);
                 RetireLoraSearch();
                 ++_videoStartPickerRequest;
@@ -218,6 +237,7 @@ namespace PaRuX.Views
 
         private void ApplyModelInventory()
         {
+            CancelRetiredImageEnhancement();
             foreach (MediaModelRow row in ModelRows()) row.ApplyWorkspaceInventory();
         }
 
@@ -433,6 +453,14 @@ namespace PaRuX.Views
                 Opacity = 0.72
             });
             panel.Children.Add(BuildLoraStackPanel());
+            _imagePrompt.TextChanged += (_, _) => RetireImageDraft();
+            _imageNegativePrompt.TextChanged += (_, _) => RetireImageDraft();
+            _imageSeed.TextChanged += (_, _) => RetireImageDraft();
+            _imageWidth.ValueChanged += (_, _) => RetireImageDraft();
+            _imageHeight.ValueChanged += (_, _) => RetireImageDraft();
+            _enhanceImage.Checked += (_, _) => RetireImageDraft();
+            _enhanceImage.Unchecked += (_, _) => RetireImageDraft();
+            _enhanceImage.Indeterminate += (_, _) => RetireImageDraft();
             panel.Children.Add(SizePresets("Create_Image_Size", _imageWidth, _imageHeight,
                 ("Square", T("Square", "Quadrato"), 1024, 1024), ("Portrait", T("Portrait", "Verticale"), 896, 1152),
                 ("Landscape", T("Landscape", "Orizzontale"), 1344, 768), ("Phone", T("Phone", "Telefono"), 768, 1344)));
@@ -453,13 +481,14 @@ namespace PaRuX.Views
 
         /// <summary>Optional, default-off prompt enhancement with user review. Returns false when the user cancels.</summary>
         private async Task<bool> ApplyPromptEnhancementAsync(CheckBox toggle, MediaJobRequest request, string kind,
-            CancellationToken ct = default, Func<bool>? stillCurrent = null)
+            CancellationToken ct = default, Func<bool>? stillCurrent = null, bool? reviewedEnhance = null)
         {
             if (stillCurrent?.Invoke() == false) return false;
             _pendingEnhancementDetails = null;
-            if (toggle.IsChecked != true) return true;
+            if (!(reviewedEnhance ?? (toggle.IsChecked == true))) return true;
             _status.Text = T("Enhancing prompt with the local text model…", "Miglioramento del prompt con il modello di testo locale…");
-            MediaPromptEnhancerUi.Outcome? outcome = await MediaPromptEnhancerUi.ReviewAsync(XamlRoot, kind, request.Prompt, ct, stillCurrent);
+            MediaPromptEnhancerUi.Outcome? outcome = await MediaPromptEnhancerUi.ReviewAsync(XamlRoot, kind, request.Prompt, ct, stillCurrent,
+                closeOnCancellation: reviewedEnhance.HasValue);
             if (stillCurrent?.Invoke() == false) return false;
             if (outcome == null) { _status.Text = T("Generation cancelled.", "Generazione annullata."); return false; }
             request.Prompt = outcome.PromptToUse;
@@ -889,12 +918,16 @@ namespace PaRuX.Views
 
         private async Task GenerateMediaAsync(string type)
         {
+            if (type == "image" && _operations.IsBusy) return;
             CreateVideoJobReview? acceptedVideo = null;
             bool storedResult = false;
             long recoveryVisit = _videoInputVisit;
             CreateOperationTicket? ticket = null;
             Func<bool>? continueVideo = null;
             Func<bool>? continueInpaint = null;
+            Func<bool>? continueImage = null;
+            Func<string?>? imageProjectAtLink = null;
+            bool IsCurrent() => (continueInpaint ?? continueVideo ?? continueImage)?.Invoke() != false;
             try
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
@@ -913,19 +946,67 @@ namespace PaRuX.Views
                             "Inserisci un seed immagine intero da 1 a 9223372036854775807, oppure lascia il campo vuoto."));
                         return;
                     }
-                    request.Seed = imageSeed;
+                    if (_modelRefresh.ReadImagePreference() is not { } imagePreference)
+                    {
+                        FinishOperation(null, T("The current image model and content preference are not verified. Wait for Create to finish checking them.",
+                            "Il modello immagine e la preferenza contenuti correnti non sono verificati. Attendi che Crea finisca il controllo."));
+                        return;
+                    }
                     if (!MediaNegativePromptInput.TryNormalize(_imageNegativePrompt.Text, out string? avoid))
                     {
                         FinishOperation(null, T("Use valid text of at most 2000 characters and no unsupported control characters in What to avoid.",
                             "In Cosa evitare inserisci un testo valido di massimo 2000 caratteri, senza caratteri di controllo non supportati."));
                         return;
                     }
-                    request.NegativePrompt = avoid;
-                    request.Prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
-                    if (!await ApplyPromptEnhancementAsync(_enhanceImage, request, "image")) return;
-                    request.Width = IntValue(_imageWidth, 1024);
-                    request.Height = IntValue(_imageHeight, 1024);
+                    string prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     ApplyLoraStack(request);
+                    long imageRevision = Interlocked.Read(ref _imageDraftRevision);
+                    var draft = new CreateImageDraft(_createModeVisit, imageRevision, imagePreference,
+                        prompt, avoid, IntValue(_imageWidth, 1024), IntValue(_imageHeight, 1024), imageSeed,
+                        _enhanceImage.IsChecked == true, request.Loras);
+                    bool OwnsImageDraft() => _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Image"
+                        && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()
+                        && draft.Owns(_createModeVisit, Interlocked.Read(ref _imageDraftRevision), _modelRefresh.ReadImagePreference());
+                    if (!OwnsImageDraft()) return;
+                    ticket = BeginOperation(draft.Enhance
+                        ? T("Preparing image review…", "Preparazione del controllo immagine…")
+                        : T("Generating image…", "Generazione dell'immagine…"));
+                    if (ticket is null) return;
+                    bool OwnsImage() => OwnsImageDraft() && _operations.Owns(ticket);
+                    continueImage = OwnsImage;
+                    var projectSession = ProjectWorkspaceSession.Current;
+                    var originalProject = projectSession.CaptureArtifactProjectSelection();
+                    // Artifact callbacks resume off the UI thread after local registration.
+                    // Read only managed epochs and return the captured project, not the current one.
+                    imageProjectAtLink = () => _operations.Owns(ticket)
+                        && imageRevision == Interlocked.Read(ref _imageDraftRevision)
+                        && imagePreference == _modelRefresh.ReadImagePreference()
+                        && projectSession.IsCurrentArtifactProjectSelection(originalProject)
+                        ? originalProject.ProjectId : null;
+                    if (!OwnsImage()) throw new OperationCanceledException(ticket.Token);
+                    draft.Apply(request);
+                    bool ready;
+                    using (var preparing = CancellationTokenSource.CreateLinkedTokenSource(ticket.Token))
+                    {
+                        _imageEnhancement = preparing;
+                        _ownsImageEnhancement = OwnsImage;
+                        try
+                        {
+                            ready = await ApplyPromptEnhancementAsync(_enhanceImage, request, "image", preparing.Token,
+                                OwnsImage, reviewedEnhance: draft.Enhance);
+                        }
+                        finally
+                        {
+                            if (ReferenceEquals(_imageEnhancement, preparing))
+                            {
+                                _imageEnhancement = null;
+                                _ownsImageEnhancement = null;
+                            }
+                        }
+                    }
+                    if (!OwnsImage()) throw new OperationCanceledException(ticket.Token);
+                    if (!ready) { FinishOperation(ticket); return; }
+                    _status.Text = T("Generating image…", "Generazione dell'immagine…");
                 }
                 else if (type == "video")
                 {
@@ -1063,20 +1144,23 @@ namespace PaRuX.Views
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
                 var progress = new Progress<MediaJobStatus>(job =>
                 {
-                    if ((continueInpaint ?? continueVideo)?.Invoke() == false) return;
+                    if (!IsCurrent()) return;
                     _progress.Value = Math.Clamp(job.ProgressPercent, 0, 100);
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
                 var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,
-                    continueInpaint ?? continueVideo, type == "video" ? review => acceptedVideo = review : null,
-                    chatStart is not null ? () => ChatSession.Current.OwnsChatVideoStart(chatStart) : null);
+                    continueInpaint ?? continueVideo ?? continueImage, type == "video" ? review => acceptedVideo = review : null,
+                    chatStart is not null ? () => ChatSession.Current.OwnsChatVideoStart(chatStart) : null,
+                    guardImageCreate: continueImage is not null);
                 // Once the original save starts its local outcome may be ambiguous.
                 // Keep status review, but do not offer a second save for this same accepted job.
                 acceptedVideo?.RetireResultSave();
-                // Keep the existing collection of finished local jobs, even if the canvas retired.
-                string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
+                // An already accepted image remains the original Core job. A retired
+                // draft cannot initiate another local copy or repaint a different canvas.
+                if (continueImage?.Invoke() == false) { FinishOperation(ticket); return; }
+                string path = await SaveMediaAssetAsync(asset, type, ticket.Token, continueImage, imageProjectAtLink);
                 storedResult = true;
-                if ((continueInpaint ?? continueVideo)?.Invoke() == false) { FinishOperation(ticket); return; }
+                if (!IsCurrent()) { FinishOperation(ticket); return; }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 _status.Text = T("Generation completed locally and registered in Artifact Workspace.", "Generazione completata in locale e registrata nell'area di lavoro degli artefatti.");
@@ -1113,12 +1197,13 @@ namespace PaRuX.Views
             }
             catch (LocalAiException ex) when (type == "image" && ex.Message == MediaNegativePromptInput.UnsupportedGraphMessage)
             {
-                FinishOperation(ticket, T("This image model cannot use What to avoid. Choose a compatible model or leave the field blank.",
+                FinishOperation(ticket, !IsCurrent() ? null : T("This image model cannot use What to avoid. Choose a compatible model or leave the field blank.",
                     "Questo modello immagine non può usare Cosa evitare. Scegli un modello compatibile o lascia vuoto il campo."));
             }
             catch (OperationCanceledException)
             {
                 FinishOperation(ticket, continueInpaint?.Invoke() == false ? null
+                    : continueImage?.Invoke() == false ? null
                     : continueVideo?.Invoke() == false
                         ? OwnsInterruptedVideoVisit(recoveryVisit) && acceptedVideo is null
                             ? T("The video draft changed. The previous attempt will not update this canvas.",
@@ -1128,8 +1213,8 @@ namespace PaRuX.Views
                         ? T("Stopped waiting for the video. Cancellation is not yet confirmed.", "Attesa del video interrotta. L’annullamento non è ancora confermato.")
                         : T("Generation cancelled.", "Generazione annullata."));
             }
-            catch (MediaDependencyJobException ex) { FinishOperation(ticket, (continueInpaint ?? continueVideo)?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
-            catch (Exception ex) { FinishOperation(ticket, (continueInpaint ?? continueVideo)?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (MediaDependencyJobException ex) { FinishOperation(ticket, !IsCurrent() ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (Exception ex) { FinishOperation(ticket, !IsCurrent() ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
             finally
             {
                 if (!storedResult && acceptedVideo is { } interrupted)
@@ -1143,7 +1228,7 @@ namespace PaRuX.Views
             IProgress<MediaJobStatus> progress,
             CancellationToken ct,
             Func<bool>? stillCurrent = null, Action<CreateVideoJobReview>? acceptedVideo = null,
-            Func<bool>? exactVideoSource = null)
+            Func<bool>? exactVideoSource = null, bool guardImageCreate = false)
         {
             void CheckCurrent()
             {
@@ -1154,6 +1239,11 @@ namespace PaRuX.Views
 
             try
             {
+                if (guardImageCreate)
+                {
+                    CheckCurrent();
+                    return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, verifyBeforeCreate: CheckCurrent);
+                }
                 CheckCurrent();
                 return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, acceptedVideo,
                     acceptedVideo is null ? null : CheckCurrent);
@@ -1236,14 +1326,21 @@ namespace PaRuX.Views
                 CheckCurrent();
                 _progress.Value = 0;
                 _status.Text = T("Companions installed. Retrying the media job once…", "Componenti installati. Nuovo tentativo del job multimediale una volta…");
+                if (guardImageCreate)
+                {
+                    CheckCurrent();
+                    return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, verifyBeforeCreate: CheckCurrent);
+                }
                 CheckCurrent();
                 return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, acceptedVideo,
                     acceptedVideo is null ? null : CheckCurrent);
             }
         }
 
-        private async Task<string> SaveMediaAssetAsync(MediaAsset asset, string type, CancellationToken ct)
+        private async Task<string> SaveMediaAssetAsync(MediaAsset asset, string type, CancellationToken ct,
+            Func<bool>? ownsImageSave = null, Func<string?>? reviewedImageProjectAtLink = null)
         {
+            if (ownsImageSave?.Invoke() == false) throw new OperationCanceledException(ct);
             if (string.IsNullOrWhiteSpace(asset.Base64Data)) throw new InvalidDataException("PaRuX Core returned no media bytes.");
             byte[] bytes = Convert.FromBase64String(asset.Base64Data);
             AppPaths.EnsureCreated();
@@ -1255,7 +1352,9 @@ namespace PaRuX.Views
                 ? string.Equals(asset.MediaType, "video/webm", StringComparison.OrdinalIgnoreCase) ? ".webm" : ".mp4"
                 : string.Equals(asset.MediaType, "image/jpeg", StringComparison.OrdinalIgnoreCase) ? ".jpg" : ".png";
             string path = Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
+            if (ownsImageSave?.Invoke() == false) throw new OperationCanceledException(ct);
             await File.WriteAllBytesAsync(path, bytes, ct);
+            if (ownsImageSave?.Invoke() == false) return path; // Already admitted local save: keep its file only.
 
             await ArtifactCaptureService.Current.CaptureFileAsync(
                 path,
@@ -1274,7 +1373,8 @@ namespace PaRuX.Views
                     seed = asset.Seed
                 },
                 markFinal: true,
-                CancellationToken.None);
+                CancellationToken.None,
+                reviewedProjectAtLink: reviewedImageProjectAtLink);
             return path;
         }
 

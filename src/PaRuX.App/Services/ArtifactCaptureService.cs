@@ -37,7 +37,8 @@ namespace PaRuX.Services
             string source,
             object? metadata,
             bool markFinal,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<string?>? reviewedProjectAtLink = null)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
             string fullPath = Path.GetFullPath(path);
@@ -50,7 +51,7 @@ namespace PaRuX.Services
                     try
                     {
                         ArtifactDto existing = await ArtifactWorkspaceClient.Current.GetAsync(existingId, ct).ConfigureAwait(false);
-                        await LinkToActiveProjectBestEffortAsync(existing, ct).ConfigureAwait(false);
+                        await LinkToActiveProjectBestEffortAsync(existing, ct, reviewedProjectAtLink).ConfigureAwait(false);
                         return existing;
                     }
                     catch (LocalAiException)
@@ -74,7 +75,7 @@ namespace PaRuX.Services
                     await ArtifactWorkspaceClient.Current.SetStatusAsync(artifact.Id, "final", ct).ConfigureAwait(false);
 
                 RecordCapturedArtifact(fullPath, artifact.Id);
-                await LinkToActiveProjectBestEffortAsync(artifact, ct).ConfigureAwait(false);
+                await LinkToActiveProjectBestEffortAsync(artifact, ct, reviewedProjectAtLink).ConfigureAwait(false);
                 return artifact;
             }
             catch (OperationCanceledException) { throw; }
@@ -126,9 +127,13 @@ namespace PaRuX.Services
             }
         }
 
-        private async Task LinkToActiveProjectBestEffortAsync(ArtifactDto artifact, CancellationToken ct)
+        private async Task LinkToActiveProjectBestEffortAsync(ArtifactDto artifact, CancellationToken ct,
+            Func<string?>? reviewedProjectAtLink)
         {
-            string? projectId = ProjectWorkspaceSession.Current.ProjectId;
+            // A supplied owner check may explicitly refuse a project link. Never
+            // reinterpret that refusal as an invitation to use the current project.
+            string? projectId = reviewedProjectAtLink is null
+                ? ProjectWorkspaceSession.Current.ProjectId : reviewedProjectAtLink();
             if (string.IsNullOrWhiteSpace(projectId)) return;
             try { await ProjectArtifactBridge.Current.LinkAsync(projectId, artifact, ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException)

@@ -176,7 +176,7 @@ namespace PaRuX.Views
                 long kindEpoch = _kindEpoch;
                 return workspace.MutateAsync(() => MediaCheckpointsClient.Current.SetLaneAsync(lane, CancellationToken.None),
                     error => { if (_kindEpoch == kindEpoch) _lane.ReportWorkspaceLaneError(error); },
-                    affectsVideoPreference: true);
+                    affectsVideoPreference: true, affectsImagePreference: true);
             };
             ApplyWorkspaceInventory();
         }
@@ -357,7 +357,7 @@ namespace PaRuX.Views
                     {
                         if (_kindEpoch == kindEpoch)
                             _hint.Text = T("The model was not changed: ", "Il modello non è stato cambiato: ") + error.Message;
-                    }, affectsVideoPreference: kind == "video");
+                    }, affectsVideoPreference: kind == "video", affectsImagePreference: kind == "image");
                 return;
             }
             string? error = null;

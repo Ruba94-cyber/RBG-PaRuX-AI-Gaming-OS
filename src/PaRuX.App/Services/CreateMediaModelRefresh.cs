@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -19,12 +20,38 @@ internal sealed class CreateMediaModelRefresh(
             entry => string.Equals(entry.Type, kind, StringComparison.Ordinal));
     }
 
-    private bool _visible;
+    private volatile bool _visible;
     private bool _writing;
     private CancellationTokenSource? _read;
     private long _visibilityEpoch;
     private long _videoPreferenceRevision;
     private bool _videoPreferenceWriting;
+    private long _imagePreferenceRevision;
+    private volatile bool _imagePreferenceWriting;
+    private long _imagePreferenceWriteEpoch;
+    private volatile CreateImagePreference? _imagePreference;
+
+    internal CreateImagePreference? ReadImagePreference() =>
+        _visible && !_imagePreferenceWriting ? _imagePreference : null;
+
+    private void ObserveImagePreference(Batch? batch)
+    {
+        MediaCheckpointStatus? route = batch?.Checkpoints.Value is { } entries
+            && entries.Where(entry => entry?.Type == "image").Take(2).ToArray() is [var exact] ? exact : null;
+        string? lane = batch?.Lane.Value?.Lane;
+        CreateImagePreference? observed = lane is "Standard" or "Uncensored" or "Automatic"
+            && route is { RoutingRefusalCode: null }
+            && !string.IsNullOrWhiteSpace(route.CurrentFile) && !string.IsNullOrWhiteSpace(route.Template)
+            && route.RoutingMode is "Automatic" or "Prefer" or "Force"
+            && (!route.IsCheckpointPinned || !string.IsNullOrWhiteSpace(route.PinnedFile))
+            ? new(_imagePreferenceRevision, lane, route.CurrentFile, route.Template, route.Family,
+                route.IsCheckpointPinned, route.PinnedFile, route.IsOverridden, route.RoutingMode, route.RoutingUsesOverride)
+            : null;
+        if (observed == _imagePreference) return;
+        ++_imagePreferenceRevision;
+        _imagePreference = observed is null ? null : observed with { Revision = _imagePreferenceRevision };
+    }
+
 
     // Create's local write epoch only. This does not pin or attest Core routing.
     internal long? ReadVideoPreferenceRevision() => _videoPreferenceWriting ? null : _videoPreferenceRevision;
@@ -35,11 +62,13 @@ internal sealed class CreateMediaModelRefresh(
         if (_visible == loadedAndVisible) return;
         _visible = loadedAndVisible;
         _visibilityEpoch++;
+        ObserveImagePreference(null);
         Invalidate();
         if (_visible && !_writing) _ = RefreshAsync();
     }
 
-    internal async Task MutateAsync(Func<Task> write, Action<Exception> report, bool affectsVideoPreference = false)
+    internal async Task MutateAsync(Func<Task> write, Action<Exception> report, bool affectsVideoPreference = false,
+        bool affectsImagePreference = false)
     {
         if (!_visible || _writing || Current is null) return;
         _writing = true;
@@ -50,6 +79,14 @@ internal sealed class CreateMediaModelRefresh(
             ++_videoPreferenceRevision;
             _videoPreferenceWriting = true;
         }
+        if (affectsImagePreference)
+        {
+            _imagePreferenceWriting = true;
+            ++_imagePreferenceRevision;
+            ++_imagePreferenceWriteEpoch;
+            _imagePreference = null;
+        }
+        long imagePreferenceWriteEpoch = _imagePreferenceWriteEpoch;
         long videoPreferenceRevision = _videoPreferenceRevision;
         long visibility = _visibilityEpoch;
         Invalidate();
@@ -70,6 +107,8 @@ internal sealed class CreateMediaModelRefresh(
         {
             if (affectsVideoPreference && _videoPreferenceRevision == videoPreferenceRevision)
                 _videoPreferenceWriting = false;
+            if (affectsImagePreference && _imagePreferenceWriteEpoch == imagePreferenceWriteEpoch)
+                _imagePreferenceWriting = false;
         }
     }
 
@@ -93,6 +132,7 @@ internal sealed class CreateMediaModelRefresh(
             await Task.WhenAll(lane, models);
             if (!_visible || !ReferenceEquals(_read, read) || read.IsCancellationRequested) return false;
             Current = new Batch(await lane, await models);
+            ObserveImagePreference(Current);
             changed();
             return _visible && ReferenceEquals(_read, read) && !read.IsCancellationRequested;
         }

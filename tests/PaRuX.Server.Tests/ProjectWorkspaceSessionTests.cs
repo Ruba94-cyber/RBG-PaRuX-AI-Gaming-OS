@@ -107,4 +107,39 @@ public sealed class ProjectWorkspaceSessionTests : IDisposable
         Assert.Equal(prompt, clean);
         Assert.Null(projectId);
     }
+
+    [Fact]
+    public void Artifact_selection_retires_on_identity_changes_and_clear_but_not_title_or_repository_refresh()
+    {
+        var session = ProjectWorkspaceSession.Current;
+        using var root = new TemporaryProjectDirectory();
+        session.Select("project-a", "initial");
+        var selected = session.CaptureArtifactProjectSelection();
+        session.Select("project-a", "updated title");
+        session.SetRepositoryRoot(root.Path);
+        Assert.True(session.IsCurrentArtifactProjectSelection(selected));
+        session.SetRepositoryRoot(null);
+        Assert.True(session.IsCurrentArtifactProjectSelection(selected));
+
+        session.Select("project-b", "secondary");
+        Assert.False(session.IsCurrentArtifactProjectSelection(selected));
+        session.Select("project-a", "returned");
+        Assert.False(session.IsCurrentArtifactProjectSelection(selected));
+        var returned = session.CaptureArtifactProjectSelection();
+        Assert.Equal(selected.ProjectId, returned.ProjectId);
+        session.Clear();
+        var cleared = session.CaptureArtifactProjectSelection();
+        Assert.Null(cleared.ProjectId);
+        session.Clear();
+        Assert.True(session.IsCurrentArtifactProjectSelection(cleared));
+        session.Select("project-a", "returned after clear");
+        Assert.False(session.IsCurrentArtifactProjectSelection(returned));
+    }
+
+    private sealed class TemporaryProjectDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-artifact-project-");
+        public string Path => _root.FullName;
+        public void Dispose() => _root.Delete();
+    }
 }

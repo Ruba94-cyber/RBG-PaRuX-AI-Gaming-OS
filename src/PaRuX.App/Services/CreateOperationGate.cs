@@ -52,6 +52,11 @@ namespace PaRuX.Services
             }
         }
 
+        internal bool Owns(CreateOperationTicket ticket)
+        {
+            lock (_sync) return ReferenceEquals(_active, ticket) && !ticket.Token.IsCancellationRequested;
+        }
+
         /// <summary>Ends the job the ticket started. A ticket that is not the running job changes nothing.</summary>
         public void Finish(CreateOperationTicket ticket)
         {
