@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Text.Json;
@@ -112,9 +113,45 @@ internal static class RuntimeSuggestionComposition
 {
     private static readonly TimeSpan NetworkBudget = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(30);
-    private static readonly object CacheGate = new();
-    private static DateTime _cachedAt = DateTime.MinValue;
-    private static Dictionary<string, string> _cachedLatest = new();
+    private static readonly BuildCache SharedBuildCache = new();
+
+    internal sealed record ReleaseOption(string Tag, string? CudaToolkit);
+
+    internal sealed class BuildCache
+    {
+        private readonly object _gate = new();
+        private DateTime _cachedAt = DateTime.MinValue;
+        private ImmutableDictionary<string, ImmutableArray<ReleaseOption>> _options = ImmutableDictionary<string, ImmutableArray<ReleaseOption>>.Empty;
+
+        internal ImmutableDictionary<string, ImmutableArray<ReleaseOption>>? Read()
+        {
+            lock (_gate) return DateTime.UtcNow - _cachedAt < CacheFor ? _options : null;
+        }
+
+        internal void Save(ImmutableDictionary<string, ImmutableArray<ReleaseOption>> options)
+        {
+            lock (_gate) { _cachedAt = DateTime.UtcNow; _options = options; }
+        }
+    }
+
+    internal static AdvisorGpu? ExactCudaUpgradeGpu(
+        GpuInventoryStatus inventory, IReadOnlyList<GpuPerformanceTelemetryDto> telemetry)
+    {
+        if (!inventory.Available) return null;
+        var nvidia = inventory.Adapters.Where(a => !a.IsSoftware && a.VendorId == RuntimeBackendAdvisor.NvidiaVendor)
+            .Take(2).ToArray();
+        if (nvidia.Length != 1 || telemetry.Count != 1) return null;
+        var adapter = nvidia[0];
+        var sample = telemetry[0];
+        if (string.IsNullOrWhiteSpace(adapter.Name) || string.IsNullOrWhiteSpace(sample.Name)
+            || !string.Equals(adapter.Name.Trim(), sample.Name.Trim(), StringComparison.OrdinalIgnoreCase)
+            || RuntimeBackendAdvisor.ParseNvidiaDriver(adapter.DriverVersion) is not double driver
+            || !double.IsFinite(driver) || driver <= 0
+            || sample.ComputeCapability is not double compute || !double.IsFinite(compute) || compute <= 0)
+            return null;
+        return new AdvisorGpu(adapter.Name, adapter.VendorId, adapter.DedicatedVideoMemoryBytes,
+            adapter.SharedSystemMemoryBytes, adapter.DriverVersion, compute);
+    }
 
     internal static RuntimeSuggestionService Create(IServiceProvider sp)
     {
@@ -163,7 +200,9 @@ internal static class RuntimeSuggestionComposition
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { installed.Clear(); }
 
-            Dictionary<string, string> latest = await LatestBuildsAsync(installer, installed, ct).ConfigureAwait(false);
+            Dictionary<string, string> latest = await LatestBuildsAsync(
+                (backend, token) => installer.ListAvailableAsync(backend, token), installed,
+                ExactCudaUpgradeGpu(gpus, smi), SharedBuildCache, ct).ConfigureAwait(false);
             bool known = gpus.Available || adapters.Count > 0;
             // Read-only lookup of local measurements for exactly this hardware; with none, suggestions stay "unmeasured".
             IReadOnlyList<AdvisorBenchmark>? measured = null;
@@ -183,29 +222,64 @@ internal static class RuntimeSuggestionComposition
     private static AdvisorCpu DetectCpu() =>
         Avx2.IsSupported || Sse2.IsSupported ? new AdvisorCpu(Avx2.IsSupported, Avx512F.IsSupported) : new AdvisorCpu();
 
-    private static async Task<Dictionary<string, string>> LatestBuildsAsync(
-        RuntimeInstallService installer, List<AdvisorRuntime> installed, CancellationToken ct)
+    internal static async Task<Dictionary<string, string>> LatestBuildsAsync(
+        Func<string, CancellationToken, Task<List<RuntimeBuildOption>>> listAvailable,
+        IReadOnlyList<AdvisorRuntime> installed, AdvisorGpu? exactCudaGpu, BuildCache cache, CancellationToken ct)
     {
-        lock (CacheGate)
-        {
-            if (DateTime.UtcNow - _cachedAt < CacheFor) return new Dictionary<string, string>(_cachedLatest);
-        }
-        var latest = new Dictionary<string, string>();
+        ImmutableDictionary<string, ImmutableArray<ReleaseOption>>? cached = cache.Read();
+        if (cached is not null) return SelectLatest(cached, installed, exactCudaGpu);
+
+        var options = ImmutableDictionary.CreateBuilder<string, ImmutableArray<ReleaseOption>>(StringComparer.Ordinal);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(NetworkBudget);
         foreach (AdvisorRuntime r in installed)
         {
             try
             {
-                List<RuntimeBuildOption> builds = await installer.ListAvailableAsync(r.Backend, budget.Token).ConfigureAwait(false);
-                string? tag = builds.Select(b => b.Tag).Where(t => ModelRuntimeRequirements.TryParseBuild(t) is not null)
-                    .OrderByDescending(t => ModelRuntimeRequirements.TryParseBuild(t)).FirstOrDefault();
-                if (tag is not null) latest[r.Backend] = tag;
+                List<RuntimeBuildOption> builds = await listAvailable(r.Backend, budget.Token).ConfigureAwait(false);
+                // Copy only the exact publisher option selected by the existing verified catalogue.
+                var verified = builds.Where(b => ModelRuntimeRequirements.TryParseBuild(b.Tag) is not null
+                    && (r.Backend != "text-cuda" || (b.Backend == r.Backend && b.AssetSizeBytes > 0)))
+                    .Take(RuntimeInstallService.MaximumListedBuilds)
+                    .Select(b => new ReleaseOption(b.Tag, b.CudaToolkit)).ToImmutableArray();
+                if (verified.Length != 0) options[r.Backend] = verified;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { /* offline: no upgrade claim */ }
         }
-        if (installed.Count > 0 && latest.Count == installed.Count)
-            lock (CacheGate) { _cachedAt = DateTime.UtcNow; _cachedLatest = new Dictionary<string, string>(latest); }
+        var snapshot = options.ToImmutable();
+        if (installed.Count > 0 && snapshot.Count == installed.Count)
+            cache.Save(snapshot);
+        return SelectLatest(snapshot, installed, exactCudaGpu);
+    }
+
+    private static Dictionary<string, string> SelectLatest(
+        ImmutableDictionary<string, ImmutableArray<ReleaseOption>> options, IReadOnlyList<AdvisorRuntime> installed, AdvisorGpu? exactCudaGpu)
+    {
+        var latest = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (AdvisorRuntime runtime in installed)
+        {
+            if (!options.TryGetValue(runtime.Backend, out var candidates)) continue;
+            IEnumerable<ReleaseOption> eligible = candidates;
+            if (runtime.Backend == "text-cuda" && runtime.Ownership == ComponentOwnership.PARUX_MANAGED)
+            {
+                if (exactCudaGpu is null
+                    || RuntimeBackendAdvisor.ParseNvidiaDriver(exactCudaGpu.DriverVersion) is not double driver
+                    || exactCudaGpu.ComputeCapability is not double compute)
+                    continue;
+                // Don't conflate conflicting publisher options behind one tag-only upgrade action.
+                eligible = candidates.GroupBy(c => c.Tag, StringComparer.Ordinal)
+                    .Where(g => g.Select(c => c.CudaToolkit).Distinct(StringComparer.Ordinal).Count() == 1)
+                    .Select(g => g.First()).Where(c =>
+                        c.CudaToolkit is { Length: >= 4 and <= 5 } toolkit
+                        && LocalAiPaths.ParseCudaToolkit("cuda-" + toolkit) == toolkit
+                        && RuntimeBackendAdvisor.CudaMajorOf(toolkit) is int major && major is 12 or 13
+                        && driver >= RuntimeBackendAdvisor.MinimumDriverFor(major, compute)
+                        && compute >= RuntimeBackendAdvisor.MinimumComputeCapabilityFor(major));
+            }
+            string? tag = eligible.OrderByDescending(c => ModelRuntimeRequirements.TryParseBuild(c.Tag))
+                .Select(c => c.Tag).FirstOrDefault();
+            if (tag is not null) latest[runtime.Backend] = tag;
+        }
         return latest;
     }
 }

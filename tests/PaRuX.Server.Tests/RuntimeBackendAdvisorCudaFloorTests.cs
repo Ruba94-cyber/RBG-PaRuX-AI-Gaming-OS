@@ -111,4 +111,57 @@ public sealed class RuntimeBackendAdvisorCudaFloorTests
         Assert.Equal(7.5, RuntimeBackendAdvisor.MinimumComputeCapabilityFor(13));
         Assert.Equal(5.0, RuntimeBackendAdvisor.MinimumComputeCapabilityFor(12));
     }
+    [Theory]
+    [InlineData(true, "b12000")]
+    [InlineData(false, null)]
+    public async System.Threading.Tasks.Task Managed_CUDA_upgrade_rechecks_cached_toolkit_against_current_hardware(
+        bool keepCompatibleOption, string? expectedAfterDriverChange)
+    {
+        const string backend = "text-cuda";
+        const string gpuName = "NVIDIA GeForce Fixture";
+        var installed = new[] { new AdvisorRuntime(backend, "b11000", ComponentOwnership.PARUX_MANAGED, true, "12.8") };
+        var cache = new RuntimeSuggestionComposition.BuildCache();
+        var published = new List<RuntimeBuildOption>
+        {
+            new() { Backend = backend, Tag = "b13000", CudaToolkit = "13.4", AssetSizeBytes = 1 }
+        };
+        if (keepCompatibleOption)
+            published.Add(new() { Backend = backend, Tag = "b12000", CudaToolkit = "12.8", AssetSizeBytes = 1 });
+        int calls = 0;
+        var telemetry = new List<GpuPerformanceTelemetryDto>
+        {
+            new() { Name = gpuName, ComputeCapability = 12.0 }
+        };
+
+        async System.Threading.Tasks.Task<RuntimeBackendSuggestion?> Review(string driver)
+        {
+            var inventory = new GpuInventoryStatus
+            {
+                Available = true,
+                Adapters = new()
+                {
+                    new() { Name = gpuName, VendorId = RuntimeBackendAdvisor.NvidiaVendor, DriverVersion = driver }
+                }
+            };
+            var gpu = Assert.IsType<AdvisorGpu>(RuntimeSuggestionComposition.ExactCudaUpgradeGpu(inventory, telemetry));
+            var latest = await RuntimeSuggestionComposition.LatestBuildsAsync(
+                (_, _) => { calls++; return System.Threading.Tasks.Task.FromResult(published); },
+                installed, gpu, cache, default);
+            return RuntimeBackendAdvisor.Advise(new AdvisorInput(true, new[] { gpu }, new AdvisorCpu(), installed, latest))
+                .SingleOrDefault(item => item.Kind == "upgrade");
+        }
+
+        Assert.Equal("b13000", (await Review("32.0.15.8000"))?.TargetTag);
+        var afterDriverChange = await Review("32.0.15.7065");
+        Assert.Equal(1, calls);
+        if (expectedAfterDriverChange is null)
+        {
+            Assert.Null(afterDriverChange);
+            return;
+        }
+        var compatible = Assert.IsType<RuntimeBackendSuggestion>(afterDriverChange);
+        Assert.Equal(expectedAfterDriverChange, compatible.TargetTag);
+        Assert.Equal("install_managed", compatible.Action);
+        Assert.Contains("latest upstream: " + expectedAfterDriverChange, compatible.Evidence);
+    }
 }

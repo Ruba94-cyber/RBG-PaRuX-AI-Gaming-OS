@@ -17,7 +17,7 @@ public sealed class RuntimeInstallService
     private const string MediaBackend = "media-comfyui";
     private const int ReleasePageSize = 100;
     private const int MaximumReleasePages = 8;
-    private const int MaximumListedBuilds = 15;
+    internal const int MaximumListedBuilds = 15;
 
     private sealed class Entry
     {
