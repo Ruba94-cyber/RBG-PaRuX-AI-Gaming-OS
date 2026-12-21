@@ -474,6 +474,58 @@ public sealed class ApiKeyEndpointTests : IClassFixture<ApiSecurityTests.PaRuXFa
     }
 
     [Fact]
+    public async Task The_official_Ollama_heartbeat_is_bodyless_and_remains_within_existing_provider_auth()
+    {
+        ApiKeyCreated created = Keys.Create("heartbeat fixture");
+        try
+        {
+            using HttpClient client = _factory.CreateClient();
+            client.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", created.Key);
+            using HttpResponseMessage heartbeat = await SendAsync(client, HttpMethod.Head, "/");
+            Assert.Equal(HttpStatusCode.OK, heartbeat.StatusCode);
+            Assert.Empty(await heartbeat.Content.ReadAsByteArrayAsync());
+            Assert.Null(heartbeat.Headers.Location);
+
+            using HttpResponseMessage get = await SendAsync(client, HttpMethod.Get, "/");
+            using HttpResponseMessage post = await SendAsync(client, HttpMethod.Post, "/");
+            using HttpResponseMessage query = await SendAsync(client, HttpMethod.Head, "/?fixture=1");
+            using HttpResponseMessage body = await SendAsync(client, HttpMethod.Head, "/", new StringContent("fixture"));
+            Assert.Equal(HttpStatusCode.Forbidden, get.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, post.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, query.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, body.StatusCode);
+
+            client.DefaultRequestHeaders.Add("X-Api-Key", created.Key);
+            using HttpResponseMessage ambiguous = await SendAsync(client, HttpMethod.Head, "/");
+            Assert.Equal(HttpStatusCode.Forbidden, ambiguous.StatusCode);
+            client.DefaultRequestHeaders.Remove("X-Api-Key");
+
+            Assert.True(Keys.Revoke(created.Id));
+            using HttpResponseMessage revoked = await SendAsync(client, HttpMethod.Head, "/");
+            Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+
+            using HttpClient anonymous = _factory.CreateClient();
+            using HttpResponseMessage unauthenticated = await SendAsync(anonymous, HttpMethod.Head, "/");
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+            using HttpClient desktop = DesktopClient();
+            using HttpResponseMessage local = await SendAsync(desktop, HttpMethod.Head, "/");
+            using HttpResponseMessage localQuery = await SendAsync(desktop, HttpMethod.Head, "/?fixture=1");
+            Assert.Equal(HttpStatusCode.OK, local.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, localQuery.StatusCode);
+        }
+        finally { Keys.Revoke(created.Id); }
+
+        static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path,
+            HttpContent? content = null)
+        {
+            using var request = new HttpRequestMessage(method, path) { Content = content };
+            return await client.SendAsync(request);
+        }
+    }
+
+    [Fact]
     public async Task A_revoked_key_is_refused_on_the_provider_surface_at_once()
     {
         ApiKeyCreated created = Keys.Create("third-party app");

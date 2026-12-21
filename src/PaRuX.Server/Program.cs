@@ -874,7 +874,7 @@ app.Use(async (context, next) =>
                 await context.Response.WriteAsJsonAsync(new { error = new { message = "Invalid API key." } });
                 return;
             }
-            if (!ProviderSurface.Covers(context.Request.Path))
+            if (!ProviderSurface.CoversRequest(context.Request))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsJsonAsync(new
@@ -1789,6 +1789,14 @@ app.MapGet(WebClientEndpoint.Path, (HttpContext context, WebAccessService web) =
 
 app.MapWebAccessEndpoints();
 app.MapOllamaCompatibilityEndpoints();
+app.MapMethods("/", [HttpMethods.Head], (HttpContext context) =>
+{
+    if (!IsLoopback(context) || !ProviderSurface.IsOllamaHeartbeat(context.Request)
+        || context.Items["PaRuXOwner"] is not string owner
+        || !(owner == "desktop" || owner.StartsWith("apikey:", StringComparison.Ordinal)))
+        return Results.NotFound();
+    return Results.Ok();
+});
 
 /// What to do next to make this PaRuX faster or more accurate, drawn from what it has measured on
 /// this machine. The evidence is gathered here and the reasoning is a pure function of it, so the

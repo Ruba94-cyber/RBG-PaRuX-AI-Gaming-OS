@@ -30,6 +30,33 @@ internal static class ProviderSurface
         "/api/parux/capabilities"
     };
 
+    internal static bool CoversRequest(HttpRequest request) =>
+        Covers(request.Path) || IsOllamaHeartbeat(request);
+
+    // Ollama Go Client.Heartbeat uses a bodyless HEAD / before other calls.
+    // This is a transport acknowledgement, not model, runtime or deployment readiness.
+    internal static bool IsOllamaHeartbeat(HttpRequest request)
+    {
+        if (request.Method != HttpMethods.Head || request.Path.Value != "/" || request.PathBase.HasValue
+            || request.QueryString.ToString().Length != 0 || request.ContentLength is > 0
+            || request.Headers.ContainsKey("Transfer-Encoding") || request.Headers.ContainsKey("Cookie")
+            || request.Headers.ContainsKey(PaRuX.Contracts.PaRuXHeaders.DeviceToken)
+            || request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()
+                is { CanHaveBody: true })
+            return false;
+
+        // Require only one credential carrier; the existing middleware validates it.
+        int carriers = 0;
+        foreach (string name in new[] { "Authorization", "X-Api-Key", PaRuX.Contracts.PaRuXHeaders.Token })
+        {
+            if (!request.Headers.TryGetValue(name, out var values)) continue;
+            if (++carriers != 1 || values.Count != 1 || string.IsNullOrWhiteSpace(values[0])
+                || values[0]!.Contains(','))
+                return false;
+        }
+        return carriers == 1;
+    }
+
     internal static bool Covers(PathString path)
     {
         if (path.StartsWithSegments("/v1")) return true;

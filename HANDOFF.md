@@ -1,3 +1,9 @@
+## 2026-12-21 — Support the exact authenticated Ollama SDK heartbeat
+
+Only exact bodyless, queryless HEAD at the root may use an existing single authorized local desktop or provider carrier. No anonymous, dual, cookie or device credential admission, other method, redirect, remote route or model state. Actual portable ASP.NET auth/mapping, persistence and rate/in-flight fixture: 17/17 vs 14/17 exact prior across three lost accepted carriers. Full factory test added but NOT RUN; real SDK, native Windows/runtime and release: NOT RUN.
+
+Integration parent 7eacc010.
+
 ## 2026-12-21 — Export a saved whole storyboard as a narrated portrait video
 
 The explicit narrated portrait command uses a distinct current desktop-owner route and cannot fall back to silent or landscape. It binds the same exact saved board and scoped already attached narration, with at least one positively confirmed voice. The output validation keeps the fixed 720 by 1280 single AVC video and exact expected AAC audio framed together. Linux FFmpeg decoded three ordered scene colors and 660 Hz, true vacancy, then 440 Hz, with no crop or rewritten originals. Complete Core owner/decoder 33/33 and App routing/narration 23/23, whole portable build 0 errors/12 existing warnings; eight sources parse. Native WinUI, Windows encoder, recording, models/GPU and release: NOT RUN.
