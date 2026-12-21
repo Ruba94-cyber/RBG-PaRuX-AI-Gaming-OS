@@ -145,6 +145,77 @@ internal static class PrintableBoreEvidence
         }
     }
 
+    // Orthogonal samples of the exact emitted mesh, not a physical fit claim.
+    internal static bool ObservesReferenceStandRefit(PrintableMesh before, PrintableMesh after,
+        PrintablePart stock, PrintablePart oldLip, PrintablePart newLip, double scale, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!double.IsFinite(scale) || scale < 1 || !(Math.Abs(oldLip.Y - newLip.Y) >= 0.09)
+            || !PreservesExteriorBounds(before, after, ct)) return false;
+
+        double oldEdge = oldLip.Y + oldLip.Depth / 2, newEdge = newLip.Y + newLip.Depth / 2;
+        // For a large change the lips can be disjoint; halfway between
+        // their inner edges would then hit neither lip. Stay safely inside
+        // the nearer lip while still comparing a shared location.
+        double witness = Math.Max(oldEdge, newEdge) - Math.Min(Math.Abs(oldEdge - newEdge) / 2, oldLip.Depth / 2);
+        var samples = new List<Vector2>();
+        foreach (double x in new[] { -oldLip.Width / 4, 0.113, oldLip.Width / 4 })
+        {
+            // Fixed backrest and base, original/revised inward lip boundaries,
+            // and the precise point where the two openings differ.
+            foreach (double y in new[] { 9.137, 28.173, oldEdge - 0.30, oldEdge + 0.30,
+                newEdge - 0.30, newEdge + 0.30, witness })
+                samples.Add(new Vector2((float)x, (float)y) - before.WorldCenter);
+        }
+
+        double[] a = HighestSurface(before, samples, ct), b = HighestSurface(after, samples, ct);
+        double baseTop = (stock.Z + stock.Height) * scale, lipTop = (oldLip.Z + oldLip.Height) * scale;
+        if (!(lipTop > baseTop + 1)) return false;
+        for (int i = 0; i < samples.Count; i += 7)
+        {
+            if (!(a[i] > lipTop + 1) || !Near(a[i], b[i]) || !Near(a[i + 1], baseTop) || !Near(b[i + 1], baseTop)
+                || !Near(a[i + 2], lipTop) || !Near(a[i + 3], baseTop)
+                || !Near(b[i + 4], lipTop) || !Near(b[i + 5], baseTop))
+                return false;
+
+            // When the lip moves away from the backrest, this exact witness
+            // changes from lip material to floor, and vice versa.
+            if (!Near(a[i + 6], newEdge < oldEdge ? lipTop : baseTop)
+                || !Near(b[i + 6], newEdge < oldEdge ? baseTop : lipTop))
+                return false;
+        }
+        return true;
+
+        static bool Near(double x, double y) => Math.Abs(x - y) <= .15;
+    }
+
+    private static double[] HighestSurface(PrintableMesh mesh, List<Vector2> points, CancellationToken ct)
+    {
+        var result = new double[points.Count];
+        Array.Fill(result, double.NegativeInfinity);
+        for (int i = 0; i < mesh.Triangles; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            int offset = 84 + 50 * i + 12;
+            Vector3 a = Vertex(offset), b = Vertex(offset + 12), c = Vertex(offset + 24);
+            double ux = b.X - a.X, uy = b.Y - a.Y, vx = c.X - a.X, vy = c.Y - a.Y;
+            double area = ux * vy - uy * vx;
+            if (Math.Abs(area) < 1e-8) continue;
+            for (int p = 0; p < points.Count; p++)
+            {
+                double x = points[p].X - a.X, y = points[p].Y - a.Y;
+                double u = (x * vy - y * vx) / area, v = (ux * y - uy * x) / area;
+                if (u < 0 || v < 0 || u + v > 1) continue;
+                result[p] = Math.Max(result[p], a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z));
+            }
+        }
+        return result;
+
+        Vector3 Vertex(int offset) => new(BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset, 4)),
+            BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset + 4, 4)),
+            BinaryPrimitives.ReadSingleLittleEndian(mesh.Stl.AsSpan(offset + 8, 4)));
+    }
+
     internal static bool PreservesExteriorBounds(PrintableMesh before, PrintableMesh after, CancellationToken ct)
     {
         if (before.WorldCenter != after.WorldCenter) return false;

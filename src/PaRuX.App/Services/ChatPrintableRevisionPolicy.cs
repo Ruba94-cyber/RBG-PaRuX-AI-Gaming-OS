@@ -27,7 +27,8 @@ internal static class ChatPrintableRevisionPolicy
     {
         if (text is null || text.Length > PrintableHoleRevision.MaximumCombinedBoreInstructionLength
             || (text.Length > 80 && !PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text))) return default;
-        if (owner.IsIncognito && PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)) return default;
+        if (owner.IsIncognito && (PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)
+            || PrintableReferencePhrasing.IsStandRefitIntent(text))) return default;
         string answer = Normalize(text);
         ChatMessage? last = owner.Messages.LastOrDefault();
         if (last is { Role: "assistant", IsStreaming: false, IsError: true, TextInterruption: null,
@@ -156,6 +157,9 @@ internal static class ChatPrintableRevisionPolicy
 
     internal static string DescribeCompletedRevision(string instruction, Func<string, string, string> translate)
     {
+        if (PrintableReferencePhrasing.TryStandRefit(instruction, out double thickness))
+            return translate($"The front lip moved for a nominal {thickness:g} mm phone thickness. The saved stand bounds and sampled opening were checked; physical fit was not verified.",
+                $"Il fermo frontale è stato riposizionato per uno spessore nominale di {thickness:g} mm. Ho verificato l’ingombro e campionato l’apertura, non la vestibilità reale.");
         if (PrintableReferencePhrasing.TryClipRefit(instruction, out double cable))
             return translate($"The channel and opening in this copy were checked for a nominal {cable:g} mm cable. Previous height scaling was kept; check physical fit before use.",
                 $"Ho verificato il canale e l’apertura di questa copia per un cavo da {cable:g} mm nominali. La scala in altezza è invariata; controlla la vestibilità reale prima dell’uso.");

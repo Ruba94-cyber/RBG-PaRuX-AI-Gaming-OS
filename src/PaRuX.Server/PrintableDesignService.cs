@@ -49,6 +49,8 @@ public sealed class PrintableDesignService
     {
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
+        if (PrintableReferencePhrasing.IsStandRefitIntent(text))
+            return Fail("revision_target_required", "Select the existing editable reference phone stand before changing its opening.");
         if (PrintableReferencePhrasing.IsClipRefitIntent(text))
             return Fail("revision_target_required", "Select the existing editable reference cable clip before adjusting its fit.");
         if (PrintableHoleRevision.IsRemoveLatestBore(text))
@@ -126,6 +128,8 @@ public sealed class PrintableDesignService
     public Task<PrintableModelResponse> ReviseAsync(string instruction, string previousRecipeJson, CancellationToken ct,
         string? previousStlSha256 = null)
     {
+        if (PrintableReferencePhrasing.IsStandRefitIntent(instruction))
+            return RefitReferenceStandAsync(instruction, previousRecipeJson, previousStlSha256, ct);
         if (PrintableReferencePhrasing.IsClipRefitIntent(instruction))
             return RefitReferenceClipAsync(instruction, previousRecipeJson, previousStlSha256, ct);
         if (PrintableHoleRevision.IsRemoveLatestBore(instruction))
@@ -149,6 +153,42 @@ public sealed class PrintableDesignService
         return PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
             ? ReviseHoleAsync(previousRecipeJson, placement, ct, previousStlSha256)
             : ReviseHeightAsync(instruction, previousRecipeJson, ct, previousStlSha256);
+    }
+
+    private async Task<PrintableModelResponse> RefitReferenceStandAsync(string instruction, string previousRecipeJson,
+        string? previousStlSha256, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!PrintableReferencePhrasing.TryStandRefit(instruction, out double thickness))
+            return Fail("stand_refit_invalid_thickness", "Use a phone thickness from 5 to 18 mm with at most one decimal place.");
+        if (!IsStlReceipt(previousStlSha256))
+            return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        return await Task.Run(() =>
+        {
+            if (recipe.Parts is not [var stock, { Shape: "box" } back, var oldLip] || !IsReferenceGeometry(recipe))
+                return Fail("stand_refit_unavailable", "Only the reference phone stand without holes or other added features can be adjusted. No copy was created.");
+            var (before, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+            if (before is null || !ReproducesStl(before, previousStlSha256!)) return ChangedSource();
+            string updated = FormattableString.Invariant(
+                $"Create a tilted phone stand for a phone {back.Width:0.0} mm wide and {thickness:0.0} mm thick");
+            if (!PrintableReferenceTemplates.TryInterpret(updated, out var template, out _)
+                || template?.Parts is not [var newStock, var newBack, var newLip]
+                || stock != newStock || back != newBack || (oldLip with { Y = newLip.Y }) != newLip)
+                return Fail("stand_refit_unavailable", "The requested stand template could not be confirmed without changing other geometry.");
+            if (oldLip.Y == newLip.Y)
+                return Fail("stand_refit_unchanged", "This reference stand already has that nominal thickness setting. No copy was created.");
+
+            PrintableRecipe revised = recipe with { Parts = template.Parts };
+            var (after, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (after is null || !PrintableBoreEvidence.ObservesReferenceStandRefit(before, after, stock, oldLip, newLip, revised.HeightScale, ct))
+                return Fail("stand_refit_unverified", "The changed opening and preserved stand bounds could not be verified. No copy was created.");
+
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, after, string.Empty, ct, "deterministic_revision");
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<PrintableModelResponse> RefitReferenceClipAsync(string instruction, string previousRecipeJson,

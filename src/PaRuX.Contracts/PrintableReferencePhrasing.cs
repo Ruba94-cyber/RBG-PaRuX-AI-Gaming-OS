@@ -66,5 +66,34 @@ public static partial class PrintableReferencePhrasing
         return true;
     }
 
+    [GeneratedRegex(@"^(?:fit this stand to a phone (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm thick|adatta questo supporto a un telefono spesso (?<thickness>[0-9]{1,2}(?:[.,][0-9])?) mm)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StandRefitInstruction();
+
+    public static bool IsStandRefitIntent(string? instruction)
+    {
+        if (instruction is null) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').TrimEnd();
+        if (text.EndsWith('?')) return false;
+        return text.Equals("fit this stand", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("adatta questo supporto", StringComparison.OrdinalIgnoreCase)
+            || HasPrefix("fit this stand to") || HasPrefix("adatta questo supporto a");
+
+        bool HasPrefix(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && (text.Length == prefix.Length || char.IsWhiteSpace(text[prefix.Length]));
+    }
+
+    public static bool TryStandRefit(string? instruction, out double thickness)
+    {
+        thickness = 0;
+        if (instruction is not { Length: > 0 and <= 80 } || instruction.Any(char.IsControl)) return false;
+        Match match = StandRefitInstruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        if (!match.Success) return false;
+        double parsed = Number(match.Groups["thickness"].Value);
+        if (parsed is < 5 or > 18) return false;
+        thickness = parsed;
+        return true;
+    }
+
     private static double Number(string value) => double.Parse(value.Replace(',', '.'), CultureInfo.InvariantCulture);
 }

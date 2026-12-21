@@ -1,3 +1,9 @@
+## 2026-12-21 — Refit a reviewed canonical phone stand to a requested thickness
+
+An explicit EN/IT ordinary current same-chat command uses the exact receipt-bound stock tilted stand and just the front lip, preserving known base/back, width, title and prior height scale. Separate validated mesh, no private/fork, mixed extra geometry or fresh generic model fallback. Actual portable geometry/routing 30/30 incl 5-to-18 disjoint and byte-identical inverse; exact prior comparable 4/8 and nine C# sources parse. Sampling does not prove continuous clearance or printability. Native WinUI/Windows, slicer/printing and physical fit NOT RUN.
+
+Integration parent 5d6b9212.
+
 ## 2026-12-21 — Keep the exact admitted Sunshine task through a wait interruption
 
 Keep the original already-admitted host start task after caller timeout/cancel. Until settlement, no new start or recovery can reuse that ownership; failed or cancelled tasks expose no invented process. Existing rollback or exact reviewed Stop consumes only the eventual returned owned handle, preserving refused stop and stale-recovery boundaries. Actual linked service/journal/contracts 38/38; exact old 34/38 with four new failures. No application, display, driver or native Windows run; full suite NOT RUN.

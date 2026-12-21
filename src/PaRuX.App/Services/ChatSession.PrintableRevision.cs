@@ -14,13 +14,15 @@ public sealed partial class ChatSession
         Conversation owner = Conversation;
         var (target, needsPosition, resolvedInstruction) = ChatPrintableRevisionPolicy.InspectFollowUp(owner, text);
         bool refit = PrintableReferencePhrasing.IsClipRefitIntent(text);
+        bool standRefit = PrintableReferencePhrasing.IsStandRefitIntent(text);
         bool moveResize = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text);
         if (target == null || (refit && (incompatibleInput || !PrintableReferencePhrasing.TryClipRefit(text, out _)))
+            || (standRefit && (incompatibleInput || !PrintableReferencePhrasing.TryStandRefit(text, out _)))
             || (moveResize && (incompatibleInput || !PrintableHoleRevision.TryMoveResizeLatestBore(text, out _))))
         {
             bool resize = PrintableHoleRevision.IsLatestBoreResizeIntent(text);
             bool move = PrintableHoleRevision.IsLatestBoreMoveIntent(text);
-            if (!refit && !resize && !move && !moveResize && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
+            if (!refit && !standRefit && !resize && !move && !moveResize && !PrintableHoleRevision.IsRemoveLatestBore(text)) return null;
             // This exact edit never falls back to a model or to a different historical STL.
             var command = new ChatMessage { Role = "user", Content = text.Trim(), Route = RouterService.Label(RouteKind.PrintableModel) };
             var notice = new ChatMessage
@@ -29,6 +31,9 @@ public sealed partial class ChatSession
                 Content = refit
                     ? T("Use the immediate editable reference clip and a cable diameter from 4 to 14 mm with at most one decimal place. Send the edit by itself, without attachments or another tool. No change was made.",
                         "Usa l’ultima clip di riferimento modificabile e un diametro da 4 a 14 mm con al massimo una cifra decimale. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
+                    : standRefit
+                    ? T("Use the immediate editable reference phone stand and give a phone thickness between 5 and 18 mm. Send the edit by itself, without attachments or another tool. No change was made.",
+                        "Usa l’ultimo supporto per telefono di riferimento modificabile e indica uno spessore da 5 a 18 mm. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
                     : moveResize
                     ? T("Use the immediate editable phone stand. Enter X and Y in mm from the bounding box center and a 4–20 mm diameter. Send the edit by itself, without attachments or another tool. No change was made.",
                         "Usa l’ultimo supporto per telefono modificabile. Indica X e Y in mm dal centro dell’ingombro e un diametro da 4 a 20 mm. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
@@ -79,8 +84,9 @@ public sealed partial class ChatSession
     internal Task<bool> RevisePrintableAsync(Conversation owner, ChatMessage target, string instruction,
         Func<bool>? stillOwned = null)
     {
-        bool combined = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(instruction);
-        bool CanStart() => (stillOwned?.Invoke() ?? true) && (!combined || !owner.IsIncognito)
+        bool ordinaryOnly = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(instruction)
+            || PrintableReferencePhrasing.IsStandRefitIntent(instruction);
+        bool CanStart() => (stillOwned?.Invoke() ?? true) && (!ordinaryOnly || !owner.IsIncognito)
             && !IsBusy && !_characterIntake && ReferenceEquals(owner, Conversation);
         if (!CanStart() || !PrintableHoleRevision.IsSupportedRevision(instruction)
             || !ChatPrintableRevisionPolicy.IsSelectable(owner, target))
@@ -141,6 +147,10 @@ public sealed partial class ChatSession
             source.Recipe, source.Sha256).ConfigureAwait(false);
         result.Error = result.ErrorCode switch
         {
+            "stand_refit_invalid_thickness" => T(result.Error, "Indica uno spessore da 5 a 18 mm con al massimo una cifra decimale."),
+            "stand_refit_unavailable" => T(result.Error, "Posso adattare solo un supporto di riferimento senza fori o altri elementi aggiunti. Non ho creato copie."),
+            "stand_refit_unchanged" => T(result.Error, "Lo spessore nominale è già quello richiesto. Non ho creato copie."),
+            "stand_refit_unverified" => T(result.Error, "Non ho potuto verificare l’apertura modificata e le dimensioni originali. Non ho creato copie."),
             "revision_receipt_required" => T(result.Error, "Seleziona uno STL con il file originale verificato. Nessuna modifica effettuata."),
             "revision_receipt_changed" => T(result.Error, "La geometria salvata non riproduce lo STL selezionato. Nessuna copia creata."),
             "clip_refit_invalid_diameter" => T(result.Error, "Indica un diametro da 4 a 14 mm con al massimo una cifra decimale."),
