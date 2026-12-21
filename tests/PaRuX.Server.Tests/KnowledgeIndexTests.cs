@@ -30,6 +30,54 @@ public sealed class KnowledgeIndexTests : IDisposable
 
     private Task<IndexProgress> Index(IndexControl? control = null, CancellationToken ct = default) => _index.IndexFolderAsync("s1", _docs, null, control, ct);
 
+    [Theory]
+    [InlineData("exact-event", true)]
+    [InlineData("different-name", false)]
+    [InlineData("other-source", false)]
+    [InlineData("excluded-event", false)]
+    [InlineData("manual", false)]
+    public async Task Only_a_scoped_watched_event_rechecks_equal_metadata_and_updates_sqlite_text(string scenario, bool updated)
+    {
+        const string previous = "autumnroute";
+        const string current = "springroute";
+        string changed = W("reviewed.txt", previous);
+        string sibling = W("sibling.txt", "ordinarystone");
+        string excluded = W("node_modules/ignored.txt", "outofscopeevidence");
+        _ = await Index();
+        Assert.Single(_index.Search(previous, KnowledgeSearchMode.Exact));
+
+        var stamp = File.GetLastWriteTimeUtc(changed);
+        long bytes = new FileInfo(changed).Length;
+        File.WriteAllText(changed, current);
+        File.SetLastWriteTimeUtc(changed, stamp);
+        Assert.Equal(bytes, new FileInfo(changed).Length);
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(changed));
+        int hashingReads = 0;
+        _index.InitialHashReadForTests = _ => hashingReads++;
+
+        string id = scenario == "other-source" ? "sibling-source" : "s1";
+        string registration = new('a', 64);
+        string path = scenario switch
+        {
+            "different-name" => Path.Combine(_docs, "not-present.txt"),
+            "excluded-event" => excluded,
+            _ => changed
+        };
+        var hint = new WatchedFolderFileHints(new(id, _docs, registration, 7), [path], admit => admit());
+        IReadOnlySet<string>? exact = null;
+        _ = hint.Admit("s1", _docs, registration, 7, paths => { exact = paths; return WatchedFolderStart.Started; });
+        var result = await _index.IndexFolderWithProblemReviewAsync("s1", _docs, new Progress<IndexProgress>(),
+            new IndexControl(() => false), scenario != "manual", default, new(registration, 7, Guid.NewGuid()), exact);
+
+        Assert.Equal(updated ? 1 : 0, result.Indexed);
+        Assert.Equal(updated ? 1 : 2, result.Unchanged);
+        Assert.Equal(updated ? 1 : 0, hashingReads); // The unchanged sibling was not pulled into the hash path.
+        Assert.Equal(sibling, Assert.Single(_index.Search("ordinarystone", KnowledgeSearchMode.Exact)).FilePath);
+        Assert.Equal(changed, Assert.Single(_index.Search(updated ? current : previous, KnowledgeSearchMode.Exact)).FilePath);
+        Assert.Empty(_index.Search(updated ? previous : current, KnowledgeSearchMode.Exact));
+        Assert.Empty(_index.Search("outofscopeevidence", KnowledgeSearchMode.Exact));
+    }
+
     [Fact]
     public async Task Truncation_stays_with_its_projection_and_not_an_excluded_rename_or_repair()
     {

@@ -673,6 +673,103 @@ public sealed class KnowledgeFolderWatcherDebounceTests : IDisposable
         Assert.False(watcher.IsWatching("configured"));
     }
 
+    [Fact]
+    public void Scoped_file_hints_are_bounded_exact_snapshot_evidence_and_not_directory_or_scratch_inputs()
+    {
+        string folder = _root.CreateSubdirectory("scoped").FullName;
+        string registration = new('a', 64);
+        var binding = new WatchedFolderFileHints.Binding("source", folder, registration, 7);
+        IReadOnlySet<string>? observed = null;
+        WatchedFolderFileHints? retired = null;
+        using var watcher = new KnowledgeFolderWatcher((id, hint) =>
+        {
+            retired = Assert.IsType<WatchedFolderFileHints>(hint);
+            Assert.Equal(WatchedFolderStart.Rejected, retired.Admit("other", folder, registration, 7, _ => throw new Exception()));
+            Assert.Equal(WatchedFolderStart.Started, retired.Admit(id, folder, registration, 8, paths =>
+            { Assert.Null(paths); return WatchedFolderStart.Started; }));
+            Assert.Equal(WatchedFolderStart.Rejected, retired.Admit(id, folder + "-elsewhere", registration, 7, _ => throw new Exception()));
+            return retired.Admit(id, folder, registration, 7, paths =>
+            { observed = Assert.IsAssignableFrom<IReadOnlySet<string>>(paths); return WatchedFolderStart.Started; });
+        }, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
+            Path.Combine(_root.FullName, "app-data"), _clock);
+        Assert.True(watcher.Watch("source", folder, true, out _, binding));
+        var change = watcher.CaptureChangeCallbackForTests("source");
+        var rename = watcher.CaptureRenameCallbackForTests("source");
+        string first = Path.Combine(folder, "first.txt"), second = Path.Combine(folder, "second.txt");
+        rename(first, second);
+        change(first);
+        change(Path.Combine(folder, "editor.tmp"));
+        change(Path.Combine(folder + "-unrelated", "outside.txt"));
+        watcher.CaptureDirectoryChangeCallbackForTests("source")(Path.Combine(folder, "discovered directory"));
+        watcher.CaptureWatchErrorCallbackForTests("source")(new InternalBufferOverflowException());
+        for (int i = 0; i < 80; i++) change(Path.Combine(folder, $"other-{i}.txt"));
+        _clock.Advance(100);
+        _clock.Timers[^1].DeliverQueued();
+        Assert.Equal(64, observed!.Count);
+        Assert.Contains(first, observed);
+        Assert.Contains(second, observed);
+        Assert.DoesNotContain(Path.Combine(folder, "editor.tmp"), observed);
+        Assert.DoesNotContain(Path.Combine(folder + "-unrelated", "outside.txt"), observed);
+        Assert.DoesNotContain(Path.Combine(folder, "discovered directory"), observed);
+        Assert.DoesNotContain(Path.Combine(folder, "other-79.txt"), observed);
+        Assert.Equal(WatchedFolderStart.Rejected, retired!.Admit("source", folder, registration, 7, _ => throw new Exception()));
+    }
+
+    [Theory]
+    [InlineData("busy")]
+    [InlineData("superseded")]
+    [InlineData("replacement")]
+    public void Scoped_hints_are_kept_for_busy_but_retired_before_a_replaced_or_newer_burst_can_queue(string scenario)
+    {
+        string folder = _root.CreateSubdirectory("scoped").FullName;
+        string registration = new('a', 64);
+        var binding = new WatchedFolderFileHints.Binding("source", folder, registration, 7);
+        int observed = 0;
+        var rounds = new List<IReadOnlySet<string>>();
+        KnowledgeFolderWatcher? scope = null;
+        Action<string>? change = null;
+        using var watcher = new KnowledgeFolderWatcher((id, hint) =>
+        {
+            observed++;
+            var ticket = Assert.IsType<WatchedFolderFileHints>(hint);
+            bool first = observed == 1;
+            if (first && scenario == "superseded") change!(Path.Combine(folder, "second.txt"));
+            if (first && scenario == "replacement")
+                Assert.True(scope!.Watch("source", folder, true, out _, binding with { ResetGeneration = 8 }));
+            var outcome = ticket.Admit(id, folder, registration, 7, paths =>
+            {
+                rounds.Add(Assert.IsAssignableFrom<IReadOnlySet<string>>(paths));
+                return first && scenario == "busy" ? WatchedFolderStart.Busy : WatchedFolderStart.Started;
+            });
+            if (first && scenario != "busy") Assert.Equal(WatchedFolderStart.Rejected, outcome);
+            return outcome;
+        }, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
+            Path.Combine(_root.FullName, "app-data"), _clock);
+        scope = watcher;
+        Assert.True(watcher.Watch("source", folder, true, out _, binding));
+        change = watcher.CaptureChangeCallbackForTests("source");
+        var timer = _clock.Timers[^1];
+        string first = Path.Combine(folder, "first.txt"), second = Path.Combine(folder, "second.txt");
+        change(first);
+        _clock.Advance(100);
+        timer.DeliverQueued();
+        if (scenario == "replacement")
+        {
+            _clock.Advance(300);
+            timer.DeliverQueued();
+            Assert.Equal(1, observed);
+            Assert.Empty(rounds);
+            return;
+        }
+        if (scenario == "busy") change(second);
+        _clock.Advance(300);
+        timer.DeliverQueued();
+        Assert.Equal(2, observed);
+        Assert.Equal(scenario == "busy" ? 2 : 1, rounds.Count);
+        Assert.Equal(new[] { first, second }, rounds[^1].Order(StringComparer.Ordinal));
+        if (scenario == "busy") Assert.Equal(first, Assert.Single(rounds[0]));
+    }
+
     private KnowledgeFolderWatcher NewAcknowledgedWatcher(Func<string, WatchedFolderStart> start) =>
         new(start, () => false, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(300),
             Path.Combine(_root.FullName, "app-data"), _clock);

@@ -75,6 +75,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         public IndexControl Control { get; } = new(gamingActive);
         public bool IsWatchedRefresh { get; } = isWatchedRefresh;
         public FolderProblemScope? Registration { get; init; }
+        public IReadOnlySet<string>? WatchedFilePaths { get; init; }
         public Task Task { get; set; } = System.Threading.Tasks.Task.CompletedTask;
         public Task? CancellationNotifications { get; private set; }
         public bool Finishing { get; set; }
@@ -331,6 +332,29 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     internal WatchedFolderStart TryStartWatchedFolder(string sourceId) => TryStartFolder(sourceId, isWatchedRefresh: true);
 
+    internal WatchedFolderStart TryStartWatchedFolderWithFileHints(string sourceId, WatchedFolderFileHints? hints)
+    {
+        if (hints is null) return TryStartWatchedFolder(sourceId);
+        return _sources.WithIndexFolderRegistration<WatchedStart>(sourceId, (folder, registration, reset) =>
+        {
+            if (!hints.MatchesSelection(sourceId, folder, registration)
+                || SensitivePathPolicy.EvaluateFolder(folder).Verdict == SensitiveVerdict.Blocked) return null;
+            lock (_folderJobGate)
+            {
+                if (_disposed || IsDeleting(sourceId)) return null;
+                return new(hints.Admit(sourceId, folder, registration, reset, exactPaths =>
+                {
+                    if (_jobs.ContainsKey(sourceId)) return WatchedFolderStart.Busy;
+                    QueueFolderUnderGate(sourceId, folder, isWatchedRefresh: true,
+                        new FolderProblemScope(registration, reset), exactPaths);
+                    return WatchedFolderStart.Started;
+                }));
+            }
+        }, CancellationToken.None)?.Outcome ?? WatchedFolderStart.Rejected;
+    }
+
+    private sealed record WatchedStart(WatchedFolderStart Outcome);
+
     internal ReviewedDocumentIndexProof? ReviewFolderIndex(string id, KnowledgeJobStatus? displayed, CancellationToken ct)
     {
         if (!IsExplicitSearchSourceId(id)) return null;
@@ -435,9 +459,13 @@ public sealed partial class KnowledgeJobService : IDisposable
         }
     }
 
-    private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh, FolderProblemScope? problems)
+    private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh, FolderProblemScope? problems,
+        IReadOnlySet<string>? watchedFilePaths = null)
     {
-        var job = new FolderJob(() => GamingActive(), isWatchedRefresh) { Registration = problems };
+        var job = new FolderJob(() => GamingActive(), isWatchedRefresh)
+        {
+            Registration = problems, WatchedFilePaths = watchedFilePaths
+        };
         _jobs[sourceId] = job;
         _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow)
             { ControlRevision = job.Revision, IndexAdmissionRevision = job.Revision };
@@ -465,7 +493,7 @@ public sealed partial class KnowledgeJobService : IDisposable
             Index.UpdateOptions(BuildOptions());
             IndexProgress result = await (problems is not null
                 ? Index.IndexFolderWithProblemReviewAsync(sourceId, folder, progress, job.Control, job.IsWatchedRefresh, ct,
-                    new(problems.Registration, problems.ResetGeneration, job.Revision))
+                    new(problems.Registration, problems.ResetGeneration, job.Revision), job.WatchedFilePaths)
                 : job.IsWatchedRefresh
                     ? Index.IndexWatchedFolderAsync(sourceId, folder, progress, job.Control, ct)
                     : Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct)).ConfigureAwait(false);

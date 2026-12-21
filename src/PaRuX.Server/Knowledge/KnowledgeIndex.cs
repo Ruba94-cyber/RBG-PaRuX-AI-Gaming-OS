@@ -449,11 +449,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     internal sealed record ProblemRun(string Registration, long ResetGeneration, Guid Revision);
 
     internal Task<IndexProgress> IndexFolderWithProblemReviewAsync(string sourceId, string folder, IProgress<IndexProgress> progress,
-        IndexControl control, bool isWatchedRefresh, CancellationToken ct, ProblemRun run) =>
-        IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh, ct, run);
+        IndexControl control, bool isWatchedRefresh, CancellationToken ct, ProblemRun run,
+        IReadOnlySet<string>? watchedFilePaths = null) =>
+        IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh, ct, run, watchedFilePaths);
 
     private async Task<IndexProgress> IndexFolderCoreAsync(string sourceId, string folder, IProgress<IndexProgress>? progress,
-        IndexControl? control, bool isWatchedRefresh, CancellationToken ct, ProblemRun? problemRun = null)
+        IndexControl? control, bool isWatchedRefresh, CancellationToken ct, ProblemRun? problemRun = null,
+        IReadOnlySet<string>? watchedFilePaths = null)
     {
         int seen = 0, indexed = 0, unchanged = 0, metaOnly = 0, failed = 0, skipped = 0, removed = 0, renamed = 0, dupes = 0;
         IndexProgress Snap(string state, string? current = null) =>
@@ -574,7 +576,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
                 && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting || refreshMarkdown);
-            if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch && e.legacyTxtLabel == null)
+            // The watcher never names a file to open: 'file' has already passed
+            // this run's normal enumeration and policy. A bounded exact event
+            // only defeats the size/time shortcut; the normal hash, parser and
+            // commit/recheck pipeline decide whether the projection changed.
+            bool watchedContentHint = isWatchedRefresh && problemRun is not null && watchedFilePaths?.Contains(file) == true;
+            if (!watchedContentHint && existing is { } e && e.size == info.Length && e.mtime == ticks
+                && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch && e.legacyTxtLabel == null)
             {
                 RecordProjectionProblems(file, e.diagnostic);
                 unchanged++;

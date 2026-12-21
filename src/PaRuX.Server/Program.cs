@@ -216,7 +216,7 @@ builder.Services.AddSingleton<PaRuX.Server.Knowledge.WatchedFolderStore>();
 builder.Services.AddSingleton<PaRuX.Server.Knowledge.KnowledgeFolderWatcher>(sp =>
 {
     var knowledgeJobs = sp.GetRequiredService<PaRuX.Server.Knowledge.KnowledgeJobService>();
-    return PaRuX.Server.Knowledge.KnowledgeFolderWatcher.ForJobs(knowledgeJobs.TryStartWatchedFolder);
+    return PaRuX.Server.Knowledge.KnowledgeFolderWatcher.ForScopedJobs(knowledgeJobs.TryStartWatchedFolderWithFileHints);
 });
 builder.Services.AddSingleton<PaRuX.Server.Knowledge.WebKnowledgeSources>(sp =>
 {

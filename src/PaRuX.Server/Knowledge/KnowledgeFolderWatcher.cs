@@ -132,6 +132,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         public FileSystemWatcher? DirectoryWatcher;
         public required string Folder;
         public ITimer? Debounce;
+        public WatchedFolderFileHints.Binding? Binding;
+        public readonly HashSet<string> PendingFiles = new(StringComparer.Ordinal);
         public object? Pending;
         public long LastChange;
         public long? Deferred;
@@ -148,7 +150,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         }
     }
 
-    private readonly Func<string, WatchedFolderStart> _reindex;
+    private readonly Func<string, WatchedFolderFileHints?, WatchedFolderStart> _reindex;
     private readonly Func<bool> _gamingActive;
     private readonly TimeSpan _quiet;
     private readonly TimeSpan _gamingRetry;
@@ -169,8 +171,15 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     internal static KnowledgeFolderWatcher ForJobs(Func<string, WatchedFolderStart> tryStart) =>
         new(tryStart, null, null, null, null, TimeProvider.System);
 
+    internal static KnowledgeFolderWatcher ForScopedJobs(Func<string, WatchedFolderFileHints?, WatchedFolderStart> tryStart) =>
+        new(tryStart, null, null, null, null, TimeProvider.System);
+
     internal KnowledgeFolderWatcher(Func<string, WatchedFolderStart> reindex, Func<bool>? gamingActive, TimeSpan? quiet,
         TimeSpan? gamingRetry, string? dataRoot, TimeProvider clock)
+        : this((id, _) => reindex(id), gamingActive, quiet, gamingRetry, dataRoot, clock) { }
+
+    internal KnowledgeFolderWatcher(Func<string, WatchedFolderFileHints?, WatchedFolderStart> reindex,
+        Func<bool>? gamingActive, TimeSpan? quiet, TimeSpan? gamingRetry, string? dataRoot, TimeProvider clock)
     {
         _time = clock;
         _reindex = reindex;
@@ -196,7 +205,11 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     public bool Watch(string sourceId, string folder, bool consentBroad = false) =>
         Watch(sourceId, folder, consentBroad, out _);
 
-    internal bool Watch(string sourceId, string folder, bool consentBroad, out SensitiveVerdict refusal)
+    internal bool WatchRegistered(RagStore store, RagSourceDto source, bool consentBroad, out SensitiveVerdict refusal) =>
+        Watch(source.Id, source.FolderPath, consentBroad, out refusal, WatchedFolderFileHints.Capture(store, source));
+
+    internal bool Watch(string sourceId, string folder, bool consentBroad, out SensitiveVerdict refusal,
+        WatchedFolderFileHints.Binding? binding = null)
     {
         refusal = SensitiveVerdict.Allowed;
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
@@ -215,7 +228,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
             // already queued change or a deferred follow-up. A failed listener
             // is removed separately, so a retry still creates a fresh one.
             if (_entries.TryGetValue(sourceId, out Entry? current) &&
-                string.Equals(current.Folder, full, StringComparison.Ordinal))
+                string.Equals(current.Folder, full, StringComparison.Ordinal)
+                && (binding is null || current.Binding == binding))
                 return true;
             Unwatch(sourceId);
             var watcher = new FileSystemWatcher(full)
@@ -224,7 +238,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
                 InternalBufferSize = 64 * 1024
             };
-            var entry = new Entry { Watcher = watcher, Folder = full };
+            var entry = new Entry { Watcher = watcher, Folder = full,
+                Binding = binding is { } exact && exact.SourceId == sourceId && exact.Folder == full ? exact : null };
             try
             {
                 // A Deleted event exposes only a path: once a scratch-named folder is gone,
@@ -246,7 +261,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                 // A directory last-write event can just mirror a descendant's event.
                 watcher.Changed += (_, e) =>
                 {
-                    if (IsRelevant(e.FullPath) && !Directory.Exists(e.FullPath)) ScheduleChange(sourceId, entry);
+                    if (IsRelevant(e.FullPath) && !Directory.Exists(e.FullPath))
+                        ScheduleChange(sourceId, entry, e.FullPath);
                 };
                 watcher.Created += Touch;
                 watcher.Deleted += Touch;
@@ -266,7 +282,8 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         }
     }
 
-    internal (int restored, int unavailable) RestoreConfigured(IEnumerable<RagSourceDto> sources, IReadOnlySet<string> ids)
+    internal (int restored, int unavailable) RestoreConfigured(IEnumerable<RagSourceDto> sources, IReadOnlySet<string> ids,
+        RagStore? store = null)
     {
         int restored = 0, unavailable = 0;
         foreach (var source in sources)
@@ -274,7 +291,10 @@ public sealed class KnowledgeFolderWatcher : IDisposable
             if (!ids.Contains(source.Id)) continue;
             try
             {
-                if (Watch(source.Id, source.FolderPath, consentBroad: true)) restored++;
+                bool watching = store is null
+                    ? Watch(source.Id, source.FolderPath, consentBroad: true)
+                    : WatchRegistered(store, source, consentBroad: true, out _);
+                if (watching) restored++;
                 else unavailable++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -332,12 +352,14 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     {
         // Moving an indexed name into an ignored name is also a removal from the index.
         // Let either side schedule one scan, without making internal-to-internal renames visible.
-        if (IsRelevant(newPath) || IsRelevant(oldPath)) ScheduleChange(sourceId, entry);
+        string? before = IsRelevant(oldPath) ? oldPath : null;
+        string? after = IsRelevant(newPath) ? newPath : null;
+        if (before is not null || after is not null) ScheduleChange(sourceId, entry, before, after);
     }
 
     private void Changed(string sourceId, Entry entry, string path)
     {
-        if (IsRelevant(path)) ScheduleChange(sourceId, entry);
+        if (IsRelevant(path)) ScheduleChange(sourceId, entry, path);
     }
 
     private bool IsRelevant(string path)
@@ -363,15 +385,29 @@ public sealed class KnowledgeFolderWatcher : IDisposable
         if (!IsInsideDataRoot(oldPath) || !IsInsideDataRoot(newPath)) ScheduleChange(sourceId, entry);
     }
 
-    private void ScheduleChange(string sourceId, Entry entry)
+    private void ScheduleChange(string sourceId, Entry entry, string? first = null, string? second = null)
     {
         lock (_gate)
         {
             if (!IsCurrent(sourceId, entry)) return;
+            if (entry.Binding is { } exact)
+            {
+                Remember(first, exact.Folder);
+                Remember(second, exact.Folder);
+            }
             entry.Pending = new();
             entry.RetriedIoAdmission = false;
             entry.LastChange = _time.GetTimestamp();
             Arm(entry, Remaining(entry));
+        }
+
+        void Remember(string? path, string folder)
+        {
+            // The first bounded set of exact events is best-effort. Unbound,
+            // overflowed or structural evidence still uses the normal walk.
+            if (path is not null && entry.PendingFiles.Count < WatchedFolderFileHints.MaximumPaths
+                && WatchedFolderFileHints.ExactDescendant(folder, path) is { } full)
+                entry.PendingFiles.Add(full);
         }
     }
 
@@ -457,6 +493,7 @@ public sealed class KnowledgeFolderWatcher : IDisposable
     private void Fire(string sourceId, Entry entry)
     {
         object burst;
+        WatchedFolderFileHints? hints = null;
         lock (_gate)
         {
             if (!IsCurrent(sourceId, entry) || entry.Admitting || entry.Pending is not { } pending) return;
@@ -481,10 +518,12 @@ public sealed class KnowledgeFolderWatcher : IDisposable
             }
             entry.Admitting = true; // One admission probe per registration; execution stays outside the gate.
             entry.Deferred = null;
+            if (entry.Binding is { } binding)
+                hints = new(binding, entry.PendingFiles, AdmitCurrentBurst);
         }
         WatchedFolderStart outcome = WatchedFolderStart.Rejected;
         bool admissionIoFailed = false;
-        try { outcome = _reindex(sourceId); }
+        try { outcome = _reindex(sourceId, hints); }
         catch (IOException) { admissionIoFailed = true; }
         catch (Exception) { /* a failed start must never kill the timer thread */ }
 
@@ -507,11 +546,22 @@ public sealed class KnowledgeFolderWatcher : IDisposable
                     entry.RetriedIoAdmission = true;
                     entry.Deferred = _time.GetTimestamp();
                 }
-                else entry.Pending = null;
+                else
+                {
+                    entry.Pending = null;
+                    entry.PendingFiles.Clear();
+                }
             }
             // Do not erase an event delivered while the admission ran, and
             // restore its timer if a queued callback found us still admitting.
             if (entry.Pending != null) Arm(entry, Remaining(entry));
+        }
+
+        WatchedFolderStart AdmitCurrentBurst(Func<WatchedFolderStart> admit)
+        {
+            lock (_gate)
+                return IsCurrent(sourceId, entry) && entry.Admitting && ReferenceEquals(entry.Pending, burst)
+                    ? admit() : WatchedFolderStart.Rejected;
         }
     }
 

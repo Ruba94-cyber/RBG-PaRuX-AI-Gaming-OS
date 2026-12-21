@@ -97,7 +97,7 @@ public static class KnowledgeWebWatchEndpoints
             if (source == null) return Results.NotFound(new { error = "RAG source not found" });
             SensitiveVerdict refusal = SensitiveVerdict.Allowed;
             if (!watched.Apply(id, request.Enabled, () => watcher.IsWatching(id),
-                () => watcher.Watch(id, source.FolderPath, request.ConsentBroad, out refusal), () => watcher.Unwatch(id)))
+                () => watcher.WatchRegistered(rag, source, request.ConsentBroad, out refusal), () => watcher.Unwatch(id)))
             {
                 if (refusal == SensitiveVerdict.NeedsConsent)
                     return Results.Json(new { error = "This folder is broad or holds application data. Confirm to keep it up to date.", code = "consent_required" },
@@ -126,7 +126,7 @@ public static class KnowledgeWebWatchEndpoints
         try { ids = watched.Get(); }
         catch (WatchedFolderSettingsUnavailableException) { return (0, 0, true); }
         if (ids.Count == 0) return (0, 0, false);
-        var (restored, unavailable) = watcher.RestoreConfigured(rag.ListSources(), ids);
+        var (restored, unavailable) = watcher.RestoreConfigured(rag.ListSources(), ids, rag);
         return (restored, unavailable, false);
     }
 }
