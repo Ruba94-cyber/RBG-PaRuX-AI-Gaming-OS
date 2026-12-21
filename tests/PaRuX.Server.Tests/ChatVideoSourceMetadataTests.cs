@@ -46,7 +46,7 @@ public sealed class ChatVideoSourceMetadataTests
     }
 
     [Fact]
-    public void All_ordinary_sources_admit_metadata_before_a_read_and_before_each_decoder_open()
+    public void All_ordinary_sources_admit_metadata_once_before_the_held_file_and_both_decoders_avoid_reopening()
     {
         DirectoryInfo? root = new(Directory.GetCurrentDirectory());
         while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
@@ -54,16 +54,20 @@ public sealed class ChatVideoSourceMetadataTests
         string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.VideoRange.cs"));
         int admit = view.IndexOf("|| !ChatVideoRangePolicy.HasOrdinarySourceMetadata(path)", StringComparison.Ordinal);
         int open = view.IndexOf("using var checkedSource = new FileStream(path", StringComparison.Ordinal);
-        int recheck = view.IndexOf("if (story is null && !ChatVideoRangePolicy.HasOrdinarySourceMetadata(path))", StringComparison.Ordinal);
-        int decoder = view.IndexOf("MediaSource.CreateFromStorageFile(file!)", StringComparison.Ordinal);
-        Assert.True(admit >= 0 && open > admit && recheck > open && decoder > recheck);
+        int stream = view.IndexOf("using var previewStream = checkedSource.AsRandomAccessStream()", StringComparison.Ordinal);
+        int decoder = view.IndexOf("MediaSource.CreateFromStream(previewStream,", StringComparison.Ordinal);
+        Assert.True(admit >= 0 && open > admit && stream > open && decoder > stream);
+        Assert.DoesNotContain("MediaSource.CreateFromStorageFile", view);
         foreach (string part in new[] { "VideoFrame", "VideoExport" })
         {
             string export = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", $"ChatView.{part}.cs"));
             int current = export.IndexOf("panel = ShowProgressAsync();", StringComparison.Ordinal);
-            int admitExport = export.IndexOf("if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))", StringComparison.Ordinal);
+            int admitExport = export.IndexOf("CreateReviewedVideoInputAsync(held, inputProof, cts.Token)", StringComparison.Ordinal);
             int openExport = export.IndexOf("MediaClip.CreateFromFileAsync(input)", StringComparison.Ordinal);
-            Assert.True(current >= 0 && admitExport > current && openExport > admitExport);
+            int confirmed = export.IndexOf("await inputProof.RequireCompleteAsync()", StringComparison.Ordinal);
+            Assert.True(current >= 0 && admitExport > current && openExport > admitExport && confirmed > openExport);
+            Assert.Contains("OwnsExportPublication() => inputProof.IsComplete", export);
+            Assert.DoesNotContain("input.Path", export);
         }
     }
 }

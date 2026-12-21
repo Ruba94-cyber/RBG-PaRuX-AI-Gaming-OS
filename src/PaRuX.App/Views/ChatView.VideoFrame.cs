@@ -14,7 +14,7 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task ExportChatVideoFrameAsync(Conversation owner, ChatAttachment? source, string selectedPath,
-        StorageFile input, ChatVideoFrameRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
+        FileStream held, long reviewedBytes, ChatVideoFrameRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
     {
         ChatSession session = ChatSession.Current;
         bool CanSaveCopy() => visit.IsCurrent && ownsReview() && !GamingManager.Current.IsActive && (source is null
@@ -22,7 +22,8 @@ public sealed partial class ChatView
         if (XamlRoot == null || !CanSaveCopy()) return;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        bool OwnsExportPublication() => !cts.IsCancellationRequested && visit.IsCurrent && ownsReview();
+        var inputProof = new ChatVideoHeldInput(reviewedBytes, cts.Token);
+        bool OwnsExportPublication() => inputProof.IsComplete && visit.IsCurrent && ownsReview();
         void RequireCurrent()
         {
             cts.Token.ThrowIfCancellationRequested();
@@ -58,12 +59,13 @@ public sealed partial class ChatView
             RequireCurrent();
             panel = ShowProgressAsync();
             RequireCurrent();
-            if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))
-                throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
+            var input = await CreateReviewedVideoInputAsync(held, inputProof, cts.Token);
+            RequireCurrent();
             var openClip = MediaClip.CreateFromFileAsync(input);
             MediaClip clip;
             using (ChatVideoNativeCancellation.Register(cts.Token, openClip.Cancel))
                 clip = await openClip;
+            await inputProof.RequireCompleteAsync();
             RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesFrameTimeline(request, clip.OriginalDuration))
                 throw new InvalidDataException("The selected video frame is outside the reviewed duration.");
@@ -139,6 +141,8 @@ public sealed partial class ChatView
         finally
         {
             finishing = true;
+            inputProof.Refuse();
+            cts.Cancel();
             if (panel != null && !panel.IsCompleted)
             {
                 try { progress.Hide(); await panel; }

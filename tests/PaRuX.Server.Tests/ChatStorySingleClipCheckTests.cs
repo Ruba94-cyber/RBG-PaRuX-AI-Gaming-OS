@@ -284,7 +284,7 @@ public sealed class ChatStorySingleClipCheckTests
         int firstGate = source.IndexOf("StillSelected() && await ConfirmRecordedPreviewAsync()", readOnly, StringComparison.Ordinal);
         int hash = source.IndexOf("MatchesOpenStoryClipAsync(checkedSource", firstGate, StringComparison.Ordinal);
         int finalGate = source.IndexOf("!await confirmRecordedPreview() || !OriginallySelected()", hash, StringComparison.Ordinal);
-        int player = source.IndexOf("MediaSource.CreateFromStream(storyStream", finalGate, StringComparison.Ordinal);
+        int player = source.IndexOf("MediaSource.CreateFromStream(previewStream", finalGate, StringComparison.Ordinal);
         Assert.True(region >= 0 && readOnly > region && firstGate > readOnly && hash > firstGate && finalGate > hash && player > finalGate);
     }
 

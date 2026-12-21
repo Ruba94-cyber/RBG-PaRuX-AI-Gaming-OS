@@ -16,7 +16,7 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment? source, string selectedPath,
-        StorageFile input, ChatVideoClipRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
+        FileStream held, long reviewedBytes, ChatVideoClipRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
     {
         ChatVideoRange selected = request.Range;
         ChatSession session = ChatSession.Current;
@@ -25,7 +25,8 @@ public sealed partial class ChatView
         if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || !CanSaveCopy()) return;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        bool OwnsExportPublication() => !cts.IsCancellationRequested && visit.IsCurrent && ownsReview();
+        var inputProof = new ChatVideoHeldInput(reviewedBytes, cts.Token);
+        bool OwnsExportPublication() => inputProof.IsComplete && visit.IsCurrent && ownsReview();
         void RequireCurrent()
         {
             cts.Token.ThrowIfCancellationRequested();
@@ -61,12 +62,13 @@ public sealed partial class ChatView
             RequireCurrent();
             panel = ShowProgressAsync();
             RequireCurrent();
-            if (!ChatVideoRangePolicy.HasOrdinarySourceMetadata(input.Path))
-                throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
+            var input = await CreateReviewedVideoInputAsync(held, inputProof, cts.Token);
+            RequireCurrent();
             var openClip = MediaClip.CreateFromFileAsync(input);
             MediaClip clip;
             using (ChatVideoNativeCancellation.Register(cts.Token, openClip.Cancel))
                 clip = await openClip;
+            await inputProof.RequireCompleteAsync();
             RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesClipTimeline(request, clip.OriginalDuration))
             {
@@ -145,6 +147,8 @@ public sealed partial class ChatView
         finally
         {
             finishing = true;
+            inputProof.Refuse();
+            cts.Cancel();
             if (panel != null && !panel.IsCompleted)
             {
                 try { progress.Hide(); await panel; }

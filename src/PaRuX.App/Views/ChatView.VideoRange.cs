@@ -373,22 +373,13 @@ public sealed partial class ChatView
                     story.Receipt.SceneId, story.Receipt.RevisionId, story.Receipt.JobId, story.AttachmentId,
                     story.Receipt.SizeBytes, story.Receipt.Sha256, story.Receipt.StartImageSha256);
             }
-            bool canExportSource = story is null && sourceBytes <= 512L * 1024 * 1024;
-            StorageFile? file = null;
-            if (story is null)
-            {
-                file = await visit.ReadIfCurrentAsync<StorageFile>(async () => await StorageFile.GetFileFromPathAsync(path));
-                if (file is null || !StillInChat()) return;
-            }
-
-            // The storyboard decoder borrows the exact checked handle, not a path lookup.
-            // Player and media source dispose before the stream adapter and its file lease.
-            using var storyStream = story is null ? null : checkedSource.AsRandomAccessStream();
+            bool canExportSource = story is null && sourceBytes <= ChatVideoHeldInput.MaximumBytes;
+            // Seekable preview and later decoder input both borrow this same
+            // held file. Neither reconstructs a StorageFile from a path.
+            checkedSource.Position = 0;
+            using var previewStream = checkedSource.AsRandomAccessStream();
             if (!OriginallySelected()) return;
-            if (story is null && !ChatVideoRangePolicy.HasOrdinarySourceMetadata(path))
-                throw new InvalidDataException("The selected video is no longer available as an ordinary local file.");
-            using var source = storyStream is null ? MediaSource.CreateFromStorageFile(file!)
-                : MediaSource.CreateFromStream(storyStream, "video/mp4");
+            using var source = MediaSource.CreateFromStream(previewStream, "video/mp4");
             using var player = new MediaPlayer { AutoPlay = false };
             var video = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 278, MaxWidth = 480 };
             AutomationProperties.SetAutomationId(video, "Chat_VideoRange_Player");
@@ -1176,12 +1167,12 @@ public sealed partial class ChatView
                 Release();
             }
 
-            if (canExportSource && choice == ContentDialogResult.Primary && file is not null && clipToSave is { } reviewed
+            if (canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
-                await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed, visit, StillInChat);
-            else if (canExportSource && choice == ContentDialogResult.Secondary && file is not null && frameToSave is { } frame
+                await ExportChatVideoClipAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, reviewed, visit, StillInChat);
+            else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
-                await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame, visit, StillInChat);
+                await ExportChatVideoFrameAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, frame, visit, StillInChat);
 
             ChatVideoFrameRequest? CaptureFrameRequest()
             {

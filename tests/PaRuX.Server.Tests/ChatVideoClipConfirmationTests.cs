@@ -74,7 +74,7 @@ public sealed class ChatVideoClipConfirmationTests
         Assert.Contains("if (clipToSave is null)", primary, StringComparison.Ordinal);
         Assert.DoesNotContain("startField.Text = ", primary, StringComparison.Ordinal);
         Assert.DoesNotContain("endField.Text = ", primary, StringComparison.Ordinal);
-        Assert.Contains("await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed, visit, StillInChat)",
+        Assert.Contains("await ExportChatVideoClipAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, reviewed, visit, StillInChat)",
             source[b..], StringComparison.Ordinal);
     }
 }

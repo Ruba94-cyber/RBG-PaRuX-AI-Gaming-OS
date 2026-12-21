@@ -443,6 +443,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageViewerPolicy.cs" Link="Media\ChatImageViewerPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageQuarterTurn.cs" Link="Media\ChatImageQuarterTurn.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageRegionPixels.cs" Link="Media\ChatImageRegionPixels.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoHeldInput.cs" Link="Media\ChatVideoHeldInput.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoRangePolicy.cs" Link="Media\ChatVideoRangePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoNativeCancellation.cs" Link="Media\ChatVideoNativeCancellation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryMissingCopyPath.cs" Link="Linked\StoryMissingCopyPath.cs" />

@@ -67,18 +67,15 @@ public sealed class ChatVideoReviewVisitTests
             "await visit.ReadIfCurrentAsync<StorageFile>", "await ShowChatVideoRangeAsync(owner, selected.Path, null, visit)");
         string open = view[view.IndexOf("private async Task ShowChatVideoRangeAsync(Conversation owner", StringComparison.Ordinal)..];
         InOrder(open, "using var checkedSource = new FileStream", "MatchesOpenStoryClipAsync(checkedSource,",
-            "checkedSource.Position = 0;", "StorageFile? file = null;", "if (story is null)",
-            "file = await visit.ReadIfCurrentAsync<StorageFile>", "if (file is null || !StillInChat()) return;",
-            "using var storyStream = story is null ? null : checkedSource.AsRandomAccessStream();",
-            "if (!OriginallySelected()) return;", "using var source = storyStream is null ? MediaSource.CreateFromStorageFile(file!)",
-            "MediaSource.CreateFromStream(storyStream, \"video/mp4\")", "using var player = new MediaPlayer",
-            "void RetirePreview()", "Release();", "dialog.Hide();", "visit.ReleaseOnRetire(RetirePreview);",
-            "if (!OriginallySelected()) return;", "player.Source = source;", "if (!OriginallySelected()) return;",
-            "choice = await dialog.ShowAsync();");
-        Assert.Equal(1, open.Split("StorageFile.GetFileFromPathAsync(path)", StringSplitOptions.None).Length - 1);
+            "checkedSource.Position = 0;", "using var previewStream = checkedSource.AsRandomAccessStream();",
+            "if (!OriginallySelected()) return;", "using var source = MediaSource.CreateFromStream(previewStream, \"video/mp4\")",
+            "using var player = new MediaPlayer", "void RetirePreview()", "Release();", "dialog.Hide();",
+            "visit.ReleaseOnRetire(RetirePreview);", "if (!OriginallySelected()) return;", "player.Source = source;",
+            "if (!OriginallySelected()) return;", "choice = await dialog.ShowAsync();");
+        Assert.DoesNotContain("StorageFile.GetFileFromPathAsync(path)", open);
         Assert.Contains("bool canExportSource = story is null", open);
-        Assert.Contains("canExportSource && choice == ContentDialogResult.Primary && file is not null", open);
-        Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary && file is not null", open);
+        Assert.Contains("canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed", open);
+        Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame", open);
     }
 
     [Fact]

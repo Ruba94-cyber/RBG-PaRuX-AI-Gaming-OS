@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Chat video export on the held reviewed MP4
+
+Preview uses the seekable held source. Explicit ordinary clip/frame export uses the documented on-demand Windows StorageFile with a bounded single-use transfer from the same held handle and checks complete input/current visit before copying, with no path fallback. Managed fixtures and wired regressions: 359/359; prior view with the new checks: 353 pass and six expected targeted failures. Five sources parse. Real WinUI, streamed StorageFile in MediaClip, Windows codecs, native seek/cancellation and export remain NOT RUN.
+
+Integration parent ada0f93a.
+
 ## 2026-12-21 — Compare saved measurements for installed Chat models outside Trending
 
 The existing Simple Start exposes a distinct bounded non-Trending installed picker. Fresh exact publisher identities, installed pins and same attested Core are required throughout. The ordinary measured comparison returns its existing reviewed outcome or NoWinner; Trending continues independently. No default selection, unsolicited Core start, benchmark, download, activation, recommendation or AUTO change. Focused source-linked checks: 661/661 versus exact inherited 637/637; unchanged Core measured shortlist fixtures 76/76. Native WinUI, live publisher, actual GPU timings and release: NOT RUN.
