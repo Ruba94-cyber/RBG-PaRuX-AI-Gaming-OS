@@ -305,6 +305,26 @@ public sealed class ChatReadAloudScopeTests
     }
 
     [Fact]
+    public void Rebuilding_chat_retires_only_the_exact_story_narration_stop_card_before_clear()
+    {
+        const string viewPath = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        string windowed = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.RenderWindow.cs"));
+        string narration = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.StoryNarration.cs"));
+
+        Assert.Contains("WatchStoryNarrationCard(button, attempt);", narration);
+        Assert.Contains("button.Unloaded += Detached;", narration);
+        Assert.Contains("StopReadAloudIf(attempt);", narration[narration.IndexOf("void Detached(", StringComparison.Ordinal)..]);
+        Assert.Contains("StopReadAloudIf(card.Attempt);", narration);
+        Assert.Contains("card.Button.Unloaded -= card.Unloaded;", view);
+        Assert.Contains("StopStoryNarrationBeforeMessageVisualReset();\n            MessagesPanel.Children.Clear();", view.Replace("\r\n", "\n"));
+        Assert.Contains("StopStoryNarrationBeforeMessageVisualReset();\n            MessagesPanel.Children.Clear();", windowed.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
     public void Cached_chat_hide_stops_only_narration_and_new_playback_requires_the_visible_source()
     {
         const string viewPath = "src/PaRuX.App/Views/ChatView.xaml.cs";

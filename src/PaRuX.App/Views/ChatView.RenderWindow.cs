@@ -90,6 +90,7 @@ namespace PaRuX.Views
             }
             ResetMessageVisuals();
 
+            StopStoryNarrationBeforeMessageVisualReset();
             MessagesPanel.Children.Clear();
             _contentPanels.Clear();
             _editingMessages.Clear();

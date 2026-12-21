@@ -16,7 +16,8 @@ public sealed partial class ChatView
 {
     private ChatMessage? _activeNarrationPlayback;
     private ChatCharacterReferencePolicy.NarrationPickerSelection? _activeNarrationRange;
-    private Button? _activeNarrationRangeButton;
+    private sealed record StoryNarrationCard(Button Button, ChatReadAloudAttempt Attempt, RoutedEventHandler Unloaded);
+    private StoryNarrationCard? _activeStoryNarrationCard;
     private long _readAloudReviewGeneration;
     private bool _narrationRangeReviewOpen;
 
@@ -366,8 +367,7 @@ public sealed partial class ChatView
         _readAloudButton = button;
         _activeNarrationPlayback = marker;
         _activeNarrationRange = rangeSelection;
-        _activeNarrationRangeButton = rangeSelection is null ? null : button;
-        if (_activeNarrationRangeButton is not null) button.Unloaded += StopDetachedNarrationRange;
+        WatchStoryNarrationCard(button, attempt);
         SetStoryNarrationButtonState(button, active: true, range: rangeSelection is not null);
         bool Owns() => OwnsStoryNarrationPlaybackView(button, root) && OwnsReadAloud(attempt, root);
         bool ExactScene() => Owns() && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is not null
@@ -410,10 +410,26 @@ public sealed partial class ChatView
         "This narration is no longer linked to the active scene revision in this chat.",
         "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
 
-    private void StopDetachedNarrationRange(object sender, RoutedEventArgs args)
+    private void WatchStoryNarrationCard(Button button, ChatReadAloudAttempt attempt)
     {
-        if (ReferenceEquals(_activeNarrationRangeButton, sender) && ReferenceEquals(_readAloudButton, sender))
-            StopReadAloud();
+        void Detached(object sender, RoutedEventArgs args)
+        {
+            if (ReferenceEquals(sender, button) && ReferenceEquals(_readAloudButton, button))
+                StopReadAloudIf(attempt);
+        }
+
+        _activeStoryNarrationCard = new(button, attempt, Detached);
+        button.Unloaded += Detached;
+    }
+
+    private void StopStoryNarrationBeforeMessageVisualReset()
+    {
+        // Both rebuild paths discard the Stop control without necessarily
+        // retiring the saved conversation or its scene. Stop this card's
+        // exact attempt before clearing the visual tree, not on a later
+        // native Unloaded notification.
+        if (_activeStoryNarrationCard is { } card && ReferenceEquals(_readAloudButton, card.Button))
+            StopReadAloudIf(card.Attempt);
     }
 
     private bool OwnsStoryNarrationPlaybackView(Button button, XamlRoot root) =>

@@ -704,6 +704,7 @@ namespace PaRuX.Views
             }
             ResetMessageVisuals();
 
+            StopStoryNarrationBeforeMessageVisualReset();
             MessagesPanel.Children.Clear();
             _contentPanels.Clear();
             _editingMessages.Clear();
@@ -3769,17 +3770,20 @@ namespace PaRuX.Views
         {
             _readAloudReviewGeneration++;
             Interlocked.Exchange(ref _readAloudAttempt, null)?.Dispose();
+            if (_activeStoryNarrationCard is { } card)
+            {
+                _activeStoryNarrationCard = null;
+                card.Button.Unloaded -= card.Unloaded;
+            }
             _wavPlayer.Stop();
             if (_readAloudButton != null)
             {
                 if (_activeNarrationPlayback != null) SetStoryNarrationButtonState(_readAloudButton, active: false,
-                    range: ReferenceEquals(_readAloudButton, _activeNarrationRangeButton));
+                    range: _activeNarrationRange is not null);
                 else SetReadAloudButtonState(_readAloudButton, active: false);
             }
             _activeNarrationPlayback = null;
             _activeNarrationRange = null;
-            if (_activeNarrationRangeButton is { } rangeButton) rangeButton.Unloaded -= StopDetachedNarrationRange;
-            _activeNarrationRangeButton = null;
             _readAloudButton = null;
         }
 

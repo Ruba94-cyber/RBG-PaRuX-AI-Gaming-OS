@@ -1,3 +1,9 @@
+## 2026-12-21 — Stop only the exact saved narration when its control retires
+
+Observe whole and range saved narration through the exact initiating button and attempt. Windowed/full visual reset retires just that attempt before discarding its Stop control; exact unload handlers detach and stale callbacks cannot stop a successor. Source-linked projected playback callbacks 12/12 versus 6/12 exact prior, inherited and wiring 21/21 versus 20/21, four syntax. Actual native Windows/WinUI/audio and full suite NOT RUN.
+
+Integration parent b42141c4.
+
 ## 2026-12-21 — Keep selected workspace pins within one reviewed source scope
 
 The existing ordinary pin context batches its already authorized indexed reads under one observed enabled registry scope. Retirement before a later pin, during planning or before release excludes all selected pin text, stops later reads and gives an explicit localized unconfirmed result, not a no-content claim. Template and ordinary retrieval stay unchanged. Actual linked registry, workspace composition and local SQLite 28/28 vs exact prior 23/28, five sources parse. Native Windows, real documents, inference and full suite NOT RUN.
