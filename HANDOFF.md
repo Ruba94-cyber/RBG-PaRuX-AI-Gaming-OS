@@ -1,3 +1,9 @@
+## 2026-12-21 — Cancel only exact still-queued workflow steps after owner review
+
+Actual linked TaskStore, ASP.NET endpoint/delegates and App session/source controls passed 87/87 including 14 new cases; all 73 comparable exact-prior regressions passed. Tested exact durable receipt, concurrent claim, held SQLite writer, transaction rollback, scope/identity failure, unchanged mixed statuses on reopen and no implicit retry. Seven sources parsed. Native sockets, WinUI, a real task or game and full suite were NOT RUN. PRX-AUTO remains PARTIAL.
+
+Integration parent b898efa8.
+
 ## 2026-12-21 — Use unanimous held managed package family evidence for starter advice
 
 Source-linked Advisor, Start, Onboarding and package scanner replay passed 207/207 versus 200/202 comparable exact prior. Both dual and triple managed configurations lacked the positive exact-family advice on the prior, and all 185 inherited cases passed. Scope, custody, bounds and withdrawal were covered using synthetic local binaries and injected object identity. Six sources parsed. Native Windows custody, load, signed-binary membership, RTX fit, speed, Vision and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.

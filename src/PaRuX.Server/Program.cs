@@ -2976,22 +2976,33 @@ app.MapPost("/api/v1/workflows/{id}/run", (string id, RunWorkflowRequest request
 
 // Distinct desktop-only routes prevent a legacy Core from silently accepting a
 // nonce on the legacy route and enqueueing a second graph on resume.
-app.MapPost("/api/v1/workflows/{id}/recoverable-run", (string id, WorkflowService.RecoverableRunRequest request, [FromServices] WorkflowService workflows) =>
+app.MapPost("/api/v1/workflows/{id}/recoverable-run", (HttpContext context, string id, WorkflowService.RecoverableRunRequest request,
+    [FromServices] WorkflowService workflows) =>
 {
-    try { return Results.Ok(workflows.RunRecoverable(id, request)); }
+    try
+    {
+        var receipt = workflows.RunRecoverable(id, request);
+        context.Response.Headers[WorkflowQueuedCancellation.CapabilityHeader] = WorkflowQueuedCancellation.CapabilityValue;
+        return Results.Ok(receipt);
+    }
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
 }).RequireDesktopOwner();
 
 // POST keeps private run input out of URLs. This route never queues any work.
-app.MapPost("/api/v1/workflows/{id}/queue-receipt", (string id, WorkflowService.RecoverableRunRequest request, [FromServices] WorkflowService workflows) =>
+app.MapPost("/api/v1/workflows/{id}/queue-receipt", (HttpContext context, string id, WorkflowService.RecoverableRunRequest request,
+    [FromServices] WorkflowService workflows) =>
 {
     try
     {
         var receipt = workflows.CheckQueueReceipt(id, request);
-        return receipt is not null ? Results.Ok(receipt) : Results.NotFound();
+        if (receipt is null) return Results.NotFound();
+        context.Response.Headers[WorkflowQueuedCancellation.CapabilityHeader] = WorkflowQueuedCancellation.CapabilityValue;
+        return Results.Ok(receipt);
     }
     catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
 }).RequireDesktopOwner();
+
+WorkflowQueuedCancellationEndpoint.Map(app);
 
 app.MapGet("/api/v1/eval/runs/{id}/compare/{previousRunId}", (string id, string previousRunId, EvalStore evalStore) =>
     Results.Ok(evalStore.Compare(id, previousRunId)));

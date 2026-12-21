@@ -79,15 +79,23 @@ internal sealed class WorkflowQueueSession(
     WorkflowQueueIdentity original,
     Func<WorkflowQueueIdentity?> readIdentity,
     Func<WorkflowQueueIdentity, WorkflowQueueAttempt, bool, CancellationToken, Task<WorkflowQueueSession.Receipt?>> send,
-    Func<WorkflowQueueIdentity, string, CancellationToken, Task<WorkflowQueueSession.StepStatus?>>? readStep = null)
+    Func<WorkflowQueueIdentity, string, CancellationToken, Task<WorkflowQueueSession.StepStatus?>>? readStep = null,
+    Func<WorkflowQueueIdentity, WorkflowQueueAttempt, CancellationToken, Task<WorkflowQueuedCancellationReceipt?>>? cancelQueued = null)
 {
-    internal sealed record Receipt(string? Nonce, string? WorkflowId, List<string>? CreatedTaskIds);
+    internal sealed record Receipt(string? Nonce, string? WorkflowId, List<string>? CreatedTaskIds)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal bool CanCancelQueued { get; init; }
+    }
     internal sealed record StepStatus(string? Id, string? Status);
     private sealed record QueueRequest(string Nonce, string Input);
     private WorkflowQueueAttempt? _submitted;
     private string[]? _confirmedTaskIds;
     private bool _queueOperationInFlight;
     private bool _checkingStep;
+    private bool _canCancelQueued;
+    private bool _cancelQueuedSubmitted;
+    private bool _cancelQueuedInFlight;
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
     {
@@ -142,6 +150,7 @@ internal sealed class WorkflowQueueSession(
             {
                 if (_confirmedTaskIds is not null || ct.IsCancellationRequested) return false;
                 _confirmedTaskIds = copied;
+                _canCancelQueued = receipt.CanCancelQueued;
                 return true;
             }
         }
@@ -163,12 +172,77 @@ internal sealed class WorkflowQueueSession(
         lock (_gate) return ReferenceEquals(attempt, _submitted) && _confirmedTaskIds is not null;
     }
 
+    internal bool CanCancelQueued(WorkflowQueueAttempt attempt)
+    {
+        if (original != readIdentity()) return false;
+        lock (_gate) return OwnsCancellation(attempt);
+    }
+
+    private bool OwnsCancellation(WorkflowQueueAttempt attempt) => ReferenceEquals(attempt, _submitted)
+        && _confirmedTaskIds is not null && _canCancelQueued && !_cancelQueuedSubmitted;
+
+    internal async Task<WorkflowQueuedCancellationReceipt?> CancelQueuedOnceAsync(WorkflowQueueAttempt attempt, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || original != readIdentity()) return null;
+        lock (_gate)
+        {
+            if (_checkingStep || _queueOperationInFlight || !OwnsCancellation(attempt)) return null;
+            _cancelQueuedSubmitted = _cancelQueuedInFlight = true;
+        }
+
+        try
+        {
+            if (ct.IsCancellationRequested || original != readIdentity()) return null;
+            var receipt = await (cancelQueued ?? CancelQueuedAttestedAsync)(original, attempt, ct).ConfigureAwait(false);
+            return !ct.IsCancellationRequested && original == readIdentity()
+                && receipt?.IsExact(attempt.Nonce, attempt.WorkflowId, attempt.StepCount) == true ? receipt : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.IO.IOException
+            or JsonException or InvalidOperationException or LocalAiException or System.Text.EncoderFallbackException)
+        {
+            return null;
+        }
+        finally { lock (_gate) _cancelQueuedInFlight = false; }
+    }
+
+    private static async Task<WorkflowQueuedCancellationReceipt?> CancelQueuedAttestedAsync(WorkflowQueueIdentity identity,
+        WorkflowQueueAttempt attempt, CancellationToken ct)
+    {
+        using HttpClient client = Attest(identity, WorkflowQueuedCancellation.MaximumResponseBytes);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(client.Timeout);
+        return await CancelQueuedFromAttestedTransportAsync(client, identity, attempt, deadline.Token).ConfigureAwait(false);
+    }
+
+    internal static async Task<WorkflowQueuedCancellationReceipt?> CancelQueuedFromAttestedTransportAsync(HttpClient client,
+        WorkflowQueueIdentity identity, WorkflowQueueAttempt attempt, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !WorkflowStepStatusProjection.IsCanonicalId(attempt.WorkflowId)) return null;
+        byte[] bytes = new System.Text.UTF8Encoding(false, true).GetBytes(WorkflowRunExpansion.NormalizeInput(attempt.Input));
+        string digest;
+        try { digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+        var body = new WorkflowQueuedCancellationRequest(attempt.Nonce, digest);
+        if (!body.IsValid()) return null;
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            new Uri(identity.Endpoint, "/api/v1/workflows/" + attempt.WorkflowId + WorkflowQueuedCancellation.RouteSuffix))
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (response.StatusCode != System.Net.HttpStatusCode.OK || response.Headers.CacheControl?.NoStore != true)
+            return null;
+        return await ReviewedAuditHttpBody.ReadAsync<WorkflowQueuedCancellationReceipt>(response,
+            WorkflowQueuedCancellation.MaximumResponseBytes, ct).ConfigureAwait(false);
+    }
+
     internal async Task<string?> CheckStepAsync(WorkflowQueueAttempt attempt, int index, CancellationToken ct)
     {
         string taskId;
         lock (_gate)
         {
-            if (_checkingStep || !ReferenceEquals(attempt, _submitted)
+            if (_checkingStep || _cancelQueuedInFlight || !ReferenceEquals(attempt, _submitted)
                 || _confirmedTaskIds is not { } ids || index < 0 || index >= ids.Length)
                 return null;
             taskId = ids[index];
@@ -187,7 +261,7 @@ internal sealed class WorkflowQueueSession(
         string[] taskIds;
         lock (_gate)
         {
-            if (_checkingStep || !ReferenceEquals(attempt, _submitted) || _confirmedTaskIds is not { } ids)
+            if (_checkingStep || _cancelQueuedInFlight || !ReferenceEquals(attempt, _submitted) || _confirmedTaskIds is not { } ids)
                 return null;
             taskIds = ids;
             _checkingStep = true;
@@ -340,8 +414,16 @@ internal sealed class WorkflowQueueSession(
         };
         request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        return response.IsSuccessStatusCode
-            ? await response.Content.ReadFromJsonAsync<Receipt>(WireJson, ct).ConfigureAwait(false)
-            : null;
+        return await ReadQueueReceiptResponseAsync(response, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<Receipt?> ReadQueueReceiptResponseAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (!response.IsSuccessStatusCode) return null;
+        var receipt = await response.Content.ReadFromJsonAsync<Receipt>(WireJson, ct).ConfigureAwait(false);
+        if (receipt is null) return null;
+        bool canCancel = response.Headers.TryGetValues(WorkflowQueuedCancellation.CapabilityHeader, out var values)
+            && values.SequenceEqual(new[] { WorkflowQueuedCancellation.CapabilityValue });
+        return receipt with { CanCancelQueued = canCancel };
     }
 }

@@ -4776,6 +4776,34 @@ namespace PaRuX.Views
             stepCheckPanel.Children.Add(issueFilter);
             stepCheckPanel.Children.Add(recordedRunStatus);
             stepCheckPanel.Children.Add(selectNeedsReview);
+            var cancelQueue = new Expander
+            {
+                Header = T("Review cancelling queued steps", "Verifica annullamento dei passaggi accodati"),
+                Visibility = Visibility.Collapsed
+            };
+            var confirmCancelQueue = new Button
+            {
+                Content = T("Cancel this run’s unstarted queued steps", "Annulla i passaggi accodati non avviati di questa esecuzione")
+            };
+            var cancelQueueStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(cancelQueue, "Workflows_ConfirmedRun_CancelQueuedReview");
+            AutomationProperties.SetAutomationId(confirmCancelQueue, "Workflows_ConfirmedRun_CancelQueuedConfirm");
+            AutomationProperties.SetAutomationId(cancelQueueStatus, "Workflows_ConfirmedRun_CancelQueuedStatus");
+            AutomationProperties.SetLiveSetting(cancelQueueStatus, AutomationLiveSetting.Polite);
+            cancelQueue.Content = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new TextBlock { Text = T(
+                        "This only cancels unchanged, not-yet-started queued steps in this run. Running, waiting and already settled steps are left alone. No step is restarted.",
+                        "Annulla solo i passaggi ancora accodati e mai avviati di questa esecuzione. I passaggi in corso, in attesa o già conclusi non cambiano. Nessun passaggio viene riavviato."),
+                        TextWrapping = TextWrapping.Wrap },
+                    confirmCancelQueue
+                }
+            };
+            stepCheckPanel.Children.Add(cancelQueue);
+            stepCheckPanel.Children.Add(cancelQueueStatus);
             content.Children.Add(stepCheckPanel);
             var scroll = new ScrollViewer
             {
@@ -4823,6 +4851,48 @@ namespace PaRuX.Views
             long stepSelectionVersion = 0;
             bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested
                 && OwnsRunReviewVisit(runReviewVisit, reviewRoot);
+            void RefreshCancelQueue()
+            {
+                bool offered = OwnsReview() && confirmed && session is not null && submitted is not null
+                    && session.CanCancelQueued(submitted);
+                cancelQueue.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
+                confirmCancelQueue.IsEnabled = offered && !checkingStep;
+            }
+            RefreshCancelQueue();
+            confirmCancelQueue.Click += async (_, _) =>
+            {
+                if (!OwnsReview() || !cancelQueue.IsExpanded || !confirmCancelQueue.IsEnabled || checkingStep
+                    || !confirmed || session is not { } exactSession || submitted is not { } exactAttempt
+                    || !exactSession.CanCancelQueued(exactAttempt)) return;
+                checkingStep = true;
+                confirmCancelQueue.IsEnabled = checkStep.IsEnabled = checkRun.IsEnabled = selectNeedsReview.IsEnabled = false;
+                recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
+                recordedRunStates = null;
+                issueFilter.Visibility = Visibility.Collapsed;
+                SetReviewOrdinals(Array.Empty<int>());
+                cancelQueueStatus.Visibility = Visibility.Visible;
+                cancelQueueStatus.Text = T("Checking which queued steps Core can still cancel…",
+                    "Verifica dei passaggi accodati che Core può ancora annullare…");
+                try
+                {
+                    var receipt = await exactSession.CancelQueuedOnceAsync(exactAttempt, reviewToken);
+                    if (!OwnsReview() || !ReferenceEquals(session, exactSession) || !ReferenceEquals(submitted, exactAttempt)) return;
+                    cancelQueueStatus.Text = receipt is null
+                        ? T("Cancellation was not confirmed. Nothing was retried. You can check the recorded statuses below.",
+                            "Annullamento non confermato. Nessun nuovo tentativo: puoi controllare sotto gli stati registrati.")
+                        : T($"Cancelled queued steps: {receipt.CancelledQueued}. Other pending or running steps left alone: {receipt.UnchangedNonterminal}. Already settled: {receipt.UnchangedSettled}.",
+                            $"Passaggi accodati annullati: {receipt.CancelledQueued}. Altri passaggi in attesa o in corso lasciati invariati: {receipt.UnchangedNonterminal}. Già conclusi: {receipt.UnchangedSettled}.");
+                }
+                finally
+                {
+                    checkingStep = false;
+                    if (OwnsReview())
+                    {
+                        RefreshCancelQueue();
+                        checkStep.IsEnabled = checkRun.IsEnabled = true;
+                    }
+                }
+            };
             bool previewRetired = false;
             ownsPreview = () => !previewRetired && OwnsReview() && !busy && submitted is null;
             stepToCheck.SelectionChanged += (_, _) =>
@@ -4982,6 +5052,7 @@ namespace PaRuX.Views
                     {
                         confirmed = true;
                         stepCheckPanel.Visibility = Visibility.Visible;
+                        RefreshCancelQueue();
                         message.Text = T("Core confirmed the task graph was queued. This does not confirm that the tasks ran.",
                             "Core ha confermato l’accodamento del grafo. Questo non conferma che le attività siano state eseguite.");
                     }
@@ -5060,6 +5131,9 @@ namespace PaRuX.Views
                 if (closed) return;
                 closed = true;
                 retirePreview();
+                cancelQueue.IsExpanded = false;
+                cancelQueue.Visibility = cancelQueueStatus.Visibility = Visibility.Collapsed;
+                cancelQueueStatus.Text = string.Empty;
                 recordedRunStates = null;
                 issueFilter.Visibility = Visibility.Collapsed;
                 recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
