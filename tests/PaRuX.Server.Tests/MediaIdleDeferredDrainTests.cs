@@ -189,6 +189,178 @@ public sealed class MediaIdleDeferredDrainTests
         Assert.False(rig.Delays.Reader.TryRead(out _));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Writer_arrival_during_cache_defers_the_same_assistant_until_one_fresh_full_interval(
+        bool writerCancels, bool cacheAcknowledged)
+    {
+        using var rig = new Rig();
+        using var writerCancel = CancellationTokenSource.CreateLinkedTokenSource(rig.TestTimeout);
+        ManualDelay cache = await HoldCacheAsync(rig, cacheAcknowledged);
+        var writer = rig.Coordinator.AcquireAsync("untracked-reconfiguration", writerCancel.Token).AsTask();
+        Assert.Equal(1, rig.Coordinator.Snapshot().Waiting);
+        if (writerCancels)
+        {
+            writerCancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer);
+            cache.Elapsed.TrySetResult();
+        }
+        else
+        {
+            cache.Elapsed.TrySetResult();
+            await using (await writer.WaitAsync(rig.TestTimeout))
+            {
+                Assert.Equal(0, rig.AssistantCalls);
+                Assert.False(rig.Delays.Reader.TryRead(out _));
+            }
+        }
+
+        var renewed = await RenewalAsync(rig);
+        Assert.Null(rig.Service.Snapshot().CachedModelsReleased);
+        renewed.Elapsed.TrySetResult();
+        await rig.SettledAsync();
+
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Equal(cacheAcknowledged ? "released" : "partially-released", rig.Service.Snapshot().State);
+        Assert.True(rig.Service.Snapshot().AssistantUnloaded);
+        Assert.Equal(cacheAcknowledged, rig.Service.Snapshot().CachedModelsReleased);
+        Assert.Null(rig.Service.Snapshot().ImageCycle);
+        Assert.False(rig.Delays.Reader.TryRead(out _));
+    }
+
+    [Theory]
+    [InlineData("replacement")]
+    [InlineData("later-writer")]
+    [InlineData("new-media")]
+    [InlineData("gaming")]
+    [InlineData("shutdown")]
+    public async Task Renewed_assistant_interval_never_rearms_twice_or_touches_a_retired_launch(string interruption)
+    {
+        using var rig = new Rig();
+        ManualDelay cache = await HoldCacheAsync(rig);
+        using var writerCancel = CancellationTokenSource.CreateLinkedTokenSource(rig.TestTimeout);
+        var writer = rig.Coordinator.AcquireAsync("untracked-reconfiguration", writerCancel.Token).AsTask();
+        writerCancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer);
+        cache.Elapsed.TrySetResult();
+
+        var renewed = await RenewalAsync(rig);
+        var old = rig.SettledAsync();
+        switch (interruption)
+        {
+            case "replacement": rig.Owned = false; break;
+            case "later-writer":
+                await using (await rig.Coordinator.AcquireAsync("later-foreground-writer", rig.TestTimeout)) { }
+                break;
+            case "new-media":
+                await using (await rig.Coordinator.AcquireAsync("media:video", rig.TestTimeout))
+                    await old;
+                break;
+            case "gaming": rig.Gaming.Cancel(); break;
+            case "shutdown": rig.Shutdown.Cancel(); break;
+        }
+        renewed.Elapsed.TrySetResult();
+        await old;
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        if (interruption != "new-media")
+        {
+            if (interruption != "shutdown") Assert.True(rig.Service.Snapshot().CachedModelsReleased);
+            Assert.False(rig.Delays.Reader.TryRead(out _));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task No_assistant_interval_is_armed_before_drain_or_after_replacement_or_shutdown(bool shutdown)
+    {
+        using var rig = new Rig();
+        ManualDelay cache = await HoldCacheAsync(rig);
+        var writer = rig.Coordinator.AcquireAsync("untracked-reconfiguration", rig.TestTimeout).AsTask();
+        cache.Elapsed.TrySetResult();
+        var old = rig.SettledAsync();
+        await using (await writer.WaitAsync(rig.TestTimeout))
+        {
+            Assert.False(rig.Delays.Reader.TryRead(out _));
+            if (shutdown)
+            {
+                rig.Shutdown.Cancel();
+                await old;
+            }
+            else
+                rig.Owned = false;
+        }
+        await old;
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        Assert.False(rig.Delays.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task Writer_arrival_after_assistant_probe_begins_does_not_authorize_another_probe()
+    {
+        using var rig = new Rig();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Assistant = async (ct, fence) =>
+        {
+            Assert.True(fence!());
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            Assert.False(fence!());
+            return new(false);
+        };
+        await using (await rig.Coordinator.AcquireAsync("media:image", rig.TestTimeout)) { }
+        (await rig.NextDelayAsync()).Elapsed.TrySetResult();
+        await entered.Task.WaitAsync(rig.TestTimeout);
+        using var writerCancel = CancellationTokenSource.CreateLinkedTokenSource(rig.TestTimeout);
+        var writer = rig.Coordinator.AcquireAsync("untracked-reconfiguration", writerCancel.Token).AsTask();
+        writerCancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer);
+        release.TrySetResult();
+        await rig.SettledAsync();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Null(rig.Service.Snapshot().ExitedAssistant);
+        Assert.False(rig.Delays.Reader.TryRead(out _));
+    }
+
+    private static async Task<ManualDelay> HoldCacheAsync(Rig rig, bool acknowledged = true)
+    {
+        var entered = new TaskCompletionSource<ManualDelay>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Free = async (ct, scope) =>
+        {
+            var held = new ManualDelay(TimeSpan.Zero, ct);
+            entered.TrySetResult(held);
+            await held.Completion;
+            Assert.True(scope!());
+            return acknowledged;
+        };
+        await using (await rig.Coordinator.AcquireAsync("media:image", rig.TestTimeout)) { }
+        (await rig.NextDelayAsync()).Elapsed.TrySetResult();
+        return await entered.Task.WaitAsync(rig.TestTimeout);
+    }
+
+    private static async Task<ManualDelay> RenewalAsync(Rig rig)
+    {
+        Task<ManualDelay> next = rig.NextDelayAsync().AsTask();
+        Task winner = await Task.WhenAny(next, rig.SettledAsync()).WaitAsync(rig.TestTimeout);
+        Assert.Same(next, winner);
+        var renewed = await next;
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, renewed.Duration);
+        Assert.Equal("armed", rig.Service.Snapshot().State);
+        Assert.Null(rig.Service.Snapshot().ImageCycle);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
+        Assert.Equal(0, rig.Coordinator.Snapshot().Waiting);
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        return renewed;
+    }
+
     private sealed class ManualDelay
     {
         public TimeSpan Duration { get; }
@@ -213,6 +385,8 @@ public sealed class MediaIdleDeferredDrainTests
         public readonly MediaIdleReleaseService Service;
         public int FreeCalls, AssistantCalls;
         public bool AssistantExits = true;
+        public Func<CancellationToken, Func<bool>?, Task<bool>>? Free;
+        public Func<CancellationToken, Func<bool>?, Task<MediaIdleReleaseService.AssistantReleaseAttempt>>? Assistant;
         public volatile bool Owned = true;
         public CancellationToken TestTimeout => _deadline.Token;
 
@@ -221,11 +395,16 @@ public sealed class MediaIdleDeferredDrainTests
             Coordinator.RegisterPassiveAssistantDrainCapture(() => Owned ? () => Owned : null);
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming.IsCancellationRequested,
-                (_, _) => { Interlocked.Increment(ref FreeCalls); return Task.FromResult(true); },
-                (_, _) =>
+                (ct, scope) =>
+                {
+                    Interlocked.Increment(ref FreeCalls);
+                    return Free?.Invoke(ct, scope) ?? Task.FromResult(true);
+                },
+                (ct, scope) =>
                 {
                     Interlocked.Increment(ref AssistantCalls);
-                    return Task.FromResult(new MediaIdleReleaseService.AssistantReleaseAttempt(AssistantExits));
+                    return Assistant?.Invoke(ct, scope)
+                        ?? Task.FromResult(new MediaIdleReleaseService.AssistantReleaseAttempt(AssistantExits && scope?.Invoke() == true));
                 },
                 Coordinator.TryAcquireIdleRelease,
                 (time, token) =>

@@ -1,3 +1,9 @@
+## 2026-12-21 — Give the same 4B launch one fresh idle interval after foreground work
+
+Actual linked idle service, coordinator and passive stop tests passed 171/171 versus 163/171 exact prior; all 160 inherited cases passed. Writer drain and queued cancellation, fresh stamps, unchanged native consent/Gaming/shutdown fences and no duplicate cache request or attempted stop were covered. Native Windows process/descendant exit, live ComfyUI/4B, GPU/VRAM/watcher/WinUI and full suite were NOT RUN.
+
+Integration parent 4c66a0ca.
+
 ## 2026-12-21 — Keep new story output compatible with its exact reviewed plan through recovery
 
 Actual linked candidate passed 130/130; all 114 normal comparable cases passed versus 105/114 exact prior, plus 16 candidate recovery/durable controls. Linked exact normal and recovered paths used small real FFmpeg artifacts, persisted and reopened job receipts, and did not publish definite observed mismatches. Eight sources parsed. Native Windows, WinUI, Comfy rendering, real GPU, playback and full suite were NOT RUN. BIC-13 stays PARTIAL.

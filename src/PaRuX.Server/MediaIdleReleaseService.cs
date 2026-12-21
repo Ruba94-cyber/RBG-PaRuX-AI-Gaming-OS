@@ -308,7 +308,7 @@ public sealed class MediaIdleReleaseService
 
     private void Publish(CancellationTokenSource timer, string state, string message,
         bool? cachedModelsReleased = null, bool? assistantUnloaded = null, string? notAttemptedReason = null,
-        AssistantRootIdentity? exitedAssistant = null)
+        AssistantRootIdentity? exitedAssistant = null, bool invalidateImageCycle = false)
     {
         lock (_gate)
         {
@@ -322,7 +322,8 @@ public sealed class MediaIdleReleaseService
                 notAttemptedReason = null;
             }
             _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
-                _observationScope, _status.Cycle, _status.ImageCycle, NotAttemptedReason: notAttemptedReason,
+                _observationScope, _status.Cycle, invalidateImageCycle ? null : _status.ImageCycle,
+                NotAttemptedReason: notAttemptedReason,
                 ExitedAssistant: (state is "released" or "partially-released") && assistantUnloaded == true ? exitedAssistant : null);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
@@ -407,6 +408,7 @@ public sealed class MediaIdleReleaseService
             AssistantReleaseAttempt assistant = new(null);
             bool assistantScopeUnavailable = false;
             bool assistantAdmissionRetired = false;
+            bool assistantDeferredByArrival = false;
             long? writerArrival = acquired.IdleAssistantWriterArrival;
             MediaExecutionCoordinator? assistantCoordinator = acquired.Coordinator;
             MediaExecutionCoordinator.Lease? assistantLease = acquired;
@@ -435,10 +437,36 @@ public sealed class MediaIdleReleaseService
                 // drain witness cannot hand the assistant lane to a new launch.
                 assistantScopeUnavailable = assistantDrainScope?.Invoke() == false;
                 assistantAdmissionRetired = !OwnsAssistantPhase();
+                assistantDeferredByArrival = quietAdmission && !assistantScopeUnavailable && assistantAdmissionRetired;
                 if (!assistantScopeUnavailable && !assistantAdmissionRetired)
                 {
                     assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, CurrentAssistantScope)).ConfigureAwait(false);
                     assistantAdmissionRetired = assistant.Confirmed != true && !OwnsAssistantPhase();
+                }
+            }
+
+            // The first admission cannot survive a writer arrival. If the
+            // assistant phase never began, allow one independent quiet window
+            // after actual drain, using the same launch and not repeating /free.
+            if (assistantDeferredByArrival && assistantDrainScope?.Invoke() == true
+                && _hooks.WaitForDrain is { } observeAssistantDrain)
+            {
+                var renewed = await AcquireAfterQuietIntervalAsync(observeAssistantDrain, priorCache: freed)
+                    .ConfigureAwait(false);
+                if (renewed is not null)
+                {
+                    await using (renewed)
+                    {
+                        if (!CanContinue(GamingInterruptedObservation, freed)) return;
+                        assistantLease = renewed;
+                        writerArrival = renewed.IdleAssistantWriterArrival;
+                        if (CurrentAssistantScope())
+                        {
+                            assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, CurrentAssistantScope))
+                                .ConfigureAwait(false);
+                            assistantAdmissionRetired = assistant.Confirmed != true && !OwnsAssistantPhase();
+                        }
+                    }
                 }
             }
 
@@ -489,31 +517,39 @@ public sealed class MediaIdleReleaseService
                 return true;
             }
 
-            bool CanContinueQuietWindow()
+            bool CanContinueQuietWindow(bool? priorCache)
             {
-                if (!CanContinue(GamingInterruptedObservation, null)) return false;
+                if (!CanContinue(GamingInterruptedObservation, priorCache)) return false;
                 if (assistantDrainScope?.Invoke() == true) return true;
-                Publish(timer, "not-released", "The exact media assistant changed before the quiet-interval release.",
-                    notAttemptedReason: "runtime-replaced");
+                if (priorCache is null)
+                    Publish(timer, "not-released", "The exact media assistant changed before the quiet-interval release.",
+                        notAttemptedReason: "runtime-replaced");
                 return false;
             }
 
             async Task<MediaExecutionCoordinator.Lease?> AcquireAfterQuietIntervalAsync(
-                Func<long, CancellationToken, Task<MediaExecutionCoordinator.IdleReleaseDrain>> waitForDrain)
+                Func<long, CancellationToken, Task<MediaExecutionCoordinator.IdleReleaseDrain>> waitForDrain,
+                bool? priorCache = null)
             {
                 using var episode = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, gamingCancellation);
                 try
                 {
-                    while (CanContinueQuietWindow())
+                    while (CanContinueQuietWindow(priorCache))
                     {
                         var observation = await waitForDrain(endedTransition, episode.Token).ConfigureAwait(false);
-                        if (!CanContinue(GamingInterruptedObservation, null) || PublishDrainRefusal(observation.Refusal)
-                            || !CanContinueQuietWindow())
+                        if (!CanContinue(GamingInterruptedObservation, priorCache)
+                            || (priorCache is null && PublishDrainRefusal(observation.Refusal))
+                            || !CanContinueQuietWindow(priorCache))
                             return null;
                         if (observation.Activity is not { } activity || observation.AdmitAfterQuietInterval is not { } admit)
                             return null;
 
-                        Publish(timer, "armed", "The exact work drained. Idle release will be checked after a fresh full inactivity interval.");
+                        Publish(timer, "armed", priorCache is null
+                            ? "The exact work drained. Idle release will be checked after a fresh full inactivity interval."
+                            : "The exact work drained. Only assistant release will be checked after a fresh full inactivity interval.",
+                            // The shared single-image hardware observation no longer
+                            // applies: its cache request came from an earlier interval.
+                            invalidateImageCycle: priorCache is not null);
                         using var interval = CancellationTokenSource.CreateLinkedTokenSource(episode.Token);
                         Task quietDelay = _hooks.Delay(_hooks.IdleExpiry, interval.Token);
                         if (await Task.WhenAny(quietDelay, activity).ConfigureAwait(false) == activity)
@@ -521,12 +557,13 @@ public sealed class MediaIdleReleaseService
                             interval.Cancel();
                             try { await quietDelay.ConfigureAwait(false); }
                             catch (OperationCanceledException) when (interval.IsCancellationRequested) { }
+                            if (priorCache is not null) return null;
                             // The same exact episode can observe the next drain; this is
                             // not a poll, a second cleanup or a new admission scope.
                             continue;
                         }
                         await quietDelay.ConfigureAwait(false);
-                        if (!CanContinueQuietWindow()) return null;
+                        if (!CanContinueQuietWindow(priorCache)) return null;
 
                         // Activity may have won just after the delay woke. The exact
                         // coordinator generation is still checked atomically here.
@@ -534,13 +571,13 @@ public sealed class MediaIdleReleaseService
                         if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired
                             && admission.Lease is not null)
                             return admission.Lease;
-                        if (PublishDrainRefusal(admission.Outcome)) return null;
+                        if (priorCache is not null || PublishDrainRefusal(admission.Outcome)) return null;
                     }
                     return null;
                 }
                 catch (OperationCanceledException) when (!timer.IsCancellationRequested && gamingCancellation.IsCancellationRequested)
                 {
-                    Publish(timer, "skipped", GamingInterruptedObservation);
+                    Publish(timer, "skipped", GamingInterruptedObservation, priorCache);
                     return null;
                 }
             }
