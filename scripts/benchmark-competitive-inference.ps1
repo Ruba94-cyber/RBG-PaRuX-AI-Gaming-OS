@@ -711,6 +711,22 @@ public static class PaRuXCompetitiveHttpBench
         return rows;
     }
 
+    private static bool TryReadDiagnosticCount(Regex pattern, string evidence, out int count, out bool observed)
+    {
+        Match match = pattern.Matches(evidence).Cast<Match>().LastOrDefault();
+        count = 0;
+        observed = match != null && match.Success;
+        if (!observed) return false;
+        Group number = match.Groups[1];
+        // The loose regex can find a prefix inside an oversized or fractional
+        // JSON number. Do not record that prefix as a complete integer.
+        int next = number.Index + number.Length;
+        while (next < evidence.Length && char.IsWhiteSpace(evidence[next])) next++;
+        if (next < evidence.Length && evidence[next] != ',' && evidence[next] != '}') return false;
+        return int.TryParse(number.ValueSpan, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out count);
+    }
+
     private static async Task<PaRuXBenchResult> RunOne(HttpClient client, string endpoint, string body, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput, long batchOrigin)
     {
         var result = new PaRuXBenchResult {
@@ -862,23 +878,43 @@ public static class PaRuXCompetitiveHttpBench
                 result.OutputCharacters = outputCharacters;
                 result.ReasoningObserved = reasoningObserved;
 
-                string evidence = raw.ToString();
-                Match prompt = PromptTokens.Matches(evidence).Cast<Match>().LastOrDefault();
-                Match completion = CompletionTokens.Matches(evidence).Cast<Match>().LastOrDefault();
-                Match reasoning = ReasoningTokens.Matches(evidence).Cast<Match>().LastOrDefault();
-                Match finish = FinishReason.Matches(evidence).Cast<Match>().LastOrDefault();
-                if (reasoning != null && reasoning.Success)
-                    result.ReasoningTokens = Int32.Parse(reasoning.Groups[1].Value);
-                if (finish != null && finish.Success)
-                    result.FinishReason = finish.Groups[1].Value;
-                if (prompt != null && prompt.Success && completion != null && completion.Success)
+                bool unreadableDiagnosticReasoning = false;
+                if (result.VisibleTimingComplete)
                 {
-                    result.PromptTokens = Int32.Parse(prompt.Groups[1].Value);
-                    result.CompletionTokens = Int32.Parse(completion.Groups[1].Value);
+                    // A strict same-stream receipt already supplies these fields.
+                    // Extension events and unrelated JSON members must never
+                    // overwrite its counts or timing via the loose diagnostics.
+                    result.TtftMs = result.WinnerFirstVisibleMs;
+                    result.FinishReason = result.WinnerFinishReason;
+                    result.PromptTokens = result.WinnerPromptTokens;
+                    result.CompletionTokens = result.WinnerCompletionTokens;
                     result.TokenSource = "openai-usage";
+                    result.ReasoningObserved = false;
+                    if (result.ExactVisibleOutput)
+                        result.OutputCharacters = expectedOutput.Length;
+                }
+                else
+                {
+                    // Retain legacy diagnostics, not winner evidence. A value
+                    // outside the existing counter domain remains unavailable.
+                    string evidence = raw.ToString();
+                    Match finish = FinishReason.Matches(evidence).Cast<Match>().LastOrDefault();
+                    if (finish != null && finish.Success)
+                        result.FinishReason = finish.Groups[1].Value;
+                    if (TryReadDiagnosticCount(ReasoningTokens, evidence, out int reasoning, out bool observedReasoning))
+                        result.ReasoningTokens = reasoning;
+                    else
+                        unreadableDiagnosticReasoning = observedReasoning;
+                    if (TryReadDiagnosticCount(PromptTokens, evidence, out int prompt, out _)
+                        && TryReadDiagnosticCount(CompletionTokens, evidence, out int completion, out _))
+                    {
+                        result.PromptTokens = prompt;
+                        result.CompletionTokens = completion;
+                        result.TokenSource = "openai-usage";
+                    }
                 }
 
-                if (outputCharacters <= 0)
+                if (result.OutputCharacters <= 0)
                     result.InconclusiveReason = "no visible content delta was observed";
                 else if (string.IsNullOrWhiteSpace(result.FinishReason))
                     result.InconclusiveReason = "finish_reason was not observed";
@@ -886,6 +922,8 @@ public static class PaRuXCompetitiveHttpBench
                     result.InconclusiveReason = "finish_reason=length; output was budget-truncated";
                 else if (!string.Equals(result.TokenSource, "openai-usage", StringComparison.Ordinal))
                     result.InconclusiveReason = "exact token usage was not reported";
+                else if (unreadableDiagnosticReasoning)
+                    result.InconclusiveReason = "legacy reasoning token count was outside the diagnostic range";
                 else if (result.ReasoningObserved || result.ReasoningTokens > 0)
                     result.InconclusiveReason = "hidden reasoning was observed; visible decode interval is not comparable to total completion usage";
                 else if (result.CompletionTokens <= 1)

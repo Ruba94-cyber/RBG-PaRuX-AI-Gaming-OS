@@ -1,3 +1,9 @@
+## 2026-12-21 — Exact inference receipts keep their own diagnostics
+
+A verified visible-output receipt now provides its own timing and token diagnostics, instead of being overwritten by unrelated response extensions. Legacy-only counters retain in-range complete integer evidence without a winner receipt. Replayed the real embedded transport using inert HTTP: 56 of 56 versus 51 of 56 previously, with 311 of 311 pairing and cell checks and 156 of 156 schedule checks. Competitive thresholds, strict receipt parsing and gating remain unchanged. Actual providers, inference and Windows: NOT RUN.
+
+Integration parent f4d2a1e5.
+
 ## 2026-12-21 — Verified Standard model alternatives honor storage limits
 
 The ordinary Standard hardware advisor now ranks pin-admitted GGUF alternatives from a single publisher revision within observed storage capacity. All held shard names, sizes and digests, existing format and policy gates, quality floor and independent hardware fit stay required. If no eligible alternate fits, the previous blocked advisory remains. Storage or publisher changes cannot replace a previously reviewed artifact. Replayed 226 of 226 actual Core and linked desktop policy tests using inert publisher metadata, including a synthetic RTX 5080 hardware status; exact prior advisor passed 219. Physical Windows, real RTX 5080 inference, live publisher, download and AUTO: NOT RUN.

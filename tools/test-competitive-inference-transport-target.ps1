@@ -207,6 +207,57 @@ public static class PaRuXCompetitiveTargetFixture
             "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":3,\"total_tokens\":43," +
             "\"prompt_tokens_details\":{\"cached_tokens\":0}}}\n\n";
 
+    public static bool DiagnosticsStaySeparate(string mode)
+    {
+        const string extension = "event: private-meter\ndata: {\"completion_tokens\":2147483648," +
+            "\"prompt_tokens\":2147483648,\"reasoning_tokens\":2147483648,\"finish_reason\":\"length\"," +
+            "\"reasoning_content\":\"fixture\",\"content\":\"unrelated\"}\n\n";
+        string body;
+        switch (mode)
+        {
+            case "strict": body = ExactFrames + extension; break;
+            case "strict-finite":
+                body = ExactFrames + extension.Replace("2147483648", "17");
+                break;
+            case "canonical-overflow":
+                body = ExactFrames.Replace("\"completion_tokens\":3", "\"completion_tokens\":2147483648");
+                break;
+            case "canonical-reasoning-overflow":
+                body = ExactFrames.Replace("\"cached_tokens\":0}}", "\"cached_tokens\":0}," +
+                    "\"completion_tokens_details\":{\"reasoning_tokens\":2147483648}}");
+                break;
+            case "canonical-fraction":
+                body = ExactFrames.Replace("\"completion_tokens\":3", "\"completion_tokens\":3.9");
+                break;
+            case "legacy-known":
+                body = ExactFrames.Replace("\"model\":\"fixture\",", "");
+                break;
+            case "legacy-missing":
+                body = ExactFrames.Substring(0, ExactFrames.LastIndexOf("data:", StringComparison.Ordinal));
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+        var content = new ProbeContent(body);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        var result = Invoke(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        if (!result.Success || result.Error != null) return false;
+        if (mode == "strict" || mode == "strict-finite")
+            return HasComparableReceipt(result) && result.Comparable && result.FinishReason == "stop"
+                && result.PromptTokens == 40 && result.CompletionTokens == 3 && result.TokenSource == "openai-usage"
+                && result.OutputCharacters == 3 && !result.ReasoningObserved && result.ReasoningTokens == 0
+                && result.TtftMs == result.WinnerFirstVisibleMs;
+        if (result.VisibleTimingComplete || result.WinnerCompletionTokens != 0
+            || result.WinnerCachedPromptTokens.HasValue || result.VerifiedFirstVisiblePrefixUtf8Bytes.HasValue)
+            return false;
+        if (mode == "legacy-known")
+            return result.Comparable && result.TokenSource == "openai-usage"
+                && result.PromptTokens == 40 && result.CompletionTokens == 3;
+        if (mode == "canonical-reasoning-overflow")
+            return !result.Comparable && result.InconclusiveReason == "legacy reasoning token count was outside the diagnostic range";
+        return !result.Comparable && result.TokenSource != "openai-usage"
+            && result.PromptTokens == 0 && result.CompletionTokens == 0;
+    }
+
     private sealed class SplitStream : MemoryStream
     {
         private readonly byte[] tail;
@@ -552,6 +603,13 @@ $cases = [ordered]@{
     'body length: invalid' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('invalid', $false)
     'body length: duplicate' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('duplicate', $false)
     'body length: missing' = [PaRuXCompetitiveTargetFixture]::ChecksDeclaredLength('missing', $true)
+    'overflowing extension diagnostics cannot contaminate the strict receipt' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('strict')
+    'finite extension diagnostics cannot contaminate the strict receipt' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('strict-finite')
+    'true canonical output count overflow is not a benchmark receipt' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('canonical-overflow')
+    'true canonical reasoning overflow cannot certify or become a zero diagnostic' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('canonical-reasoning-overflow')
+    'true fractional output count is not an integer diagnostic' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('canonical-fraction')
+    'normal legacy counts remain diagnostic-only' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('legacy-known')
+    'missing legacy counts remain unavailable' = [PaRuXCompetitiveTargetFixture]::DiagnosticsStaySeparate('legacy-missing')
     'direct exact receipt remains comparable' = [PaRuXCompetitiveTargetFixture]::RetainsDirectReceipt()
     'the real scheduler records a genuinely common client work window' = [PaRuXCompetitiveTargetFixture]::ObservesActualClientBatchOverlap('overlapping', $true)
     'completed asynchronous tasks alone do not witness concurrent work' = [PaRuXCompetitiveTargetFixture]::ObservesActualClientBatchOverlap('sequential', $false)
