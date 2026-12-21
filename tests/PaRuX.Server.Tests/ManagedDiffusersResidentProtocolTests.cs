@@ -15,7 +15,7 @@ public sealed class ManagedDiffusersResidentProtocolTests
         string protocolLoop = source[loop..];
 
         int reset = protocolLoop.IndexOf("command = {}", StringComparison.Ordinal);
-        int parse = protocolLoop.IndexOf("command = json.loads(raw)", StringComparison.Ordinal);
+        int parse = protocolLoop.IndexOf("parsed = json.loads(raw, object_pairs_hook=distinct_object)", StringComparison.Ordinal);
         Assert.True(reset >= 0 && parse > reset,
             "Each protocol iteration must clear command before parsing so malformed JSON cannot inherit a previous request id.");
         Assert.DoesNotContain("if \"command\" in locals()", protocolLoop, StringComparison.Ordinal);
@@ -88,6 +88,12 @@ public sealed class ManagedDiffusersResidentProtocolTests
         Assert.DoesNotContain("File.WriteAllText", launch);
         Assert.DoesNotContain("WorkerPath", launch);
         Assert.Contains("HF_HUB_OFFLINE", launch);
+        int send = source.IndexOf("workload = WorkerWorkload", StringComparison.Ordinal);
+        int firstCommand = source.IndexOf("WriteCommandAsync(_stdin, command, linked.Token)", StringComparison.Ordinal);
+        int terminal = source.IndexOf("ReadRenderEvent(document.RootElement, requestId)", StringComparison.Ordinal);
+        int artifact = source.IndexOf("ManagedDiffusersImageArtifact.ReadBoundedAsync(outputPath", StringComparison.Ordinal);
+        Assert.True(send >= 0 && firstCommand > send && terminal > firstCommand && artifact > terminal);
+        Assert.Contains("supports text-to-image jobs only", source);
     }
 
     [Fact]
@@ -112,6 +118,22 @@ public sealed class ManagedDiffusersResidentProtocolTests
             TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.True(await writer.Started.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         writer.Release.TrySetResult(true);
+    }
+
+    [Fact]
+    public async Task Graceful_shutdown_uses_the_same_exact_image_workload_contract()
+    {
+        bool exited = false;
+        using var writer = new StringWriter();
+        Assert.True(await ManagedDiffusersResidentSession.StopAndConfirmAsync(
+            () => exited, _ => { exited = true; return Task.CompletedTask; },
+            () => throw new InvalidOperationException("unexpected termination"), writer, TimeSpan.FromSeconds(1)));
+        using var command = JsonDocument.Parse(writer.ToString());
+        var root = command.RootElement;
+        Assert.Equal("2", root.GetProperty("apiVersion").GetString());
+        Assert.Equal("text-to-image", root.GetProperty("workload").GetString());
+        Assert.Equal("image/png", root.GetProperty("artifact").GetString());
+        Assert.Equal("shutdown", root.GetProperty("op").GetString());
     }
 
     [Fact]
@@ -263,17 +285,62 @@ public sealed class ManagedDiffusersResidentProtocolTests
     [InlineData(true, """[]""")]
     public void Wrong_or_ambiguous_event_identity_is_never_certified(bool ready, string body)
     {
-        using var document = JsonDocument.Parse(body.Replace("\"fixture\"", JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision), StringComparison.Ordinal));
+        string scoped = body.StartsWith('{')
+            ? "{" + ValidProtocolFields + "," + body[1..] : body;
+        using var document = JsonDocument.Parse(scoped.Replace("\"fixture\"", JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision), StringComparison.Ordinal));
         Assert.Throws<InvalidDataException>(() => ReadWorkerEvent(ready, document.RootElement));
     }
 
     [Fact]
     public void Exact_worker_error_remains_an_ordinary_generation_failure()
     {
-        using var document = JsonDocument.Parse("""{"id":"reviewed","type":"error","error":"renderer stopped"}""");
+        using var document = JsonDocument.Parse("{" + ValidProtocolFields + ""","id":"reviewed","type":"error","error":"renderer stopped"}""");
         var exception = Assert.Throws<InvalidOperationException>(() => ReadWorkerEvent(false, document.RootElement));
         Assert.Equal("Resident Diffusers generation failed: renderer stopped", exception.Message);
     }
+
+    [Theory]
+    [InlineData("ready", "legacy")]
+    [InlineData("done", "legacy")]
+    [InlineData("error", "legacy")]
+    [InlineData("ready", "old")]
+    [InlineData("done", "old")]
+    [InlineData("error", "old")]
+    [InlineData("ready", "video")]
+    [InlineData("done", "video")]
+    [InlineData("error", "video")]
+    [InlineData("ready", "artifact")]
+    [InlineData("done", "artifact")]
+    [InlineData("error", "artifact")]
+    [InlineData("ready", "quoted")]
+    [InlineData("done", "quoted")]
+    [InlineData("ready", "workload-alias")]
+    [InlineData("done", "duplicate")]
+    [InlineData("error", "duplicate")]
+    public void Readiness_and_terminal_evidence_require_the_exact_image_worker_dialect(string kind, string mode)
+    {
+        string evidence = kind switch
+        {
+            "ready" => "\"type\":\"ready\",\"modelRevision\":" + JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision)
+                + ",\"loadMilliseconds\":0,\"allocatedBytes\":0,\"reservedBytes\":0",
+            "done" => "\"type\":\"done\",\"id\":\"reviewed\",\"generationMilliseconds\":0,\"peakAllocatedBytes\":0,\"peakReservedBytes\":0",
+            _ => "\"type\":\"error\",\"id\":\"reviewed\",\"error\":\"native detail\""
+        };
+        string header = mode switch
+        {
+            "legacy" => "",
+            "old" => ValidProtocolFields.Replace("\"2\"", "\"1\"", StringComparison.Ordinal),
+            "video" => ValidProtocolFields.Replace("text-to-image", "text-to-video", StringComparison.Ordinal),
+            "artifact" => ValidProtocolFields.Replace("image/png", "video/mp4", StringComparison.Ordinal),
+            "quoted" => ValidProtocolFields.Replace("\"2\"", "2", StringComparison.Ordinal),
+            "workload-alias" => ValidProtocolFields + ",\"Workload\":\"text-to-image\"",
+            _ => ValidProtocolFields + ",\"artifact\":\"image/png\""
+        };
+        using var document = JsonDocument.Parse("{" + (header.Length == 0 ? "" : header + ",") + evidence + "}");
+        Assert.Throws<InvalidDataException>(() => ReadWorkerEvent(kind == "ready", document.RootElement));
+    }
+
+    private const string ValidProtocolFields = "\"apiVersion\":\"2\",\"workload\":\"text-to-image\",\"artifact\":\"image/png\"";
 
     private static ManagedDiffusersResidentSession.WorkerTelemetry ReadWorkerEvent(bool ready, JsonElement root) =>
         ready ? ManagedDiffusersResidentSession.ReadReadyEvent(root) : ManagedDiffusersResidentSession.ReadRenderEvent(root, "reviewed");
@@ -283,7 +350,7 @@ public sealed class ManagedDiffusersResidentProtocolTests
         string prefix = ready
             ? "{\"type\":\"ready\",\"modelRevision\":" + JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision)
             : "{\"type\":\"done\",\"id\":\"reviewed\"";
-        return JsonDocument.Parse(prefix + "," + fields + "}");
+        return JsonDocument.Parse(prefix + "," + ValidProtocolFields + "," + fields + "}");
     }
 
     private static string TimeKey(bool ready) => ready ? "loadMilliseconds" : "generationMilliseconds";

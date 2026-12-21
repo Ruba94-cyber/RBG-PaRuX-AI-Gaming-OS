@@ -13,7 +13,9 @@ namespace PaRuX.Server;
 /// </summary>
 public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
 {
-    public const string WorkerVersion = "1";
+    public const string WorkerVersion = "2";
+    internal const string WorkerWorkload = "text-to-image";
+    internal const string WorkerArtifact = "image/png";
 
     private static readonly SemaphoreSlim SessionGate = new(1, 1);
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(8);
@@ -123,6 +125,8 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
                 string command = JsonSerializer.Serialize(new
                 {
                     apiVersion = WorkerVersion,
+                    workload = WorkerWorkload,
+                    artifact = WorkerArtifact,
                     id = requestId,
                     op = "generate",
                     prompt = request.Prompt.Trim(),
@@ -347,7 +351,10 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
             if (hasExited()) return true;
             if (writer != null)
             {
-                string command = JsonSerializer.Serialize(new { apiVersion = WorkerVersion, op = "shutdown" });
+                string command = JsonSerializer.Serialize(new
+                {
+                    apiVersion = WorkerVersion, workload = WorkerWorkload, artifact = WorkerArtifact, op = "shutdown"
+                });
                 await WriteCommandAsync(writer, command, shutdown.Token).ConfigureAwait(false);
             }
             await waitForExit(shutdown.Token).WaitAsync(shutdown.Token).ConfigureAwait(false);
@@ -434,6 +441,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
 
     internal static WorkerTelemetry ReadReadyEvent(JsonElement root)
     {
+        RequireImageWorkerProtocol(root);
         if (ReadWorkerString(root, "type") != "ready")
             throw new InvalidDataException("Resident Diffusers worker did not emit a ready event.");
         if (ReadWorkerString(root, "modelRevision") != ManagedDiffusersImageEngine.ModelRevision)
@@ -443,6 +451,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
 
     internal static WorkerTelemetry ReadRenderEvent(JsonElement root, string requestId)
     {
+        RequireImageWorkerProtocol(root);
         if (ReadWorkerString(root, "id") != requestId)
             throw new InvalidDataException("Resident Diffusers worker returned an event for the wrong request id.");
         string? type = ReadWorkerString(root, "type");
@@ -451,6 +460,14 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         if (type != "done")
             throw new InvalidDataException("Resident Diffusers worker returned an unsupported event type.");
         return ReadWorkerTelemetry(root, "generationMilliseconds", "peakAllocatedBytes", "peakReservedBytes");
+    }
+
+    private static void RequireImageWorkerProtocol(JsonElement root)
+    {
+        if (ReadWorkerString(root, "apiVersion") != WorkerVersion
+            || ReadWorkerString(root, "workload") != WorkerWorkload
+            || ReadWorkerString(root, "artifact") != WorkerArtifact)
+            throw new InvalidDataException("A versioned text-to-image PNG worker is required.");
     }
 
     private static WorkerTelemetry ReadWorkerTelemetry(JsonElement root, string time, string allocated, string reserved)
@@ -528,8 +545,27 @@ os.environ["DO_NOT_TRACK"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 
+API_VERSION = "2"
+WORKLOAD = "text-to-image"
+ARTIFACT = "image/png"
+
+
 def emit(payload):
-    print(json.dumps(payload, separators=(",", ":")), flush=True)
+    envelope = {"apiVersion": API_VERSION, "workload": WORKLOAD, "artifact": ARTIFACT}
+    envelope.update(payload)
+    print(json.dumps(envelope, separators=(",", ":")), flush=True)
+
+
+def distinct_object(pairs):
+    result = {}
+    seen = set()
+    for key, value in pairs:
+        folded = key.casefold()
+        if folded in seen:
+            raise ValueError("ambiguous worker command fields")
+        seen.add(folded)
+        result[key] = value
+    return result
 
 
 def main():
@@ -565,9 +601,13 @@ def main():
         if not raw.strip():
             continue
         try:
-            command = json.loads(raw)
-            if str(command.get("apiVersion", "")) != "1":
-                raise ValueError("unsupported worker apiVersion")
+            parsed = json.loads(raw, object_pairs_hook=distinct_object)
+            if not isinstance(parsed, dict):
+                raise ValueError("invalid worker command")
+            command = parsed
+            if (command.get("apiVersion") != API_VERSION or command.get("workload") != WORKLOAD
+                    or command.get("artifact") != ARTIFACT):
+                raise ValueError("unsupported image worker protocol")
             op = command.get("op")
             if op == "shutdown":
                 emit({"type": "stopped"})

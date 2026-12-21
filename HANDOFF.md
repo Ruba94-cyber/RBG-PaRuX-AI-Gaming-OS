@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the existing Diffusers resident benchmark explicitly image-only
+
+The private embedded Diffusers image worker and host now require a matching text-to-image PNG protocol at ready, request and terminal boundaries. Ambiguous, mismatched, legacy or cross-workload frames do not certify its result. The existing benchmark lease, verified model scope and routing are unchanged. Replayed 58 actual managed cases and consumed typed readiness and terminal output from the actual embedded Python under inert library fixtures with a tiny synthetic PNG. An image dialect does not qualify a video worker. Native Windows, CUDA, renderer and resident video: NOT RUN.
+
+Integration parent 16a0ef90.
+
 ## 2026-12-21 — Export a narrated montage in an explicit scene order
 
 A localized ordinary Chat command selects the current exact scene clips and previously saved voice tracks in a requested unique order. Verified vacant slots can remain silent, while stale, orphaned, ambiguous or corrupt claimed voice evidence refuses. The existing guarded assembly and history commit leave the storyboard, clips and tracks unchanged. Replayed 194 actual source-linked cases including real Linux FFmpeg decoded color and separately detected 704 Hz, silence and 432 Hz placement, and disposable SQLite exact save and refusal. Native Windows, WinUI, live Core transport, voice/video generation and GPU: NOT RUN.
