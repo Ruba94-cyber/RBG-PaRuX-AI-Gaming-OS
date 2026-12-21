@@ -1,3 +1,9 @@
+## 2026-12-21 — Inspect the exact previous and candidate MSI pair before installation tests
+
+The existing Windows MSI harness now offers a separate pinned read-only pair inspection. It rejects mixed installer or repair options, requires exact independent file lengths and digests on two distinct materialized local files, and holds both inputs while checking known metadata. Windows may reuse the existing read-only Property-table reader; portable pins-only does not infer a Windows upgrade decision. Replayed 18 new portable CLI and inert property checks plus existing install and repair evidence guards. Native Property-table read, installation, repair, UAC, signing and deployment: NOT RUN.
+
+Integration parent b8906efe.
+
 ## 2026-12-21 — Explain why an exact measured Model Hub comparison remains NoWinner
 
 Existing confirmed launch provenance can explain an exact NoWinner using only bounded labels for settings, hardware profile, runtime, dependency bytes or unavailable verification. This response exposes no identifiers, metrics, scopes or approval. Both reviewed files, current launch, host reobservation, current visit, policy and evidence ledger must survive the existing bounds. Replayed 624 actual Core and linked view-policy cases, including all 594 exact inherited outcomes, plus 30 added diagnostic and stale-view cases. Native Windows, CUDA/Vulkan, actual inference and matched performance: NOT RUN.

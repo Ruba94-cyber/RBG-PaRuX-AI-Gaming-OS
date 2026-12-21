@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents', 'Invoke-MsiMissingCliRepair', 'New-MsiRepairObservation')) {
+foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiHeldInputEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents', 'Invoke-MsiMissingCliRepair', 'New-MsiRepairObservation', 'Read-MsiInspectionPin', 'Get-PlainMsiInspectionFile', 'Assert-MsiInspectionInputsUnchanged', 'Invoke-MsiPinnedPairInspection')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -269,3 +269,123 @@ try {
 } finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
 }
+
+# Read-only inspection runs in the actual CLI with inert .msi-named bytes.
+# Native property lookup is covered only by an injected read in this fixture.
+. (Join-Path $PSScriptRoot 'corporate-local-package-path.ps1')
+$inspectionRoot = [IO.Directory]::CreateTempSubdirectory('parux-msi-pair-fixture-')
+$windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$pairChecks = 0
+try {
+    $candidatePath = Join-Path $inspectionRoot.FullName 'private candidate.msi'
+    $baselinePath = Join-Path $inspectionRoot.FullName 'private baseline.msi'
+    [IO.File]::WriteAllText($candidatePath, 'inert candidate')
+    [IO.File]::WriteAllText($baselinePath, 'inert baseline')
+    $candidate = Get-MsiInputEvidence $candidatePath
+    $baseline = Get-MsiInputEvidence $baselinePath
+    $pinArguments = @('-CurrentMsi', $candidatePath, '-PreviousMsi', $baselinePath,
+        '-ExpectedCurrentSha256', $candidate.sha256, '-ExpectedCurrentSizeBytes', [string]$candidate.sizeBytes,
+        '-ExpectedPreviousSha256', $baseline.sha256, '-ExpectedPreviousSizeBytes', [string]$baseline.sizeBytes)
+    $pwsh = (Get-Process -Id $PID).Path
+    function Assert-PairCli([int]$Exit, [string]$Pins, [string]$Props, [string[]]$Arguments) {
+        $raw = (& $pwsh -NoProfile -File $script -InspectUpgradePair @Arguments 2>&1) -join "`n"
+        if ($LASTEXITCODE -ne $Exit) { throw 'MSI inspection returned the wrong exit status.' }
+        $record = ConvertFrom-Json -InputObject $raw
+        if ($record.pinValidation -cne $Pins -or $record.upgradePairValidation -cne $Props -or
+            $record.install -cne 'NOT RUN' -or $record.signing -cne 'NOT RUN' -or
+            $record.releaseReadiness -cne 'NOT EVALUATED' -or
+            $raw -match 'private candidate|private baseline|parux-msi-pair-fixture|inert candidate|inert baseline') {
+            throw 'Unexpected, unredacted or overstated MSI inspection evidence.'
+        }
+        $script:pairChecks++
+    }
+    Assert-PairCli 0 PASS 'NOT RUN' ($pinArguments + '-PinsOnly')
+    # A Linux rehearsal can attest two byte matches, not Windows properties.
+    if (-not $windows) { Assert-PairCli 1 PASS BLOCKED $pinArguments }
+    Assert-PairCli 1 BLOCKED 'NOT RUN' ($pinArguments + @('-PinsOnly', '-VerifyRepair'))
+    Assert-PairCli 1 BLOCKED 'NOT RUN' ($pinArguments + @('-PinsOnly', '-DisposableHost'))
+    Assert-PairCli 1 BLOCKED 'NOT RUN' @('-PinsOnly')
+    foreach ($case in @(
+        @{ Key = '-ExpectedCurrentSha256'; Value = 'f' * 64; Pins = 'FAIL' },
+        @{ Key = '-ExpectedPreviousSizeBytes'; Value = '999'; Pins = 'FAIL' },
+        @{ Key = '-ExpectedPreviousSizeBytes'; Value = '14.4'; Pins = 'BLOCKED' },
+        @{ Key = '-ExpectedPreviousSha256'; Value = $candidate.sha256; Pins = 'BLOCKED' },
+        @{ Key = '-ExpectedPreviousSha256'; Value = $baseline.sha256.ToUpperInvariant(); Pins = 'BLOCKED' },
+        @{ Key = '-PreviousMsi'; Value = 'private baseline.msi'; Pins = 'BLOCKED' },
+        @{ Key = '-PreviousMsi'; Value = ($inspectionRoot.FullName + '/./private baseline.msi'); Pins = 'BLOCKED' }
+    )) {
+        $arguments = $pinArguments.Clone()
+        $arguments[[Array]::IndexOf($arguments, $case.Key) + 1] = $case.Value
+        Assert-PairCli 1 $case.Pins 'NOT RUN' ($arguments + '-PinsOnly')
+    }
+    if (-not $windows) {
+        $link = Join-Path $inspectionRoot.FullName 'alias.msi'
+        $null = [IO.File]::CreateSymbolicLink($link, $baselinePath)
+        try {
+            $arguments = $pinArguments.Clone()
+            $arguments[3] = $link
+            Assert-PairCli 1 BLOCKED 'NOT RUN' ($arguments + '-PinsOnly')
+        } finally { [IO.File]::Delete($link) }
+    }
+
+    $paths = @($candidatePath, $baselinePath)
+    $pins = @($candidate, $baseline)
+    $script:metadataCalls = 0
+    $reader = {
+        param($observedPath)
+        $script:metadataCalls++
+        if ($observedPath -ceq $candidatePath) { @('5.0.1', $family) }
+        elseif ($observedPath -ceq $baselinePath) { @('5.0.0', $family) }
+        else { throw 'The exact held file was not used for metadata.' }
+    }
+    $report = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN' }
+    Invoke-MsiPinnedPairInspection $paths $pins $windows $report $reader
+    if ($script:metadataCalls -ne 2 -or $report.pinValidation -cne 'PASS' -or $report.upgradePairValidation -cne 'PASS' -or
+        $report.versions.candidate -cne '5.0.1' -or $report.versions.baseline -cne '5.0.0') {
+        throw 'Correct pins did not reach the exact read-only metadata comparison.'
+    }
+    $pairChecks++
+
+    $report = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN' }
+    $script:metadataCalls = 0
+    $badPins = @($candidate, @{ sizeBytes = $baseline.sizeBytes; sha256 = 'f' * 64 })
+    try { Invoke-MsiPinnedPairInspection $paths $badPins $windows $report $reader }
+    catch {
+        if ($report.pinValidation -cne 'FAIL' -or $script:metadataCalls -ne 0 -or $report.upgradePairValidation -cne 'NOT RUN') { throw }
+    }
+    if ($report.pinValidation -cne 'FAIL') { throw 'A mismatched pin did not block the metadata reader.' }
+    $pairChecks++
+
+    $report = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN' }
+    try { Invoke-MsiPinnedPairInspection $paths $pins $windows $report { @('5.0.0', $family) } }
+    catch { if ($_.Exception.Message -notlike '*must be newer*') { throw } }
+    if ($report.pinValidation -cne 'PASS' -or $report.upgradePairValidation -cne 'FAIL') {
+        throw 'Matching byte pins must not make an equal-version pair compatible.'
+    }
+    $pairChecks++
+
+    if (-not $windows) {
+        # The portable fixture may change its own metadata while the held
+        # files are read. A changed observation must not leave a pair PASS.
+        $report = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN' }
+        $priorStamp = [IO.File]::GetLastWriteTimeUtc($candidatePath)
+        try {
+            Invoke-MsiPinnedPairInspection $paths $pins $windows $report {
+                param($observedPath)
+                if ($observedPath -ceq $candidatePath) {
+                    [IO.File]::SetLastWriteTimeUtc($candidatePath, $priorStamp.AddHours(-1))
+                    @('5.0.1', $family)
+                } else { @('5.0.0', $family) }
+            }
+        } catch { if ($_.Exception.Message -notlike '*input changed*') { throw } }
+        if ($report.pinValidation -cne 'FAIL' -or $report.upgradePairValidation -cne 'FAIL') {
+            throw 'An observed replacement during metadata read cannot certify either result.'
+        }
+        $pairChecks++
+    }
+    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 2) {
+        throw 'Read-only MSI inspection created an unexpected file or directory.'
+    }
+    $pairChecks++
+} finally { $inspectionRoot.Delete($true) }
+Write-Host "MSI pinned pair inspection: $pairChecks portable checks passed. Native database and install NOT RUN."

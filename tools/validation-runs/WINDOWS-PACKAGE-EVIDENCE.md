@@ -115,6 +115,34 @@ without a leading `v`. This option checks the report's declared upgrade
 candidate version in addition to the byte identity. It does not inspect an
 MSI database, change the clean or Corporate evidence, or start an installer.
 
+### Inspect the pinned upgrade pair before using a disposable Windows VM
+
+Use independently reviewed local file digests and byte counts for both the
+candidate and the selected prior installer. From ordinary PowerShell on
+Windows AMD64, without requesting elevation:
+
+```powershell
+pwsh -NoProfile -File scripts/test-msi.ps1 -InspectUpgradePair `
+  -CurrentMsi '<absolute materialized candidate MSI>' `
+  -ExpectedCurrentSha256 '<reviewed candidate SHA-256>' -ExpectedCurrentSizeBytes '<candidate bytes>' `
+  -PreviousMsi '<absolute materialized baseline MSI>' `
+  -ExpectedPreviousSha256 '<reviewed baseline SHA-256>' -ExpectedPreviousSizeBytes '<baseline bytes>'
+```
+
+This checks both exact byte identities first and reads only ProductVersion
+and UpgradeCode through the same read-only database checker as the authorized
+installer harness. Both original files stay open for reading across the two
+observations. It does not open a product session, install, repair, start
+PaRuX, elevate, or save lifecycle reports. The JSON is stdout only; a matching
+pair neither verifies signatures nor qualifies an install (`NOT RUN`).
+It refuses mixing with `-DisposableHost` or `-VerifyRepair`.
+
+For a byte-only check on any workstation, append `-PinsOnly`. That mode does
+not call the Windows Installer database reader and marks pair validation
+`NOT RUN`. Without it, non-Windows can check the same pins but marks the
+Windows metadata check `BLOCKED`. Use stable, ordinary local files; a
+point-in-time comparison does not lease the files for a later installer run.
+
 ### Optional missing-CLI repair observation
 
 On an already authorized disposable Windows run, the optional

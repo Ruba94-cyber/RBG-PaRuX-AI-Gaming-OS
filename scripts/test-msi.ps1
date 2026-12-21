@@ -1,10 +1,15 @@
 ﻿[CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$CurrentMsi,
+    [string]$CurrentMsi = "",
     [string]$PreviousMsi = "",
     [switch]$DisposableHost,
-    [switch]$VerifyRepair
+    [switch]$VerifyRepair,
+    [switch]$InspectUpgradePair,
+    [switch]$PinsOnly,
+    [string]$ExpectedCurrentSha256,
+    [string]$ExpectedCurrentSizeBytes,
+    [string]$ExpectedPreviousSha256,
+    [string]$ExpectedPreviousSizeBytes
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,24 +40,27 @@ function Complete-MsiRunTime([DateTime]$Started, [DateTime]$Completed) {
 
 # Bind scoped results to archive bytes. A package path or filename is not evidence
 # of the candidate build. This measures identity without reading a signing key.
+function Get-MsiHeldInputEvidence([IO.Stream]$Stream) {
+    $Stream.Position = 0
+    $size = $Stream.Length
+    if ($size -le 0) { throw 'MSI input must be nonempty.' }
+    $digest = Get-FileHash -InputStream $Stream -Algorithm SHA256 -ErrorAction Stop
+    if ($Stream.Length -ne $size -or $Stream.Position -ne $size) {
+        throw 'An MSI input changed while measuring its bytes.'
+    }
+    [ordered]@{
+        sizeBytes = [long]$size
+        sha256 = $digest.Hash.ToLowerInvariant()
+    }
+}
+
 function Get-MsiInputEvidence([string]$Path) {
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Use an ordinary local MSI file, not a linked installer.'
     }
     $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        $size = $stream.Length
-        if ($size -le 0) { throw 'MSI input must be nonempty.' }
-        $digest = Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop
-        if ($stream.Length -ne $size -or $stream.Position -ne $size) {
-            throw 'An MSI input changed while measuring its bytes.'
-        }
-        [ordered]@{
-            sizeBytes = [long]$size
-            sha256 = $digest.Hash.ToLowerInvariant()
-        }
-    } finally { $stream.Dispose() }
+    try { Get-MsiHeldInputEvidence $stream } finally { $stream.Dispose() }
 }
 
 function Assert-MsiInputEvidence([string]$Path, $Expected) {
@@ -104,6 +112,132 @@ function Test-MsiDowngradeEvidence([int]$ExitCode, [string]$LogPath) {
     return $null -ne (Select-String -LiteralPath $LogPath -SimpleMatch 'A newer version of PaRuX is already installed.' |
         Select-Object -First 1)
 }
+
+function Read-MsiInspectionPin([string]$Sha256, [string]$SizeBytes) {
+    # Textual input avoids rounding fractional CLI arguments during binding.
+    if ($Sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or $SizeBytes -cnotmatch '\A[1-9][0-9]{0,10}\z') {
+        return $null
+    }
+    [long]$length = $SizeBytes
+    if ($length -gt 32GB) { return $null }
+    return @{ sizeBytes = $length; sha256 = $Sha256 }
+}
+
+function Get-PlainMsiInspectionFile([string]$Path, [bool]$Windows) {
+    if ($Path -match '(?:^|[\\/])\.{1,2}(?:[\\/]|$)' -or (-not $Windows -and $Path.Contains([char]92))) {
+        throw 'An exact local MSI path is required.'
+    }
+    $file = Get-PaRuXPlainCorporatePath $Path $false $Windows
+    if ($file.Extension -ine '.msi') { throw 'An exact local MSI file is required.' }
+    return $file
+}
+
+function Assert-MsiInspectionInputsUnchanged([string[]]$Paths, $Files, $Streams, [bool]$Windows) {
+    for ($i = 0; $i -lt 2; $i++) {
+        $fresh = Get-PlainMsiInspectionFile $Paths[$i] $Windows
+        $expected = $Files[$i]
+        if ($fresh.FullName -cne $expected.FullName -or $fresh.Length -ne $expected.Length -or
+            $fresh.LastWriteTimeUtc -ne $expected.LastWriteTimeUtc -or $fresh.CreationTimeUtc -ne $expected.CreationTimeUtc -or
+            $Streams[$i].Length -ne $expected.Length) {
+            throw 'An MSI input changed during inspection.'
+        }
+    }
+}
+
+function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows, $Report, [scriptblock]$ReadProperties) {
+    $files = @(
+        (Get-PlainMsiInspectionFile $Paths[0] $Windows),
+        (Get-PlainMsiInspectionFile $Paths[1] $Windows)
+    )
+    $comparison = if ($Windows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    if ([string]::Equals($files[0].FullName, $files[1].FullName, $comparison)) {
+        throw 'The candidate and baseline must be distinct files.'
+    }
+
+    $streams = [Collections.Generic.List[IO.FileStream]]::new()
+    $Report.pinValidation = 'FAIL'
+    try {
+        for ($i = 0; $i -lt 2; $i++) {
+            if ($files[$i].Length -ne $Pins[$i].sizeBytes) { throw 'Pinned MSI length does not match.' }
+            $stream = [IO.File]::Open($files[$i].FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            $streams.Add($stream)
+            if ($stream.Length -ne $Pins[$i].sizeBytes) { throw 'Pinned MSI length does not match held input.' }
+            $identity = Get-MsiHeldInputEvidence $stream
+            if ($identity.sizeBytes -ne $Pins[$i].sizeBytes -or $identity.sha256 -cne $Pins[$i].sha256) {
+                throw 'Pinned MSI bytes do not match.'
+            }
+        }
+        Assert-MsiInspectionInputsUnchanged $Paths $files $streams $Windows
+        $Report.pinValidation = 'PASS'
+        if ($null -ne $ReadProperties) {
+            $Report.upgradePairValidation = 'FAIL'
+            # The existing Windows reader opens only the Property table, not a
+            # product session. Keep both read-sharing leases across the calls.
+            try {
+                $currentProperties = & $ReadProperties $files[0].FullName
+                $previousProperties = & $ReadProperties $files[1].FullName
+                $pair = Assert-MsiUpgradePair $currentProperties $previousProperties
+            } finally {
+                $Report.pinValidation = 'FAIL'
+                Assert-MsiInspectionInputsUnchanged $Paths $files $streams $Windows
+                $Report.pinValidation = 'PASS'
+            }
+            $Report.versions = [ordered]@{
+                candidate = $pair.currentProductVersion; baseline = $pair.previousProductVersion
+            }
+            $Report.upgradePairValidation = 'PASS'
+        }
+    } finally {
+        foreach ($stream in $streams) { $stream.Dispose() }
+    }
+}
+
+$inspectionParameters = @('PinsOnly', 'ExpectedCurrentSha256', 'ExpectedCurrentSizeBytes',
+    'ExpectedPreviousSha256', 'ExpectedPreviousSizeBytes')
+if ($InspectUpgradePair) {
+    $report = [ordered]@{
+        schemaVersion = 1; scope = 'MSI input inspection only'; pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN'
+        install = 'NOT RUN'; signing = 'NOT RUN'; releaseReadiness = 'NOT EVALUATED'; reason = $null
+    }
+    $allowed = @('InspectUpgradePair', 'CurrentMsi', 'PreviousMsi') + $inspectionParameters
+    $candidatePin = Read-MsiInspectionPin $ExpectedCurrentSha256 $ExpectedCurrentSizeBytes
+    $baselinePin = Read-MsiInspectionPin $ExpectedPreviousSha256 $ExpectedPreviousSizeBytes
+    if (@($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed }).Count -ne 0 -or
+        [string]::IsNullOrWhiteSpace($CurrentMsi) -or [string]::IsNullOrWhiteSpace($PreviousMsi) -or
+        $null -eq $candidatePin -or $null -eq $baselinePin -or $candidatePin.sha256 -ceq $baselinePin.sha256) {
+        $report.reason = 'distinct_pinned_pair_required_without_runtime_options'
+        $report | ConvertTo-Json -Compress
+        exit 1
+    }
+    try {
+        $validationRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs'
+        . (Join-Path $validationRoot 'corporate-local-package-path.ps1')
+        $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+        $reader = $null
+        if (-not $PinsOnly -and $windows) {
+            . (Join-Path $validationRoot 'require-native-windows-amd64.ps1')
+            Assert-PaRuXNativeWindowsAmd64
+            $reader = {
+                if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
+                    Add-Type -Path (Join-Path $validationRoot 'msi-readonly-properties.cs')
+                }
+                [PaRuX.Validation.MsiReadOnlyProperties]::Read([string]$args[0])
+            }
+        }
+        Invoke-MsiPinnedPairInspection @($CurrentMsi, $PreviousMsi) @($candidatePin, $baselinePin) $windows $report $reader
+        if (-not $PinsOnly -and -not $windows) {
+            $report.upgradePairValidation = 'BLOCKED'
+            $report.reason = 'read_only_native_windows_properties_required'
+        }
+    } catch { $report.reason = 'local_input_or_read_only_compatibility_not_verified' }
+    $report | ConvertTo-Json -Compress
+    if ($report.pinValidation -cne 'PASS' -or (!$PinsOnly -and $report.upgradePairValidation -cne 'PASS')) { exit 1 }
+    return
+}
+if (@($PSBoundParameters.Keys | Where-Object { $_ -in $inspectionParameters }).Count -ne 0) {
+    throw 'MSI pin and inspection controls require the explicit read-only mode.'
+}
+if ([string]::IsNullOrWhiteSpace($CurrentMsi)) { throw 'An explicit current MSI is required.' }
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs/require-native-windows-amd64.ps1')
 Assert-PaRuXNativeWindowsAmd64
