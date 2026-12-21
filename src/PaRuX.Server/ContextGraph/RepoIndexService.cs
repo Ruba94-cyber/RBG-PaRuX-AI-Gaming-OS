@@ -2331,10 +2331,12 @@ public sealed class RepoIndexService
     private static List<(string Name, string Signature, int LineNumber)> ExtractTextualSymbols(
         string extension, string[] lines, CancellationToken cancellationToken)
     {
+        if (IsPythonDeclarationExtension(extension))
+            return ExtractTextualPythonSymbols(lines, cancellationToken);
+
         Func<string, Match> matcher = extension switch
         {
             ".cs" => SafeMatchCSharp,
-            ".py" or ".pyi" => line => SafeMatch(PythonDeclaration, line),
             ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".cjs" or ".mts" or ".cts" => SafeMatchJavaScript,
             ".java" => line => SafeMatch(JavaDeclaration, line),
             ".kt" => line => SafeMatch(KotlinDeclaration, line),
@@ -2366,6 +2368,38 @@ public sealed class RepoIndexService
         }
         // Preserve the previous declaration order and projection budget.
         if (rustMacros is not null) results.AddRange(rustMacros);
+        return results;
+    }
+
+    private static List<(string Name, string Signature, int LineNumber)> ExtractTextualPythonSymbols(
+        string[] lines, CancellationToken cancellationToken)
+    {
+        // Classify every physical line even when no declaration matches.
+        // Prose, string literals, and f-string expressions do not get to
+        // supply a symbol or swallow the next declaration in a folded line.
+        var lexical = new PythonImportLexicalState();
+        var results = new List<(string Name, string Signature, int LineNumber)>();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string line = lines[i];
+            bool beginsInCode = lexical.StartsInCode;
+            int balance = lexical.Observe(line, cancellationToken, countCodeParentheses: true);
+            if (!beginsInCode || SafeMatch(PythonDeclaration, line) is not { Success: true } match)
+                continue;
+            string name = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            int lineNumber = i + 1;
+            string signature = line;
+            for (int continuation = 0; balance > 0 && i + 1 < lines.Length && continuation < MaximumContinuationLines; continuation++)
+            {
+                string next = lines[++i];
+                balance += lexical.Observe(next, cancellationToken, countCodeParentheses: true);
+                signature += " " + next.Trim();
+            }
+
+            results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
+        }
         return results;
     }
 
@@ -2459,13 +2493,13 @@ public sealed class RepoIndexService
         return merged;
     }
 
+    private const int MaximumContinuationLines = 8;
     private static string ReadContinuation(string[] lines, ref int i)
     {
-        const int maxContinuationLines = 8;
         string text = lines[i];
         int balance = CountChar(text, '(') - CountChar(text, ')');
         int continuations = 0;
-        while (balance > 0 && i + 1 < lines.Length && continuations < maxContinuationLines)
+        while (balance > 0 && i + 1 < lines.Length && continuations < MaximumContinuationLines)
         {
             i++;
             text += " " + lines[i].Trim();

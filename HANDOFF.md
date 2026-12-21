@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Python fallback saved declarations out of docstrings and literals
+
+The local fallback reuses the already bounded lexical observer, folds only admitted declarations using code-only parentheses and retains the actual saved physical line. Real source-linked RepoIndex/Saved Symbols and managed SQLite fixtures: 83/83 vs 78/83 on the exact previous implementation, including changed-file incremental update, .pyi, exact lookup and preservation of unaffected saved identities/links. No Git/Python worker, live source execution or destructive unchanged legacy rebuild. Native WinUI/LSP/Windows/50k benchmark: NOT RUN.
+
+Integration parent d54895d9.
+
 ## 2026-12-21 — Rank exact publisher quant sets with the final conservative fit
 
 Guided advice applies the same final runtime/RAM/shared-memory classifier to admitted whole quant sets rather than trusting a less conservative preliminary ladder. Synthetic dedicated 16 GiB profile, real exact two-part identity, incomplete/below-floor/zero-RAM/storage controls and presenter/AutoSetup were exercised. 159/159 focused vs 154/159 exact prior; all 151 inherited pass. No model download, activation, policy/AUTO, actual VRAM or RTX speed claim. Native Windows and live publisher: NOT RUN.

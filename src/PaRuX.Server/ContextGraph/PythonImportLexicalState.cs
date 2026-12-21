@@ -1,9 +1,10 @@
 namespace PaRuX.Server.ContextGraph;
 
 /// <summary>
-/// Masks physical lines that begin in a Python string before the bounded
-/// relative-import recognizer sees them. This is not a parser or an execution
-/// path. Incomplete or excessively nested strings cannot establish imports.
+/// Masks physical lines that begin in a Python string before bounded
+/// relative-import or fallback declaration recognition. This is not a parser
+/// or an execution path. Incomplete or excessively nested strings cannot
+/// establish new records.
 /// </summary>
 internal sealed class PythonImportLexicalState
 {
@@ -21,9 +22,10 @@ internal sealed class PythonImportLexicalState
 
     internal bool StartsInCode => !_uncertain && _frames.Count == 0;
 
-    internal void Observe(ReadOnlySpan<char> line, CancellationToken ct)
+    internal int Observe(ReadOnlySpan<char> line, CancellationToken ct, bool countCodeParentheses = false)
     {
-        if (_uncertain) return;
+        if (_uncertain) return 0;
+        int codeParentheses = 0;
         bool continuation = false;
         int nextCancellationCheck = 0;
         for (int i = 0; i < line.Length; i++)
@@ -55,8 +57,8 @@ internal sealed class PythonImportLexicalState
                 else if (top.Interpolated && ch is '{' or '}')
                 {
                     if (next == ch) i++;
-                    else if (ch == '{' && !TryPush(new Frame('\0', false, false))) return;
-                    else if (ch == '}') { _uncertain = true; return; }
+                    else if (ch == '{' && !TryPush(new Frame('\0', false, false))) return 0;
+                    else if (ch == '}') { _uncertain = true; return 0; }
                 }
                 continue;
             }
@@ -65,7 +67,7 @@ internal sealed class PythonImportLexicalState
             if (ch is '\'' or '"')
             {
                 bool triple = HasTriple(line, i, ch);
-                if (!TryPush(new Frame(ch, triple, HasInterpolationPrefix(line, i)))) return;
+                if (!TryPush(new Frame(ch, triple, HasInterpolationPrefix(line, i)))) return 0;
                 if (triple) i += 2;
             }
             else if (top is not null)
@@ -75,9 +77,15 @@ internal sealed class PythonImportLexicalState
                 if (ch == '{') top.Braces++;
                 else if (ch == '}' && --top.Braces == 0) _frames.Pop();
             }
+            else if (countCodeParentheses)
+            {
+                if (ch == '(') codeParentheses++;
+                else if (ch == ')') codeParentheses--;
+            }
         }
         if (_frames.Count > 0 && _frames.Peek() is { Quote: not '\0', Triple: false } && !continuation)
             _uncertain = true;
+        return _uncertain ? 0 : codeParentheses;
     }
 
     private bool TryPush(Frame frame)
