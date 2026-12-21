@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -14,7 +15,8 @@ namespace PaRuX.Services;
 internal static class StoryboardStillComparison
 {
     internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
-        bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null, int? AdoptInto = null);
+        bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null, int? AdoptInto = null,
+        string? AdoptTargets = null);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png",
         string? RenderRowId = null, string? RequestRowId = null);
@@ -28,6 +30,14 @@ internal static class StoryboardStillComparison
     private static readonly Regex AdoptionCommand = new(
         @"\A(?:reuse the saved image from storyboard scene (?<from>[1-9][0-9]?) in scene (?<to>[1-9][0-9]?)|riusa l['’]immagine salvata della scena (?<from>[1-9][0-9]?) nella scena (?<to>[1-9][0-9]?) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex AdoptionBatchCommand = new(
+        @"\A(?:reuse the saved image from storyboard scene (?<from>[1-9][0-9]?) in scenes (?<targets>[0-9, ]+)|riusa l['’]immagine salvata della scena (?<from>[1-9][0-9]?) nelle scene (?<targets>[0-9, ]+) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal sealed record SelectedPinSource(string Id, string Name, string Path, string MediaType, long Size, string? JobId);
+    internal sealed record AdoptionBatch(string Ordinals, SelectedPinSource Pin, IReadOnlyList<SceneStillAdoption> Choices);
+    private const int MaximumAdoptionHistory = 4096;
 
     private static readonly Regex PreviewCommand = new(
         @"\A(?:preview storyboard still (?<scene>[0-9]{1,2})|mostra l['’]anteprima dell['’]immagine della scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
@@ -59,6 +69,18 @@ internal static class StoryboardStillComparison
             || StartsCommand(text, "riusa l’immagine salvata della scena")
             || StartsCommand(text, "riusa l'immagine salvata della scena"))
         {
+            bool plural = text.Contains(" in scenes", StringComparison.OrdinalIgnoreCase)
+                || text.Contains(" nelle scene", StringComparison.OrdinalIgnoreCase);
+            if (plural)
+            {
+                Match batch = text.Length <= 200 && input is not null && !input.Any(char.IsControl)
+                    ? AdoptionBatchCommand.Match(text) : Match.Empty;
+                return batch.Success && Number(batch.Groups["from"].Value, out int source)
+                    && StorySceneOrder.Read(batch.Groups["targets"].Value.Trim(' ')) is { } targets
+                    && !targets.Ordinals.Contains(source)
+                    ? new(0, source, PreviewOnly: true, AdoptInto: targets.Ordinals[0], AdoptTargets: targets.Text)
+                    : new(0, 0, PreviewOnly: true, AdoptInto: 0, AdoptTargets: string.Empty);
+            }
             Match exact = text.Length <= 126 && input is not null && !input.Any(char.IsControl) ? AdoptionCommand.Match(text) : Match.Empty;
             return exact.Success && Number(exact.Groups["from"].Value, out int from)
                 && Number(exact.Groups["to"].Value, out int to) && from != to
@@ -139,9 +161,36 @@ internal static class StoryboardStillComparison
         selection is { PreviewOnly: true, AdoptInto: int target } && target > 0
             ? CaptureSceneStillAdoption(owner, selection.Second, target, limit) : null;
 
+    internal static AdoptionBatch? CaptureAdoptionBatch(Conversation owner, Selection selection, long limit)
+    {
+        if (owner.Messages.Count > MaximumAdoptionHistory || selection is not { PreviewOnly: true, AdoptInto: > 0, AdoptTargets: { } ordinals }
+            || StorySceneOrder.Read(ordinals) is not { } order || order.Text != ordinals
+            || order.Ordinals[0] != selection.AdoptInto || order.Ordinals.Contains(selection.Second)
+            || ChooseEditSource(owner, null, limit).Item1 is not { } pin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pin.Id)) return null;
+        var selectedPin = new SelectedPinSource(pin.Id, pin.FileName, pin.LocalPath, pin.MediaType, pin.SizeBytes, pin.MediaJobId);
+        var choices = new SceneStillAdoption[order.Ordinals.Count];
+        for (int i = 0; i < choices.Length; i++)
+        {
+            if (CaptureSceneStillAdoption(owner, selection.Second, order.Ordinals[i], limit) is not { } choice
+                || owner.Messages.Any(row => row.CharacterStorySceneId == choice.Target.RevisionId
+                    && (row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear
+                        || row.Attachments is not { Count: 0 }))) return null;
+            if (i != 0 && choice != (choices[0] with { Target = choice.Target })) return null;
+            choices[i] = choice;
+        }
+        return choices.Select(choice => choice.Target.RevisionId).Distinct(StringComparer.Ordinal).Count() == choices.Length
+            ? new(ordinals, selectedPin, Array.AsReadOnly(choices)) : null;
+    }
+
+    internal static bool MatchesAdoptionBatch(Conversation owner, Selection selection, long limit, AdoptionBatch reviewed) =>
+        CaptureAdoptionBatch(owner, selection, limit) is { } actual && actual.Ordinals == reviewed.Ordinals
+        && actual.Pin == reviewed.Pin && actual.Choices.SequenceEqual(reviewed.Choices);
+
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
-        if (selection.AdoptInto is not null && CaptureAdoption(owner, selection, limit) is null)
+        if ((selection.AdoptInto is not null && CaptureAdoption(owner, selection, limit) is null)
+            || (selection.AdoptTargets is not null && CaptureAdoptionBatch(owner, selection, limit) is null))
             return null;
         if (selection.ReferenceSlot is not null)
             return CaptureNumberedPair(owner, selection, limit);

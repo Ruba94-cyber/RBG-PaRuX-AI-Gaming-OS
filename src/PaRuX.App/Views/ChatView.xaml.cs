@@ -4511,7 +4511,10 @@ namespace PaRuX.Views
                         : T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
                             "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
                 else if (stillPair.Second == 0)
-                    ShowTransientStatus(stillPair.AdoptInto is not null
+                    ShowTransientStatus(stillPair.AdoptTargets is not null
+                        ? T("Choose one source and distinct scene numbers separated by commas, for example: Reuse the saved image from storyboard scene 1 in scenes 2, 4, 5.",
+                            "Scegli una scena di origine e scene distinte separate da virgole, ad esempio: Riusa l’immagine salvata della scena 1 nelle scene 2, 4, 5 dello storyboard.")
+                        : stillPair.AdoptInto is not null
                         ? T("Choose two different storyboard scene numbers from 1 to 12.", "Scegli due numeri di scena diversi, da 1 a 12.")
                         : stillPair.ReferenceSlot is not null
                         ? T("Choose a saved reference number from 1 to 3 and a scene number from 1 to 12.",

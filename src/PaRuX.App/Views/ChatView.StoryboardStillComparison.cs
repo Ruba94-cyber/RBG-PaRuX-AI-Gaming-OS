@@ -28,9 +28,13 @@ public sealed partial class ChatView
         var composerVisit = _boundAttachmentVisit;
         var accepted = StoryboardStillComparison.Capture(owner, selection, limit);
         var adoption = StoryboardStillComparison.CaptureAdoption(owner, selection, limit);
-        if (accepted is null)
+        var batch = selection.AdoptTargets is null ? null : StoryboardStillComparison.CaptureAdoptionBatch(owner, selection, limit);
+        if (accepted is null || (selection.AdoptTargets is not null && batch is null))
         {
-            ShowTransientStatus(selection.AdoptInto is not null
+            ShowTransientStatus(selection.AdoptTargets is not null
+                ? T("Choose one directly generated saved image and at least two distinct unused scenes from this saved storyboard. Nothing was linked.",
+                    "Scegli un’immagine generata e salvata direttamente e almeno due scene distinte e ancora inutilizzate di questo storyboard salvato. Nessuna immagine associata.")
+                : selection.AdoptInto is not null
                 ? T("Choose a scene with a directly generated saved image and a different unused scene in this saved storyboard.",
                     "Scegli una scena con un’immagine generata e salvata direttamente e un’altra scena ancora inutilizzata nello storyboard salvato.")
                 : selection.PreviewReference
@@ -91,6 +95,7 @@ public sealed partial class ChatView
             return Current() && checkpoint is not null && (expectedIdentity is null || expectedIdentity == checkpoint.Identity)
                 && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
                 && StoryboardStillComparison.CaptureAdoption(checkpoint.Conversation, selection, limit) == adoption
+                && (batch is null || StoryboardStillComparison.MatchesAdoptionBatch(checkpoint.Conversation, selection, limit, batch))
                 && StoryboardStillComparison.Capture(checkpoint.Conversation, selection, limit) == accepted ? checkpoint : null;
         }
 
@@ -101,7 +106,8 @@ public sealed partial class ChatView
                 return visit.IsCurrent && !token.IsCancellationRequested && !session.IsBusy
                     && ChatSession.CharacterImageLimit == limit
                     && accepted == StoryboardStillComparison.Capture(owner, selection, limit)
-                    && (adoption is null || adoption == StoryboardStillComparison.CaptureAdoption(owner, selection, limit));
+                    && (adoption is null || adoption == StoryboardStillComparison.CaptureAdoption(owner, selection, limit))
+                    && (batch is null || StoryboardStillComparison.MatchesAdoptionBatch(owner, selection, limit, batch));
             }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { return false; }
         }
@@ -202,7 +208,10 @@ public sealed partial class ChatView
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
             {
-                Text = adoption is not null
+                Text = batch is not null
+                    ? T($"Use this exact image from scene {selection.Second} as the video start for all the scenes listed below? Original files, prompts and movements stay unchanged. Nothing is generated.",
+                        $"Usare questa immagine della scena {selection.Second} come inizio del video per tutte le scene elencate qui sotto? File originali, prompt e movimenti restano invariati. Non viene generato nulla.")
+                    : adoption is not null
                     ? T($"Use this exact image from scene {selection.Second} as the video start for scene {selection.AdoptInto}: {adoption.Target.Title}? The original and both scene prompts stay unchanged. Nothing is generated.",
                         $"Usare questa immagine della scena {selection.Second} come inizio del video della scena {selection.AdoptInto}: {adoption.Target.Title}? L’originale e i prompt di entrambe le scene restano invariati. Non viene generato nulla.")
                     : selection.PreviewReference
@@ -224,6 +233,19 @@ public sealed partial class ChatView
                         "Valuta tu la continuità visiva. I file locali corrispondono alle scene salvate; l’identità non è stata valutata."),
                 TextWrapping = TextWrapping.Wrap
             });
+            if (batch is not null && ChatCharacterReferencePolicy.StorySceneOrder.Read(batch.Ordinals) is { } targets)
+            {
+                for (int i = 0; i < targets.Ordinals.Count; i++)
+                {
+                    int number = targets.Ordinals[i];
+                    string title = batch.Choices[i].Target.Title;
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = T($"Scene {number}: {title}", $"Scena {number}: {title}"),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+            }
             body.Children.Add(images);
             HistoryStore.NamedStoryboardCheckpoint? editCheckpoint = selection.PreviewOnly && !selection.PreviewReference && adoption is null
                 ? await ReadEditCheckpointAsync() : null;
@@ -242,7 +264,9 @@ public sealed partial class ChatView
                     : T("Compare storyboard stills", "Confronta immagini dello storyboard"),
                 Content = new ScrollViewer { Content = body, MaxHeight = 480 },
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
-                PrimaryButtonText = adoptCheckpoint is not null ? T("Use this exact image", "Usa questa immagine esatta")
+                PrimaryButtonText = adoptCheckpoint is not null
+                    ? batch is not null ? T("Use image for all listed scenes", "Usa l’immagine per tutte le scene elencate")
+                        : T("Use this exact image", "Usa questa immagine esatta")
                     : editCheckpoint is not null ? T("Edit image copy…", "Modifica copia dell’immagine…") : string.Empty
             };
             AutomationProperties.SetAutomationId(dialog, adoption is not null ? "Chat_StoryboardStillAdoption" : selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviousRevision
@@ -258,7 +282,7 @@ public sealed partial class ChatView
                     || await ReadAdoptionCheckpointAsync(adoptCheckpoint.Identity) is not { } exact || !OwnsUnchangedDraft())
                     return;
                 if (await session.SaveReviewedStoryboardStillAdoptionAsync(owner, exact, selection, adoption, accepted, limit,
-                    OwnsUnchangedDraft, token))
+                    OwnsUnchangedDraft, token, batch))
                 {
                     if (!draftChanged && OwnsComposerVisit(owner, composerVisit) && InputBox.Text == command && _pendingAttachments.Count == 0)
                     {

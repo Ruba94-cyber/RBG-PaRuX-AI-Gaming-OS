@@ -1,3 +1,9 @@
+## 2026-12-21 — Reuse a verified same-chat still across reviewed storyboard scenes
+
+Portable verification passed 167/167, including ten actual SQLite cases with held valid synthetic PNG and three reopened scenes resolving the original bytes and existing animation input stage. Exact prior passed 145/145 existing cases; wiring 5/5 vs 1/5; six C# sources parsed. Invalid, stale, narrated, duplicate, changed or retired selections refuse without partial application. No native Windows, WinUI, hardware, models or animation execution was run.
+
+Integration parent 39bf54bb.
+
 ## 2026-12-21 — Find ordinary JavaScript binding declarations without inventing calls
 
 Portable source-linked pinned Acornima and SQLite verification passed 125/126 versus 120/126 on the exact prior, with all five new cold/no-op/incremental navigation and function-shadow cases green. The single inherited unchanged failure is JavaScriptDestructuredRequireNavigationTests.Top_level_const_destructuring_appends_exact_literal_edges_without_suppressing_earlier_hints: existing utility.js/legacy.cjs order differs from its expectation in both runs. Five C# sources parsed. No LSP, WinUI, actual project indexing, full suite or 50000-file benchmark ran. BIC-10 stays PARTIAL.

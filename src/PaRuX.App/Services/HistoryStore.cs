@@ -740,10 +740,58 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
+        internal static DateTime? SaveStoryboardStillAdoptionBatch(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            StoryboardStillComparison.Selection selection, StoryboardStillComparison.AdoptionBatch reviewed,
+            long limit, IReadOnlyList<ChatMessage> markers, Func<bool> ownsReview)
+        {
+            bool Matches(Conversation history) => StoryboardStillComparison.MatchesAdoptionBatch(history, selection, limit, reviewed);
+            bool Owns() => ownsReview() && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint) && Matches(owner);
+            if (!Owns() || !Matches(checkpoint.Conversation) || markers.Count != reviewed.Choices.Count
+                || markers.Select(marker => marker.MessageId).Distinct(StringComparer.Ordinal).Count() != markers.Count
+                || markers.Where((marker, index) => !MatchesMarker(marker, reviewed.Choices[index])).Any()
+                || CloneConversation(owner) is not { } staged) return null;
+            int prefix = staged.Messages.Count;
+            staged.Messages.AddRange(markers);
+
+            bool Resolves(Conversation candidate)
+            {
+                foreach (var choice in reviewed.Choices)
+                {
+                    var (still, digest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(candidate, limit,
+                        choice.Target.RevisionId, choice.Scope);
+                    if (ChatCharacterReferencePolicy.MakeStillReuseReceipt(still, digest) != choice.Anchor) return false;
+                }
+                return true;
+            }
+
+            return SaveCore(staged, localCheckpoint: true, checkpoint,
+                (candidate, durable) => Owns() && Matches(durable)
+                    && candidate.Messages.Count == prefix + markers.Count
+                    && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: markers.Count)
+                    && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages.TakeLast(markers.Count), JsonOpts).AsSpan()
+                        .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(markers, JsonOpts))
+                    && Resolves(candidate),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: Owns) ? staged.UpdatedUtc : null;
+
+            static bool MatchesMarker(ChatMessage marker, ChatCharacterReferencePolicy.SceneStillAdoption choice) =>
+                marker is { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StorySceneStillAdoption,
+                    MediaJobId: null, Attachments.Count: 0, IsError: false, IsStreaming: false, SwitchedToUncensored: false,
+                    TextInterruption: null }
+                && LocalStoryboardRenderArchive.IsCanonicalId(marker.MessageId)
+                && marker.CharacterReferenceOwnerId == choice.OwnerId && marker.CharacterReferenceIndex == choice.PinIndex
+                && marker.CharacterReferenceDigest == choice.PinDigest && marker.CharacterStoryStillAdoptionPinId == choice.PinId
+                && marker.CharacterStoryScopeId == choice.Scope
+                && marker.CharacterStoryLifecycleParentId == (choice.Activation ?? choice.Scope)
+                && marker.CharacterStorySceneId == choice.Target.RevisionId
+                && marker.CharacterStoryStillParentRevisionId == choice.Source.RevisionId
+                && marker.CharacterStoryStillReuseReceipt == choice.Anchor;
+        }
+
         internal static DateTime? SaveStoryboardStillAdoption(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             StoryboardStillComparison.Selection selection, ChatCharacterReferencePolicy.SceneStillAdoption reviewed,
             long limit, ChatMessage marker, Func<bool> ownsReview)
         {
+            if (selection.AdoptTargets is not null) return null;
             bool Matches(Conversation history) => StoryboardStillComparison.CaptureAdoption(history, selection, limit) == reviewed;
             bool Owns() => ownsReview() && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
                 && Matches(owner);

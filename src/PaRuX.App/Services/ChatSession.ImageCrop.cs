@@ -12,12 +12,17 @@ public sealed partial class ChatSession
     internal async Task<bool> SaveReviewedStoryboardStillAdoptionAsync(Conversation owner,
         HistoryStore.NamedStoryboardCheckpoint checkpoint, StoryboardStillComparison.Selection selection,
         ChatCharacterReferencePolicy.SceneStillAdoption reviewed, StoryboardStillComparison.Pair shown, long limit,
-        Func<bool> ownsReview, CancellationToken token)
+        Func<bool> ownsReview, CancellationToken token, StoryboardStillComparison.AdoptionBatch? batch = null)
     {
+        string ownerId = owner.Id;
+        long visit = ConversationRevision;
+        if ((batch is null) != (selection.AdoptTargets is null)) return false;
         bool Current() => ownsReview() && !token.IsCancellationRequested && ReferenceEquals(Conversation, owner)
+            && owner.Id == ownerId && ConversationRevision == visit
             && !owner.IsIncognito && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive
             && StoryboardStillComparison.CaptureAdoption(owner, selection, limit) == reviewed
             && StoryboardStillComparison.Capture(owner, selection, limit) == shown
+            && (batch is null || StoryboardStillComparison.MatchesAdoptionBatch(owner, selection, limit, batch))
             && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint);
         if (!Current() || HistoryStore.ReadStoryRenderResume(owner, readOnly: true) is not null
             || !CharacterReferenceFileReview.IsOrdinaryManagedReference(new ChatAttachment { LocalPath = shown.First.Path },
@@ -29,26 +34,49 @@ public sealed partial class ChatSession
         if (await StoryboardStillComparison.ReadVerifiedStreamAsync(shown.First, held, token) is not { } png
             || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(png, ChatCharacterReferencePolicy.MaximumBytes, token)
             || !Current()) return false;
-        var marker = new ChatMessage
+        ChatMessage Marker(ChatCharacterReferencePolicy.SceneStillAdoption review, int ordinal) => new()
         {
             Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
-            Content = T($"Scene {selection.AdoptInto} now uses the saved image from scene {selection.Second} as its video start. Nothing was generated.",
-                $"La scena {selection.AdoptInto} ora usa l’immagine salvata della scena {selection.Second} come inizio del video. Non è stato generato nulla."),
+            Content = T($"Scene {ordinal} now uses the saved image from scene {selection.Second} as its video start. Nothing was generated.",
+                $"La scena {ordinal} ora usa l’immagine salvata della scena {selection.Second} come inizio del video. Non è stato generato nulla."),
             CharacterReferenceAction = ChatCharacterReferencePolicy.StorySceneStillAdoption,
-            CharacterReferenceOwnerId = reviewed.OwnerId, CharacterReferenceDigest = reviewed.PinDigest,
-            CharacterReferenceIndex = reviewed.PinIndex, CharacterStoryScopeId = reviewed.Scope,
-            CharacterStoryLifecycleParentId = reviewed.Activation ?? reviewed.Scope,
-            CharacterStoryStillAdoptionPinId = reviewed.PinId, CharacterStorySceneId = reviewed.Target.RevisionId,
-            CharacterStoryStillParentRevisionId = reviewed.Source.RevisionId, CharacterStoryStillReuseReceipt = reviewed.Anchor
+            CharacterReferenceOwnerId = review.OwnerId, CharacterReferenceDigest = review.PinDigest,
+            CharacterReferenceIndex = review.PinIndex, CharacterStoryScopeId = review.Scope,
+            CharacterStoryLifecycleParentId = review.Activation ?? review.Scope,
+            CharacterStoryStillAdoptionPinId = review.PinId, CharacterStorySceneId = review.Target.RevisionId,
+            CharacterStoryStillParentRevisionId = review.Source.RevisionId, CharacterStoryStillReuseReceipt = review.Anchor
         };
+        if (batch is null)
+        {
+            var marker = Marker(reviewed, selection.AdoptInto!.Value);
+            lock (_persistGate)
+            {
+                if (!Current() || HistoryStore.SaveStoryboardStillAdoption(owner, checkpoint, selection, reviewed,
+                    limit, marker, Current) is not { } updated) return false;
+                owner.Messages.Add(marker);
+                owner.UpdatedUtc = updated;
+            }
+            MessageAdded?.Invoke(marker);
+            return true;
+        }
+
+        if (ChatCharacterReferencePolicy.StorySceneOrder.Read(batch.Ordinals) is not { } order
+            || order.Ordinals.Count != batch.Choices.Count) return false;
+        ChatMessage[] rows = batch.Choices.Select((choice, index) => Marker(choice, order.Ordinals[index])).ToArray();
         lock (_persistGate)
         {
-            if (!Current() || HistoryStore.SaveStoryboardStillAdoption(owner, checkpoint, selection, reviewed,
-                limit, marker, Current) is not { } updated) return false;
-            owner.Messages.Add(marker);
+            if (!Current() || HistoryStore.SaveStoryboardStillAdoptionBatch(owner, checkpoint, selection, batch,
+                limit, rows, Current) is not { } updated) return false;
+            owner.Messages.AddRange(rows);
             owner.UpdatedUtc = updated;
         }
-        MessageAdded?.Invoke(marker);
+        ChatMessage? previous = null;
+        foreach (ChatMessage row in rows)
+        {
+            if (!ReferenceEquals(owner, Conversation) || owner.Id != ownerId || ConversationRevision != visit) break;
+            PublishWholeSceneEditRow(new(owner, ownerId, visit, row, previous));
+            previous = row;
+        }
         return true;
     }
 
