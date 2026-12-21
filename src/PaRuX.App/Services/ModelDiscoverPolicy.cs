@@ -87,6 +87,10 @@ public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntr
 /// <summary>Local inventory identity for the Use action; not cryptographic or benchmark evidence.</summary>
 public sealed record DiscoverLocalFile(string FileName, string FilePath, long SizeBytes, DateTime LastWriteTimeUtc);
 
+/// <summary>Published inventory scope for showing a role row, not a byte or runtime witness.</summary>
+internal sealed record DiscoverTaskProfileTarget(RoleProfile Profile, DiscoverLocalFile File, string RepoId,
+    string? Projector, string? SetName, string[] Parts);
+
 /// <summary>The exact installed, publisher-pinned file to ask Core to reverify.</summary>
 public sealed record DiscoverSpeedTarget(string CandidateKey, DiscoverLocalFile LocalFile, string RepoId,
     string Revision, string RepoFilePath, string PinnedUrl, string Sha256);
@@ -468,6 +472,69 @@ public static class ModelDiscoverPolicy
             && match.SizeBytes == binding.SizeBytes && match.LastWriteTimeUtc == binding.LastWriteTimeUtc
             ? match : null;
     }
+
+    internal static RoleProfile? SpecialistProfile(DiscoverTask task) => task switch
+    {
+        DiscoverTask.Coding => RoleProfile.Coding,
+        DiscoverTask.Reasoning => RoleProfile.Reasoning,
+        DiscoverTask.Vision => RoleProfile.Vision,
+        _ => null
+    };
+
+    internal static DiscoverTaskProfileTarget? BindTaskProfile(DiscoverEntry entry, RecommendedModel? source,
+        IEnumerable<ManagedModelInfo> inventory)
+    {
+        if (SpecialistProfile(entry.Task) is not { } role
+            || ResolveSpecialistModel(entry, source, inventory) is not { } managed
+            || (role == RoleProfile.Vision && string.IsNullOrWhiteSpace(managed.ProjectorFileName))
+            || !TryTaskProfileParts(managed, out string? set, out string[] parts)) return null;
+        return new(role, entry.LocalFile!, entry.RepoId, managed.ProjectorFileName, set, parts);
+    }
+
+    private static ManagedModelInfo? ResolveSpecialistModel(DiscoverEntry entry, RecommendedModel? source,
+        IEnumerable<ManagedModelInfo> inventory)
+    {
+        if (source is not { ContentProfileId: ModelContentProfileIds.Standard, SourceKind: "installed" }
+            || !entry.Installed || entry.SourceKind != "installed" || entry.Id != source.Id
+            || entry.RepoId != source.HuggingFaceRepoId || entry.SizeBytes != source.EstimatedSizeBytes
+            || Classify(source.Category, source.CapabilityIds, source.ContentProfileId) != entry.Task
+            || entry.LocalFile is not { } shown || BindInstalledFile(source, inventory) != shown
+            || !SafeShortlistFileName(shown.FileName) || GgufFileNaming.IsProjector(shown.FileName)) return null;
+        return ResolveBoundInstalledFile(shown, inventory);
+    }
+
+    internal static bool MatchesTaskProfileInventory(DiscoverTaskProfileTarget target, IEnumerable<ManagedModelInfo> inventory)
+        => ResolveBoundInstalledFile(target.File, inventory) is { } model
+            && string.Equals(model.RepoId ?? string.Empty, target.RepoId, StringComparison.Ordinal)
+            && model.ProjectorFileName == target.Projector
+            && TryTaskProfileParts(model, out string? set, out string[] parts)
+            && set == target.SetName && target.Parts.SequenceEqual(parts, StringComparer.Ordinal);
+
+    private static bool TryTaskProfileParts(ManagedModelInfo model, out string? setName, out string[] parts)
+    {
+        setName = null;
+        parts = Array.Empty<string>();
+        if (!GgufFileNaming.TryParseSplitPart(model.FileName, out var first))
+            return model.SplitSet is null && GgufFileNaming.IsSinglePrimaryTextWeight(model.FileName);
+        if (first.Index != 1 || model.SplitSet is not
+                { Complete: true, MissingPartIndexes.Count: 0, PartFileNames: { } names } set
+            || set.PartCount != first.Total || set.PartCount is < 2 or > 120 || names.Count != set.PartCount
+            || names[0] != model.FileName || string.IsNullOrWhiteSpace(set.SetName)) return false;
+        for (int i = 0; i < names.Count; i++)
+            if (!SafeShortlistFileName(names[i])
+                || !GgufFileNaming.TryParseSplitPart(names[i], out var part)
+                || part.Index != i + 1 || part.Total != first.Total || part.SetKey != first.SetKey) return false;
+        setName = set.SetName;
+        parts = names.ToArray();
+        return true;
+    }
+
+    internal static bool CanChooseSpecialistInChat(DiscoverEntry entry, RecommendedModel? source,
+        IEnumerable<ManagedModelInfo> inventory) =>
+        source?.CapabilityIds?.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal) == true
+        && SpecialistProfile(entry.Task) is not null
+        && ResolveSpecialistModel(entry, source, inventory) is { } model
+        && TryTaskProfileParts(model, out _, out _);
 
     public static DiscoverSpeedTarget? BindVerifiedSpeed(DiscoverEntry entry,
         IEnumerable<ManagedModelInfo>? inventory, IEnumerable<ModelDiscoveryCandidate>? candidates) =>

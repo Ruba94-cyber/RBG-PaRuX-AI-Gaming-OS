@@ -1,3 +1,9 @@
+## 2026-12-21 — Open the exact task profile from a specialist model card
+
+The specialist trigger binds the same visible installed complete reviewed card, current attested peer and available existing mounted task row. A narrow tab switch does not start Core or refresh models; no role write/implicit choice, HTTP, load/download or activation. The separately and positively eligible General Chat action remains. Focused actual linked and extracted controls 457/457 vs prior 426/445 with 19 intended failures; five sources parse. Native WinUI, actual Core/model/hardware and release: NOT RUN.
+
+Integration parent c1ffdec4.
+
 ## 2026-12-21 — Commit existing narration edits only against the exact saved scene
 
 The four existing pure PCM edit paths capture the exact saved scene and retained source receipt, use the existing create-only held output and then an exact SQLite compare-and-save with no pending render. A stale/retired edit does not write a fallback notice to history or sync anything. Existing ordinary opt-in paired sync runs only after a positively committed and still-current immutable snapshot; restore, generation and picker unchanged. 63/63 portable including 11 actual SQLite controls and seven actual sync dispatch checks with inert transport; current snapshot is rechecked before attachment preparation, after the await and immediately before the existing send; unguarded prior generic save reproduces replacement of the active history containing the newer turn, without establishing permanent deletion. Five sources parse. Native Windows file/dialog, paired sync and playback/export: NOT RUN.

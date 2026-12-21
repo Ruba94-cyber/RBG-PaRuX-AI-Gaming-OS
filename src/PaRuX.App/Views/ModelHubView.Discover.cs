@@ -616,10 +616,11 @@ namespace PaRuX.Views
                         btn.Click += (_, _) => OpenAudioDestination(pick.Entry);
                         break;
                     case ModelDiscoverPolicy.CardAction.Use:
-                        btn.Content = pick.Entry.Task is DiscoverTask.Image or DiscoverTask.Video
-                            ? T("Open in Image & video", "Apri in Immagini e video")
-                            : IsSplitDiscoverFile(pick.Entry) ? T("Open Chat models", "Apri Modelli di chat") : T("Use", "Usa");
-                        btn.IsEnabled = true;
+                        btn.Content = ModelDiscoverPolicy.SpecialistProfile(pick.Entry.Task) is not null
+                            ? WrappedCardActionLabel(DiscoverUseLabel(pick.Entry, compact: true))
+                            : DiscoverUseLabel(pick.Entry, compact: true);
+                        btn.IsEnabled = ModelDiscoverPolicy.SpecialistProfile(pick.Entry.Task) is null
+                            || CanRevealDiscoverTaskProfile(pick.Entry);
                         btn.Click += async (_, _) => await DiscoverUseAsync(pick.Entry, btn,
                             () => _discoverTiers.Children.OfType<ScrollViewer>().Any(view => ReferenceEquals(view.Content, row)));
                         break;
@@ -762,6 +763,22 @@ namespace PaRuX.Views
             var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(v.Primary);
             actions.Children.Add(v.Cancel);
+            if (CurrentSpecialistChatChoice(entry, recheckPeer: false))
+            {
+                var chat = new Button
+                {
+                    MinHeight = 36,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Content = WrappedCardActionLabel(IsSplitDiscoverFile(entry)
+                        ? T("Open Chat models separately", "Apri separatamente Modelli di chat")
+                        : T("Use for General Chat instead…", "Usa invece per la Chat generale…"))
+                };
+                AutomationProperties.SetAutomationId(chat, "ModelHub_Discover_ExplicitChat_" + entry.Id);
+                chat.Click += async (_, _) => await DiscoverUseAsync(entry, chat, () =>
+                    _discoverCards.TryGetValue(entry.Id, out DiscoverCardView? visible) && ReferenceEquals(visible, v)
+                    && v.Action == ModelDiscoverPolicy.CardAction.Use && CurrentSpecialistChatChoice(entry), explicitChat: true);
+                actions.Children.Add(chat);
+            }
             v.Root = new Border
             {
                 Padding = new Thickness(14), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
@@ -870,9 +887,8 @@ namespace PaRuX.Views
                 ModelDiscoverPolicy.CardAction.Download => (T("Download", "Scarica") + (e.SizeBytes > 0 ? " (" + ModelDiscoverPolicy.FormatSize(e.SizeBytes) + ")" : string.Empty), true),
                 ModelDiscoverPolicy.CardAction.Resume => (T("Resume", "Riprendi"), true),
                 ModelDiscoverPolicy.CardAction.Pause => (T("Pause", "Pausa"), true),
-                ModelDiscoverPolicy.CardAction.Use => (e.Task is DiscoverTask.Image or DiscoverTask.Video
-                    ? T("Open in Image & video", "Apri in Immagini e video")
-                    : IsSplitDiscoverFile(e) ? T("Open Chat models", "Apri Modelli di chat") : T("Use in Chat", "Usa in Chat"), true),
+                ModelDiscoverPolicy.CardAction.Use => (DiscoverUseLabel(e, compact: false),
+                    ModelDiscoverPolicy.SpecialistProfile(e.Task) is null || CanRevealDiscoverTaskProfile(e)),
                 ModelDiscoverPolicy.CardAction.GoOnline => (T("Open settings", "Apri impostazioni"), true),
                 ModelDiscoverPolicy.CardAction.ConfigureSpeech => (ModelDiscoverPolicy.SpeechSettingsActionLabel(e, it), true),
                 _ => (state.IsProblem ? T("Unavailable", "Non disponibile") : T("Not available", "Non disponibile"), false)
@@ -1268,13 +1284,67 @@ namespace PaRuX.Views
             finally { trigger.IsEnabled = true; }
         }
 
-        private async Task DiscoverUseAsync(DiscoverEntry entry, Button trigger, Func<bool> ownsControl)
+        private string DiscoverUseLabel(DiscoverEntry entry, bool compact) =>
+            ModelDiscoverPolicy.SpecialistProfile(entry.Task) is { } profile
+                ? T("Open task profile: ", "Apri profilo d’uso: ") + RoleProfilePolicy.Title(profile, StartItalian)
+                : entry.Task is DiscoverTask.Image or DiscoverTask.Video
+                    ? T("Open in Image & video", "Apri in Immagini e video")
+                    : IsSplitDiscoverFile(entry) ? T("Open Chat models", "Apri Modelli di chat")
+                    : compact ? T("Use", "Usa") : T("Use in Chat", "Usa in Chat");
+
+        private (RecommendedModel Source, IReadOnlyList<ManagedModelInfo> Models, WorkflowQueueIdentity Peer)?
+            CurrentDiscoverSpecialistInventory(DiscoverEntry entry, bool recheckPeer)
+        {
+            if (CorporateMode.IsActive || !_discoverReviewedPeers.TryGetValue(entry, out var peer)
+                || _discoverReviewedInventory is not { } inventory || inventory.Peer != peer
+                || !ReferenceEquals(inventory.Models, _managedModels)
+                || (recheckPeer && PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                || !_discoverTextSource.TryGetValue(entry.Id, out var source)) return null;
+            return (source, inventory.Models, peer);
+        }
+
+        private (DiscoverTaskProfileTarget Target, WorkflowQueueIdentity Peer)? CurrentDiscoverTaskProfile(DiscoverEntry entry,
+            bool recheckPeer = true) =>
+            CurrentDiscoverSpecialistInventory(entry, recheckPeer) is { } scope
+            && ModelDiscoverPolicy.BindTaskProfile(entry, scope.Source, scope.Models) is { } target
+                ? (target, scope.Peer) : null;
+
+        private bool CanRevealDiscoverTaskProfile(DiscoverEntry entry) =>
+            CurrentDiscoverTaskProfile(entry, recheckPeer: false) is { } scope && _roleProfilePanel is { } profiles
+            && profiles.IsLoaded && ReferenceEquals(profiles.XamlRoot, XamlRoot)
+            && profiles.CanRevealTaskProfile(scope.Target, scope.Peer, recheckPeer: false);
+
+        private bool CurrentSpecialistChatChoice(DiscoverEntry entry, bool recheckPeer = true) =>
+            CurrentDiscoverSpecialistInventory(entry, recheckPeer) is { } scope
+            && ModelDiscoverPolicy.CanChooseSpecialistInChat(entry, scope.Source, scope.Models);
+
+        private void RevealDiscoverTaskProfile(DiscoverEntry entry, Button source, Func<bool> current)
+        {
+            if (!current() || !source.IsLoaded || !source.IsEnabled || XamlRoot is not { } root || !ReferenceEquals(source.XamlRoot, root)
+                || CurrentDiscoverTaskProfile(entry) is not { } scope
+                || _roleProfilePanel is not { } profiles || !ReferenceEquals(profiles.XamlRoot, root)
+                || !profiles.CanRevealTaskProfile(scope.Target, scope.Peer)) return;
+            SelectMountedTaskProfiles();
+            if (_activeTab == ModelHubTab.Start && ReferenceEquals(_roleProfilePanel, profiles)
+                && ReferenceEquals(profiles.XamlRoot, root) && ReferenceEquals(XamlRoot, root)
+                && CurrentDiscoverTaskProfile(entry) is { } established && established.Peer == scope.Peer
+                && established.Target.Profile == scope.Target.Profile
+                && ModelDiscoverPolicy.MatchesTaskProfileInventory(scope.Target, _managedModels))
+                _ = profiles.RevealTaskProfile(scope.Target, scope.Peer);
+        }
+
+        private async Task DiscoverUseAsync(DiscoverEntry entry, Button trigger, Func<bool> ownsControl, bool explicitChat = false)
         {
             int generation = _refreshGeneration;
             bool IsCurrent() => IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover
                 && generation == _refreshGeneration && !_refreshBusy && ownsControl()
                 && _discoverEntries.Any(visible => ReferenceEquals(visible, entry));
             if (_discoverUseInFlight || !IsCurrent()) return;
+            if (ModelDiscoverPolicy.SpecialistProfile(entry.Task) is not null)
+            {
+                if (!explicitChat) { RevealDiscoverTaskProfile(entry, trigger, IsCurrent); return; }
+                if (!CurrentSpecialistChatChoice(entry)) return;
+            }
             if (entry.Task is DiscoverTask.Image or DiscoverTask.Video)
             {
                 ShowHubTab(ModelHubTab.Media);

@@ -84,7 +84,7 @@ namespace PaRuX.Views
             _tabBar.SelectionChanged += (_, _) =>
             {
                 ModelHubTab selected = _tabItems.FirstOrDefault(p => ReferenceEquals(p.Value, _tabBar.SelectedItem)).Key;
-                SelectHubTab(selected);
+                if (selected != _activeTab) SelectHubTab(selected);
             };
             SelectHubTab(ModelHubTab.Start);
 
@@ -93,7 +93,16 @@ namespace PaRuX.Views
             Loaded += (_, _) => StartEnginePolling();
         }
 
-        private void SelectHubTab(ModelHubTab tab)
+        private void SelectMountedTaskProfiles()
+        {
+            // The profile rows are already published by the current Core. Do not trigger Start's
+            // normal model, hardware or engine refresh just to reveal an existing row.
+            SelectHubTab(ModelHubTab.Start, refreshStart: false);
+            if (_tabBar != null && _tabItems.TryGetValue(ModelHubTab.Start, out SelectorBarItem? item))
+                _tabBar.SelectedItem = item;
+        }
+
+        private void SelectHubTab(ModelHubTab tab, bool refreshStart = true)
         {
             if (CorporateMode.IsActive && (tab == ModelHubTab.Media || tab == ModelHubTab.Discover)) tab = ModelHubTab.Text;
             if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover)
@@ -131,7 +140,7 @@ namespace PaRuX.Views
             if (tabChanged && tab == ModelHubTab.Downloads) RenderDownloads(_downloadJobs);
             if (tab == ModelHubTab.Discover) { RenderDiscover(); StartDiscoverPolling(); }
             else _discoverPoll?.Stop();
-            if (tab == ModelHubTab.Start) _ = RefreshStartAsync();
+            if (tab == ModelHubTab.Start && refreshStart) _ = RefreshStartAsync();
             else _startPoll?.Stop();
             ApplyStatusVisibility();
         }

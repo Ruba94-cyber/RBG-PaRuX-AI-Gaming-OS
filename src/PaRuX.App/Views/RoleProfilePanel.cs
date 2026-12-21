@@ -35,6 +35,7 @@ namespace PaRuX.Views
         private RuntimeManagerHardwareStatus? _hardware;
         private List<RoleCurrentAssignment> _current = new List<RoleCurrentAssignment>();
         private RoleProfileBoard? _board;
+        private (WorkflowQueueIdentity Peer, List<ManagedModelInfo> Models)? _taskNavigationInventory;
         private int _generation;
         private bool _busy;
         private bool _suppress;
@@ -255,11 +256,42 @@ namespace PaRuX.Views
             return true;
         }
 
+        internal bool CanRevealTaskProfile(DiscoverTaskProfileTarget target, WorkflowQueueIdentity peer, bool recheckPeer = true) =>
+            FindTaskProfileCard(target, peer, recheckPeer) is not null;
+
+        internal bool RevealTaskProfile(DiscoverTaskProfileTarget target, WorkflowQueueIdentity peer)
+        {
+            if (Visibility != Visibility.Visible || FindTaskProfileCard(target, peer, recheckPeer: true) is not { } card) return false;
+            if (card.Child is StackPanel content && content.Children.OfType<ComboBox>().SingleOrDefault() is { } choice
+                && choice.IsEnabled && choice.IsLoaded && ReferenceEquals(choice.XamlRoot, XamlRoot))
+                _ = choice.Focus(FocusState.Programmatic); // Focus only: changing selection would write the existing role.
+            else if (_advanced.IsLoaded && _advanced.IsEnabled && ReferenceEquals(_advanced.XamlRoot, XamlRoot))
+                _ = _advanced.Focus(FocusState.Programmatic);
+            card.StartBringIntoView();
+            return true;
+        }
+
+        private Border? FindTaskProfileCard(DiscoverTaskProfileTarget target, WorkflowQueueIdentity peer, bool recheckPeer)
+        {
+            if (_chatAssignmentOnly || CorporateMode.IsActive || _busy || !IsLoaded || XamlRoot is not { } root
+                || _taskNavigationInventory is not { } inventory || inventory.Peer != peer
+                || (recheckPeer && PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                || !ModelDiscoverPolicy.MatchesTaskProfileInventory(target, inventory.Models)) return null;
+            string id = "RoleProfile_" + RoleProfilePolicy.Id(target.Profile) + "_Row";
+            Border[] rows = _rows.Children.OfType<Border>().Where(row =>
+                AutomationProperties.GetAutomationId(row) == id && row.IsLoaded && ReferenceEquals(row.XamlRoot, root))
+                .Take(2).ToArray();
+            return rows.Length == 1 ? rows[0] : null;
+        }
+
         /// <summary>Re-reads installed models, hardware and role assignments, then redraws. Safe to call repeatedly.</summary>
         public async Task RefreshAsync()
         {
             if (_chatAssignmentOnly) return;
             int generation = Interlocked.Increment(ref _generation);
+            _taskNavigationInventory = null;
+            WorkflowQueueIdentity? observedPeer = CorporateMode.IsActive
+                ? null : PaRuXServerController.TryReadReviewedCoreIdentity();
             try
             {
                 Task<List<ManagedModelInfo>> modelsTask = ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
@@ -286,6 +318,8 @@ namespace PaRuX.Views
                         r.IsOverridden && !string.Equals(r.OverrideOrigin, "auto-assigned", StringComparison.OrdinalIgnoreCase)))
                     .ToList();
                 Render();
+                if (observedPeer is not null && observedPeer == PaRuXServerController.TryReadReviewedCoreIdentity())
+                    _taskNavigationInventory = (observedPeer, modelsTask.Result);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
