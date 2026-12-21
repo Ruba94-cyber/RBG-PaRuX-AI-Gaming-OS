@@ -780,6 +780,10 @@ namespace PaRuX.Services
         }
 
         internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
+        internal sealed record SavedDiffFileChange(string Label, int Hunks, int Additions, int Removals);
+        internal sealed record SavedDiffFileOverview(IReadOnlyList<SavedDiffFileChange> Files,
+            int Hunks, int Additions, int Removals);
+
 
         internal sealed record SavedFindingDiff(string FileLabel, string ExactFileDiff,
             IReadOnlyList<SavedDiffContextLine>? ReportedLineContext);
@@ -878,6 +882,45 @@ namespace PaRuX.Services
                 NavigationFiles = files.Length > 1 ? _files : null;
                 _fileLabels = files.ToDictionary(file => file.Path, file => file.Label, StringComparer.Ordinal);
                 _hunks = Array.AsReadOnly(hunks.ToArray());
+            }
+
+            internal SavedDiffFileOverview? ReadFileOverview()
+            {
+                // All records must participate. Do not present counts for only
+                // the subset that parses or count the same source range twice.
+                var grouped = _hunks.ToLookup(hunk => hunk.RelativePath, StringComparer.Ordinal);
+                if (grouped.Count != _files.Count) return null;
+                var rows = new List<SavedDiffFileChange>(_files.Count);
+                foreach (var file in _files)
+                {
+                    int blocks = 0, additions = 0, removals = 0;
+                    long priorOldEnd = 0, priorNewEnd = 0;
+                    bool sawFileEnd = false;
+                    foreach (var hunk in grouped[file.Path])
+                    {
+                        if (sawFileEnd || ReadHunkReviewFrame(hunk) is not { } exact
+                            || !Advance(hunk.OldStart, hunk.OldCount, ref priorOldEnd)
+                            || !Advance(hunk.NewStart, hunk.NewCount, ref priorNewEnd))
+                            return null;
+                        sawFileEnd = exact.Rows.Any(row => row.HasNoFinalNewline);
+                        blocks++;
+                        additions += exact.Additions;
+                        removals += exact.Removals;
+                    }
+                    if (blocks == 0) return null;
+                    rows.Add(new(file.Label, blocks, additions, removals));
+                }
+                return new(rows.AsReadOnly(), rows.Sum(file => file.Hunks),
+                    rows.Sum(file => file.Additions), rows.Sum(file => file.Removals));
+
+                static bool Advance(int start, int count, ref long priorEnd)
+                {
+                    // A zero length range identifies the position *after* a
+                    // line (including zero at the start), not another line.
+                    if (start < priorEnd || count > 0 && start == priorEnd) return false;
+                    priorEnd = count == 0 ? start : (long)start + count - 1;
+                    return true;
+                }
             }
 
             internal SavedDiffSearchResult? SearchChangedLines(string query,

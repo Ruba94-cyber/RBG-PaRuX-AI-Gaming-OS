@@ -1,3 +1,9 @@
+## 2026-12-21 — Show an exact read-only file overview in the saved coding diff
+
+File change overview counts actual canonical saved hunk records in the existing picker order, with additions and removals, and does not infer a total from an incomplete, ambiguous or unsupported diff. Selecting a file uses the same exact current picker and receipt; no project file, Git process, clipboard, Apply or patch execution is involved. 131 focused production parser/source and extracted inert UI checks passed, versus 120 inherited on the original. WinUI/FlaUI/native editor acceptance: NOT RUN.
+
+Integration parent 6db42c24.
+
 ## 2026-12-21 — Recover verification for an exact already-landed guided GGUF set
 
 Only a live Guided Standard last-landed multi-shard job that positively entered final proof can explicitly recheck its exact original roster, source pins, licensing and held bytes through Model Hub. No content is fetched or moved, and Gaming, current Internet epoch, cancellation, duplicate and stale scope refusals remain. The distinct terminal verified-existing result is read-only and cannot trigger the existing benchmark or onboarding role/verification work, including older completion-only observers. The initial successful download remains unchanged. Actual compiled Contracts/Intelligence/Core with genuine Acornima and 237 focused transfer/onboarding cases (eight new) passed. Live model download, Windows WinUI/RTX, native inference and actual split-set staging and installation: NOT RUN.

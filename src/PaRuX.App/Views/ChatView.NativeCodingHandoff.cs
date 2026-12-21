@@ -1423,6 +1423,103 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private static Expander BuildSavedDiffFileOverview(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
+            ComboBox fileScope, Func<bool> ownsVisit, Action retire)
+        {
+            var summary = AutoId(new TextBlock { TextWrapping = TextWrapping.Wrap },
+                "Chat_CodingTask_SavedDiff_FileOverviewSummary");
+            AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
+            var chooser = AutoId(new ComboBox { Header = T("File and saved changes", "File e modifiche salvate"),
+                HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed },
+                "Chat_CodingTask_SavedDiff_FileOverviewChoice");
+            var show = AutoId(new Button { Content = T("Show this saved file", "Mostra questo file salvato"),
+                IsEnabled = false, Visibility = Visibility.Collapsed }, "Chat_CodingTask_SavedDiff_FileOverviewSelect");
+            var panel = AutoId(new Expander
+            {
+                Header = T("File change overview", "Riepilogo modifiche per file"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = new StackPanel { Spacing = 6, Children = { summary, chooser, show } }
+            }, "Chat_CodingTask_SavedDiff_FileOverview");
+            CodingHunkReviewPlanner.SavedDiffFileOverview? observed = null;
+            bool settingChoice = false;
+            bool Owns()
+            {
+                if (ownsVisit()) return true;
+                retire();
+                return false;
+            }
+            void UpdateChoice()
+            {
+                if (settingChoice) return;
+                int index = chooser.SelectedIndex;
+                show.IsEnabled = observed is { } exact && exact.Files.Count > 1
+                    && (uint)index < (uint)exact.Files.Count && fileScope.SelectedIndex != index + 1;
+            }
+            panel.Expanding += (_, _) =>
+            {
+                if (!Owns()) return;
+                var exact = snapshot.ReadFileOverview();
+                if (!Owns()) return;
+                settingChoice = true;
+                try
+                {
+                    observed = exact;
+                    chooser.Items.Clear();
+                    chooser.Visibility = show.Visibility = exact is { Files.Count: > 1 }
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    if (exact is null)
+                    {
+                        summary.Text = T("Complete file totals are unavailable. The original saved diff is still available below.",
+                            "I totali completi per file non sono disponibili. Il diff salvato originale è ancora disponibile qui sotto.");
+                        return;
+                    }
+                    summary.Text = T(
+                        $"Saved diff only: {exact.Files.Count} files, {exact.Hunks} hunks, +{exact.Additions} / −{exact.Removals} lines.",
+                        $"Solo diff salvato: {exact.Files.Count} file, {exact.Hunks} blocchi, +{exact.Additions} / −{exact.Removals} righe.");
+                    if (exact.Files.Count == 1) summary.Text += "\n" + exact.Files[0].Label;
+                    foreach (var file in exact.Files)
+                        chooser.Items.Add(T($"{file.Label}  ·  +{file.Additions} / −{file.Removals}  ·  {file.Hunks} hunks",
+                            $"{file.Label}  ·  +{file.Additions} / −{file.Removals}  ·  {file.Hunks} blocchi"));
+                    chooser.SelectedIndex = fileScope.SelectedIndex > 0 ? fileScope.SelectedIndex - 1 : -1;
+                }
+                finally
+                {
+                    settingChoice = false;
+                    UpdateChoice();
+                }
+            };
+            void Clear()
+            {
+                observed = null;
+                show.IsEnabled = false;
+            }
+            panel.Collapsed += (_, _) => Clear();
+            panel.Unloaded += (_, _) => Clear();
+            chooser.SelectionChanged += (_, _) =>
+            {
+                if (!settingChoice && Owns()) UpdateChoice();
+            };
+            fileScope.SelectionChanged += (_, _) =>
+            {
+                if (panel.IsExpanded && Owns()) UpdateChoice();
+            };
+            show.Click += (_, _) =>
+            {
+                if (!Owns() || !panel.IsExpanded || !show.IsEnabled || observed is not { } exact
+                    || snapshot.NavigationFiles is not { } files || files.Count != exact.Files.Count
+                    || fileScope.Items.Count != files.Count + 1
+                    || (uint)chooser.SelectedIndex >= (uint)files.Count) return;
+                int index = chooser.SelectedIndex;
+                if (!string.Equals(files[index].Label, exact.Files[index].Label, StringComparison.Ordinal)
+                    || !string.Equals(fileScope.Items[index + 1] as string, files[index].Label, StringComparison.Ordinal)
+                    || !Owns()) return;
+                // The overview and existing picker use the same immutable
+                // ordered projection; no path lookup or new IO is needed.
+                fileScope.SelectedIndex = index + 1;
+            };
+            return panel;
+        }
+
         private static string FormatSavedHunkSide(IReadOnlyList<CodingHunkReviewPlanner.SavedDiffSideLine> rows) =>
             rows.Count == 0 ? T("No lines on this side of the hunk.", "Nessuna riga su questo lato del blocco.")
             : string.Join("\n", rows.Select(line =>
@@ -1604,6 +1701,13 @@ namespace PaRuX.Views
                                 TextWrapping = TextWrapping.Wrap
                             },
                             fileScope,
+                            new TextBlock
+                            {
+                                Visibility = snapshot is null ? Visibility.Visible : Visibility.Collapsed,
+                                TextWrapping = TextWrapping.Wrap,
+                                Text = T("File totals are unavailable for unsupported or incomplete saved diff records.",
+                                    "I totali per file non sono disponibili per record del diff salvato non supportati o incompleti.")
+                            },
                             showWhitespace,
                             whitespaceLegend,
                             readOnly,
@@ -1617,6 +1721,7 @@ namespace PaRuX.Views
                     snapshotContent.Children.Insert(1, searchPanel);
                     snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview));
                     snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview));
+                    snapshotContent.Children.Insert(4, BuildSavedDiffFileOverview(snapshot, fileScope, OwnsReview, RetireReview));
                 }
                 if (OwnsReview()) await dialog.ShowAsync();
             }
