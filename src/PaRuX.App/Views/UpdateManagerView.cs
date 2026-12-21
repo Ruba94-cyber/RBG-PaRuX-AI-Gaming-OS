@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
@@ -104,13 +105,19 @@ namespace PaRuX.Views
             Grid.SetRow(_activityBar, 0);
             root.Children.Add(_activityBar);
 
-            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
             var body = new StackPanel
             {
                 Spacing = 18,
                 Margin = new Thickness(24),
                 MaxWidth = 1050,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             scroll.Content = body;
             Grid.SetRow(scroll, 1);
@@ -135,6 +142,19 @@ namespace PaRuX.Views
             body.Children.Add(Section("MANAGED RUNTIMES & COMPONENTS", _components));
             body.Children.Add(Section("MODEL CONTENT", _models));
             return root;
+        }
+
+        // A button keeps its existing callback and tab position while the action
+        // panel remeasures. The wrapped visual label also has an explicit accessible name.
+        private static Button UpdateActionButton(string text)
+        {
+            var button = new Button
+            {
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                HorizontalContentAlignment = HorizontalAlignment.Left
+            };
+            AutomationProperties.SetName(button, text);
+            return button;
         }
 
         private async Task RefreshAsync()
@@ -212,23 +232,20 @@ namespace PaRuX.Views
             if (release.PublishedUtc.HasValue)
                 _app.Children.Add(new TextBlock { Text = T("Published ", "Pubblicata ") + release.PublishedUtc.Value.ToLocalTime().ToString("g"), FontSize = 12, Opacity = 0.68 });
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var actions = new MediaOutputActionPanel();
             TextBlock? stagedStatus = null;
             if (state == UpdateSectionReadState.Read && ReviewedMsiUpdate.Capture(release) is { } reviewed)
             {
-                var install = new Button { Content = T("Download & install verified MSI", "Scarica e installa l'MSI verificato") };
+                var install = UpdateActionButton(T("Download & install verified MSI", "Scarica e installa l'MSI verificato"));
                 install.Click += async (_, _) => await RunReviewedActionAsync(revision, action => InstallAppUpdateAsync(reviewed, action));
                 actions.Children.Add(install);
                 stagedStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.9 };
                 var evidence = stagedStatus;
-                var checkStaged = new Button { Content = T("Check staged update files", "Controlla i file di aggiornamento preparati") };
+                var checkStaged = UpdateActionButton(T("Check staged update files", "Controlla i file di aggiornamento preparati"));
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(checkStaged, "UpdateManager_CheckStagedMsi_Button");
                 string? recoveryRoot = null;
-                var recover = new Button
-                {
-                    Content = T("Recover the local signed envelope…", "Recupera la busta firmata locale…"),
-                    Visibility = Visibility.Collapsed
-                };
+                var recover = UpdateActionButton(T("Recover the local signed envelope…", "Recupera la busta firmata locale…"));
+                recover.Visibility = Visibility.Collapsed;
                 void ArmRecovery(string? observedRoot)
                 {
                     recoveryRoot = AppUpdateClient.CanReviewSavedStagedEnvelope ? observedRoot : null;
@@ -247,7 +264,7 @@ namespace PaRuX.Views
             }
             if (state == UpdateSectionReadState.Read && release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
             {
-                var open = new Button { Content = T("Review GitHub Release", "Vedi la GitHub Release") };
+                var open = UpdateActionButton(T("Review GitHub Release", "Vedi la GitHub Release"));
                 open.Click += async (_, _) => await Launcher.LaunchUriAsync(releaseUri);
                 actions.Children.Add(open);
             }
@@ -638,13 +655,13 @@ namespace PaRuX.Views
                 string? backend = Backend(component.Id);
                 if (component.Ownership == ComponentOwnership.PARUX_MANAGED && backend != null)
                 {
-                    var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                    var update = new Button { Content = T("Check / update…", "Controlla / aggiorna…") };
+                    var actions = new MediaOutputActionPanel();
+                    var update = UpdateActionButton(T("Check / update…", "Controlla / aggiorna…"));
                     update.Click += async (_, _) => await RunButtonBusyAsync(update, T("Checking…", "Controllo…"), () => RunReviewedActionAsync(revision, action => CheckRuntimeBuildsAsync(component, backend, action)));
                     if (PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads) actions.Children.Add(update);
                     if (component.Actions.Contains("rollback"))
                     {
-                        var rollback = new Button { Content = T("Rollback…", "Ripristina la versione precedente…") };
+                        var rollback = UpdateActionButton(T("Rollback…", "Ripristina la versione precedente…"));
                         rollback.Click += async (_, _) => await RunButtonBusyAsync(rollback, T("Checking…", "Controllo…"), () => RunReviewedActionAsync(revision, action => RollbackAsync(component, backend, action)));
                         actions.Children.Add(rollback);
                     }
@@ -1106,9 +1123,9 @@ namespace PaRuX.Views
                     if (offers.Count == 0) return;
 
                     var cards = new StackPanel { Spacing = 6 };
-                    var navigation = new StackPanel { Spacing = 8, Orientation = Orientation.Horizontal };
-                    var previous = new Button { Content = T("Previous offers", "Proposte precedenti") };
-                    var next = new Button { Content = T("Next offers", "Proposte successive") };
+                    var navigation = new MediaOutputActionPanel();
+                    var previous = UpdateActionButton(T("Previous offers", "Proposte precedenti"));
+                    var next = UpdateActionButton(T("Next offers", "Proposte successive"));
                     var position = new TextBlock { TextWrapping = TextWrapping.Wrap };
                     results.Children.Add(position);
                     if (offers.Count > SavedManagedModelOffers.PageSize)

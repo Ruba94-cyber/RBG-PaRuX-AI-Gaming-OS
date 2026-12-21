@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep essential Update Manager actions reachable in narrow layouts
+
+The existing App staged-check, recovery, release and install actions, the managed runtime update and rollback pair, and saved-offer Previous and Next controls now use the same measured action panel already used by the Gallery. Localized labels wrap with stable accessible names and reachability without horizontal scrolling. Layout never dispatches, transfers focus or changes existing ownership and update/install gates. 20 actual linked layout/source regression checks passed, including eight new (five of eight on the comparable base), plus eight extracted actual panel and control-label checks with inert WinUI geometry. Native WinUI, screen-reader focus, 100/125/150 percent DPI and any real MSI/UAC: NOT RUN.
+
+Integration parent c6201a00.
+
 ## 2026-12-21 — Repair the inherited Document Search control layout assertion
 
 The source-only regression still required removed legacy pause/cancel calls. Its test-only correction checks the same visible button ordering, actual exact reviewed Core/registration/run control and before/after ownership, with no legacy path. Exact clean original 1/2 versus 2/2 on the same production tree after the fixture correction. No native Windows UI run.
