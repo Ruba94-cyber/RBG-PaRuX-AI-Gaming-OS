@@ -17,9 +17,12 @@ foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStamp
 }
 $core = '8890ff32-1345-4bdd-8b42-093468e75074'
 $restart = 'c5b01477-45a3-4f90-bd7a-287a14dd8d86'
+$fixtureRoot = @{ processId = 431; startUtcTicks = 639000000000000000L }
 function State([string]$name, $stamp = $null, $cycle = 12, $scope = $core) {
     if ($name -ceq 'idle') { $cycle = $null }
-    return @{ state = $name; atUtc = $stamp; cycle = $cycle; observationScope = $scope; imageCycle = $(if ($name -cne 'idle') { $true }); assistantUnloaded = $null; cachedModelsReleased = $null }
+    $row = @{ state = $name; atUtc = $stamp; cycle = $cycle; observationScope = $scope; imageCycle = $(if ($name -cne 'idle') { $true }); assistantUnloaded = $null; cachedModelsReleased = $null }
+    if ($name -ceq 'busy') { $row.observedAssistant = $fixtureRoot.Clone() }
+    return $row
 }
 $count = 0
 function Check([string]$label, [int]$expected, [int]$actual) {
@@ -35,34 +38,48 @@ $armed = State armed $later
 $released = State released $later
 $base = 900
 $high = 1600
-Check 'pre-busy spike' $base (Get-ObservedBusyPeak $base $high $stamp $idle $idle)
-Check 'later armed spike' $base (Get-ObservedBusyPeak $base $high $stamp $armed $armed)
-Check 'terminal spike' $base (Get-ObservedBusyPeak $base $high $stamp $released $released)
-Check 'begin boundary' $base (Get-ObservedBusyPeak $base $high $stamp $idle $busy)
-Check 'end boundary' $base (Get-ObservedBusyPeak $base $high $stamp $busy $armed)
-Check 'missing bracket' $base (Get-ObservedBusyPeak $base $high $stamp $busy $null)
-Check 'missing stamps' $base (Get-ObservedBusyPeak $base $high $null (State busy) (State busy))
-Check 'whitespace stamps' $base (Get-ObservedBusyPeak $base $high ' ' (State busy ' ') (State busy ' '))
-Check 'invalid date stamps' $base (Get-ObservedBusyPeak $base $high '2026-02-31T10:00:00Z' (State busy '2026-02-31T10:00:00Z') (State busy '2026-02-31T10:00:00Z'))
-Check 'busy replaced inside bracket' $base (Get-ObservedBusyPeak $base $high $stamp $busy (State busy $later))
-Check 'busy replaced before bracket' $base (Get-ObservedBusyPeak $base $high $stamp (State busy $later) (State busy $later))
-Check 'genuine busy spike' $high (Get-ObservedBusyPeak $base $high $stamp $busy $busy)
-Check 'flat busy bracket' $base (Get-ObservedBusyPeak $base 800 $stamp $busy $busy)
+Check 'pre-busy spike' $base (Get-ObservedBusyPeak $base $high $stamp $idle $idle $fixtureRoot)
+Check 'later armed spike' $base (Get-ObservedBusyPeak $base $high $stamp $armed $armed $fixtureRoot)
+Check 'terminal spike' $base (Get-ObservedBusyPeak $base $high $stamp $released $released $fixtureRoot)
+Check 'begin boundary' $base (Get-ObservedBusyPeak $base $high $stamp $idle $busy $fixtureRoot)
+Check 'end boundary' $base (Get-ObservedBusyPeak $base $high $stamp $busy $armed $fixtureRoot)
+Check 'missing bracket' $base (Get-ObservedBusyPeak $base $high $stamp $busy $null $fixtureRoot)
+Check 'missing stamps' $base (Get-ObservedBusyPeak $base $high $null (State busy) (State busy) $fixtureRoot)
+Check 'whitespace stamps' $base (Get-ObservedBusyPeak $base $high ' ' (State busy ' ') (State busy ' ') $fixtureRoot)
+Check 'invalid date stamps' $base (Get-ObservedBusyPeak $base $high '2026-02-31T10:00:00Z' (State busy '2026-02-31T10:00:00Z') (State busy '2026-02-31T10:00:00Z') $fixtureRoot)
+Check 'busy replaced inside bracket' $base (Get-ObservedBusyPeak $base $high $stamp $busy (State busy $later) $fixtureRoot)
+Check 'busy replaced before bracket' $base (Get-ObservedBusyPeak $base $high $stamp (State busy $later) (State busy $later) $fixtureRoot)
+Check 'genuine busy spike' $high (Get-ObservedBusyPeak $base $high $stamp $busy $busy $fixtureRoot)
+Check 'flat busy bracket' $base (Get-ObservedBusyPeak $base 800 $stamp $busy $busy $fixtureRoot)
 $video = State busy $stamp
 $video.imageCycle = $false
 $unknown = State busy $stamp
 $unknown.imageCycle = $null
 $truthy = State busy $stamp
 $truthy.imageCycle = 'true'
-Check 'non-image job cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $video $video)
-Check 'absent job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $unknown $busy)
-Check 'non-boolean job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $truthy $busy)
-Check 'classification must remain exact around the sample' $base (Get-ObservedBusyPeak $base $high $stamp $busy $video)
-Check 'post-job sample cannot supersede proven peak' $high (Get-ObservedBusyPeak $high 2400 $stamp $released $released)
+Check 'non-image job cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $video $video $fixtureRoot)
+Check 'absent job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $unknown $busy $fixtureRoot)
+Check 'non-boolean job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $truthy $busy $fixtureRoot)
+Check 'classification must remain exact around the sample' $base (Get-ObservedBusyPeak $base $high $stamp $busy $video $fixtureRoot)
+Check 'post-job sample cannot supersede proven peak' $high (Get-ObservedBusyPeak $high 2400 $stamp $released $released $fixtureRoot)
 $dt = [datetime]::Parse($stamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-Check 'parsed UTC busy stamp' $high (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy $dt))
-Check 'sub-millisecond busy replacement' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy ($dt.AddTicks(1))))
-Check 'timestamp representation changed' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) $busy)
+Check 'parsed UTC busy stamp' $high (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy $dt) $fixtureRoot)
+Check 'sub-millisecond busy replacement' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy ($dt.AddTicks(1))) $fixtureRoot)
+Check 'timestamp representation changed' $base (Get-ObservedBusyPeak $base $high $dt (State busy $dt) $busy $fixtureRoot)
+$noResident = State busy $stamp
+$noResident.Remove('observedAssistant')
+$otherResident = State busy $stamp
+$otherResident.observedAssistant.startUtcTicks++
+$invalidResident = State busy $stamp
+$invalidResident.observedAssistant.startUtcTicks = [string]$invalidResident.observedAssistant.startUtcTicks
+Check 'unknown retained assistant cannot qualify an otherwise genuine peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy $busy $null)
+Check 'absent assistant before the sample cannot bracket a peak' $base (Get-ObservedBusyPeak $base $high $stamp $noResident $busy $fixtureRoot)
+Check 'absent assistant after the sample cannot bracket a peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy $noResident $fixtureRoot)
+Check 'assistant first seen after busy does not qualify the earlier peak' $base (Get-ObservedBusyPeak $base $high $stamp $noResident $noResident $fixtureRoot)
+Check 'the same PID with new start evidence cannot qualify a peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy $otherResident $fixtureRoot)
+Check 'a different but internally consistent assistant cannot qualify a peak' $base (Get-ObservedBusyPeak $base $high $stamp $otherResident $otherResident $fixtureRoot)
+Check 'a string timestamp does not substitute for the exact root receipt' $base (Get-ObservedBusyPeak $base $high $stamp $busy $invalidResident $fixtureRoot)
+Check 'a later incomplete bracket leaves an earlier exact peak unchanged' $high (Get-ObservedBusyPeak $high 2400 $stamp $busy $noResident $fixtureRoot)
 # A terminal state cannot settle the observed interval without its own strictly later UTC stamp.
 Check 'missing armed stamp' 0 ([int](Test-IdleStampAfter $null $stamp))
 Check 'same timestamp' 0 ([int](Test-IdleStampAfter $stamp $stamp))
@@ -155,7 +172,7 @@ Check 'later arm cannot be attributed to an earlier busy cycle' 0 ([int](Test-Sa
 Check 'matching cycle survives Busy to Armed with a changed timestamp' 1 ([int](Test-SameIdleCycle $busy $armed))
 Check 'unknown cycle cannot certify settlement' 0 ([int](Test-SameIdleCycle $busy (State released $later $null)))
 Check 'a numeric string is not a cycle receipt' 0 ([int](Test-SameIdleCycle $busy (State armed $later '12')))
-Check 'equal time on a new busy cycle cannot count toward an old peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy (State busy $stamp 14))
+Check 'equal time on a new busy cycle cannot count toward an old peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy (State busy $stamp 14) $fixtureRoot)
 Check 'identical invalid scope does not certify equality' 0 ([int](Test-SameIdleCycle (State busy $stamp 12 'bad') (State armed $later 12 'bad')))
 function Check-Timing([string]$label, [string]$expected, $armed, $settled, [double]$observed) {
     $result = Get-SharedIdleTiming $armed $settled $observed
@@ -293,7 +310,11 @@ Check 'first job cannot pass for a requested second job' 1 ([int]($watchWhile.Co
 $polled = [scriptblock]::Create($watchWhile + [Environment]::NewLine +
     '@{ peak = $peak; busyReceipt = $busyReceipt; armedStamp = $armedStamp; elapsed = ($seconds - $armedAt); second = $secondImageObserved }')
 $pollFixture = {
-    param([int]$SecondCycle)
+    param([int]$SecondCycle, [switch]$UnconfirmedSecond)
+    # This inert marker replaces an already retained native handle. The
+    # actual loop must not try to open any process in the fixture.
+    $assistant = [object]::new()
+    $assistantIdentity = $fixtureRoot.Clone()
     $TwoImageJobs = $true
     $secondImageObserved = $false
     $busyAt = $busyStamp = $busyReceipt = $armedAt = $armedStamp = $null
@@ -307,6 +328,7 @@ $pollFixture = {
     $statuses = [Collections.Generic.Queue[object]]::new()
     $firstBusy = State busy '2026-01-01T10:00:00Z' 12
     $secondBusy = State busy '2026-01-01T10:00:04Z' $SecondCycle
+    if ($UnconfirmedSecond) { $secondBusy.Remove('observedAssistant') }
     foreach ($row in @($firstBusy, $firstBusy, (State armed '2026-01-01T10:00:02Z' 12),
             $secondBusy, $secondBusy, (State armed '2026-01-01T10:00:06Z' $SecondCycle), (State released '2026-01-01T10:10:06Z' $SecondCycle))) {
         $statuses.Enqueue($row)
@@ -328,6 +350,9 @@ $pollResult = & $pollFixture 14
 Check 'exact observer transitions from first arm to second using only the second peak and timeout' 1 ([int](
     $pollResult.second -and $pollResult.peak -eq 1350 -and $pollResult.busyReceipt.cycle -eq 14 -and
     $pollResult.armedStamp -ceq '2026-01-01T10:00:06Z' -and $pollResult.elapsed -eq 600))
+$secondMissing = & $pollFixture 14 -UnconfirmedSecond
+Check 'exact observer cannot borrow the first peak when the second cycle has no assistant overlap' 1 ([int](
+    $secondMissing.second -and $secondMissing.peak -eq 900 -and $secondMissing.busyReceipt.cycle -eq 14))
 $interrupted = $null
 try { $null = & $pollFixture 16 } catch { $interrupted = $_.Exception.Message }
 Check 'exact polling refuses an unobserved intervening job instead of crediting a second peak' 1 ([int](

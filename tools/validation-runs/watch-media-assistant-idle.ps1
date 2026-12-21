@@ -154,11 +154,14 @@ function Test-SecondImageCycle($first, $next, $firstArmedStamp, [double]$observe
     return ($seconds -le 60 -and [Math]::Abs($seconds - $observedSeconds) -le 20)
 }
 
-function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
-    # Total adapter VRAM, not memory attributed to the assistant or a specific process.
+function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after, $retainedAssistant) {
+    # Require the same retained assistant to overlap both receipts for
+    # this busy sample. The memory amount remains whole-adapter only.
     if ($null -ne $before -and $before.state -ceq 'busy' -and
         $null -ne $after -and $after.state -ceq 'busy' -and (Test-ImageIdleCycle $before $after) -and
-        (Test-ExactIdleStamp $busyStamp $before.atUtc) -and (Test-ExactIdleStamp $busyStamp $after.atUtc)) {
+        (Test-ExactIdleStamp $busyStamp $before.atUtc) -and (Test-ExactIdleStamp $busyStamp $after.atUtc) -and
+        (Test-SameAssistantRoot $retainedAssistant $before['observedAssistant']) -and
+        (Test-SameAssistantRoot $retainedAssistant $after['observedAssistant'])) {
         return [Math]::Max($peak, $used)
     }
     return $peak
@@ -415,7 +418,9 @@ try {
                 -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc))) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
-            $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu
+            if ($null -ne $assistant) {
+                $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu $assistantIdentity
+            }
         } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
             if (-not (Test-ImageIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
                 Complete-Observation 'NOT RUN' 'idle-window-timestamp-unconfirmed' 2
@@ -455,7 +460,8 @@ try {
     $sample = @{
         baselineMib = $base; peakMib = $peak; observedIdleSeconds = [int][Math]::Floor($elapsed)
         receiptIdleSeconds = $timing.seconds; imageCycles = $(if ($secondImageObserved) { 2 } else { 1 })
-        vramScope = 'whole-adapter-only'; assistantProcessVram = 'NOT RUN'
+        vramScope = 'whole-adapter-only'; peakScope = 'busy bracket with exact retained assistant observed at both endpoints'
+        assistantProcessVram = 'NOT RUN'
     }
     if ($state.assistantUnloaded -eq $false -or $state.cachedModelsReleased -eq $false -or $state.state -ceq 'failed') {
         Complete-Observation 'FAIL' 'core-did-not-confirm-both-releases' 1 $sample

@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind the 4B busy VRAM window to the retained assistant
+
+The existing passive native observer now joins each qualifying busy whole-adapter sample to the same already-held assistant PID and start instant at both existing endpoint reads. A later or replaced assistant cannot establish the earlier busy observation. No probes, stop logic, scheduling or runtime authority were added. Replayed 158 actual extracted PowerShell loop checks (149 prior, nine new red previously). Native Windows, real GPU readings and assistant retirement: NOT RUN.
+
+Integration parent 794ec0d7.
+
 ## 2026-12-21 — Export a silent montage in an explicit scene order
 
 A localized ordinary Chat command selects two to twelve distinct ordinals in the user’s specified order from the exact current ordinary storyboard. The existing attested assembly and guarded history write bind the selected clip receipts, bytes and current board; no fallback, board mutation or narration change. Replayed 152 source-linked checks from the exact patched checkout, including real disposable SQLite and Linux FFmpeg synthetic 4, 2, 6 decoded color order across 72 frames. Native Windows, WinUI, live Core transport, renderer and GPU: NOT RUN.
