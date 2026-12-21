@@ -761,6 +761,105 @@ public sealed class McpDedicatedUsageFreshnessTests
         Assert.Empty(result.Calls);
     }
 
+    [Theory]
+    [InlineData("function_call", "{\"name\":\"opaque\"}", true)]
+    [InlineData("audio", "{\"data\":\"opaque\"}", true)]
+    [InlineData("refusal", "\"opaque\"", true)]
+    [InlineData("reasoning", "\"opaque\"", true)]
+    [InlineData("thinking", "\"opaque\"", true)]
+    [InlineData("Audio", "null", true)]
+    [InlineData("refusal", "{}", true)]
+    [InlineData("function_call", "null", false)]
+    [InlineData("audio", "null", false)]
+    [InlineData("refusal", "\"\"", false)]
+    [InlineData("reasoning", "\"\"", false)]
+    [InlineData("thinking", "null", false)]
+    [InlineData("vendor_other", "{\"metadata\":1}", false)]
+    public async Task Known_opaque_output_withholds_only_completion_and_combined_counts(
+        string field, string json, bool withheld)
+    {
+        const string model = "local/fixture-canonical";
+        string Bound(string payload)
+        {
+            var frame = JsonNode.Parse(payload)!.AsObject();
+            frame["id"] = "completion-one";
+            frame["model"] = model;
+            return frame.ToJsonString();
+        }
+
+        var first = JsonNode.Parse(First)!.AsObject();
+        first["choices"]![0]!["delta"]![field] = JsonNode.Parse(json);
+        const string counters = """
+            {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,
+             "prompt_tokens_details":{"cached_tokens":2}},"timings":{"predicted_per_second":12.5}}
+            """;
+        var result = await RunAsync([Sse(Bound(first.ToJsonString()), Bound(Stop), Bound(counters), Bound(counters))]);
+        JsonNode visible = Assert.Single(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.True(visible["choices"]![0]!["delta"]!.AsObject().ContainsKey(field));
+        Assert.Empty(result.Calls);
+        JsonNode summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)3, summary["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)11, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(2, summary["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task Legacy_function_finish_without_modern_calls_keeps_reply_but_not_completion_totals()
+    {
+        const string legacy = """{"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}]}""";
+        var result = await RunAsync([Sse(First, legacy, Usage)]);
+        Assert.Empty(result.Calls);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null)["usage"]!;
+        Assert.Equal(8, summary["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(summary["completion_tokens"]);
+        Assert.Null(summary["total_tokens"]);
+    }
+
+    [Theory]
+    [InlineData("none", false)]
+    [InlineData("first-after-early-usage", true)]
+    [InlineData("last-with-fresh-usage", true)]
+    public async Task Exact_multi_round_report_keeps_modern_tool_behavior_and_only_sums_represented_output(string stage, bool withheld)
+    {
+        static string Bind(string frame, string id)
+        {
+            JsonObject obj = JsonNode.Parse(frame)!.AsObject();
+            obj["id"] = id;
+            obj["model"] = "local/canonical-fixture";
+            return obj.ToJsonString();
+        }
+
+        const string call = """
+            {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_one","index":0,
+             "function":{"name":"local_fixture","arguments":"{\"page\":1}"}}]},"finish_reason":"tool_calls"}]}
+            """;
+        const string opaque = """{"choices":[{"index":0,"delta":{"refusal":"not shaped into assistant text"}}]}""";
+        const string terminal = """
+            {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,
+             "prompt_tokens_details":{"cached_tokens":2}}}
+            """;
+        string first = Bind(call, "round-one"), firstUsage = Bind(terminal, "round-one");
+        string answer = Bind(First, "round-two"), stop = Bind(Stop, "round-two"), lastUsage = Bind(terminal, "round-two");
+        string firstWire = stage == "first-after-early-usage"
+            ? Sse(Bind(First, "round-one"), firstUsage, Bind(opaque, "round-one"), first, firstUsage)
+            : Sse(first, firstUsage);
+        string lastWire = stage == "last-with-fresh-usage"
+            ? Sse(answer, Bind(opaque, "round-two"), stop, lastUsage)
+            : Sse(answer, stop, lastUsage);
+
+        var result = await RunAsync([firstWire, lastWire], allowFixtureTool: true);
+        Assert.Equal(("local_fixture", "{\"page\":1}"), Assert.Single(result.Calls));
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(16, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)6, summary["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)22, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(4, summary["timings"]!["cache_n"]!.GetValue<int>());
+    }
+
     private sealed class RejectTailStream(byte[] prefix) : MemoryStream(prefix, writable: false)
     {
         public override int Read(byte[] buffer, int offset, int count) => Position < Length

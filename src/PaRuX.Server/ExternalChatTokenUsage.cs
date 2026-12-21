@@ -296,11 +296,16 @@ internal sealed class ExternalChatUsageIdentity
         // Even a present empty primary string masks populated secondary text.
         return (primaryReasoning is not null && alternateReasoning is { Length: > 0 })
             || fields["tool_calls"] is not (null or JsonArray { Count: 0 })
-            || fields["function_call"] is not null
-            || fields["audio"] is not null
-            || !IsEmptyText(fields["refusal"])
-            || !IsEmptyText(fields["thinking"]);
+            || HasOpaqueCompletionOutput(fields);
     }
+
+    // Only the configured text adapter decides whether its alternate
+    // reasoning stream is actually rendered. These other known fields are
+    // not part of either adapter's represented completion.
+    internal static bool HasOpaqueCompletionOutput(JsonObject fields, bool alternateReasoningIsOpaque = false) =>
+        fields["function_call"] is not null || fields["audio"] is not null
+        || !IsEmptyText(fields["refusal"]) || !IsEmptyText(fields["thinking"])
+        || alternateReasoningIsOpaque && !IsEmptyText(fields["reasoning"]);
 
     private static bool TryReadOptionalText(JsonNode? value, out string? text)
     {

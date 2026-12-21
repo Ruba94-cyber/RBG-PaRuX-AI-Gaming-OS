@@ -566,6 +566,10 @@ internal sealed class StreamingMcpToolLoop
                     ? choices[0] as JsonObject : null;
                 JsonObject? delta = choice?["delta"] as JsonObject;
                 string? finishReason = StringOf(choice?["finish_reason"]);
+                // Only an accounting observation. Opaque legacy payloads
+                // still take the unchanged rendering/processing path below.
+                if (finishReason == "function_call" || ContainsOpaqueCompletionOutput(delta))
+                    turn.WithholdOpaqueCompletion();
                 bool hasFinish = finishReason is not null;
                 bool hasToolDelta = false;
 
@@ -739,6 +743,12 @@ internal sealed class StreamingMcpToolLoop
         return turn;
     }
 
+    private static readonly string[] OpaqueCompletionFields = ["function_call", "audio", "refusal", "thinking", "reasoning"];
+
+    private static bool ContainsOpaqueCompletionOutput(JsonObject? delta) =>
+        delta is not null && (delta.Any(field => ExternalChatTokenUsage.IsCaseAlias(field.Key, OpaqueCompletionFields))
+            || ExternalChatUsageIdentity.HasOpaqueCompletionOutput(delta, alternateReasoningIsOpaque: true));
+
     private static JsonObject ExtractAccountingFields(JsonObject frame)
     {
         // Retain only metrics while awaiting dispatch. The choice marker
@@ -842,6 +852,7 @@ internal sealed class StreamingMcpToolLoop
         private bool _timingPromptWithoutCache;
         private bool _invalidAccounting;
         private bool _unboundAccounting;
+        private bool _opaqueCompletion;
         private int? _nullablePromptOnly;
 
         public string? CompletionId { get; set; }
@@ -852,6 +863,7 @@ internal sealed class StreamingMcpToolLoop
         public bool ObservedGeneratedOutput { get; set; }
         public void InvalidateAccounting() => _invalidAccounting = true;
         public void WithholdUnboundAccounting() => _unboundAccounting = true;
+        public void WithholdOpaqueCompletion() => _opaqueCompletion = true;
 
         public void RetireDedicatedUsage()
         {
@@ -956,7 +968,10 @@ internal sealed class StreamingMcpToolLoop
                 return usage with { PromptTokens = null, CompletionTokens = null, CachedPromptTokens = null };
             // Capture output at the provider frame, before textual tool repair
             // can consume content or local permissions can withhold a native call.
-            if (ObservedGeneratedOutput && usage.CompletionTokens == 0)
+            // The aggregate cannot certify completion tokens for a round
+            // that carried recognized output this adapter did not interpret.
+            // A later clean usage snapshot does not erase the observation.
+            if (_opaqueCompletion || ObservedGeneratedOutput && usage.CompletionTokens == 0)
                 usage = usage with { CompletionTokens = null };
             // The input/cache columns depend on this same dispatched prompt.
             // A contradictory zero is unknown for this round, not a smaller sum.

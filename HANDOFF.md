@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep MCP token totals tied to interpreted completion
+
+Portable checks passed 407/407 across the in-memory MCP loop and direct-provider parser and route regressions versus 397/407 on the exact prior. Ten new cases distinguish recognized opaque output in either completed round from ordinary modern tool calls, preserving attributable prompt and cache evidence. Three source syntax checks passed. No live provider, model loading, credentials or native Windows suite was run.
+
+Integration parent 19cf3251.
+
 ## 2026-12-21 — Navigate exact declarations in already indexed Kotlin scripts
 
 Focused portable verification: 79/79 across the existing V2 index and real SQLite Saved Symbols, including cold, no-change and changed scans, old-name removal and unaffected-file identities. The exact prior passed 77/79 and failed both new cases. Two source syntax checks passed. Native Windows, 50000 files, AST/LSP and the complete server suite were NOT RUN.
