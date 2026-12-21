@@ -1,4 +1,5 @@
 using PaRuX.Contracts;
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -137,6 +138,217 @@ public sealed class CandidatePreparedEvaluationTests
         Assert.Equal("unavailable", result.LatestQuality.Status);
         Assert.Equal("unavailable", result.LatestPerformance.Status);
         if (scenario != "timestamp-tie") Assert.Null(result.QualityAttempts);
+    }
+
+    private static readonly WorkflowQueueIdentity Peer = new(new Uri("http://127.0.0.1:21416"),
+        "fixture", 7, 100, 200, "fixture-core.exe", "fixture-bootstrap.json");
+
+    [Theory]
+    [InlineData("two-observations", 2)]
+    [InlineData("missing-second", 2)]
+    [InlineData("changed-second-bytes", 2)]
+    [InlineData("retired-during-first", 1)]
+    [InlineData("different-peer-during-second", 2)]
+    [InlineData("owner-cancellation", 1)]
+    [InlineData("wrong-second-identity", 2)]
+    [InlineData("wrong-second-policy", 2)]
+    [InlineData("earlier-second-observation", 2)]
+    [InlineData("future-second-observation", 2)]
+    [InlineData("redirected-first", 1)]
+    [InlineData("second-gaming", 2)]
+    public async Task Prepared_pair_reads_exact_distinct_persisted_records_serially_without_loading_or_writing(
+        string scenario, int expectedRequests)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-prepared-pair-");
+        try
+        {
+            string models = Directory.CreateDirectory(Path.Combine(root.FullName, "models")).FullName;
+            string state = Directory.CreateDirectory(Path.Combine(root.FullName, "state")).FullName;
+            var catalog = new ModelDiscoveryCatalogStore(state);
+            var store = new CandidateEvidenceStore(state);
+            var service = new CandidateEvidenceService(catalog, store, models, () => Now);
+            CandidateUtilityPolicyDefinition policy = new()
+            {
+                PolicyId = "fixture.prepared-pair",
+                Capability = Profile.Capability,
+                QualitySuiteId = Profile.QualitySuiteId,
+                QualitySuiteVersion = Profile.QualitySuiteVersion,
+                QualityEvidenceProfileId = Profile.QualityProfileId,
+                QualityEvidenceProfileVersion = Profile.QualityProfileVersion,
+                QualityEvidenceProfileSha256 = Profile.QualityProfileSha256,
+                PerformanceWorkloadId = Profile.PerformanceWorkloadId,
+                PerformanceWorkloadVersion = Profile.PerformanceWorkloadVersion,
+                MinimumQualityPassRateBasisPoints = 9500, MinimumQualityReliabilityBasisPoints = 9500,
+                MinimumQualityRunCount = 5, QualityReliabilityEstimatorId = CandidateQualityReliabilityEstimator.FreshProcessSuitePassRateV1,
+                PerformanceMetricId = CandidatePerformanceMetric.CompletionMillisecondsId,
+                PerformanceMetricUnit = CandidatePerformanceMetric.MillisecondsUnit,
+                HigherPerformanceMetricIsBetter = false, MinimumCompletionLatencyMarginBasisPoints = 500,
+                TimeToFirstTokenMetricId = CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId,
+                TimeToFirstTokenMetricUnit = CandidatePerformanceMetric.MillisecondsUnit,
+                MinimumTimeToFirstTokenMarginBasisPoints = 500,
+                HardwareFingerprint = "hw2-sha256:" + new string('a',64),
+                RuntimeFingerprint = "text-cuda:b987",
+                BinaryFingerprint = "rtv2-sha256:" + new string('b',64),
+                ConfigurationFingerprint = "ld1-sha256:" + new string('c',64)
+            };
+            var first = DiskCandidate("first", 'd');
+            var second = DiskCandidate("second", 'e');
+            catalog.Save(new ModelDiscoveryCatalog { LastSuccessUtc = Now, Candidates = [first, second] });
+            var firstIdentity = service.TryCaptureProvenanceSnapshot(first.Key, first.RepoFilePath);
+            var secondIdentity = service.TryCaptureProvenanceSnapshot(second.Key, second.RepoFilePath);
+            Assert.NotNull(firstIdentity);
+            Assert.NotNull(secondIdentity);
+            var q = Quality(firstIdentity, Now.AddMinutes(-11), true);
+            Assert.NotNull(q.Environment);
+            ApplyScope(q.Environment);
+            store.AddQuality(q);
+            if (scenario != "missing-second")
+            {
+                var perf = Performance(secondIdentity, Now.AddMinutes(-19), "failed");
+                Assert.NotNull(perf.Environment);
+                ApplyScope(perf.Environment);
+                store.AddPerformance(perf);
+            }
+
+            var target1 = Target(first);
+            var target2 = Target(second);
+            if (scenario == "changed-second-bytes")
+            {
+                File.WriteAllBytes(target2.LocalFile.FilePath, new byte[target2.LocalFile.SizeBytes]);
+                File.SetLastWriteTimeUtc(target2.LocalFile.FilePath, target2.LocalFile.LastWriteTimeUtc);
+            }
+            var observedBefore = Snapshot();
+            var reviewedPair = CandidatePreparedEvidencePair.Capture(target1, target2, Peer,
+                CandidatePreparedEvaluationRead.Digest(policy))!;
+            using var cancel = new CancellationTokenSource();
+            var calls = new List<string>();
+            bool current = true;
+            bool pending = false;
+            async Task<CandidatePreparedEvaluationRead> Read(
+                CandidateUtilityComparisonRequest request, WorkflowQueueIdentity peer, CancellationToken token)
+            {
+                Assert.False(pending);
+                pending = true;
+                Assert.Equal(cancel.Token, token);
+                Assert.Equal(Peer, peer);
+                bool left = calls.Count == 0;
+                var exact = left ? target1 : target2;
+                Assert.Equal(exact.CandidateKey, request.CandidateKey);
+                Assert.Equal(exact.LocalFile.FileName, request.ManagedFileName);
+                Assert.Equal(exact.Sha256, request.ReviewedPublisherSha256);
+                Assert.Equal(exact.LocalFile.SizeBytes, request.ReviewedPublisherSizeBytes);
+                calls.Add(request.CandidateKey);
+                await Task.Yield();
+                var result = await service.ReadPreparedEvaluationAsync(request, policy, () => current, token);
+                pending = false;
+                if (left && scenario == "retired-during-first" || !left && scenario == "different-peer-during-second")
+                    current = false;
+                if (left && scenario == "owner-cancellation") cancel.Cancel();
+                if (left && scenario == "redirected-first") return new("review_core_changed");
+                if (!left && scenario == "second-gaming") return new("gaming");
+                if (result is null) return new("unavailable");
+                if (!left)
+                {
+                    if (scenario == "wrong-second-identity") result = result with { CandidateKey = target1.CandidateKey };
+                    if (scenario == "earlier-second-observation") result = result with { ObservedUtc = Now.AddTicks(-1) };
+                    if (scenario == "future-second-observation") result = result with { ObservedUtc = Now.AddTicks(1) };
+                }
+                return new("observed", CandidatePreparedEvaluationRead.SavedEvidenceScope,
+                    !left && scenario == "wrong-second-policy" ? "another-scope" : CandidatePreparedEvaluationRead.Digest(policy), result);
+            }
+            var observations = await reviewedPair.ReadAsync(policy, () => current, Read, cancel.Token, new FixedClock());
+            Assert.Equal(expectedRequests, calls.Count);
+            if (scenario is "two-observations" or "missing-second" or "changed-second-bytes")
+            {
+                Assert.NotNull(observations);
+                Assert.NotNull(observations.First);
+                Assert.Equal(new CandidateSavedEvaluationStage("passed", Now.AddMinutes(-11)), observations.First.LatestQuality);
+                if (scenario == "two-observations")
+                {
+                    Assert.NotNull(observations.Second);
+                    Assert.Equal(new CandidateSavedEvaluationStage("not_completed", Now.AddMinutes(-19)), observations.Second.LatestPerformance);
+                    Assert.Equal("not_observed", observations.Second.LatestQuality.Status);
+                    Assert.NotEqual(observations.First.PublisherPin, observations.Second.PublisherPin);
+                }
+                else Assert.Null(observations.Second);
+            }
+            else Assert.Null(observations);
+            Assert.Equal(observedBefore, Snapshot());
+
+            string[] Snapshot() => Directory.EnumerateFiles(root.FullName, "*", SearchOption.AllDirectories)
+                .Order(StringComparer.Ordinal).Select(path => Path.GetFileName(path) + ":" + Convert.ToHexString(File.ReadAllBytes(path))).ToArray();
+            void ApplyScope(CandidateEvaluationEnvironment environment)
+            {
+                environment.HardwareFingerprint = policy.HardwareFingerprint;
+                environment.RuntimeFingerprint = policy.RuntimeFingerprint;
+                environment.BinaryFingerprint = policy.BinaryFingerprint;
+                environment.ConfigurationFingerprint = policy.ConfigurationFingerprint;
+            }
+            DiscoverSpeedTarget Target(ModelDiscoveryCandidate row)
+            {
+                string path = Path.Combine(models, row.RepoFilePath);
+                return new(row.Key, new(row.RepoFilePath, path, row.DeclaredSizeBytes!.Value, File.GetLastWriteTimeUtc(path)),
+                    row.RepoId, row.Revision, row.RepoFilePath, row.PinnedUrl, row.DeclaredSha256!);
+            }
+            ModelDiscoveryCandidate DiskCandidate(string name, char revisionChar)
+            {
+                string repo = "fixture/" + name;
+                string revision = new(revisionChar, 40);
+                string file = name + "-8b.Q4_K_M.gguf";
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes("synthetic weight fixture for " + name);
+                string path = Path.Combine(models, file);
+                File.WriteAllBytes(path, bytes);
+                File.SetLastWriteTimeUtc(path, Now.AddMinutes(-60));
+                string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+                string pinned = ModelDiscoveryIdentity.PinnedUrl(repo, revision, file);
+                ModelDownloadProvenanceManifestStore.Upsert(models, file, new ModelDownloadProvenance
+                {
+                    RepoId = repo, Revision = revision, RepoFilePath = file, PinnedSourceUrl = pinned,
+                    ModelCardUrl = "https://huggingface.co/" + repo + "/tree/" + revision,
+                    LicenseMetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = "MIT",
+                    MetadataObservedUtc = Now, ComputedSha256 = digest, ExpectedSha256 = digest, IntegrityStatus = "verified",
+                    SizeBytes = bytes.Length, FileLastWriteUtc = File.GetLastWriteTimeUtc(path), CompletedUtc = Now
+                });
+                return new()
+                {
+                    Key = ModelDiscoveryIdentity.Key(repo, revision, file), RepoId = repo, Revision = revision,
+                    RepoFilePath = file, PinnedUrl = pinned, DeclaredSizeBytes = bytes.Length, DeclaredSha256 = digest,
+                    DeclaredPipelineTag = "text-generation", PublicUngatedVerified = true, DeclaredLicense = "MIT",
+                    FirstSeenUtc = Now, LastSeenUtc = Now
+                };
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("same-key")]
+    [InlineData("same-name-case")]
+    [InlineData("same-path")]
+    [InlineData("same-digest")]
+    [InlineData("over-budget")]
+    [InlineData("zero-size")]
+    public void Prepared_pair_refuses_aliases_or_unbounded_weight_reads(string scenario)
+    {
+        var first = new DiscoverSpeedTarget(new string('a', 64), new("first.gguf", "first.gguf", 32, Now),
+            "fixture/first", new string('b',40), "first.gguf", "https://fixture.invalid/first", new string('c',64));
+        var second = new DiscoverSpeedTarget(new string('d', 64), new("second.gguf", "second.gguf", 32, Now),
+            "fixture/second", new string('e',40), "second.gguf", "https://fixture.invalid/second", new string('f',64));
+        second = scenario switch
+        {
+            "same-key" => second with { CandidateKey = first.CandidateKey },
+            "same-name-case" => second with { LocalFile = second.LocalFile with { FileName = first.LocalFile.FileName.ToUpperInvariant() } },
+            "same-path" => second with { LocalFile = second.LocalFile with { FilePath = first.LocalFile.FilePath } },
+            "same-digest" => second with { Sha256 = first.Sha256 },
+            "over-budget" => second with { LocalFile = second.LocalFile with { SizeBytes = CandidatePreparedEvidencePair.MaximumAggregateBytes } },
+            _ => second with { LocalFile = second.LocalFile with { SizeBytes = 0 } }
+        };
+        Assert.Null(CandidatePreparedEvidencePair.Capture(first, second, Peer, "fixture-digest"));
+    }
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     [Fact]

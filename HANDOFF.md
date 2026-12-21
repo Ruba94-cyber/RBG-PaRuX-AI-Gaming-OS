@@ -1,3 +1,9 @@
+## 2026-12-21 — Review two independent saved model preparation observations
+
+The explicit Advanced Text chooser binds two distinct eligible installed Standard files to the existing prepared-evidence read on the same attested Core. No passive byte reads, candidate load, download, evaluation, recommendation or adoption are added. The cancellable joined view preserves separate time-bound historical observations and cannot infer a winner; the approved combined input is bounded to 16 GiB and 32 seconds. Replayed 77 actual-source checks with two durable synthetic records and inert view transport, including 48 exact inherited regressions. Native Windows, real model weights, Core transport, large-file responsiveness and GPU: NOT RUN.
+
+Integration parent 891b68a8.
+
 ## 2026-12-21 — Retry an exact Create video result only before the destination is touched
 
 The existing same-visit Check and Save path for a completed original inline video can retry an attested transient read only before destination admission. An exclusive attempt is permanently spent at the first possible path, quota or stage access, including a failed open; the unchanged held-file and publication checks still apply. Changed peer, retirement or ordinary save cannot re-enable it. Replayed 65 actual-source callbacks and saver checks using inert transport and disposable Linux fixture files (59 of 63 on the prior compatible replay). Native Windows handles, WinUI, live Core and GPU: NOT RUN.

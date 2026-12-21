@@ -2315,6 +2315,7 @@ namespace PaRuX.Views
                 return;
             }
 
+            AddPreparedEvidencePairReview();
             string filter = _candidateFilter.Text.Trim();
             ModelCandidatePaging.Page page = _candidatePaging.Build(_discoveryCatalog.Candidates, filter, _cohortFilter,
                 _catalogStale ? null : _discoveryCatalog, DateTime.UtcNow);

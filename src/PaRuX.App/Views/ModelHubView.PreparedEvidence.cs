@@ -24,6 +24,7 @@ namespace PaRuX.Views
         private void RetirePreparedEvidenceView()
         {
             _preparedEvidenceViewEpoch++;
+            _preparedPairVisit = null;
             if (_preparedEvidenceStopButton is { } stop) stop.Visibility = Visibility.Collapsed;
             _preparedEvidenceStopButton = null;
             _preparedEvidenceRequest?.Retire();
@@ -93,7 +94,7 @@ namespace PaRuX.Views
             Button check, Button cancel, TextBlock status)
         {
             // No startup, refresh or polling path may dispatch this bounded byte read.
-            if (_preparedEvidenceRequest is not null || cardEpoch != _preparedEvidenceCardsEpoch
+            if (_preparedPairVisit is not null || _preparedEvidenceRequest is not null || cardEpoch != _preparedEvidenceCardsEpoch
                 || _refreshBusy || _activeTab != ModelHubTab.Text
                 || !IsLoaded || Visibility != Visibility.Visible || !status.IsLoaded
                 || GetPreparedEvidenceReview(review.File.CandidateKey) != review

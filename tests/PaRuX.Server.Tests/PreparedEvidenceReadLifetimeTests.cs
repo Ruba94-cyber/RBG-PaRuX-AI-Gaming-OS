@@ -72,6 +72,24 @@ public sealed class PreparedEvidenceReadLifetimeTests
         Assert.Contains("status.Text = refreshCore;", view[changed..display]);
     }
 
+    [Fact]
+    public void Prepared_pair_is_an_explicit_read_only_review_with_exact_selection_and_core_fences()
+    {
+        string view = Source("Views", "ModelHubView.PreparedEvidencePair.cs");
+        Assert.Contains("trigger.Click += async (_, _) => await ReviewPreparedEvidencePairAsync", view);
+        Assert.Contains("SelectedIndex = -1", view);
+        Assert.Contains("chooserRevision == acceptedChooserRevision", view);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == core", view);
+        Assert.Contains("TimeSpan.FromSeconds(32)", view);
+        int consent = view.IndexOf("await dialog.ShowAsync() != ContentDialogResult.Primary", StringComparison.Ordinal);
+        int dispatch = view.IndexOf("ReadPreparedCandidateEvaluationAsync(selection, peer, ct)", StringComparison.Ordinal);
+        Assert.True(consent >= 0 && dispatch > consent);
+        Assert.Contains("ReadAsync(policy, OwnsRead", view[consent..dispatch]);
+        Assert.Contains("if (!OwnsRead())", view[dispatch..]);
+        foreach (string forbidden in new[] { "DownloadAsync", "UseCandidateInChat", "EnsureStarted", "StartCandidateEvaluation" })
+            Assert.DoesNotContain(forbidden, view);
+    }
+
     private static string Source(string folder, string file)
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
