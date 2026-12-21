@@ -52,6 +52,61 @@ public sealed class SimpleManualAdoptionReviewTests
         ReviewedPublisherPin = new(Digest, 1024), RecommendationProofStatus = "available", RecommendationProofWitness = Witness
     };
 
+    [Theory]
+    [InlineData("fresh", true)]
+    [InlineData("legacy", false)]
+    [InlineData("no-witness", false)]
+    [InlineData("no-speed", false)]
+    [InlineData("unverified-speed", false)]
+    [InlineData("same-reference-bytes", false)]
+    [InlineData("wrong-returned-pin", false)]
+    [InlineData("changed-peer", false)]
+    [InlineData("changed-job", false)]
+    [InlineData("changed-generation", false)]
+    [InlineData("expired-before-dialog", false)]
+    [InlineData("expired-after-dialog", false)]
+    [InlineData("wrong-now-clock", false)]
+    public void Advanced_approval_can_dispatch_only_its_displayed_measured_pair(string test, bool authorized)
+    {
+        var pair = new CandidateUtilityPairReview(File.File, Peer, Job, Completed.StartedUtc, Completed.CompletedUtc);
+        var request = new CandidateUtilityComparisonRequest(Candidate, File.File.LocalFile.FileName)
+        {
+            IncludeRecommendationProofWitness = true, ReviewedPublisherSha256 = Digest, ReviewedPublisherSizeBytes = 1024
+        };
+        var comparison = Pair();
+        var state = Ready();
+        string? protocol = ReviewedProofPromotionRequest.ProtocolV1;
+        switch (test)
+        {
+            case "legacy": protocol = null; break;
+            case "no-witness": comparison = comparison with { RecommendationProofWitness = null }; break;
+            case "no-speed": comparison = comparison with { DecodeSpeed = null }; break;
+            case "unverified-speed": comparison = comparison with { DecodeSpeed = comparison.DecodeSpeed! with { Order = "invalid" } }; break;
+            case "same-reference-bytes": comparison = comparison with
+            { RecommendationProofWitness = Witness with { ReferencePublisherPin = new(Digest, 1024) } }; break;
+            case "wrong-returned-pin": comparison = comparison with { ReviewedPublisherPin = new(new string('3', 64), 1024) }; break;
+        }
+        var consent = AdvancedReviewedPairPromotion.Capture(pair, request, comparison, state, protocol,
+            test == "expired-before-dialog" ? Clock.AddMinutes(3) : Clock);
+        var current = test switch
+        {
+            "changed-peer" => pair with { Peer = new(new Uri("http://localhost:7144"), "fixture", 10, 2, 6, "fake", "fake") },
+            "changed-job" => pair with { JobId = new string('4', 32) },
+            _ => pair
+        };
+        var result = consent?.CreateRequest(current, test == "changed-generation" ? state with { Generation = 21 } : state,
+            test == "expired-after-dialog" ? Clock.AddMinutes(3)
+            : test == "wrong-now-clock" ? Clock.ToOffset(TimeSpan.FromHours(1)) : Clock);
+        Assert.Equal(authorized, result is not null);
+        if (result is not null)
+        {
+            Assert.True(result.Confirmed);
+            Assert.Equal(19, result.ExpectedGeneration);
+            Assert.Equal(Witness, result.Comparison);
+            Assert.Equal(new CandidateEvaluationReviewedPublisherPin(Revision, Digest, 1024), result.Challenger);
+        }
+    }
+
     private sealed class Fixture
     {
         internal WorkflowQueueIdentity? Observed = Peer;

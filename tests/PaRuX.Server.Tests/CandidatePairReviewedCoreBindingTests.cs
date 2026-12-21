@@ -12,7 +12,9 @@ public sealed class CandidatePairReviewedCoreBindingTests
         Assert.Contains("pairPeer = shortlistMatchingKeys is null ? TryGetShortlistInventoryPeer()", comparison);
         Assert.Contains("OwnsReviewedPairPeer(pairPeer)", comparison);
         Assert.Contains("CompareCandidateUtilityAsync(request, pairPeer!, ct)", comparison);
-        Assert.Contains("ReadReviewedCandidateRecommendationStatusAsync(pairPeer!, ct)", comparison);
+        Assert.Contains("ReadSimpleManualAdoptionStatusAsync(pairPeer!, ct)", comparison);
+        RequireOrder(comparison, "IncludeRecommendationProofWitness = reviewedCapability", "CompareCandidateUtilityAsync(request, pairPeer!, ct)",
+            "ReadReviewedProofPromotionCapabilityAsync(pairPeer!, ct)", "AdvancedReviewedPairPromotion.Capture(");
         Assert.Contains("pairReview?.Peer != pairPeer", comparison);
         Assert.Contains("OwnsReviewedPairPeer(pairReview.Peer)", comparison);
         Assert.Contains("CaptureUtilityPairReview(candidateKey) == pairReview", comparison);
@@ -37,13 +39,18 @@ public sealed class CandidatePairReviewedCoreBindingTests
         string promote = Between(view, "private async Task PromoteCandidateAsync(", "private async Task RollbackRecommendationAsync(");
         RequireOrder(promote, "await ConfirmRecommendationTransitionAsync(confirm)",
             "_recommendationStatus != status || !OwnsReviewedPairPeer(reviewed.Peer)", "await RunRecommendationTransitionAsync");
-        Assert.Contains("reviewedPin), reviewed.Peer, CancellationToken.None), reviewedCore: reviewed.Peer", promote);
+        RequireOrder(promote, "ReferenceEquals(currentProof, displayed)", "displayed.CreateRequest(current, status, dispatchAt)",
+            "PromoteReviewedProofAsync(exact, reviewed.Peer, CancellationToken.None)");
+        Assert.DoesNotContain("PromoteCandidateRecommendationAsync(", promote);
+        Assert.DoesNotContain("ForReviewedFile(", promote);
         Assert.Contains("_measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)", promote);
 
         string transition = Between(view, "private async Task RunRecommendationTransitionAsync(", "private async Task IgnoreCandidateAsync(");
         Assert.Equal(1, transition.Split("await send()", StringSplitOptions.None).Length - 1);
         RequireOrder(transition, "else observed = await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(reviewedCore,",
             "if (reviewedCore is not null && !ReviewCoreStillOwned())", "receipt = null;", "observed = null;",
+            "ReadPreviouslyConfirmedStoredRecommendationAsync(",
+            "if (!exactStored || !expected.IsFreshAt(DateTimeOffset.UtcNow)) receipt = null;",
             "_recommendationStatus = observed;");
     }
 

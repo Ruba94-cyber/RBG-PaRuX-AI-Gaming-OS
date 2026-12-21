@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind Advanced manual promotion to the exact measured pair
+
+The actual linked Advanced click/dialog replay passed 9/9 versus 2/9 exact prior. Helper and Contracts checks passed 13/13, and actual proof-bound ASP.NET endpoint/delegate checks passed 29/29 with inert runtime. Stale ledger/reference cannot reach the writer; exact fresh proof reaches it once. Eight C# sources were parsed. Windows/WinUI, RTX, real inference/promotion and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.
+
+Integration parent 4ebd02ce.
+
 ## 2026-12-21 — Attribute fixed offline checks in named Corporate security history
 
 Actual linked SQLite/session/endpoint-delegate replay passed 233/233 before exact affected-row tightening; the final patch passed 7/7 focused cases. The comparable exact-prior route group passed 50/56, failing all six new route cases. Cross-account/role history, session and vault retirement, SQL failure and retention were covered. Twelve sources parsed. Native Windows, WinUI, ACL/DPAPI, real model use, backup/restore, HTTP socket and the whole solution were NOT RUN. Corporate access and audit stays PARTIAL.

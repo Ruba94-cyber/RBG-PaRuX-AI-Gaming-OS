@@ -110,6 +110,7 @@ public sealed class ReviewedProofPromotionEndpointTests
     [Theory]
     [InlineData("wrong-witness", "promotion_reviewed_proof_changed")]
     [InlineData("fresh-other-proof", "promotion_reviewed_proof_changed")]
+    [InlineData("fresh-other-reference", "promotion_reviewed_proof_changed")]
     [InlineData("negative", "promotion_reviewed_proof_changed")]
     [InlineData("policy", "promotion_reviewed_proof_changed")]
     [InlineData("snapshot", "promotion_reviewed_proof_changed")]
@@ -122,7 +123,19 @@ public sealed class ReviewedProofPromotionEndpointTests
         var proof = Proof();
         var request = Request(proof);
         if (change == "wrong-witness") request = request with { Comparison = request.Comparison with { ProofSha256 = new('e', 64) } };
-        var source = new ProofSource(change == "fresh-other-proof" ? Rehash(proof with { EvidenceLedgerSha256 = new('9', 64) }) : proof)
+        var fresh = change switch
+        {
+            "fresh-other-proof" => Rehash(proof with { EvidenceLedgerSha256 = new('9', 64) }),
+            "fresh-other-reference" => Rehash(proof with
+            {
+                Incumbent = proof.Incumbent with
+                {
+                    Identity = proof.Incumbent.Identity with { CandidateKey = new('8', 64), LocalSha256 = new('7', 64) }
+                }
+            }),
+            _ => proof
+        };
+        var source = new ProofSource(fresh)
         {
             Positive = change != "negative", SnapshotCurrent = change != "snapshot", PolicyCurrent = change != "policy"
         };

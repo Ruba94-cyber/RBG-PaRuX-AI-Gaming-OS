@@ -140,6 +140,7 @@ namespace PaRuX.Views
 #endif
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, CandidateUtilityPairReview> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, AdvancedReviewedPairPromotion> _advancedPairPromotions = new(StringComparer.Ordinal);
         private readonly CandidateMeasuredShortlistVisit _measuredShortlistVisit = new();
         private readonly Dictionary<string, string> _candidateMeasuredShortlistMessages = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer, string? Leader,
@@ -1094,6 +1095,7 @@ namespace PaRuX.Views
                 _candidateUtilityResultMessages.Clear();
                 ClearMeasuredShortlistDisplays();
                 _candidateUtilityPairTargets.Clear();
+                _advancedPairPromotions.Clear();
                 var reviewedInventory = installedTask.Result;
                 _managedModels = reviewedInventory.Models;
                 _discoverReviewedInventory = reviewedInventory.Peer is { } peer ? (_managedModels, peer) : null;
@@ -1554,6 +1556,7 @@ namespace PaRuX.Views
                         _candidateUtilityResultMessages.Clear();
                         ClearMeasuredShortlistDisplays();
                         _candidateUtilityPairTargets.Clear();
+                        _advancedPairPromotions.Clear();
                         _candidateUtilityStateVersion++;
                         RenderCandidateUtilityPolicyStatus();
                         RenderCandidates();
@@ -1619,6 +1622,7 @@ namespace PaRuX.Views
                 _candidateUtilityResultMessages.Clear();
                 ClearMeasuredShortlistDisplays();
                 _candidateUtilityPairTargets.Clear();
+                _advancedPairPromotions.Clear();
                 _candidateUtilityStateVersion++;
                 _status.Text = StartItalian
                     ? "Criteri di confronto candidati reimpostati. Nessuna soglia ripristinata o dedotta; nessun modello o instradamento modificato."
@@ -1690,6 +1694,7 @@ namespace PaRuX.Views
             _candidateUtilityResultMessages.Clear();
             ClearMeasuredShortlistDisplays();
             _candidateUtilityPairTargets.Clear();
+            _advancedPairPromotions.Clear();
             _candidatePromotable.Clear();
         }
 
@@ -1906,7 +1911,9 @@ namespace PaRuX.Views
         private async Task RefreshCandidateCatalogAsync()
         {
             InvalidateExplicitDiscovery();
+            InvalidateCandidateUtilityComparisons();
             SetBusy(true, StartItalian ? "Aggiornamento dei metadati pubblici dei modelli…" : "Refreshing public model metadata…");
+            RenderCandidates();
             string outcomeMessage;
             try
             {
@@ -2642,10 +2649,18 @@ namespace PaRuX.Views
                             await CompareCandidateUtilityAsync(candidate.Key, matchingCandidateKeys, trendingShortlist);
                     };
                     actions.Children.Add(shortlist);
-                    if (_candidatePromotable.Contains(candidate.Key) && reviewedPairTarget is not null
+                    bool fixturePromotion = false;
+#if DEBUG
+                    fixturePromotion = _debugPromotionStatus is not null && ReferenceEquals(_recommendationStatus, _debugPromotionStatus)
+                        && candidate.Key == new string('a', 64);
+#endif
+                    if ((fixturePromotion || (CanReviewAdvancedPromotion(candidate.Key)
+                        && _candidatePromotable.Contains(candidate.Key) && reviewedPairTarget is not null
                         && _candidateUtilityPairTargets.TryGetValue(candidate.Key, out var comparedTarget)
                         && CaptureUtilityPairReview(candidate.Key, requireNewReviewAdmission: false) == comparedTarget
-                        && comparedTarget.Target == reviewedPairTarget && TryGetShortlistInventoryPeer() == comparedTarget.Peer && _recommendationStatus is { CanPromote: true }
+                        && comparedTarget.Target == reviewedPairTarget && TryGetShortlistInventoryPeer() == comparedTarget.Peer
+                        && _advancedPairPromotions.TryGetValue(candidate.Key, out var proofReview)
+                        && proofReview.CreateRequest(comparedTarget, _recommendationStatus, DateTimeOffset.UtcNow) is not null))
                         && CandidateManagedFileName(candidate) is { } promoteFile)
                     {
                         var promote = new Button
@@ -2656,8 +2671,19 @@ namespace PaRuX.Views
                         AutomationProperties.SetAutomationId(promote, "ModelHub_CandidatePromote_" + candidate.Key);
                         promote.Click += async (_, _) =>
                         {
-                            if (comparisonScope == _candidateUtilityStateVersion)
-                                await PromoteCandidateAsync(candidate.Key, promoteFile);
+                            if (comparisonScope != _candidateUtilityStateVersion) return;
+#if DEBUG
+                            if (fixturePromotion)
+                            {
+                                // FlaUI can rehearse the consent dialog, but this fixture path
+                                // cannot build or send any proof-bound or legacy mutation.
+                                if (_debugPromotionStatus is not null && ReferenceEquals(_recommendationStatus, _debugPromotionStatus)
+                                    && !_recommendationTransitionInFlight)
+                                    _ = await ConfirmRecommendationTransitionAsync(BuildAdvancedPromotionConfirmation(null));
+                                return;
+                            }
+#endif
+                            await PromoteCandidateAsync(candidate.Key, promoteFile);
                         };
                         actions.Children.Add(promote);
                     }
@@ -3427,6 +3453,7 @@ namespace PaRuX.Views
             if (!_candidateUtilityPairTargets.TryGetValue(candidateKey, out var recorded)) return true;
             if (CaptureUtilityPairReview(candidateKey, requireNewReviewAdmission: false) == recorded) return true;
             _candidateUtilityPairTargets.Remove(candidateKey);
+            _advancedPairPromotions.Remove(candidateKey);
             _candidateUtilityResultMessages.Remove(candidateKey);
             _candidatePromotable.Remove(candidateKey);
             return false;
@@ -3470,6 +3497,7 @@ namespace PaRuX.Views
             _candidateMeasuredShortlistMessages.Remove(candidateKey);
             _candidateMeasuredShortlistScopes.Remove(candidateKey);
             _candidateUtilityPairTargets.Remove(candidateKey);
+            _advancedPairPromotions.Remove(candidateKey);
             if (pairReview is not null)
                 _candidateUtilityPairTargets[candidateKey] = pairReview;
             _candidatePromotable.Remove(candidateKey);
@@ -3601,7 +3629,8 @@ namespace PaRuX.Views
                 var request = new CandidateUtilityComparisonRequest(candidateKey, reviewedPairTarget!.LocalFile.FileName)
                 {
                     ReviewedPublisherSha256 = reviewedPairTarget.Sha256,
-                    ReviewedPublisherSizeBytes = reviewedPairTarget.LocalFile.SizeBytes
+                    ReviewedPublisherSizeBytes = reviewedPairTarget.LocalFile.SizeBytes,
+                    IncludeRecommendationProofWitness = reviewedCapability == CandidateEvaluationScope.GeneralChatCapability
                 };
                 CandidateUtilityComparisonResponse? response = await CandidateUtilityReadFence.ReadAsync(
                     ct => ModelDownloadClient.Current.CompareCandidateUtilityAsync(request, pairPeer!, ct),
@@ -3660,11 +3689,30 @@ namespace PaRuX.Views
                     try
                     {
                         CandidateRecommendationStatusResponse? recommendation = await CandidateUtilityReadFence.ReadAsync(
-                            ct => ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(pairPeer!, ct),
+                            ct => ModelDownloadClient.Current.ReadSimpleManualAdoptionStatusAsync(pairPeer!, ct),
                             originalScope, IsCurrentComparison);
                         if (recommendation == null || !IsCurrentComparison()) return;
                         _recommendationStatus = recommendation;
-                        if (recommendation.CanPromote) _candidatePromotable.Add(candidateKey);
+                        string? protocol = response.RecommendationProofWitness is null ? null
+                            : await CandidateUtilityReadFence.ReadAsync(
+                                ct => ModelDownloadClient.Current.ReadReviewedProofPromotionCapabilityAsync(pairPeer!, ct),
+                                originalScope, IsCurrentComparison);
+                        if (!IsCurrentComparison()) return;
+                        var prepared = CanReviewAdvancedPromotion(candidateKey)
+                            ? AdvancedReviewedPairPromotion.Capture(pairReview!, request, response,
+                                recommendation, protocol, DateTimeOffset.UtcNow)
+                            : null;
+                        if (prepared is not null)
+                        {
+                            _advancedPairPromotions[candidateKey] = prepared;
+                            _candidatePromotable.Add(candidateKey);
+                        }
+                        else if (request.IncludeRecommendationProofWitness && recommendation.CanPromote)
+                        {
+                            _candidateUtilityResultMessages[candidateKey] += StartItalian
+                                ? " Per adottare il modello serve un confronto misurato e verificato di entrambi i modelli su questo Core."
+                                : " Adoption requires a verified measured comparison of both models on this Core.";
+                        }
                     }
                     catch (Exception)
                     {
@@ -3696,6 +3744,7 @@ namespace PaRuX.Views
 
 #if DEBUG
         private CandidateRecommendationStatusResponse? _debugRollbackStatus;
+        private CandidateRecommendationStatusResponse? _debugPromotionStatus;
 
         private void SimulateRecommendationFixture(bool canPromote, bool canRollback)
         {
@@ -3712,7 +3761,9 @@ namespace PaRuX.Views
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new(new string('d', 64), 1024))
                 };
             _debugRollbackStatus = canRollback ? _recommendationStatus : null;
+            _debugPromotionStatus = canPromote ? _recommendationStatus : null;
             _candidatePromotable.Clear();
+            _advancedPairPromotions.Clear();
             if (canPromote || !canRollback) _candidatePromotable.Add(key);
             RenderCandidates();
         }
@@ -3727,42 +3778,67 @@ namespace PaRuX.Views
             finally { _recommendationTransitionInFlight = false; }
         }
 
-        private async Task PromoteCandidateAsync(string candidateKey, string managedFileName)
-        {
-            if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
-                || _candidateUtilityCompareInFlight.Count > 0
-                || _recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status
-                || !_candidatePromotable.Contains(candidateKey)
-                || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out var reviewed)
-                || reviewed.Target.LocalFile.FileName != managedFileName || CaptureUtilityPairReview(candidateKey) != reviewed
-                || !OwnsReviewedPairPeer(reviewed.Peer)) return;
-            var reviewedPin = new CandidateUtilityReviewedPublisherPin(reviewed.Target.Sha256, reviewed.Target.LocalFile.SizeBytes);
-            long comparisonScope = _candidateUtilityStateVersion;
-            object reviewVisit = _measuredShortlistVisit.Capture();
-            var confirm = new ContentDialog
+        private bool CanReviewAdvancedPromotion(string candidateKey) => !_refreshBusy && !_catalogStale
+            && _busy.Visibility != Visibility.Visible && !_candidateJobHistoryRefreshFailed && !_candidateStatusRefreshFailures.Contains(candidateKey);
+
+        private ContentDialog BuildAdvancedPromotionConfirmation(AdvancedReviewedPairPromotion? displayed) =>
+            new ContentDialog
             {
                 Title = StartItalian ? "Rendere questo il modello consigliato per la Chat?" : "Make this the recommended model for Chat?",
-                Content = StartItalian
+                Content = (StartItalian
                     ? "La modalità automatica (Bilanciata, Standard) preferirà questo modello. Il modello attualmente in esecuzione viene sostituito ed è possibile tornare a quello precedente. Le tue scelte personali dei modelli non vengono mai modificate e nulla viene promosso a meno che tutti i controlli continuino a riuscire."
                     : "Automatic mode (Balanced, Standard) will prefer this model. The model running now is replaced, and you can go back"
-                        + " to the previous one. Your own model choices are never changed, and nothing is promoted unless every check still passes.",
+                             + " to the previous one. Your own model choices are never changed, and nothing is promoted unless every check still passes.")
+                    + (displayed is null ? string.Empty
+                        : "\n\n" + (StartItalian ? "Modello di riferimento verificato: " : "Verified reference model: ")
+                            + displayed.Witness.ReferenceManagedFileName + ". "
+                            + ModelDiscoverPolicy.VerifiedPairSpeedText(displayed.Speed, DateTimeOffset.UtcNow, StartItalian)),
                 PrimaryButtonText = StartItalian ? "Rendi consigliato" : "Make recommended",
                 CloseButtonText = StartItalian ? "Non ora" : "Not now",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
+
+        private async Task PromoteCandidateAsync(string candidateKey, string managedFileName)
+        {
+            if (!IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode || _activeTab != ModelHubTab.Text
+                || !CanReviewAdvancedPromotion(candidateKey) || _candidateUtilityCompareInFlight.Count > 0
+                || _recommendationTransitionInFlight || _recommendationStatus is not { CanPromote: true } status
+                || !_candidatePromotable.Contains(candidateKey)
+                || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out var reviewed)
+                || reviewed.Target.LocalFile.FileName != managedFileName || CaptureUtilityPairReview(candidateKey) != reviewed
+                || !OwnsReviewedPairPeer(reviewed.Peer)
+                || !_advancedPairPromotions.TryGetValue(candidateKey, out var displayed)
+                || displayed.CreateRequest(reviewed, status, DateTimeOffset.UtcNow) is null) return;
+            long comparisonScope = _candidateUtilityStateVersion;
+            object reviewVisit = _measuredShortlistVisit.Capture();
+            var confirm = BuildAdvancedPromotionConfirmation(displayed);
             if (!await ConfirmRecommendationTransitionAsync(confirm)
                 || !IsLoaded || Visibility != Visibility.Visible || !_isAdvancedMode
                 || !_measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)
-                || _candidateUtilityCompareInFlight.Count > 0
+                || !CanReviewAdvancedPromotion(candidateKey) || _candidateUtilityCompareInFlight.Count > 0
                 || comparisonScope != _candidateUtilityStateVersion || !_candidatePromotable.Contains(candidateKey)
                 || !_candidateUtilityPairTargets.TryGetValue(candidateKey, out var current)
                 || current != reviewed || CaptureUtilityPairReview(candidateKey) != reviewed
-                || _recommendationStatus != status || !OwnsReviewedPairPeer(reviewed.Peer)) return;
+                || _recommendationStatus != status || !OwnsReviewedPairPeer(reviewed.Peer)
+                || !_advancedPairPromotions.TryGetValue(candidateKey, out var currentProof)
+                || !ReferenceEquals(currentProof, displayed)) return;
+            DateTimeOffset dispatchAt = DateTimeOffset.UtcNow;
+            if (displayed.CreateRequest(current, status, dispatchAt) is not { } exact)
+            {
+                _advancedPairPromotions.Remove(candidateKey);
+                _candidatePromotable.Remove(candidateKey);
+                _candidateUtilityResultMessages[candidateKey] = StartItalian
+                    ? "Confronto scaduto. Ripeti il confronto prima di adottare il modello."
+                    : "Comparison expired. Compare again before adopting the model.";
+                RenderCandidates();
+                return;
+            }
+            var expectedStored = new ReviewedProofStoredObservationRequest(exact.ExpectedGeneration, exact.CandidateKey,
+                exact.ManagedFileName, exact.Challenger, exact.Comparison, dispatchAt);
             await RunRecommendationTransitionAsync(candidateKey, status.Generation,
-                () => ModelDownloadClient.Current.PromoteCandidateRecommendationAsync(
-                    PromoteCandidateRecommendationRequest.ForReviewedFile(candidateKey, managedFileName, status.Generation,
-                        reviewedPin), reviewed.Peer, CancellationToken.None), reviewedCore: reviewed.Peer);
+                () => ModelDownloadClient.Current.PromoteReviewedProofAsync(exact, reviewed.Peer, CancellationToken.None),
+                reviewedCore: reviewed.Peer, advancedExpectedProof: expectedStored);
         }
 
         private async Task RollbackRecommendationAsync(RecommendationRollbackReview reviewed)
@@ -3946,8 +4022,13 @@ namespace PaRuX.Views
 
         private async Task RunRecommendationTransitionAsync(string? candidateKey, long reviewedGeneration,
             Func<Task<CandidateRecommendationTransitionResponse>> send, bool showRollbackResult = false,
-            WorkflowQueueIdentity? reviewedCore = null, Func<bool>? withdrawalVisitCurrent = null)
+            WorkflowQueueIdentity? reviewedCore = null, Func<bool>? withdrawalVisitCurrent = null,
+            ReviewedProofStoredObservationRequest? advancedExpectedProof = null)
         {
+            object reviewVisit = _measuredShortlistVisit.Capture();
+            bool OwnsAdvancedReview() => advancedExpectedProof is null || IsLoaded && Visibility == Visibility.Visible
+                && _isAdvancedMode && _measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)
+                && reviewedCore is not null && OwnsReviewedPairPeer(reviewedCore);
             _recommendationTransitionInFlight = true;
             RenderCandidates();
             long view = _candidateUtilityStateVersion;
@@ -3963,6 +4044,8 @@ namespace PaRuX.Views
                     try
                     {
                         if (reviewedCore is null) observed = await ModelDownloadClient.Current.ReadRunningCandidateRecommendationStatusAsync();
+                        else if (advancedExpectedProof is not null) observed = await ModelDownloadClient.Current
+                            .ReadSimpleManualAdoptionStatusAsync(reviewedCore, CancellationToken.None);
                         else observed = await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(reviewedCore, CancellationToken.None);
                     }
                     catch (Exception) { /* Passive status may also be unavailable. */ }
@@ -3979,20 +4062,51 @@ namespace PaRuX.Views
                     receipt = null;
                     observed = null;
                 }
+                if (!OwnsAdvancedReview()) return;
+                if (advancedExpectedProof is { } expected && receipt?.Outcome == "Committed")
+                {
+                    bool exactStored = false;
+                    try
+                    {
+                        if (observed is { State: "Active" } && observed.Generation == receipt.Generation
+                            && observed.ActiveCandidateKey == expected.CandidateKey
+                            && observed.ActiveManagedFileName == expected.ManagedFileName
+                            && observed.ActiveRevision == expected.Challenger.Revision
+                            && observed.ExactReadbackProtocol == CandidateRecommendationStatusResponse.ExactReadbackProtocolV1
+                            && observed.ActivePublisherPin == new CandidateUtilityReviewedPublisherPin(
+                                expected.Challenger.Sha256, expected.Challenger.SizeBytes)
+                            && expected.IsFreshAt(DateTimeOffset.UtcNow))
+                            exactStored = await ModelDownloadClient.Current.ReadPreviouslyConfirmedStoredRecommendationAsync(
+                                reviewedCore!, expected, CancellationToken.None);
+                    }
+                    catch (Exception) { }
+                    if (!IsLoaded || view != _candidateUtilityStateVersion || !OwnsAdvancedReview()) return;
+                    if (!exactStored || !expected.IsFreshAt(DateTimeOffset.UtcNow)) receipt = null;
+                }
                 _recommendationStatus = observed;
                 bool withdrawal = candidateKey is null;
-                string message = RecommendationTransitionNotice.Build(receipt, observed, reviewedGeneration,
-                    withdrawal, StartItalian, DescribeWithdrawalBlock);
+                bool expiredProof = advancedExpectedProof is not null
+                    && receipt is { Outcome: "Refused", RuntimeRestored: null,
+                        ReasonCode: "promotion_reviewed_proof_changed" or "promotion_reviewed_proof_unavailable" }
+                    && receipt.Generation == reviewedGeneration;
+                string message = expiredProof
+                    ? StartItalian
+                        ? "Core non ha confermato il confronto esaminato. Ripeti il confronto; non è stato adottato alcun modello."
+                        : "Core could not confirm the reviewed comparison. Compare again; no model was adopted."
+                    : RecommendationTransitionNotice.Build(receipt, observed, reviewedGeneration,
+                        withdrawal, StartItalian, DescribeWithdrawalBlock);
                 if (candidateKey is null) _recommendationWithdrawalMessage = message;
                 else if (showRollbackResult) _recommendationRollbackMessage = message;
                 else
                 {
                     _candidateUtilityPairTargets.Remove(candidateKey);
+                    _advancedPairPromotions.Remove(candidateKey);
                     _candidateMeasuredShortlistScopes.Remove(candidateKey);
                     _candidateMeasuredShortlistMessages.Remove(candidateKey);
                     _candidateUtilityResultMessages[candidateKey] = message;
                 }
                 _candidatePromotable.Clear();
+                _advancedPairPromotions.Clear();
             }
             finally
             {
@@ -5386,6 +5500,7 @@ namespace PaRuX.Views
             _candidateUtilityResultMessages.Clear();
             ClearMeasuredShortlistDisplays();
             _candidateUtilityPairTargets.Clear();
+            _advancedPairPromotions.Clear();
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();
             _status.Text = fixtureIgnored

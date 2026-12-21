@@ -240,19 +240,21 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         verifiedAt.Offset == TimeSpan.Zero && now.Offset == TimeSpan.Zero &&
         verifiedAt > DateTimeOffset.UnixEpoch && verifiedAt <= now && now - verifiedAt <= ReviewLifetime;
 
-    private static bool Ready(CandidateRecommendationStatusResponse? state) => state is
+    internal static bool Ready(CandidateRecommendationStatusResponse? state) => state is
         { CanPromote: true, GamingActive: false, ManualPinReason: null, State: "None" or "Active" or "Historical" }
         && state.Generation >= 0 && state.Generation <= long.MaxValue - 2
         && (state.State == "Active" ? state.ActivePublisherPin?.IsValid() == true : state.ActivePublisherPin is null);
 
-    private bool ValidWitness(CandidatePairRecommendationProofWitness witness) =>
+    private bool ValidWitness(CandidatePairRecommendationProofWitness witness) => ValidWitness(File, witness);
+
+    internal static bool ValidWitness(DiscoverSpeedTarget file, CandidatePairRecommendationProofWitness witness) =>
         CandidateUtilityReviewedPublisherPin.IsCanonical(witness.ProofSha256, 1)
         && CandidateUtilityReviewedPublisherPin.IsCanonical(witness.ReferenceCandidateKey, 1)
-        && witness.ReferenceCandidateKey != File.CandidateKey
-        && witness.ReferencePublisherPin is { } reference && reference.IsValid() && reference.Sha256 != File.Sha256
+        && witness.ReferenceCandidateKey != file.CandidateKey
+        && witness.ReferencePublisherPin is { } reference && reference.IsValid() && reference.Sha256 != file.Sha256
         && ModelRevisionIdentity.Normalize(witness.ReferenceRevision) == witness.ReferenceRevision
         && witness.ReferenceRevision is { Length: 40 or 64 }
-        && !string.Equals(witness.ReferenceManagedFileName, File.LocalFile.FileName, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(witness.ReferenceManagedFileName, file.LocalFile.FileName, StringComparison.OrdinalIgnoreCase)
         && witness.ReferenceManagedFileName is { Length: > 5 and <= 240 } name
         && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && name.Trim() == name
         && !System.Linq.Enumerable.Any(name, c => char.IsControl(c) || char.IsSurrogate(c)

@@ -68,6 +68,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\PreparedEvidenceReadLifetime.cs" Link="ModelHub\PreparedEvidenceReadLifetime.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DiscoverCardLayout.cs" Link="ModelHub\DiscoverCardLayout.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityReadFence.cs" Link="Linked\CandidateUtilityReadFence.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityPairReview.cs" Link="ModelHub\CandidateUtilityPairReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleTrendingReview.cs" Link="ModelHub\SimpleTrendingReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleCandidateEvaluation.cs" Link="ModelHub\SimpleCandidateEvaluation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ColdCandidateDiagnostic.cs" Link="ModelHub\ColdCandidateDiagnostic.cs" />

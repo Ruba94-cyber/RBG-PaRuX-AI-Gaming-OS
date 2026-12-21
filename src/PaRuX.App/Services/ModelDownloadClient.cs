@@ -404,8 +404,8 @@ namespace PaRuX.Services
             ReadReviewedRecommendationAsync<CandidateRecommendationStatusResponse>(reviewedCore, HttpMethod.Get,
                 "/api/v1/models/candidate-recommendation/status", null, ct, TimeSpan.FromSeconds(5));
 
-        // The Simple path must not use a status with ambiguous, aliased or coerced
-        // exact proof fields. Legacy read-only and Advanced behavior is unchanged.
+        // Proof-bound promotion must not use a status with ambiguous, aliased or coerced
+        // exact proof fields. Legacy read-only status is unaffected.
         internal Task<CandidateRecommendationStatusResponse> ReadSimpleManualAdoptionStatusAsync(
             WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
             ReadReviewedRecommendationAsync<CandidateRecommendationStatusResponse>(reviewedCore, HttpMethod.Get,
