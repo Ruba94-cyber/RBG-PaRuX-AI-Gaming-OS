@@ -17,7 +17,7 @@ namespace PaRuX.Views
     /// The guided "Set up image generation / video generation / image editing" card of Create. It reads the server's media setup
     /// state, hides itself once everything is installed and verified, and keeps catalogue refresh separate from installation.
     /// </summary>
-    public sealed class MediaSetupCard : StackPanel
+    public sealed partial class MediaSetupCard : StackPanel
     {
         private static string T(string en, string it) => PaRuX.Services.UiText.Pick(en, it);
         private readonly string _type;
@@ -77,16 +77,26 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_button, id + "_Button");
             AutomationProperties.SetAutomationId(_refresh, id + "_RefreshCatalogue");
             AutomationProperties.SetAutomationId(_verifyMusicCheckpoint, id + "_VerifyMusicCheckpoint");
-            AutomationProperties.SetAutomationId(_locateDepthPack, id + "_LocateDepthPack");
+            AutomationProperties.SetAutomationId(_locateDepthPack,
+                id + (type == "cutout" ? "_LocateLocalCutoutModel" : "_LocateDepthPack"));
             AutomationProperties.SetAutomationId(_discoveryFeedback, id + "_DiscoveryFeedback");
             AutomationProperties.SetHelpText(_refresh, T("Checks public Hugging Face model listings without downloading a model.",
                 "Controlla gli elenchi pubblici dei modelli su Hugging Face senza scaricare un modello."));
             _refresh.Content = T("Refresh model catalogue", "Aggiorna catalogo modelli");
             _refresh.Visibility = Visibility.Collapsed;
             _refresh.Click += async (_, _) => await RefreshCatalogueAsync();
-            _locateDepthPack.Content = T("Locate existing depth model", "Trova un modello di profondità esistente");
-            AutomationProperties.SetHelpText(_locateDepthPack, MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian));
-            _locateDepthPack.Click += async (_, _) => await LocateDepthPackAsync();
+            if (type == "cutout")
+            {
+                _locateDepthPack.Content = T("Locate exact local background-removal model", "Individua il modello locale esatto per rimuovere lo sfondo");
+                AutomationProperties.SetHelpText(_locateDepthPack, MediaSetupPresenter.LocalCutoutModelInstructions(UiText.IsItalian));
+                _locateDepthPack.Click += async (_, _) => await LocateLocalCutoutModelAsync();
+            }
+            else
+            {
+                _locateDepthPack.Content = T("Locate existing depth model", "Trova un modello di profondità esistente");
+                AutomationProperties.SetHelpText(_locateDepthPack, MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian));
+                _locateDepthPack.Click += async (_, _) => await LocateDepthPackAsync();
+            }
             _button.Click += async (_, _) => await ButtonClickedAsync();
             _verifyMusicCheckpoint.Content = T("Verify local music checkpoint", "Verifica checkpoint musica locale");
             _verifyMusicCheckpoint.Click += async (_, _) => await ButtonClickedAsync(verifyMusicCheckpoint: true);
@@ -219,11 +229,14 @@ namespace PaRuX.Views
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
             _refresh.IsEnabled = canRefresh && canAct;
-            bool canLocate = MediaSetupPresenter.CanLocateLocalDepthPack(_type, status);
+            bool canLocate = _type == "cutout" ? MediaSetupPresenter.CanLocateLocalCutoutModel(_type, status)
+                : MediaSetupPresenter.CanLocateLocalDepthPack(_type, status);
             _locateDepthPack.Visibility = canLocate ? Visibility.Visible : Visibility.Collapsed;
             _locateDepthPack.IsEnabled = canLocate && canAct && !GamingManager.Current.IsActive;
             if (canLocate)
-                _detail.Text += Environment.NewLine + MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian);
+                _detail.Text += Environment.NewLine + (_type == "cutout"
+                    ? MediaSetupPresenter.LocalCutoutModelInstructions(UiText.IsItalian)
+                    : MediaSetupPresenter.LocalDepthPackInstructions(UiText.IsItalian));
             bool canVerifyMusic = MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, status);
             _verifyMusicCheckpoint.Visibility = canVerifyMusic ? Visibility.Visible : Visibility.Collapsed;
             _verifyMusicCheckpoint.IsEnabled = canVerifyMusic && canAct && !GamingManager.Current.IsActive;

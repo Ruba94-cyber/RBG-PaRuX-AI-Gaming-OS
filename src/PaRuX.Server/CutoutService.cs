@@ -18,7 +18,7 @@ public sealed class CutoutService
     private readonly SemaphoreSlim _runGate = new(1, 1);
     private (string Path, long Length, long WriteTicks)? _verifiedModel;
 
-    public CutoutService() : this(Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "cutout-studio")) { }
+    public CutoutService() : this(Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", LocalCutoutModelPin.RuntimeFolder)) { }
 
     internal CutoutService(string runtimeRoot) { _runtimeRoot = runtimeRoot; }
 

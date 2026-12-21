@@ -263,6 +263,8 @@ public sealed class MediaSetupService
         MediaSetupPlan plan = PlanFor(type, discover: discover, observeOnly: true);
         bool canImportDepth = type == "3d" && _threed is not null && !GamingHardOffWatch.MarkerActive()
             && LocalDepthPackStorage.CanImportAtManagedLocation();
+        bool canImportCutout = type == "cutout" && _cutout is not null && !plan.Ready
+            && !GamingHardOffWatch.MarkerActive() && LocalCutoutModelStorage.CanImportAtManagedLocation();
         lock (_gate)
         {
             // A run belongs to one media type; queued types report "queued", other types report only what is installed.
@@ -348,6 +350,8 @@ public sealed class MediaSetupService
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
             status.LocalDepthPackImportAvailable = canImportDepth && !status.InventoryReady
+                && status.State is ("idle" or "failed" or "cancelled" or "blocked");
+            status.LocalCutoutModelImportAvailable = canImportCutout && !_running && !status.InventoryReady
                 && status.State is ("idle" or "failed" or "cancelled" or "blocked");
             return status;
         }

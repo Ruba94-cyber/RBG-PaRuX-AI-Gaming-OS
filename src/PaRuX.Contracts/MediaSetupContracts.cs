@@ -10,6 +10,10 @@ public sealed class MediaSetupStatus
     /// <summary>This Core understands the exact Windows local depth pack import. No path or download grant.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool LocalDepthPackImportAvailable { get; set; }
+    /// <summary>The fixed managed Cutout destination is observed missing and local import is supported.
+    /// No source path, installation/launch authority, or proof of a copied file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LocalCutoutModelImportAvailable { get; set; }
     /// <summary>One pinned local music file is available for an explicit offline check, even before runtime setup.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool LocalMusicCheckpointVerificationAvailable { get; set; }

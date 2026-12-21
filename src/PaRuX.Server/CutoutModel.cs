@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -14,9 +15,9 @@ internal static class CutoutModel
     /// <summary>Commit of the repository the size and digest below were read from.</summary>
     internal const string Revision = "de15b22ba131738a16dff04aab8bdf8dc32e3ac1";
     internal const string RepositoryPath = "onnx/model.onnx";
-    internal const string FileName = "birefnet_lite.onnx";
-    internal const long Bytes = 224_005_088;
-    internal const string Sha256 = "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333";
+    internal const string FileName = LocalCutoutModelPin.FileName;
+    internal const long Bytes = LocalCutoutModelPin.Bytes;
+    internal const string Sha256 = LocalCutoutModelPin.Sha256;
     internal const string License = "MIT";
     internal const string RuntimeLicense = "MIT (onnxruntime), BSD-3 (NumPy), HPND (Pillow)";
 

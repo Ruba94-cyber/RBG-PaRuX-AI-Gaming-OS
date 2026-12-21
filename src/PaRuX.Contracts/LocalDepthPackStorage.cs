@@ -593,6 +593,65 @@ public static class LocalDepthPackStorage
         }
     }
 
+    internal static bool CanInstallFixedCutoutLeaf(string destination)
+        => string.Equals(destination, LocalCutoutModelPin.ManagedPath, StringComparison.Ordinal)
+            && IsFixedLocation(destination) && !IsSelectedPath(destination);
+
+    internal static void ImportFixedCutoutLeaf(string selected, string destination, CancellationToken ct)
+    {
+        // Use the existing no-recall Windows leases. This importer can target only the fixed Cutout leaf.
+        RequireWindows();
+        ct.ThrowIfCancellationRequested();
+        if (!CanInstallFixedCutoutLeaf(destination) || !IsOrdinaryDosPath(selected)
+            || !string.Equals(Path.GetFullPath(selected), selected, StringComparison.Ordinal)
+            || !selected.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase)
+            || Path.GetDirectoryName(selected) is not { } sourceParent
+            || Path.GetDirectoryName(destination) is not { } targetParent
+            || selected[3..].Split('\\').Any(IsReservedDatasetPathSegment)) throw InvalidLocation();
+
+        using var source = FolderLease.Open(sourceParent, createMissing: false, ct);
+        using var inputHandle = OpenExact(selected, GenericRead, ShareRead, OpenExisting, directory: false);
+        using var input = new FileStream(inputHandle, FileAccess.Read, BufferSize, isAsync: false);
+        if (!HasExactlyOneOrdinaryLink(inputHandle) || input.Length != LocalCutoutModelPin.Bytes)
+            throw InvalidLocation();
+        using var target = FolderLease.Open(targetParent, createMissing: true, ct);
+        ct.ThrowIfCancellationRequested();
+        string stagePath = Path.Combine(target.Path, ".cutout-stage-" + Guid.NewGuid().ToString("N"));
+        // Exclusive, owned once; never remove a file by name on an uncertain path.
+        using var stage = OpenExact(stagePath, GenericRead | GenericWrite | DeleteAccess, 0, CreateNew, directory: false,
+            cleanFailedExclusiveCreate: true);
+        FileStream? output = null;
+        bool published = false;
+        try
+        {
+            output = new FileStream(stage, FileAccess.ReadWrite, BufferSize, isAsync: false);
+            published = VerifyAndPublishCutoutLeaf(input, output, LocalCutoutModelPin.Asset,
+                () => HasExactlyOneOrdinaryLink(inputHandle) && HasExactlyOneOrdinaryLink(stage)
+                    && RenameWithoutReplacement(stage, destination), ct);
+            if (!published) throw InvalidLocation();
+        }
+        finally
+        {
+            if (!published) TryMarkForDeletion(stage);
+            output?.Dispose();
+        }
+    }
+
+    internal static bool VerifyAndPublishCutoutLeaf(Stream source, Stream stage, LocalDepthAsset asset,
+        Func<bool> publish, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!asset.IsLfs || asset.Length is <= 0 or > LocalCutoutModelPin.Bytes
+            || stage.Position != 0 || stage.Length != 0 || !VerifyAndCopy(source, stage, asset, ct))
+            return false;
+        if (stage is FileStream file) file.Flush(flushToDisk: true);
+        else stage.Flush();
+        stage.Position = 0;
+        if (!VerifyAndCopy(stage, null, asset, ct)) return false;
+        ct.ThrowIfCancellationRequested();
+        return publish();
+    }
+
     // Shared exact-read primitive for the preview-only dataset lane. Depth APIs and
     // their publication paths continue to use their own existing validation.
     internal static bool IsExactJsonLinesDatasetPath(string? path) =>
@@ -760,7 +819,8 @@ public static class LocalDepthPackStorage
         return true;
     }
 
-    private static SafeFileHandle OpenExact(string path, uint access, uint share, uint disposition, bool directory)
+    private static SafeFileHandle OpenExact(string path, uint access, uint share, uint disposition, bool directory,
+        bool cleanFailedExclusiveCreate = false)
     {
         uint flags = OpenNoRecall | OpenReparsePoint | (directory ? DirectoryFlags : SequentialScan);
         var handle = CreateFileW(path, access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
@@ -779,7 +839,13 @@ public static class LocalDepthPackStorage
                 throw InvalidLocation();
             return handle;
         }
-        catch { handle.Dispose(); throw; }
+        catch
+        {
+            if (cleanFailedExclusiveCreate && disposition == CreateNew && !handle.IsInvalid)
+                TryMarkForDeletion(handle); // CREATE_NEW returned this new file's own handle.
+            handle.Dispose();
+            throw;
+        }
     }
 
     internal static bool MatchesWindowsFinalPath(string expected, string actual)

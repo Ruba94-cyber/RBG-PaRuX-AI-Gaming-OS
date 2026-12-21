@@ -189,6 +189,14 @@ namespace PaRuX.Services
         public static bool CanRefreshCatalogue(string type, MediaSetupStatus status) =>
             type is "image" or "edit" or "video" or "music" or "cutout" && !status.Ready && status.State is not ("running" or "queued" or "waiting");
 
+        public static bool CanLocateLocalCutoutModel(string type, MediaSetupStatus status) =>
+            type == "cutout" && !CorporateMode.IsActive && status.LocalCutoutModelImportAvailable
+            && !status.Ready && !status.InventoryReady && status.State is ("idle" or "failed" or "cancelled" or "blocked");
+
+        public static string LocalCutoutModelInstructions(bool italian = false) => italian
+            ? "Se hai già il file BiRefNet-lite ONNX esatto, puoi copiarlo nella cartella gestita dopo una verifica del checksum. Non verrà scaricato o avviato nulla."
+            : "If you already have the exact BiRefNet-lite ONNX file, you can copy it into managed storage after checksum verification. Nothing is downloaded or started.";
+
         public static bool CanLocateLocalDepthPack(string type, MediaSetupStatus status) =>
             type == "3d" && status.LocalDepthPackImportAvailable && !status.Ready && !status.InventoryReady
             // Blocked with the explicit capability is the normal missing-depth state.

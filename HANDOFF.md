@@ -1,3 +1,9 @@
+## 2026-12-21 — Import the exact supported Cutout model from a local file
+
+The existing Cutout setup offers a separate owner-current picker and default-cancel confirmation only for the known empty managed slot. It pins the same fixed official length/hash as Core, uses existing no-recall held source/directory/copy and exact readback with exclusive no-replace publication; any refusal deletes only its owned staging. No network, probe, Core operation, load, or unrelated managed/unmanaged change. Full portable Contracts/Intelligence/Server built; ten C# syntax. 44 new controls, exact raw 200 pass plus the same 10 inherited fixture failures versus 156 pass plus the same 10; with separately fixed reflection fixture 210/210 and prior 166/166. Native Windows picker/NTFS, model/ONNX execution and GPU: NOT RUN.
+
+Integration parent ca2ec4fb.
+
 ## 2026-12-21 — Repair inherited media setup recovery fixture arity
 
 Test-only: the same ten reflection invocations passed eight parameters to an already-existing nine-parameter signature, failing identically old and new. The fixture supplies the existing null optional image receipt; no production logic or coverage is removed. Exact isolated prior suite 166/166 and candidate 210/210 with the fixture change; native NOT RUN.
