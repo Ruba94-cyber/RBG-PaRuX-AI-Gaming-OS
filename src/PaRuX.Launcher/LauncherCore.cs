@@ -42,6 +42,7 @@ internal static class LauncherCore
         Func<string, FileAttributes>? readAttributes = null)
     {
         readAttributes ??= File.GetAttributes;
+        string expectedFile = plan.AppExecutable;
         try
         {
             // Metadata only. Stop before inspecting the child when an
@@ -53,15 +54,32 @@ internal static class LauncherCore
             if (directory == DirectoryObservation.Missing)
                 throw new DirectoryNotFoundException();
 
-            FileAttributes attributes = readAttributes(plan.AppExecutable);
-            if ((attributes & CorporatePackagePathObservation.UnavailableLocalPath) != 0)
+            if (!ConfirmLeaf(plan.AppExecutable))
                 return RefuseUnavailablePath(reportError);
-            if ((attributes & FileAttributes.Directory) != 0)
-                throw new FileNotFoundException();
+
+            // The installed child in the supported layered Portable layout is
+            // the non-single-file Desktop publish, not the bundled root launcher.
+            // These fixed adjacent files are prerequisites to entering its .NET host.
+            foreach (string leaf in new[] { "PaRuX.dll", "PaRuX.deps.json", "PaRuX.runtimeconfig.json" })
+            {
+                expectedFile = AppFolderName + @"\" + leaf;
+                if (!ConfirmLeaf(Path.Combine(plan.WorkingDirectory, leaf)))
+                    return RefuseUnavailablePath(reportError);
+            }
+
+            bool ConfirmLeaf(string path)
+            {
+                FileAttributes attributes = readAttributes(path);
+                if ((attributes & CorporatePackagePathObservation.UnavailableLocalPath) != 0)
+                    return false;
+                if ((attributes & FileAttributes.Directory) != 0)
+                    throw new FileNotFoundException();
+                return true;
+            }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            reportError(MissingAppMessage(plan.AppExecutable));
+            reportError(MissingAppMessage(expectedFile));
             return ExitAppMissing;
         }
         catch (UnauthorizedAccessException)

@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the layered Portable Desktop prerequisites before launch
+
+The current app-shell root launcher checks the exact produced Desktop companion names alongside app/PaRuX.exe before existing dispatch. Missing/directory reports the fixed missing relative leaf; offline/redirected retains prior unavailable behavior, launcher args and origin unchanged. Same metadata-only product seam, no trust/loaded code claim. Actual linked producer and inert LauncherCore 51/51 vs exact old 44/51, two syntax. No actual child or native Windows/first launch/build/full suite.
+
+Integration parent 96102ed8.
+
 ## 2026-12-21 — Stop only the exact saved narration when its control retires
 
 Observe whole and range saved narration through the exact initiating button and attempt. Windowed/full visual reset retires just that attempt before discarding its Stop control; exact unload handlers detach and stale callbacks cannot stop a successor. Source-linked projected playback callbacks 12/12 versus 6/12 exact prior, inherited and wiring 21/21 versus 20/21, four syntax. Actual native Windows/WinUI/audio and full suite NOT RUN.

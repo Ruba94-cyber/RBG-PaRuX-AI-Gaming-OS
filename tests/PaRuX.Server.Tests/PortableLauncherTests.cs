@@ -21,12 +21,24 @@ public sealed class PortableLauncherTests : IDisposable
         try { Directory.Delete(_package, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    private static readonly string[] DesktopCompanions = ["PaRuX.dll", "PaRuX.deps.json", "PaRuX.runtimeconfig.json"];
+
+    private static bool IsDesktopPayloadLeaf(string path, LaunchPlan plan) =>
+        path == plan.AppExecutable || DesktopCompanions.Any(leaf => path == Path.Combine(plan.WorkingDirectory, leaf));
+
+    private static void AddFixtureCompanions(string appDirectory)
+    {
+        foreach (string leaf in DesktopCompanions)
+            File.WriteAllText(Path.Combine(appDirectory, leaf), "Inert fixture; launcher observes metadata only.");
+    }
+
     /// <summary>A package whose "application" is cmd.exe: it returns the exit code it is told to.</summary>
     private string PackageWithFakeApp()
     {
         string app = Path.Combine(_package, "app");
         Directory.CreateDirectory(app);
         File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), Path.Combine(app, "PaRuX.exe"));
+        AddFixtureCompanions(app);
         return _package;
     }
 
@@ -167,16 +179,77 @@ public sealed class PortableLauncherTests : IDisposable
             dispatched++;
             Assert.Same(plan, actual);
             Assert.Equal(args, actual.Arguments);
-            Assert.Equal(new[] { _package, plan.WorkingDirectory, plan.AppExecutable }, visited.TakeLast(3));
+            Assert.Equal(new[] { _package, plan.WorkingDirectory, plan.AppExecutable }
+                .Concat(DesktopCompanions.Select(leaf => Path.Combine(plan.WorkingDirectory, leaf))), visited.TakeLast(6));
             return 17;
         }, path =>
         {
             visited.Add(path);
-            return path == plan.AppExecutable ? FileAttributes.Archive : FileAttributes.Directory;
+            return IsDesktopPayloadLeaf(path, plan) ? FileAttributes.Archive : FileAttributes.Directory;
         });
         Assert.Equal(17, result);
         Assert.Equal(1, dispatched);
         Assert.Empty(errors);
+    }
+
+    [Theory]
+    [InlineData("PaRuX.dll", "absent")]
+    [InlineData("PaRuX.deps.json", "absent")]
+    [InlineData("PaRuX.runtimeconfig.json", "absent")]
+    [InlineData("PaRuX.deps.json", "directory")]
+    [InlineData("PaRuX.dll", "offline")]
+    [InlineData("PaRuX.runtimeconfig.json", "redirected")]
+    public void Incomplete_desktop_publish_reports_an_actionable_failure_without_dispatch(string affected, string problem)
+    {
+        var plan = LauncherCore.Plan(_package, []);
+        var reads = new List<string>();
+        var diagnostics = new List<string>();
+        int dispatched = 0;
+        string affectedPath = Path.Combine(plan.WorkingDirectory, affected);
+        int result = LauncherCore.RunWithPathPreflight(plan, diagnostics.Add, _ => { dispatched++; return 17; }, path =>
+        {
+            reads.Add(path);
+            if (path == affectedPath)
+                return problem switch
+                {
+                    "absent" => throw new FileNotFoundException(),
+                    "directory" => FileAttributes.Directory,
+                    "offline" => FileAttributes.Offline,
+                    _ => FileAttributes.ReparsePoint
+                };
+            return IsDesktopPayloadLeaf(path, plan) ? FileAttributes.Archive : FileAttributes.Directory;
+        });
+
+        Assert.Equal(0, dispatched);
+        Assert.Equal(affectedPath, reads[^1]);
+        string diagnostic = Assert.Single(diagnostics);
+        Assert.DoesNotContain(_package, diagnostic, StringComparison.Ordinal);
+        if (problem is "absent" or "directory")
+        {
+            Assert.Equal(LauncherCore.ExitAppMissing, result);
+            Assert.Contains(affected, diagnostic, StringComparison.Ordinal);
+            Assert.Contains("Extract the complete ZIP again", diagnostic, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(LauncherCore.ExitStartFailed, result);
+            Assert.Contains("redirected or not available", diagnostic, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_current_corporate_shell_and_root_launcher_build_distinct_payloads()
+    {
+        string root = RepoRoot();
+        string desktop = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "PaRuX.App.csproj"));
+        string launcher = File.ReadAllText(Path.Combine(root, "src", "PaRuX.Launcher", "PaRuX.Launcher.csproj"));
+        string shell = File.ReadAllText(Path.Combine(root, "scripts", "build-corporate-app-shell.ps1"));
+        Assert.Contains("<AssemblyName>PaRuX</AssemblyName>", desktop, StringComparison.Ordinal);
+        Assert.DoesNotContain("<PublishSingleFile>true</PublishSingleFile>", desktop, StringComparison.Ordinal);
+        Assert.Contains("<PublishSingleFile>true</PublishSingleFile>", launcher, StringComparison.Ordinal);
+        Assert.Contains("$appDir = Join-Path $stageDir \"app\"", shell, StringComparison.Ordinal);
+        Assert.Contains("dotnet publish $appProject -c Release -r win-x64 --self-contained true -o $appDir $common", shell, StringComparison.Ordinal);
+        Assert.DoesNotContain("PublishSingleFile", shell, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -233,7 +306,7 @@ public sealed class PortableLauncherTests : IDisposable
             // On Windows this root normally fails even for a healthy share.
             if (share is not null && path.TrimEnd('\\').Equals(share, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Synthetic bare share failure.");
-            return path == plan.AppExecutable ? FileAttributes.Archive : FileAttributes.Directory;
+            return IsDesktopPayloadLeaf(path, plan) ? FileAttributes.Archive : FileAttributes.Directory;
         }
 
         Assert.Equal(17, LauncherCore.RunWithPathPreflight(plan, errors.Add, _ => { dispatched++; return 17; }, Observe));
@@ -284,6 +357,7 @@ public sealed class PortableLauncherTests : IDisposable
         Directory.CreateDirectory(app);
         string executable = Path.Combine(app, "PaRuX.exe");
         File.WriteAllText(executable, "Inert invalid executable format fixture.");
+        AddFixtureCompanions(app);
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var messages = new List<string>();
