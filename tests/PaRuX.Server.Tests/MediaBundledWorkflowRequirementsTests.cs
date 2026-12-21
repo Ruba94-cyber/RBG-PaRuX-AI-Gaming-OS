@@ -184,6 +184,145 @@ public sealed class MediaBundledWorkflowRequirementsTests
         Assert.DoesNotContain("StartGuidedAsync", view);
     }
 
+    [Theory]
+    [InlineData("z-image-turbo-nvfp4", "diffusion_models", 2)]
+    [InlineData("flux2-klein-4b", "diffusion_models", 2)]
+    [InlineData("wan2.2-ti2v-5b-fp16", "diffusion_models", 2)]
+    [InlineData("ltx-video-2b-v095", "checkpoints", 1)]
+    [InlineData("sdxl-base-1.0", "checkpoints", 0)]
+    public void Preparation_lists_actual_bundled_relative_files_and_exact_pinned_bytes(string variantId, string folder, int count)
+    {
+        var (family, variant) = Fixture(variantId);
+        var registry = MediaCompanionRegistry.Shipped.FindFamily(family.RegistryFamily!)!;
+        var view = View(family, variant);
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var card = JsonSerializer.Deserialize<MediaCatalogueEntryDto>(JsonSerializer.Serialize(view, wire), wire)!;
+        var review = card.WorkflowRequirements!;
+        Assert.Equal(folder, review.CheckpointFolder);
+        Assert.Equal(count, review.Companions.Count);
+        string body = MediaBundledWorkflowReview.Describe(card, false, Checked)!;
+        Assert.Contains(folder + "/" + variant.FileName, body);
+        Assert.Contains(variant.Repository + "/" + variant.Path, body);
+        Assert.Contains(variant.Sha256!, body);
+        Assert.Contains("not checked online", body);
+        Assert.Contains("not a free-space estimate", body);
+        long total = variant.SizeBytes!.Value;
+        for (int i = 0; i < count; i++)
+        {
+            RegistryCompanion component = registry.Companions[i];
+            var row = review.Companions[i];
+            var recorded = row.RecordedSource!;
+            Assert.Equal(component.Folder, row.ModelFolder);
+            Assert.Equal(component.Source.Repository, recorded.Repository);
+            Assert.Equal(component.Source.Path, recorded.PublisherPath);
+            Assert.Equal(component.Source.Revision, recorded.Revision);
+            Assert.Equal(component.Source.Sha256, recorded.Sha256);
+            Assert.Equal(component.License, recorded.License);
+            Assert.Equal(component.Source.SizeBytes, row.ListedBytes);
+            Assert.Contains(component.Folder + "/" + component.FileName, body);
+            Assert.Contains(recorded.Repository + "/" + recorded.PublisherPath, body);
+            Assert.Contains(recorded.Sha256, body);
+            total += row.ListedBytes!.Value;
+        }
+        Assert.Contains(total.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-US")) + " bytes", body);
+        Assert.DoesNotContain("https://", body);
+    }
+
+    [Theory]
+    [InlineData("unknown-license")]
+    [InlineData("restricted-license")]
+    [InlineData("mutable-revision")]
+    [InlineData("mismatched-leaf")]
+    [InlineData("missing-hash")]
+    [InlineData("unknown-bytes")]
+    [InlineData("pickle-file")]
+    public void Unapproved_source_is_never_presented_as_pinned_or_included_in_a_total(string mutation)
+    {
+        var (family, variant) = Fixture("flux2-klein-4b");
+        var registry = MediaCompanionRegistry.Shipped.FindFamily(family.RegistryFamily!)!;
+        RegistryCompanion component = registry.Companions[0];
+        component = mutation switch
+        {
+            "unknown-license" => component with { License = null },
+            "restricted-license" => component with { License = "qwen-research" },
+            "mutable-revision" => component with { Source = component.Source with { Revision = "main" } },
+            "mismatched-leaf" => component with { Source = component.Source with { Path = "published/other.safetensors" } },
+            "missing-hash" => component with { Source = component.Source with { Sha256 = null } },
+            "unknown-bytes" => component with { Source = component.Source with { SizeBytes = null } },
+            "pickle-file" => component with { FileName = "fixture.pt", Source = component.Source with { Path = "fixture.pt" } },
+            _ => throw new InvalidOperationException()
+        };
+        var row = MediaBundledWorkflowRequirements.PreparationRow(component);
+        Assert.Null(row.RecordedSource);
+        var card = View(family, variant);
+        card.WorkflowRequirements = card.WorkflowRequirements! with
+        { Companions = [row, card.WorkflowRequirements!.Companions[1]] };
+        string body = MediaBundledWorkflowReview.Describe(card, false, Checked)!;
+        Assert.Contains("No complete approved source pin is recorded", body);
+        Assert.Contains("Total listed bytes unavailable", body);
+        Assert.DoesNotContain("not a free-space estimate", body);
+    }
+
+    [Theory]
+    [InlineData("absolute-folder")]
+    [InlineData("role-folder-mismatch")]
+    [InlineData("missing-companion-folder")]
+    [InlineData("partial-legacy")]
+    [InlineData("bad-path")]
+    [InlineData("bad-source-license")]
+    [InlineData("missing-source-bytes")]
+    [InlineData("repo-user-info")]
+    public void A_contradictory_preparation_payload_does_not_open_the_review(string mutation)
+    {
+        var (family, variant) = Fixture("flux2-klein-4b");
+        var card = View(family, variant);
+        var review = card.WorkflowRequirements!;
+        var row = review.Companions[0];
+        var source = row.RecordedSource!;
+        card.WorkflowRequirements = mutation switch
+        {
+            "absolute-folder" => review with { CheckpointFolder = "/tmp" },
+            "role-folder-mismatch" => Change(row with { ModelFolder = "vae" }),
+            "missing-companion-folder" => Change(row with { ModelFolder = null }),
+            "partial-legacy" => review with { CheckpointFolder = null },
+            "bad-path" => Change(row with { RecordedSource = source with { PublisherPath = "outside/../" + row.FileName } }),
+            "bad-source-license" => Change(row with { RecordedSource = source with { License = "research-only" } }),
+            "missing-source-bytes" => Change(row with { ListedBytes = null }),
+            "repo-user-info" => Change(row with { RecordedSource = source with { Repository = "owner@host/repo" } }),
+            _ => throw new InvalidOperationException()
+        };
+        Assert.Null(MediaBundledWorkflowReview.Describe(card, false, Checked));
+
+        MediaWorkflowRequirements Change(MediaWorkflowCompanionRequirement substitute) =>
+            review with { Companions = [substitute, review.Companions[1]] };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_shipped_graph_must_confirm_the_actual_checkpoint_and_companion_destination(bool changeCheckpoint)
+    {
+        var family = MediaCompanionRegistry.Shipped.FindFamily("flux2-klein")!;
+        var incompatible = changeCheckpoint
+            ? family with { MainLoader = family.MainLoader! with { Folder = "checkpoints" } }
+            : family with { Companions = [family.Companions[0] with { Folder = "clip" }, family.Companions[1]] };
+        Assert.Null(MediaBundledWorkflowRequirements.Inspect(incompatible, "edit", ConfigAssets.ReadEmbedded));
+    }
+
+    [Fact]
+    public void Legacy_catalogue_payload_keeps_original_graph_review_without_fabricated_preparation()
+    {
+        var (family, variant) = Fixture("flux2-klein-4b");
+        var card = View(family, variant);
+        var review = card.WorkflowRequirements!;
+        card.WorkflowRequirements = review with { CheckpointFolder = null, Companions = review.Companions
+            .Select(row => new MediaWorkflowCompanionRequirement(row.Role, row.FileName, row.ListedBytes)).ToArray() };
+        string body = MediaBundledWorkflowReview.Describe(card, false, Checked)!;
+        Assert.Contains("Source image", body);
+        Assert.DoesNotContain("Preparation checklist", body);
+        Assert.DoesNotContain("Total listed", body);
+    }
+
     private static (MediaCatalogueFamily Family, MediaCatalogueVariant Variant) Fixture(string variantId)
     {
         var family = MediaCatalogue.Shipped.Families.Single(f => f.Variants.Any(v => v.Id == variantId));

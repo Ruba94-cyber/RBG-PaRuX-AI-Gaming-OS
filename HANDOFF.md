@@ -1,3 +1,9 @@
+## 2026-12-21 — Prepare exact Standard Media companion requirements without downloading
+
+The existing current Standard Media workflow dialog now labels each connected packaged loader target, distinguishing canonical reviewed publisher revision and digest and known recorded bytes from unapproved or manual companion requirements. It reports a declared model-file total only when the exact complete set has known sizes, no host paths, local inventory, download or activation. The unchanged legacy review still works without preparation evidence. Replayed 143 actual linked graph, catalogue and inert modal checks, including all 117 inherited cases. Native Windows, installed assets, provider downloads or rendering and GPU: NOT RUN.
+
+Integration parent bf8bbcf1.
+
 ## 2026-12-21 — Retire the exact passive 4B wait when Gaming interrupts it
 
 The existing passive 4B initial and retry waits now stop when their captured Gaming epoch retires. Unrelated or later cycles cannot inherit the cancelled continuation, and native cache or assistant actions already in progress keep their prior independent custody. An earlier confirmed cache acknowledgement stays distinct from assistant unloading. Replayed 128 linked service, coordinator and passive release cases with managed synthetic timers (124 before, four new reds). Native Windows, real process exit and VRAM recovery: NOT RUN.

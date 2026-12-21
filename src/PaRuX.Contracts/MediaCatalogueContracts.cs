@@ -25,11 +25,45 @@ public sealed class MediaCatalogueCapabilityDto
     public List<MediaCatalogueEntryDto> Entries { get; set; } = new();
 }
 
-public sealed record MediaWorkflowCompanionRequirement(string Role, string FileName, long? ListedBytes);
+public sealed record MediaWorkflowCompanionRequirement(string Role, string FileName, long? ListedBytes)
+{
+    public string? ModelFolder { get; init; }
+    public MediaWorkflowCompanionSource? RecordedSource { get; init; }
+}
+
+public sealed record MediaWorkflowCompanionSource(string Repository, string PublisherPath, string Revision, string Sha256, string License);
+
+public static class MediaWorkflowPreparationRules
+{
+    public const long MaximumFileBytes = 1024L * 1024 * 1024 * 1024;
+
+    public static bool AllowsCompanionFolder(string? role, string? folder) => (role, folder) is
+        ("text_encoder", "text_encoders") or ("vae", "vae") or ("diffusion_model", "diffusion_models");
+
+    public static bool AllowsCheckpointFolder(string? folder) => folder is "diffusion_models" or "checkpoints";
+
+    public static bool IsCanonicalSource(MediaWorkflowCompanionSource source, string fileName, long? bytes) =>
+        bytes is > 0 and <= MaximumFileBytes && fileName.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+        && ModelLicenseReviewRules.IsConservativePermissiveSpdx(source.License)
+        && source.Revision is { Length: 40 or 64 } && ModelRevisionIdentity.Normalize(source.Revision) == source.Revision
+        && source.Sha256 is { Length: 64 } && source.Sha256.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f')
+        && source.Repository is { Length: > 0 and <= 201 } && source.Repository.Split('/') is [var owner, var repo]
+        && owner.Length <= 100 && repo.Length <= 100 && IsSegment(owner) && IsSegment(repo)
+        && source.PublisherPath is { Length: > 0 and <= 300 } && source.PublisherPath.Split('/') is { Length: > 0 } segments
+        && segments[^1] == fileName && segments.All(IsSegment);
+
+    private static bool IsSegment(string segment) => segment.Length is > 0 and <= 200
+        && char.IsAsciiLetterOrDigit(segment[0]) && !segment.Contains("..", StringComparison.Ordinal)
+        && !segment.EndsWith(".", StringComparison.Ordinal)
+        && segment.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_');
+}
 
 public sealed record MediaWorkflowRequirements(string VariantId, string FamilyId, string CapabilityId, string Repository,
     string PublisherPath, string FileName, string Revision, long SizeBytes, string Sha256, string License,
-    DateTime PublisherObservedUtc, string Input, string Output, IReadOnlyList<MediaWorkflowCompanionRequirement> Companions);
+    DateTime PublisherObservedUtc, string Input, string Output, IReadOnlyList<MediaWorkflowCompanionRequirement> Companions)
+{
+    public string? CheckpointFolder { get; init; }
+}
 
 /// <summary>Time-only half of discovery freshness. Does not certify a successful refresh or network access.</summary>
 public static class MediaCatalogueObservation

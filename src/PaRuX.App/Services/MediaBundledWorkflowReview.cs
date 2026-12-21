@@ -54,10 +54,31 @@ internal static class MediaBundledWorkflowReview
             T("Reviewed model listing: ", "File del modello esaminato: ") + entry.FileName + " · " + entry.Repository,
             T("Publisher revision: ", "Revisione del publisher: ") + entry.Revision,
             T("Publisher listing observed: ", "Metadati del publisher osservati il ")
-                + requirements.PublisherObservedUtc.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture),
-            T("Additional bundled-workflow requirements (not a local inventory check):",
-                "Requisiti aggiuntivi del grafo integrato (non è una verifica dei file locali):")
+                + requirements.PublisherObservedUtc.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
         };
+        bool hasPreparation = requirements.CheckpointFolder is not null;
+        if ((hasPreparation && !MediaWorkflowPreparationRules.AllowsCheckpointFolder(requirements.CheckpointFolder))
+            || (!hasPreparation && requirements.Companions.Any(item => item is not null
+                && (item.ModelFolder is not null || item.RecordedSource is not null))))
+            return null;
+        if (hasPreparation)
+        {
+            lines.Add(T("Preparation checklist (relative to ComfyUI's model root; not a local inventory check):",
+                "Checklist di preparazione (percorsi relativi alla cartella modelli di ComfyUI; non è una verifica dei file locali):"));
+            lines.Add("• " + T("Main model: ", "Modello principale: ") + requirements.CheckpointFolder + "/" + entry.FileName
+                + " · " + FormatBytes(requirements.SizeBytes));
+            lines.Add("  " + T("Reviewed publisher file: ", "File del publisher esaminato: ")
+                + requirements.Repository + "/" + requirements.PublisherPath + " · " + requirements.License);
+            lines.Add("  SHA-256: " + requirements.Sha256);
+            lines.Add(T("Companion pins come from the bundled manifest; they were not checked online.",
+                "Le fonti dei file complementari sono registrate nel manifesto integrato; non sono state ricontrollate online."));
+        }
+        else
+            lines.Add(T("Additional bundled-workflow requirements (not a local inventory check):",
+                "Requisiti aggiuntivi del grafo integrato (non è una verifica dei file locali):"));
+        long total = requirements.SizeBytes;
+        bool complete = hasPreparation;
+
         foreach (var component in requirements.Companions)
         {
             if (component is null || !SafeLeaf(component.FileName) || !seen.Add(component.FileName)
@@ -71,6 +92,29 @@ internal static class MediaBundledWorkflowReview
                 _ => null
             };
             if (type is null) return null;
+            if (hasPreparation)
+            {
+                if (!MediaWorkflowPreparationRules.AllowsCompanionFolder(component.Role, component.ModelFolder)) return null;
+                lines.Add("• " + type + ": " + component.ModelFolder + "/" + component.FileName);
+                if (component.RecordedSource is { } recorded)
+                {
+                    if (!MediaWorkflowPreparationRules.IsCanonicalSource(recorded, component.FileName, component.ListedBytes))
+                        return null;
+                    lines.Add("  " + T("Recorded publisher file: ", "File del publisher registrato: ")
+                        + recorded.Repository + "/" + recorded.PublisherPath);
+                    lines.Add("  " + T("Recorded revision: ", "Revisione registrata: ")
+                        + recorded.Revision + " · " + recorded.License + " · " + FormatBytes(component.ListedBytes!.Value));
+                    lines.Add("  SHA-256: " + recorded.Sha256);
+                    total += component.ListedBytes.Value;
+                }
+                else
+                {
+                    complete = false;
+                    lines.Add("  " + T("No complete approved source pin is recorded. Confirm this dependency separately; do not substitute a similarly named file.",
+                        "Non è registrata una fonte approvata con verifica completa. Verifica questa dipendenza separatamente; non sostituirla con un file dal nome simile."));
+                }
+                continue;
+            }
             lines.Add("• " + type + ": " + component.FileName
                 + (component.ListedBytes is { } bytes
                     ? " · " + T("listed size ", "dimensione pubblicata ") + (bytes / (1024m * 1024m)).ToString("N1",
@@ -80,9 +124,17 @@ internal static class MediaBundledWorkflowReview
         if (requirements.Companions.Count == 0)
             lines.Add(T("No separate companion files are declared for this bundled graph.",
                 "Il grafo integrato non dichiara file complementari separati."));
+        if (complete)
+            lines.Add(T("Total listed model files (not a free-space estimate): ",
+                "Totale dei file modello elencati (non è una stima dello spazio libero): ") + FormatBytes(total));
+        else if (hasPreparation)
+            lines.Add(T("Total listed bytes unavailable until every required source is recorded.",
+                "Totale dei byte non disponibile finché non sono registrate tutte le fonti richieste."));
         lines.Add(T("This checks only the bundled graph and publisher listing. Local files, the renderer and readiness were not checked; nothing was downloaded.",
             "La verifica riguarda solo il grafo integrato e i metadati del publisher. File locali, renderer e operatività non sono stati verificati; non è stato scaricato nulla."));
         return string.Join("\n", lines);
+
+        string FormatBytes(long bytes) => bytes.ToString("N0", CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US")) + " bytes";
     }
 
     private static bool RepoSegment(string value) => value.Length is > 0 and <= 100 && value is not "." and not ".."

@@ -8,7 +8,7 @@ namespace PaRuX.Server;
 /// <summary>Reads the shipped graph, not the user's runtime graph, model files or inventory.</summary>
 internal static class MediaBundledWorkflowRequirements
 {
-    internal sealed record Shape(string Input, string Output, IReadOnlyList<MediaWorkflowCompanionRequirement> Companions);
+    internal sealed record Shape(string Input, string Output, string CheckpointFolder, IReadOnlyList<MediaWorkflowCompanionRequirement> Companions);
     private static readonly ConcurrentDictionary<(string Family, string Pipeline), Lazy<Shape?>> Shipped = new();
     private const string ProbeImage = "workflow-preview-placeholder.png";
     private const int MaximumGraphLength = 128 * 1024;
@@ -32,7 +32,7 @@ internal static class MediaBundledWorkflowRequirements
             new Lazy<Shape?>(() => Inspect(definition, pipeline, ConfigAssets.ReadEmbedded))).Value;
         return shape is not null ? new(variant.Id, family.Id, family.Capability, variant.Repository!, variant.Path!,
             variant.FileName, variant.Revision!, variant.SizeBytes!.Value, variant.Sha256!, variant.License,
-            observed, shape.Input, shape.Output, shape.Companions) : null;
+            observed, shape.Input, shape.Output, shape.Companions) { CheckpointFolder = shape.CheckpointFolder } : null;
     }
 
     internal static Shape? Inspect(RegistryFamily family, string pipeline, Func<string, string?> readEmbedded)
@@ -40,7 +40,11 @@ internal static class MediaBundledWorkflowRequirements
         try
         {
             if (family.TemplateFor(pipeline) is not { } template || family.MainLoader is not { } loader
-                || family.Companions.Count > 8)
+                || !MediaWorkflowPreparationRules.AllowsCheckpointFolder(loader.Folder)
+                || !MediaCompanionRegistry.LoaderFolders.TryGetValue(loader.ClassType + "." + loader.Input, out string? checkpointFolder)
+                || checkpointFolder != loader.Folder
+                || family.Companions.Count > 8 || family.Companions.Any(component =>
+                    !MediaWorkflowPreparationRules.AllowsCompanionFolder(component.Role, component.Folder)))
                 return null;
             var video = pipeline == "video" ? VideoFamilyContracts.ForFamilyId(family.Id) : null;
             if (pipeline == "video" && (video is null || video.LoaderNode != loader.Node
@@ -56,9 +60,7 @@ internal static class MediaBundledWorkflowRequirements
                     return null;
                 mode = "prompt_optional_start_image";
             }
-            return new(mode, output, Array.AsReadOnly(family.Companions.Select(component => new MediaWorkflowCompanionRequirement(
-                component.Role, component.FileName,
-                component.Source is { IsPinned: true, SizeBytes: > 0 } ? component.Source.SizeBytes : null)).ToArray()));
+            return new(mode, output, loader.Folder, Array.AsReadOnly(family.Companions.Select(PreparationRow).ToArray()));
 
             bool InspectGraph(string name, bool sourceImage, bool probeVideoImage = false)
             {
@@ -97,13 +99,17 @@ internal static class MediaBundledWorkflowRequirements
                 if (promptSlots.Count == 0 || !promptSlots.All(HasLiteralInput)) return false;
                 foreach (var component in family.Companions)
                 {
-                    string? nodeClass = component.Role switch
+                    (string? nodeClass, string? input) = component.Role switch
                     {
-                        "text_encoder" => "CLIPLoader", "vae" => "VAELoader", "diffusion_model" => "UNETLoader", _ => null
+                        "text_encoder" => ("CLIPLoader", "clip_name"), "vae" => ("VAELoader", "vae_name"),
+                        "diffusion_model" => ("UNETLoader", "unet_name"), _ => (null, null)
                     };
-                    if (nodeClass is null || !graph.Any(item => inputs.Contains(item.Key)
+                    if (nodeClass is null || input is null
+                        || !MediaCompanionRegistry.LoaderFolders.TryGetValue(nodeClass + "." + input, out string? graphFolder)
+                        || graphFolder != component.Folder || !graph.Any(item => inputs.Contains(item.Key)
                         && (component.Role != "diffusion_model" || item.Key != loader.Node)
-                        && item.Value is JsonObject node && (string?)node["class_type"] == nodeClass))
+                        && item.Value is JsonObject node && (string?)node["class_type"] == nodeClass
+                        && (string?)node["inputs"]?[input] == component.FileName))
                         return false;
                 }
                 string[] images = graph.Where(item => item.Value is JsonObject node && (string?)node["class_type"] == "LoadImage")
@@ -115,6 +121,21 @@ internal static class MediaBundledWorkflowRequirements
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or JsonException or ArgumentException)
         { return null; }
+    }
+
+    internal static MediaWorkflowCompanionRequirement PreparationRow(RegistryCompanion component)
+    {
+        var record = component.Source;
+        var source = record.IsPinned && component.License is { } license
+            ? new MediaWorkflowCompanionSource(record.Repository!, record.Path!, record.Revision!, record.Sha256!, license)
+            : null;
+        return new(component.Role, component.FileName,
+            record is { IsPinned: true, SizeBytes: > 0 and <= MediaWorkflowPreparationRules.MaximumFileBytes } ? record.SizeBytes : null)
+        {
+            ModelFolder = component.Folder,
+            RecordedSource = source is not null && MediaWorkflowPreparationRules.IsCanonicalSource(source, component.FileName, record.SizeBytes)
+                ? source : null
+        };
     }
 
     private static HashSet<string>? Ancestors(JsonObject graph, string output)
