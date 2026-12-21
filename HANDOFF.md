@@ -1,3 +1,9 @@
+## 2026-12-21 — Rank exact publisher quant sets with the final conservative fit
+
+Guided advice applies the same final runtime/RAM/shared-memory classifier to admitted whole quant sets rather than trusting a less conservative preliminary ladder. Synthetic dedicated 16 GiB profile, real exact two-part identity, incomplete/below-floor/zero-RAM/storage controls and presenter/AutoSetup were exercised. 159/159 focused vs 154/159 exact prior; all 151 inherited pass. No model download, activation, policy/AUTO, actual VRAM or RTX speed claim. Native Windows and live publisher: NOT RUN.
+
+Integration parent cfb8f2e6.
+
 ## 2026-12-21 — Export a saved whole storyboard as a silent portrait video
 
 The explicit portrait command uses the same exact saved board, clip order, ordinary current Chat and desktop-owner Core, with distinct fixed route and no landscape fallback. Existing landscape and narrated paths are unchanged. Actual Linux FFmpeg synthetic output decoded the ordered blue portrait scene full height then centered landscape scene padded on the vertical canvas, 720 by 1280 with no audio and untouched original bytes. Focused exact built Core replay 19/19; old implementation 14/19 with genuine decoded landscape and expected portrait failures. Full portable Core built with 12 existing warnings and zero errors; ten sources parse. Native WinUI/Windows encoder, GPU, resident video and release: NOT RUN.

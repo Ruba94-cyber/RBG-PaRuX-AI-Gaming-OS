@@ -1351,7 +1351,31 @@ public static class FirstModelAdvisor
 
         RecommendedModel? ChooseExact(List<RecommendedModelQuantVariant> available, out bool conflict)
         {
+            // The quant ladder estimates placement from a fixed reserve. The final advice
+            // also accounts for runtime overhead, conservative RAM and shared memory.
+            // Start with variants that satisfy that exact same classifier; do not turn a
+            // higher ladder choice into a memory refusal when a complete alternative fits.
+            var fitting = available.Select(variant => (Variant: variant, Fit: Classify(
+                ResidentBytes(variant.TotalBytes, variant.OnDemandBytes, ram), vram, ram,
+                RuntimeMemoryFactorFor(model), sharedMemoryPrimary, usableSystemRamOverride)))
+                .Where(row => row.Fit is ModelSuitability.FitsOnGpu or ModelSuitability.SplitWithRam or ModelSuitability.CpuOnly)
+                .ToArray();
+            var fullDedicatedGpu = !sharedMemoryPrimary
+                ? fitting.Where(row => row.Fit == ModelSuitability.FitsOnGpu).Select(row => row.Variant).ToList()
+                : [];
             conflict = false;
+            if (fullDedicatedGpu.Count > 0)
+            {
+                var full = RankExact(fullDedicatedGpu, out conflict);
+                if (full is not null) return full;
+            }
+            return RankExact(fitting.Select(row => row.Variant).ToList(), out conflict);
+        }
+
+        RecommendedModel? RankExact(List<RecommendedModelQuantVariant> available, out bool conflict)
+        {
+            conflict = false;
+            if (available.Count == 0) return null;
             RecommendedModel recommendable = model.Clone();
             recommendable.QuantVariants = available;
             RecommendedModel sized = ChooseQuantForThisPc(recommendable, vram, ram, sharedMemoryPrimary,
@@ -1497,14 +1521,14 @@ public static class FirstModelAdvisor
         return sized;
     }
 
-    /// <summary>Bytes that must be held in memory: the file minus any block the runtime only reads on demand.</summary>
-    /// <summary>The on-demand table only stays on disk if the OS can keep its hot pages cached: the discount needs the table plus 4 GiB
-    /// of installed RAM. Below that the whole file is treated as resident (the conservative answer).</summary>
+    /// <summary>The on-demand table may be discounted only when RAM can cache its hot pages.</summary>
     private static long ResidentBytes(RecommendedModel model, long installedRamBytes) =>
-        model.OnDemandBytes > 0 && model.OnDemandBytes < model.EstimatedSizeBytes
-            && installedRamBytes >= model.OnDemandBytes + 4L * 1024 * 1024 * 1024
-            ? model.EstimatedSizeBytes - model.OnDemandBytes
-            : model.EstimatedSizeBytes;
+        ResidentBytes(model.EstimatedSizeBytes, model.OnDemandBytes, installedRamBytes);
+
+    private static long ResidentBytes(long modelBytes, long onDemandBytes, long installedRamBytes) =>
+        onDemandBytes > 0 && onDemandBytes < modelBytes && installedRamBytes >= OnDemandRamMarginBytes
+            && installedRamBytes - OnDemandRamMarginBytes >= onDemandBytes
+            ? modelBytes - onDemandBytes : modelBytes;
 
     private static double RuntimeMemoryFactorFor(RecommendedModel model) =>
         model.EstimatedRuntimeMemoryFactor is > 1.0 and <= 2.0

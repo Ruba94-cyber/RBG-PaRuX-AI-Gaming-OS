@@ -554,6 +554,84 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Theory]
+    [InlineData("zero-live-RAM", "IQ4_XS", "FitsOnGpu", true)]
+    [InlineData("low-live-RAM", "IQ4_XS", "FitsOnGpu", true)]
+    [InlineData("unknown-live-RAM", "IQ4_XS", "FitsOnGpu", true)]
+    [InlineData("incomplete-full-set", "Q4_K_M", "SplitWithRam", true)]
+    [InlineData("incomplete-and-zero-RAM", "Q4_K_M", "TooLarge", false)]
+    [InlineData("below-floor", "Q4_K_M", "SplitWithRam", true)]
+    [InlineData("storage-blocked", "IQ4_XS", "FitsOnGpu", false)]
+    [InlineData("higher-variant-also-fits", "Q4_K_M", "FitsOnGpu", true)]
+    public void Guided_quant_uses_the_same_conservative_full_file_fit_before_rank(
+        string scenario, string quant, string suitability, bool recommended)
+    {
+        const string repo = "fixture/llama-8b";
+        string alternateQuant = scenario == "below-floor" ? "IQ3_S" : "IQ4_XS";
+        long higherTotal = scenario == "higher-variant-also-fits" ? 12 * Gb : 13 * Gb + Gb / 4;
+        var higher = Parts("Q4_K_M", higherTotal, 'a', 'b');
+        var alternate = Parts(alternateQuant, 11 * Gb, 'c', 'd');
+        ModelDiscoveryCandidate[] Parts(string chosen, long total, char first, char second) =>
+            new[] { first, second }.Select((digest, index) =>
+            {
+                var row = PublishedRow(repo, 'f');
+                row.RepoFilePath = $"llama-8b.{chosen}-{index + 1:D5}-of-00002.gguf";
+                row.DeclaredSizeBytes = total / 2;
+                row.DeclaredSha256 = new string(digest, 64);
+                row.Key = ModelDiscoveryIdentity.Key(repo, row.Revision, row.RepoFilePath);
+                row.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repo, row.Revision, row.RepoFilePath);
+                return row;
+            }).ToArray();
+
+        var rows = higher.Concat(scenario.StartsWith("incomplete", StringComparison.Ordinal)
+            ? alternate.Take(1) : alternate).ToArray();
+        long? liveRam = scenario switch
+        {
+            "zero-live-RAM" or "incomplete-and-zero-RAM" => 0,
+            "unknown-live-RAM" => null,
+            _ => 2 * Gb
+        };
+        FirstModelAdvice advice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            DiscoveryFirst = true, DiscoveryCatalog = PublishedCatalog(rows), Clock = new FixedAdviceClock(),
+            Status = new RuntimeManagerStatus
+            {
+                RamTotalBytes = 32 * Gb, RamAvailableBytes = liveRam,
+                Backends = [new RuntimeBackendStatus { Backend = "text-cuda", Installed = true }]
+            },
+            Inventory = new GpuInventoryStatus
+            {
+                Available = true, Source = "fixture",
+                Adapters = [new GpuAdapterStatus { Name = "Synthetic dedicated adapter", VendorId = 0x10de, DedicatedVideoMemoryBytes = 16 * Gb }]
+            },
+            StorageBudget = scenario == "storage-blocked" ? new AiStorageBudgetStatus
+            {
+                LimitBytes = 100 * Gb, DestinationFreeBytes = 10 * Gb, QuotaHeadroomBytes = 100 * Gb
+            } : null,
+            Catalog = []
+        });
+
+        var candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(quant, candidate.Model.ChosenQuant);
+        Assert.Equal(suitability, candidate.Suitability);
+        Assert.Equal(recommended ? candidate.Model.Id : null, advice.RecommendedId);
+        Assert.Equal(recommended,
+            PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(advice, PublishedDate).Contains(candidate));
+        Assert.Equal(recommended,
+            PaRuX.Services.AutoSetupModelPicker.RankedCandidates(advice, new(PublishedDate)).Contains(candidate));
+        Assert.False(candidate.HasComparableBenchmark);
+        if (scenario == "incomplete-and-zero-RAM")
+            Assert.Empty(candidate.Model.ProviderFiles);
+        else
+        {
+            var expected = quant == "Q4_K_M" ? higher : alternate;
+            Assert.Equal(expected.Select(part => part.RepoFilePath), candidate.Model.ProviderFiles.Select(part => part.Path));
+            Assert.Equal(expected.Select(part => part.DeclaredSha256), candidate.Model.ProviderFiles.Select(part => part.Sha256));
+            Assert.Equal(expected[0].Revision, candidate.Model.ProviderRevision);
+        }
+        if (scenario == "storage-blocked") Assert.Equal("not_enough_space", candidate.DiskStatus);
+    }
+
+    [Theory]
     [InlineData("llama-8b.Q4_K_M.gguf", "mit", false)]
     [InlineData("llama-8b-reranker.Q4_K_M.gguf", "apache-2.0", false)]
     [InlineData("llama-8b.Q4_K_M.gguf", "Apache-2.0 ", true)]
