@@ -18,6 +18,101 @@ public sealed class McpDedicatedUsageFreshnessTests
     private const string EarlyMixed = """{"choices":[{"delta":{"content":"first"}}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}""";
 
     [Theory]
+    [InlineData("both-null", true)]
+    [InlineData("completion-null", true)]
+    [InlineData("total-null", true)]
+    [InlineData("extension-details", false)]
+    [InlineData("null-prompt", false)]
+    [InlineData("zero-prompt", false)]
+    [InlineData("oversized-prompt", false)]
+    [InlineData("negative-prompt", false)]
+    [InlineData("output-present", false)]
+    [InlineData("aggregate-present", false)]
+    [InlineData("malformed-aggregate", false)]
+    [InlineData("duplicate-prompt", false)]
+    [InlineData("alias-output", false)]
+    [InlineData("absent-choices", false)]
+    [InlineData("missing-model", false)]
+    [InlineData("different-id", false)]
+    [InlineData("different-model", false)]
+    [InlineData("previous-full", false)]
+    [InlineData("trailing-full", false)]
+    [InlineData("trailing-repeat", false)]
+    [InlineData("trailing-content", false)]
+    [InlineData("before-finish", false)]
+    [InlineData("noncanonical-event", false)]
+    [InlineData("missing-done", false)]
+    public async Task Isolated_terminal_nullable_usage_proves_only_positive_same_turn_input(string scenario, bool exact)
+    {
+        JsonObject Bound(string json)
+        {
+            var frame = JsonNode.Parse(json)!.AsObject();
+            frame["id"] = "completion-local";
+            frame["model"] = "local/fixture-canonical";
+            return frame;
+        }
+
+        var first = Bound(First);
+        var stop = Bound(Stop);
+        var terminal = Bound("""{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":null,"total_tokens":null}}""");
+        JsonObject counters = terminal["usage"]!.AsObject();
+        switch (scenario)
+        {
+            case "completion-null": counters.Remove("total_tokens"); break;
+            case "total-null": counters.Remove("completion_tokens"); break;
+            case "extension-details": counters["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 4 }; break;
+            case "null-prompt": counters["prompt_tokens"] = null; break;
+            case "zero-prompt": counters["prompt_tokens"] = 0; break;
+            case "oversized-prompt": counters["prompt_tokens"] = 2147483648L; break;
+            case "negative-prompt": counters["prompt_tokens"] = -1; break;
+            case "output-present": counters["completion_tokens"] = 3; break;
+            case "aggregate-present": counters["total_tokens"] = 12; break;
+            case "malformed-aggregate": counters["total_tokens"] = "12"; break;
+            case "alias-output": counters["Completion_Tokens"] = null; break;
+            case "absent-choices": terminal.Remove("choices"); break;
+            case "missing-model": terminal.Remove("model"); break;
+            case "different-id": terminal["id"] = "other-completion"; break;
+            case "different-model": terminal["model"] = "local/replacement"; break;
+        }
+
+        // Known timing/estimated cache counters must never fill this new
+        // provider prompt-only result. Keep the fixture entirely in memory.
+        if (exact)
+            terminal["timings"] = new JsonObject { ["predicted_n"] = 4, ["cache_n"] = 3, ["prompt_per_second"] = 4.5 };
+        string usageText = terminal.ToJsonString();
+        if (scenario == "duplicate-prompt")
+            usageText = usageText.Replace("\"prompt_tokens\":12", "\"prompt_tokens\":12,\"prompt_tokens\":13", StringComparison.Ordinal);
+
+        string firstText = first.ToJsonString(), stopText = stop.ToJsonString();
+        string full = Bound(Usage).ToJsonString();
+        string wire = scenario switch
+        {
+            "previous-full" => Sse(firstText, stopText, full, usageText),
+            "trailing-full" => Sse(firstText, stopText, usageText, full),
+            "trailing-repeat" => Sse(firstText, stopText, usageText, usageText),
+            "trailing-content" => Sse(firstText, stopText, usageText, Bound(More).ToJsonString()),
+            "before-finish" => Sse(firstText, usageText, stopText),
+            "noncanonical-event" => $"data: {firstText}\n\ndata: {stopText}\n\nevent: diagnostic\ndata: {usageText}\n\ndata: [DONE]\n\n",
+            "missing-done" => $"data: {firstText}\n\ndata: {stopText}\n\ndata: {usageText}\n\n",
+            _ => Sse(firstText, stopText, usageText)
+        };
+        var result = await RunAsync([wire]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.Empty(result.Calls);
+        if (!exact)
+        {
+            Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null);
+            return;
+        }
+
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        var emitted = report["usage"]!.AsObject();
+        Assert.Equal("prompt_tokens", Assert.Single(emitted).Key);
+        Assert.Equal(12, emitted["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(report["timings"]);
+    }
+
+    [Theory]
     [InlineData("""[{"role":"user","content":"Inspect this synthetic text."}]""", true, false)]
     [InlineData("""[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,fixture"}},{"type":"text","text":"Inspect this synthetic text."}]}]""", true, false)]
     [InlineData("""[{"role":"user","content":"Inspect this synthetic text."}]""", true, true)]

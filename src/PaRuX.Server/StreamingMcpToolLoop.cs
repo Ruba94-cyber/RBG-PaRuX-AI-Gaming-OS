@@ -489,10 +489,11 @@ internal sealed class StreamingMcpToolLoop
                     switch (accountingDispatch.Observe(line))
                     {
                         case McpUsageDispatchFence.Dispatch.StandardSingleData:
+                            bool matchedObservedIdentity = accountingIdentity.MatchesObserved(pendingIdentity);
                             accountingIdentity.Observe(pendingIdentity);
                             pendingIdentity = default;
                             if (pendingUsage is { } pending)
-                                turn.CaptureUsage(pending.Metrics, pending.SawFinish, pending.HasChoiceEvidence);
+                                turn.CaptureUsage(pending.Metrics, pending.SawFinish, pending.HasChoiceEvidence, matchedObservedIdentity);
                             pendingUsage = null;
                             break;
                         case McpUsageDispatchFence.Dispatch.AmbiguousData:
@@ -681,7 +682,7 @@ internal sealed class StreamingMcpToolLoop
             return turn;
         }
 
-        if (!sawDone && accountingDispatch.HasPendingData)
+        if (!sawDone && (accountingDispatch.HasPendingData || turn.HasNullablePromptOnly))
             turn.InvalidateAccounting();
         if (!accountingIdentity.CanPublish)
             turn.WithholdUnboundAccounting();
@@ -740,12 +741,13 @@ internal sealed class StreamingMcpToolLoop
 
     private static JsonObject ExtractAccountingFields(JsonObject frame)
     {
-        // Retain only metrics while awaiting dispatch. A nonempty choice marker
-        // preserves mixed-vs-dedicated semantics without copying generated text.
+        // Retain only metrics while awaiting dispatch. The choice marker
+        // preserves mixed or explicit empty semantics without copying generated text.
         var metrics = new JsonObject();
         if (frame["usage"] is { } usage) metrics["usage"] = usage.DeepClone();
         if (frame["timings"] is { } timings) metrics["timings"] = timings.DeepClone();
-        if (frame["choices"] is JsonArray { Count: > 0 }) metrics["choices"] = new JsonArray(new JsonObject());
+        if (frame["choices"] is JsonArray choices)
+            metrics["choices"] = choices.Count > 0 ? new JsonArray(new JsonObject()) : new JsonArray();
         return metrics;
     }
 
@@ -840,11 +842,13 @@ internal sealed class StreamingMcpToolLoop
         private bool _timingPromptWithoutCache;
         private bool _invalidAccounting;
         private bool _unboundAccounting;
+        private int? _nullablePromptOnly;
 
         public string? CompletionId { get; set; }
         public string? ReportedModel { get; set; }
         public bool ObservedSentUserText { get; init; }
-        public bool HasDedicatedUsage => _terminalUsage.Observed;
+        public bool HasNullablePromptOnly => _nullablePromptOnly.HasValue;
+        public bool HasDedicatedUsage => _terminalUsage.Observed || HasNullablePromptOnly;
         public bool ObservedGeneratedOutput { get; set; }
         public void InvalidateAccounting() => _invalidAccounting = true;
         public void WithholdUnboundAccounting() => _unboundAccounting = true;
@@ -852,6 +856,7 @@ internal sealed class StreamingMcpToolLoop
         public void RetireDedicatedUsage()
         {
             _retiredDedicatedUsage = true;
+            if (HasNullablePromptOnly) InvalidateAccounting();
             _terminalUsage = new();
         }
 
@@ -862,14 +867,20 @@ internal sealed class StreamingMcpToolLoop
             _mixedUsage.RetireCompletion();
         }
 
-        public void CaptureUsage(JsonObject frame, bool sawAccountingFinish, bool hasChoiceEvidence)
+        public void CaptureUsage(JsonObject frame, bool sawAccountingFinish, bool hasChoiceEvidence, bool matchedObservedIdentity)
         {
             // OpenAI-style dedicated usage frames take precedence over a
             // snapshot carried with a content/finish delta. Do not combine
             // counts across those two phases or hide conflicting final frames.
             if (frame["usage"] is JsonNode usage)
             {
-                if (frame["choices"] is JsonArray { Count: > 0 })
+                if (HasNullablePromptOnly)
+                    InvalidateAccounting(); // The nullable shape is a single complete observation, never merged.
+                else if (matchedObservedIdentity && sawAccountingFinish && frame["choices"] is JsonArray { Count: 0 }
+                    && !_terminalUsage.Observed && !_mixedUsage.Observed && !_retiredDedicatedUsage
+                    && ReadNullablePromptOnly(usage) is int prompt)
+                    _nullablePromptOnly = prompt;
+                else if (frame["choices"] is JsonArray { Count: > 0 })
                     _mixedUsage.Capture(usage, !_retiredMixedCompletion || hasChoiceEvidence || sawAccountingFinish);
                 // After a stale dedicated snapshot, require a new terminal
                 // report after the last output and its own observed finish.
@@ -926,6 +937,8 @@ internal sealed class StreamingMcpToolLoop
         public ChatTokenUsage? GetUsage()
         {
             if (_unboundAccounting) return null;
+            if (_nullablePromptOnly is int providerPrompt)
+                return _invalidAccounting ? null : new ChatTokenUsage { PromptTokens = providerPrompt };
             var snapshot = _terminalUsage.Observed || _retiredDedicatedUsage ? _terminalUsage : _mixedUsage;
             ChatTokenUsage? timings = _reportedTimings;
             if (timings is not null)
@@ -966,6 +979,19 @@ internal sealed class StreamingMcpToolLoop
                 || usage.PromptTokens is not int prompt || cache > prompt)
                 cache = null;
             return usage with { CachedPromptTokens = cache };
+        }
+
+        private static int? ReadNullablePromptOnly(JsonNode node)
+        {
+            // An explicit null output or total is meaningful as omission
+            // only in this isolated canonical terminal prompt-only shape.
+            if (node is not JsonObject usage
+                || !TryReadCount(usage, "prompt_tokens", out int? prompt) || prompt is not > 0
+                || usage["completion_tokens"] is not null || usage["total_tokens"] is not null
+                || (!usage.ContainsKey("completion_tokens") && !usage.ContainsKey("total_tokens"))
+                || usage.Any(property => property.Key is not ("prompt_tokens" or "completion_tokens" or "total_tokens")))
+                return null;
+            return prompt;
         }
 
         private static bool Conflicts(int? first, int? second) => first.HasValue && second.HasValue && first != second;
@@ -1256,6 +1282,11 @@ internal sealed class McpUsageIdentityFence
 
     private static bool NonemptyString(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text);
+
+    internal bool MatchesObserved(Observation frame) =>
+        CanPublish && frame.Associated && !frame.Invalid
+        && frame.Id is not null && string.Equals(frame.Id, _id, StringComparison.Ordinal)
+        && frame.Model is not null && string.Equals(frame.Model, _observedModel, StringComparison.Ordinal);
 
     internal void Observe(Observation frame)
     {

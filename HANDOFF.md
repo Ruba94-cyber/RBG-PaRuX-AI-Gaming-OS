@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the exact MCP terminal prompt count with nullable output counters
+
+A fully dispatched terminal scoped event requires exact previous ID/model and finish plus one positive bounded prompt, absent/null completion and total, and recognized DONE. Malformed, duplicate, foreign, premature or trailing evidence does not establish exact usage. Complete and prior absent-leaf behavior stays; no partial cache/timing/total/output fallback. Actual linked Streaming MCP and inert SSE 137/137 vs prior 134/137, two syntax checks. Live providers, actual tools, full suite and Windows: NOT RUN.
+
+Integration parent 0bb6de60.
+
 ## 2026-12-21 — Join two reviewed short silent clips from the same saved Chat
 
 The narrow owner flow accepts only two distinct current completed ordinary local AVC clips with self-contained exact samples and matching fixed supported canvas and 16 fps. It requires separate natural playback of each from the exact held inputs in the chosen order and default-cancel confirmation. The existing WinRT surface is used with a fixed-capacity stream, readback and no-replace publication while the exact durable same-Chat review remains current. No audio is omitted from a non-silent input, no regeneration, history rewrite, or original-generation provenance assertion. Actual linked/SQLite/MP4 controls 46/46, Linux FFmpeg synthetic 29 frame order fixture; seven sources parse. Native WinRT encoder/playback, Windows and release: NOT RUN.
