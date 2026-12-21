@@ -9,7 +9,11 @@ namespace PaRuX.Models
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
     public sealed record PinnedVideoGenerationRequest(int Version, string ChatId, string PinId, string RequestId,
         string ReplyId, string SourceId, string SourceSha256, string PromptSha256,
-        int Width, int Height, double DurationSeconds, int Fps, int Steps, long Seed);
+        int Width, int Height, double DurationSeconds, int Fps, int Steps, long Seed,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        int? ReferenceNumber = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? ReferenceSetSha256 = null);
 
     internal sealed record ChainedVideoPeerEvidence(int ProcessId, long ProcessStartUtcTicks, long BootstrapUtcTicks,
         string Endpoint, string ImagePath, string BootstrapPath);
@@ -73,6 +77,10 @@ namespace PaRuX.Models
 
         /// <summary>The one-based active image in the reference set, when a set was explicitly pinned.</summary>
         public int? CharacterReferenceIndex { get; set; }
+
+        /// <summary>Ordered pin metadata observed by an explicit one-use numbered video command; not a media or route receipt.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? CharacterReferenceSetSha256 { get; set; }
 
         /// <summary>Local storyboard scene identity; never sent as model chat context.</summary>
         public string? CharacterStorySceneId { get; set; }

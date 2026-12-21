@@ -708,7 +708,7 @@ namespace PaRuX.Services
                     "Modifica il riferimento fissato nella sua chat salvata, senza una skill per questo invio. Nessuna modifica dell’immagine è stata avviata."), error: true);
                 return Task.CompletedTask;
             }
-            if (Conversation.IsIncognito && character.Action == ChatCharacterReferencePolicy.AnimatePinnedReference)
+            if (Conversation.IsIncognito && ChatCharacterReferencePolicy.IsExplicitPinnedAnimation(character.Action))
             {
                 RecordCharacterNotice(T("Pinned character references are unavailable in private chats. No video was started.",
                     "I riferimenti fissati dei personaggi non sono disponibili nelle chat in incognito. Non è stato avviato alcun video."), error: true);
@@ -716,7 +716,7 @@ namespace PaRuX.Services
             }
             if (!Conversation.IsIncognito && character.Action != null)
             {
-                if (character.Action == ChatCharacterReferencePolicy.AnimatePinnedReference && !string.IsNullOrEmpty(oneShotSkillId))
+                if (ChatCharacterReferencePolicy.IsExplicitPinnedAnimation(character.Action) && !string.IsNullOrEmpty(oneShotSkillId))
                 {
                     RecordCharacterNotice(T("Animate the pinned reference without a one-time skill.",
                         "Anima il riferimento fissato senza una skill per questo invio."), error: true);
@@ -852,15 +852,40 @@ namespace PaRuX.Services
                 await SendPinnedCharacterEditAsync(owner, prompt, input);
                 return;
             }
-            if (action == ChatCharacterReferencePolicy.AnimatePinnedReference)
+            if (ChatCharacterReferencePolicy.IsExplicitPinnedAnimation(action))
             {
-                if (string.IsNullOrWhiteSpace(prompt) || input is { Count: > 0 })
+                bool byNumber = action == ChatCharacterReferencePolicy.AnimateNumberedPinnedReference;
+                int number = 0;
+                string motion = prompt;
+                if (string.IsNullOrWhiteSpace(prompt) || input is { Count: > 0 } ||
+                    byNumber && !ChatCharacterReferencePolicy.TryReadNumberedPinnedMotion(prompt, out number, out motion))
                 {
-                    RecordCharacterNotice(T("Say Animate the pinned character reference: followed by the movement, without attachments.",
-                        "Scrivi Anima il riferimento fissato del personaggio: seguito dal movimento, senza allegati."), error: true);
+                    RecordCharacterNotice(byNumber
+                        ? T("Say Animate the pinned character reference 2: followed by the movement, without attachments.",
+                            "Scrivi Anima il riferimento fissato del personaggio 2: seguito dal movimento, senza allegati.")
+                        : T("Say Animate the pinned character reference: followed by the movement, without attachments.",
+                            "Scrivi Anima il riferimento fissato del personaggio: seguito dal movimento, senza allegati."), error: true);
                     return;
                 }
-                var pinned = ChatCharacterReferencePolicy.ChoosePinnedVideoReference(owner, CharacterImageLimit);
+                long visit = ConversationRevision;
+                var numbered = byNumber
+                    ? ChatCharacterReferencePolicy.ChooseNumberedPinnedVideoReference(owner, number, CharacterImageLimit) : null;
+                if (byNumber && (numbered is null || GamingManager.Current.IsActive || _characterIntake
+                    || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } saved
+                    || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, saved)
+                    || !ChatCharacterReferencePolicy.MatchesSavedNumberedVideoPin(saved.Conversation, owner.Id,
+                        numbered.Source.Pin.MessageId, number, numbered.SetSha256, CharacterImageLimit)
+                    || !ReferenceEquals(owner, Conversation) || visit != ConversationRevision))
+                {
+                    if (ReferenceEquals(owner, Conversation) && visit == ConversationRevision)
+                    {
+                        Status = T("That exact reference number is not confirmed in this saved chat. No video was started.",
+                            "Quel numero di riferimento esatto non è confermato in questa chat salvata. Non è stato avviato alcun video.");
+                        RaiseState();
+                    }
+                    return;
+                }
+                var pinned = byNumber ? numbered?.Source : ChatCharacterReferencePolicy.ChoosePinnedVideoReference(owner, CharacterImageLimit);
                 if (pinned is null || !IsManagedCharacterImage(pinned.Image))
                 {
                     RecordCharacterNotice(T("Pin a supported local PNG, JPEG or WebP character image in this chat first. No video was started.",
@@ -878,9 +903,17 @@ namespace PaRuX.Services
                     return;
                 }
                 LastRoute = RouteKind.Video;
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, pinned.Image, pinned.Digest,
-                    storyLifecycleParentId: pinId);
-                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null);
+                var turn = AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, motion, pinned.Image, pinned.Digest,
+                    storyLifecycleParentId: pinId, referenceNumber: numbered?.Number,
+                    referenceSetSha256: numbered?.SetSha256);
+                bool OwnsNumberedVideo() => numbered is not null && ReferenceEquals(owner, Conversation)
+                    && visit == ConversationRevision && !owner.IsIncognito && !GamingManager.Current.IsActive
+                    && ReferenceEquals(owner.Messages.LastOrDefault(m => m.Role == "user"), turn)
+                    && turn.Content == motion && turn.CharacterReferenceIndex == numbered.Number
+                    && turn.CharacterReferenceSetSha256 == numbered.SetSha256
+                    && ChatCharacterReferencePolicy.MatchesPinnedVideoRequest(owner, turn, CharacterImageLimit);
+                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null,
+                    ownsNumberedVideoInput: numbered is null ? null : OwnsNumberedVideo);
                 return;
             }
             if (action == ChatCharacterReferencePolicy.Video)
@@ -2924,6 +2957,9 @@ namespace PaRuX.Services
             }
             lines.Add(T("Say Preview pinned character reference 1 (or another listed number) to see that saved image without switching.",
                 "Scrivi Mostra l’anteprima del riferimento fissato 1 del personaggio (o un altro numero della lista) per vedere l’immagine salvata senza cambiare selezione."));
+            if (review.Rows.Count > 1)
+                lines.Add(T("Say Animate the pinned character reference 2: followed by the movement to use that image once without switching the active reference.",
+                    "Scrivi Anima il riferimento fissato del personaggio 2: seguito dal movimento per usare quell’immagine una volta senza cambiare il riferimento attivo."));
             lines.Add(T("Use Check reference files on the current pin to verify the local files without switching.",
                 "Usa Controlla i file dei riferimenti sul riferimento fissato corrente per verificare i file locali senza cambiarlo."));
             RecordCharacterNotice(string.Join("\n", lines));
@@ -2935,7 +2971,8 @@ namespace PaRuX.Services
             Persist();
         }
 
-        private ChatMessage AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null, string? storyMoveId = null, string? storyStillParentRevisionId = null, StoryStillReuseReceipt? storyStillReuse = null, StorySceneSwapReceipt? storySwap = null, string? storyLifecycleParentId = null, StorySceneInsertionReceipt? storyInsertion = null, string? storyPromptEditId = null)
+        private ChatMessage AddCharacterMessage(string role, string action, string text, ChatAttachment? image = null, string? digest = null, bool error = false, string? storySceneId = null, string? storyScopeId = null, string? storyRemovalId = null, string? storyMoveId = null, string? storyStillParentRevisionId = null, StoryStillReuseReceipt? storyStillReuse = null, StorySceneSwapReceipt? storySwap = null, string? storyLifecycleParentId = null, StorySceneInsertionReceipt? storyInsertion = null, string? storyPromptEditId = null, int? referenceNumber = null,
+            string? referenceSetSha256 = null)
         {
             var message = new ChatMessage
             {
@@ -2943,6 +2980,7 @@ namespace PaRuX.Services
                 Route = action == ChatCharacterReferencePolicy.Edit ? RouterService.Label(RouteKind.ImageEdit)
                     : action == ChatCharacterReferencePolicy.Video ? RouterService.Label(RouteKind.Video) : null,
                 CharacterReferenceAction = action, CharacterReferenceOwnerId = Conversation.Id, CharacterReferenceDigest = digest,
+                CharacterReferenceIndex = referenceNumber, CharacterReferenceSetSha256 = referenceSetSha256,
                 CharacterStorySceneId = storySceneId,
                 CharacterStoryScopeId = storyScopeId,
                 CharacterStoryRemovalId = storyRemovalId,
@@ -3561,8 +3599,10 @@ namespace PaRuX.Services
             CancellationToken storyCancellation = default, ChatCharacterReferencePolicy.PinnedImageEditInput? pinnedImageEdit = null,
             Conversation? dictationOwner = null, ChatMessage? dictatedRequest = null,
             string? dictationOwnerId = null, long dictationRevision = 0, string? dictatedText = null,
-            Action? requireSavedStoryDispatch = null, StoryboardVideoOrigin? storyboardVideoOrigin = null)
+            Action? requireSavedStoryDispatch = null, StoryboardVideoOrigin? storyboardVideoOrigin = null,
+            Func<bool>? ownsNumberedVideoInput = null)
         {
+            if (ownsNumberedVideoInput?.Invoke() == false) return;
             if (storyboardVideoOrigin is { } origin && (!ReferenceEquals(origin.Owner, Conversation)
                 || origin.Owner.Id != origin.OwnerId || origin.Visit != ConversationRevision
                 || !ReferenceEquals(origin.Owner.Messages.LastOrDefault(), origin.Request)))
@@ -3664,6 +3704,8 @@ namespace PaRuX.Services
                 reply.CharacterStorySceneId = turnUser?.CharacterStorySceneId;
                 reply.CharacterStoryScopeId = turnUser?.CharacterStoryScopeId;
                 reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;
+                reply.CharacterReferenceIndex = turnUser?.CharacterReferenceIndex;
+                reply.CharacterReferenceSetSha256 = turnUser?.CharacterReferenceSetSha256;
                 reply.MediaJobKind = "video";
             }
             DictationRow? dictationReply = dictationOwner is null ? null
@@ -3705,11 +3747,18 @@ namespace PaRuX.Services
                 ? CancellationTokenSource.CreateLinkedTokenSource(storyCancellation) : new CancellationTokenSource();
             void RequireCurrentPinnedVideo()
             {
+                if (ownsNumberedVideoInput is not null && (!pinsVideo || !ownsNumberedVideoInput()))
+                    throw PinnedVideoParametersUnavailable();
                 if (!pinsVideo) return;
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(turnConversation, Conversation))
                     throw new OperationCanceledException(cts.Token);
-                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit))
+                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit)
+                    || pinnedSnapshot.ReferenceNumber is int selected && (turnConversationRevision != ConversationRevision
+                        || GamingManager.Current.IsActive
+                        || ReadSavedPinForVideoInput(turnConversation.Id) is not { } saved
+                        || !ChatCharacterReferencePolicy.MatchesSavedNumberedVideoPin(saved, turnConversation.Id,
+                            pinnedSnapshot.PinId, selected, pinnedSnapshot.ReferenceSetSha256, CharacterImageLimit)))
                     throw new LocalAiException(T("The selected character reference changed. The pinned-image video cannot continue.",
                         "Il riferimento del personaggio selezionato è cambiato. Non è possibile proseguire con il video dall’immagine fissata."));
             }
@@ -3953,7 +4002,13 @@ namespace PaRuX.Services
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
-                    if (pinsVideo)
+                    if (pinnedSnapshot?.ReferenceNumber is not null)
+                    {
+                        SaveNumberedPinnedVideoResult(turnConversation, reply, video, RequireCurrentPinnedVideo,
+                            () => ReferenceEquals(turnConversation, Conversation) && turnConversationRevision == ConversationRevision
+                                && !cts.IsCancellationRequested && !GamingManager.Current.IsActive);
+                    }
+                    else if (pinsVideo)
                     {
                         string? pinnedJobId = reply.MediaJobId;
                         if (!MediaJobReceiptPolicy.IsJobId(pinnedJobId))
@@ -4528,11 +4583,16 @@ namespace PaRuX.Services
                 try { cts.Dispose(); } catch { }
 
                 Action<ChatMessage>? upd = MessageUpdated;
-                if (upd != null && (!scopedStoryboardTailHandled || (ReferenceEquals(turnConversation, Conversation)
+                bool numberedPinnedVideo = ownsNumberedVideoInput is not null || turnUser?.CharacterReferenceIndex is not null && pinsVideo;
+                bool exactNumberedVisit = ReferenceEquals(turnConversation, Conversation) && turnConversationRevision == ConversationRevision;
+                if (numberedPinnedVideo && reply.MediaJobState != ChatMediaJobReconciler.Completed)
+                    reply.MediaProgressStage = ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
+                if (upd != null && (!numberedPinnedVideo || exactNumberedVisit)
+                    && (!scopedStoryboardTailHandled || (ReferenceEquals(turnConversation, Conversation)
                     && ConversationRevision == computerUseTurnRevision))) upd(reply);
                 if (ReferenceEquals(turnConversation, Conversation))
                 {
-                    if (!scopedStoryboardTailHandled) PersistConversation(turnConversation, localCheckpoint: false);
+                    if (!scopedStoryboardTailHandled && !numberedPinnedVideo) PersistConversation(turnConversation, localCheckpoint: false);
                     else if (scopedStoryboardTailCommitted && ConversationRevision == computerUseTurnRevision)
                         ConversationPersisted?.Invoke();
                 }

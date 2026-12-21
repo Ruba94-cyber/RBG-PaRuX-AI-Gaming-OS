@@ -586,7 +586,67 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 retainSupersededPath: false, confirmExactWrite: Owns) ? staged.UpdatedUtc : null;
         }
 
+        internal static bool SaveNumberedPinnedVideoStart(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            PinnedVideoGenerationRequest expected, long imageLimit, bool first, Func<bool> ownsVisit)
+        {
+            if (expected is not { Version: 2, ReferenceNumber: int number } || !ownsVisit()) return false;
+            return SaveCore(owner, localCheckpoint: true, checkpoint, (candidate, durable) =>
+            {
+                if (!ownsVisit() || !ChatCharacterReferencePolicy.MatchesSavedNumberedVideoPin(durable, owner.Id,
+                        expected.PinId, number, expected.ReferenceSetSha256, imageLimit)
+                    || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(candidate, expected, imageLimit) is not { } starting
+                    || starting.MediaJobState != ChatMediaJobReconciler.Running
+                    || starting.MediaJobId is not null || starting.Attachments.Count != 0) return false;
+                if (first)
+                    return candidate.Messages.Count >= 2 && ReferenceEquals(candidate.Messages[^1], starting)
+                        && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2);
+
+                if (ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(durable, expected, imageLimit) is not { } prior
+                    || prior.MediaJobState is not (ChatMediaJobReconciler.Failed or ChatMediaJobReconciler.Cancelled)
+                    || prior.Attachments.Count != 0 || prior.MediaProgressStage == ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage)
+                    return false;
+                // The existing retry owns exactly one recorded result row. Treat all other
+                // conversation changes as concurrent work, not permission to overwrite it.
+                var comparison = CloneConversation(candidate);
+                if (comparison is null) return false;
+                comparison.Messages[candidate.Messages.IndexOf(starting)] = prior;
+                return MatchesStoryboardEditableHistory(comparison, durable);
+            }, retainSupersededPath: false, confirmExactWrite: ownsVisit);
+        }
+
         internal sealed record TrackedStoryboardClipCommit(ChatMessage Reply, DateTime UpdatedUtc);
+
+        internal static TrackedStoryboardClipCommit? AdvanceNumberedPinnedVideo(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, PinnedVideoGenerationRequest expected, string jobId, long imageLimit,
+            Func<bool> ownsVisit, ChatAttachment? clip = null, string? description = null)
+        {
+            if (!ownsVisit() || !MediaJobReceiptPolicy.IsJobId(jobId)
+                || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(owner, expected, imageLimit) is not { } working
+                || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(checkpoint.Conversation, expected, imageLimit) is not { } prior
+                || prior.MediaJobState != ChatMediaJobReconciler.Running || working.MediaJobState != prior.MediaJobState
+                || working.MediaJobId != prior.MediaJobId || prior.Attachments.Count != 0 || working.Attachments.Count != 0
+                || (clip is null ? prior.MediaJobId is not null : prior.MediaJobId != jobId
+                    || !ChatCharacterReferencePolicy.IsVideoOutput(clip.MediaType)
+                    || clip.SizeBytes is < 12 or > ChatCharacterReferencePolicy.MaximumStoryClipBytes)
+                || CloneConversation(owner) is not { } staged) return null;
+            int slot = owner.Messages.IndexOf(working);
+            // The kept file/job and this one row can change. Every other local
+            // message and all durable metadata must still be the same.
+            var result = staged.Messages[slot];
+            staged.Messages[slot] = prior;
+            if (!MatchesNamedStoryboardEditableHistory(staged, checkpoint)) return null;
+            staged.Messages[slot] = result;
+            if (clip is null) ChatMediaJobReconciler.SetJobId(result, jobId);
+            else
+            {
+                result.IsStreaming = false;
+                ChatMediaJobReconciler.ApplyCompleted(result, clip, jobId, description!);
+            }
+            return SaveCore(staged, localCheckpoint: true, checkpoint, (_, durable) =>
+                    ownsVisit() && ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(durable, expected, imageLimit) is not null,
+                retainSupersededPath: false, confirmExactWrite: ownsVisit)
+                ? new(result, staged.UpdatedUtc) : null;
+        }
 
         // Completion is staged on a copy. The guarded writer compares the exact
         // durable predecessor inside its SQLite write transaction; nothing in the

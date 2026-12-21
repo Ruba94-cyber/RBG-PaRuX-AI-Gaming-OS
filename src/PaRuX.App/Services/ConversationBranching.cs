@@ -66,6 +66,8 @@ namespace PaRuX.Services
                     clone.CharacterReferenceDigest = null;
                     clone.CharacterReferenceDigests = null;
                     clone.CharacterReferenceIndex = null;
+                    clone.CharacterReferenceSetSha256 = null;
+                    if (clone.PinnedVideoGeneration is { Version: 2 }) clone.PinnedVideoGeneration = null;
                     ClearMediaMetadata(clone);
                 }
                 else

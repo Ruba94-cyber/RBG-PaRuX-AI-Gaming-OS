@@ -56,6 +56,7 @@ namespace PaRuX.Services
             try
             {
                 Action? verifyCreate = verifyBeforeCreate;
+                PinnedVideoGenerationRequest? numberedAccepted = null;
                 if (firstPinnedVideoAttempt || reply.PinnedVideoGeneration is not null
                     || ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, reply))
                 {
@@ -66,6 +67,11 @@ namespace PaRuX.Services
                         || (firstPinnedVideoAttempt ? reply.PinnedVideoGeneration is not null
                             : ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(reviewed) != expected))
                         throw PinnedVideoParametersUnavailable();
+                    bool numberedCheckpointSaved = false;
+                    bool OwnsNumberedWrite() => !ct.IsCancellationRequested && ReferenceEquals(owner, Conversation)
+                        && ownerVisit == ConversationRevision && ReferenceEquals(binding.Source, _cts)
+                        && !GamingManager.Current.IsActive && reply.PinnedVideoGeneration == expected
+                        && reviewed == ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit);
                     verifyCreate = () =>
                     {
                         verifyBeforeCreate?.Invoke();
@@ -75,6 +81,10 @@ namespace PaRuX.Services
                             || reply.PinnedVideoGeneration != expected
                             || ChatCharacterReferencePolicy.CapturePinnedVideoGeneration(reviewed, request) != expected)
                             throw PinnedVideoParametersUnavailable();
+                        if (reviewed.ReferenceNumber is not null && (!OwnsNumberedWrite()
+                            || numberedCheckpointSaved && (ReadSavedPinForVideoInput(owner.Id) is not { } exactSaved
+                                || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(exactSaved, expected, CharacterImageLimit) is null)))
+                            throw PinnedVideoParametersUnavailable();
                     };
                     lock (_persistGate)
                     {
@@ -83,6 +93,10 @@ namespace PaRuX.Services
                         if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(binding.Source, _cts)
                             || reviewed != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit))
                             throw PinnedVideoParametersUnavailable();
+                        var savedPin = reviewed.ReferenceNumber is not null
+                            ? HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) : null;
+                        if (reviewed.ReferenceNumber is not null && savedPin is null)
+                            throw PinnedVideoParametersUnavailable();
                         var previous = reply.PinnedVideoGeneration;
                         reply.PinnedVideoGeneration = expected;
                         bool saved = false;
@@ -90,8 +104,18 @@ namespace PaRuX.Services
                         {
                             verifyCreate();
                             ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
-                            PrepareConversationAttribution(owner);
-                            saved = HistoryStore.Save(owner, localCheckpoint: true);
+                            if (savedPin is not null)
+                            {
+                                saved = HistoryStore.SaveNumberedPinnedVideoStart(owner, savedPin, expected, CharacterImageLimit,
+                                    firstPinnedVideoAttempt, OwnsNumberedWrite);
+                                numberedCheckpointSaved = saved;
+                                if (saved) numberedAccepted = expected;
+                            }
+                            else
+                            {
+                                PrepareConversationAttribution(owner);
+                                saved = HistoryStore.Save(owner, localCheckpoint: true);
+                            }
                         }
                         finally { if (!saved) reply.PinnedVideoGeneration = previous; }
                         if (!saved) throw PinnedVideoParametersUnavailable();
@@ -117,8 +141,26 @@ namespace PaRuX.Services
                 {
                     captureJobId?.Invoke(id);
                     if (initialPeer is not null) initialAcceptedJob = id;
-                    ChatMediaJobReconciler.SetJobId(reply, id);
-                    Persist();
+                    if (numberedAccepted is { } exact)
+                    {
+                        lock (_persistGate)
+                        {
+                            bool Owns() => !ct.IsCancellationRequested && ReferenceEquals(owner, Conversation)
+                                && ownerVisit == ConversationRevision && ReferenceEquals(binding!.Source, _cts)
+                                && !GamingManager.Current.IsActive && reply.PinnedVideoGeneration == exact;
+                            verifyCreate?.Invoke();
+                            if (!Owns() || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } checkpoint
+                                || HistoryStore.AdvanceNumberedPinnedVideo(owner, checkpoint, exact, id, CharacterImageLimit, Owns) is not { } accepted)
+                                throw PinnedVideoParametersUnavailable();
+                            ChatMediaJobReconciler.SetJobId(reply, id);
+                            owner.UpdatedUtc = accepted.UpdatedUtc;
+                        }
+                    }
+                    else
+                    {
+                        ChatMediaJobReconciler.SetJobId(reply, id);
+                        Persist();
+                    }
                 }
                 if (initialPeer is not null)
                 {
@@ -734,7 +776,10 @@ namespace PaRuX.Services
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
                 if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit)
-                    || reviewedVideo is null || ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(pinnedSnapshot) != reviewedVideo)
+                    || reviewedVideo is null || ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(pinnedSnapshot) != reviewedVideo
+                    || pinnedSnapshot.ReferenceNumber is not null && (!MayAttachScopedResult()
+                        || ReadSavedPinForVideoInput(owner.Id) is not { } saved
+                        || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(saved, reviewedVideo, CharacterImageLimit) is null))
                     throw new LocalAiException(T("The selected character reference changed; the video was not adopted.",
                         "Il riferimento del personaggio selezionato è cambiato; il video non è stato adottato."));
             }
@@ -891,7 +936,9 @@ namespace PaRuX.Services
                     string? videoJobId = reply.MediaJobId;
                     if (pinsVideo && !MediaJobReceiptPolicy.IsJobId(videoJobId))
                         throw new LocalAiException(T("The local video receipt could not be verified.", "La ricevuta del video locale non è verificabile."));
-                    if (retainedPeer is not null) AttachReviewedChainedVideo(reply, video, RequireRetainedRetry);
+                    if (pinnedSnapshot?.ReferenceNumber is not null)
+                        SaveNumberedPinnedVideoResult(owner, reply, video, RequirePinnedRetryScope, MayAttachScopedResult);
+                    else if (retainedPeer is not null) AttachReviewedChainedVideo(reply, video, RequireRetainedRetry);
                     else if (initialDelivery is not null) AttachReviewedChainedVideo(reply, video, initialDelivery);
                     else
                         ChatMediaJobReconciler.ApplyCompleted(reply,
@@ -977,9 +1024,51 @@ namespace PaRuX.Services
                 if ((!scopedVideo && retainedPeer is null) || (ReferenceEquals(owner, Conversation) && ConversationRevision == visit))
                 {
                     NotifyMediaChanged(reply);
-                    if (!scopedResultHandled) Persist();
+                    if (pinnedSnapshot?.ReferenceNumber is not null)
+                    {
+                        if (reply.MediaJobState != ChatMediaJobReconciler.Completed)
+                            reply.MediaProgressStage = ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
+                    }
+                    else if (!scopedResultHandled) Persist();
                 }
             }
+        }
+
+        private void SaveNumberedPinnedVideoResult(Conversation owner, ChatMessage reply, MediaAsset asset,
+            Action verifyCurrent, Func<bool> ownsVisit)
+        {
+            var expected = reply.PinnedVideoGeneration;
+            if (expected is not { Version: 2, ReferenceNumber: int referenceNumber })
+                throw PinnedVideoParametersUnavailable();
+            string note = T(FormattableString.Invariant($"Used saved reference {referenceNumber} as the starting frame · "),
+                FormattableString.Invariant($"Riferimento salvato {referenceNumber} usato come fotogramma iniziale · "))
+                + DescribeAsset(asset, video: true, edited: false);
+            string? job = reply.MediaJobId;
+            bool Owns() => ownsVisit() && expected is { Version: 2 } && reply.PinnedVideoGeneration == expected
+                && job == reply.MediaJobId && MediaJobReceiptPolicy.IsJobId(job);
+            void Require()
+            {
+                verifyCurrent();
+                if (!Owns() || ReadSavedPinForVideoInput(owner.Id) is not { } saved
+                    || ChatCharacterReferencePolicy.MatchSavedNumberedPinnedVideo(saved, expected!, CharacterImageLimit) is not { } confirmed
+                    || confirmed.MediaJobState != ChatMediaJobReconciler.Running || confirmed.MediaJobId != job)
+                    throw PinnedVideoParametersUnavailable();
+            }
+            HistoryStore.TrackedStoryboardClipCommit? completion = null;
+            SaveMediaAsset(asset, true, verifySource: Require, commitStoryboardClip: (clip, _) =>
+            {
+                lock (_persistGate)
+                {
+                    Require();
+                    if (HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } checkpoint
+                        || (completion = HistoryStore.AdvanceNumberedPinnedVideo(owner, checkpoint, expected!, job!,
+                            CharacterImageLimit, Owns, clip, note)) is null)
+                        throw PinnedVideoParametersUnavailable();
+                }
+            }, keepUnattachedStoryboardStage: true);
+            if (completion is null || !Owns()) return;
+            ChatMediaJobReconciler.ApplyCompleted(reply, completion.Reply.Attachments.Single(), job!, note);
+            owner.UpdatedUtc = completion.UpdatedUtc;
         }
 
         private void SaveScopedStoryboardRetryResult(Conversation owner, ChatMessage reply,

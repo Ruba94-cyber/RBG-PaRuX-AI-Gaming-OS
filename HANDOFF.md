@@ -1,3 +1,9 @@
+## 2026-12-21 — Animate one exact numbered reference without repinning the character
+
+A localized ordinary Chat command can use one explicitly numbered image in the exact existing same-chat pin set for one video attempt. A bounded current receipt ties its chosen ordinal, pin set witness, source, prompt and exact request and reply to the existing scoped guarded history transition; ordinary active-reference behavior remains unchanged. Retry and result cannot silently change the original reference or adopt a competing job. Replayed 82 actual linked policy, selected-handoff callbacks, synthetic PNG and SQLite start, acceptance, result and retry cases. Native Windows, real restart, production renderer, WinUI and GPU: NOT RUN.
+
+Integration parent 74b78b04.
+
 ## 2026-12-21 — Keep the existing pinned video source witness current
 
 The stale source-only pinned-video assertion now identifies its real retained transport and exact Core guard, preserving the cancellation and verified immediately-before-first-POST requirements without a production change. The isolated assertion failed on the old literal and passed with the correction against identical production source. Windows dispatch and live rendering: NOT RUN.
