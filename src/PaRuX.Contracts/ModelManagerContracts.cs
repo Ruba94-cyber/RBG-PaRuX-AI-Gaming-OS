@@ -386,8 +386,14 @@ public sealed class ModelDownloadRequest
 public sealed class ModelDownloadStatus
 {
     public string Id { get; set; } = string.Empty;
-    /// <summary>"queued" | "downloading" | "completed" | "failed" | "cancelled"</summary>
+    /// <summary>Terminal observation for an explicit recheck of all already-landed split files.
+    /// This is not a transfer-completion receipt and cannot authorize automatic setup or routing.</summary>
+    public const string VerifiedExisting = "verified_existing";
+
+    /// <summary>Current transfer or verification state. A read-only recovery reports VerifiedExisting, not completed.</summary>
     public string Status { get; set; } = "queued";
+    /// <summary>Resume only rechecks the full already-landed split; it cannot start another transfer.</summary>
+    public bool VerificationOnly { get; set; }
     public string FileName { get; set; } = string.Empty;
     /// <summary>Immutable repository commit SHA used for this transfer, or null for legacy jobs.</summary>
     public string? Revision { get; set; }

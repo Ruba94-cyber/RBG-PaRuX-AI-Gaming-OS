@@ -538,6 +538,24 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
+        public async Task Explicit_existing_split_verification_never_advances_onboarding_even_with_exact_bytes()
+        {
+            var host = new FakeHost();
+            host.Polls.Enqueue([ReviewedProgress("paused", 4 * Gb, 4 * Gb)]);
+            ModelDownloadStatus verifiedExisting = ReviewedCompletion(4 * Gb, ModelPath);
+            verifiedExisting.Status = ModelDownloadStatus.VerifiedExisting;
+            verifiedExisting.VerificationOnly = true;
+            host.Polls.Enqueue([verifiedExisting]);
+            var state = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Failed, state.Phase);
+            Assert.Equal(AutoSetupPhase.Downloading, state.FailedPhase);
+            Assert.Contains("without assigning any model roles", state.Message);
+            Assert.Equal(new[] { "dl-1" }, state.DownloadIds);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+        }
+
+        [Fact]
         public async Task DiscoveryFirst_requires_Core_support_for_expected_pins()
         {
             var host = new FakeHost { AlterPlan = plan => plan.SupportsExpectedPublisherFiles = false };

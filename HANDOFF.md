@@ -1,3 +1,9 @@
+## 2026-12-21 — Recover verification for an exact already-landed guided GGUF set
+
+Only a live Guided Standard last-landed multi-shard job that positively entered final proof can explicitly recheck its exact original roster, source pins, licensing and held bytes through Model Hub. No content is fetched or moved, and Gaming, current Internet epoch, cancellation, duplicate and stale scope refusals remain. The distinct terminal verified-existing result is read-only and cannot trigger the existing benchmark or onboarding role/verification work, including older completion-only observers. The initial successful download remains unchanged. Actual compiled Contracts/Intelligence/Core with genuine Acornima and 237 focused transfer/onboarding cases (eight new) passed. Live model download, Windows WinUI/RTX, native inference and actual split-set staging and installation: NOT RUN.
+
+Integration parent d9c61406.
+
 ## 2026-12-21 — Review exact completed folder indexing issues in Document Search
 
 The same already-attested Core and current exact source row can explicitly return a bounded indexing issue sample. The SQLite issue rows and registration/reset/run witness are published in one transaction. The exact terminal job and registration are checked before and after the read; legacy or missing proof is not interpreted as an empty result. The sample contains up to 24 safe relative labels with fixed categories, separately from the exact stored issue count; no raw reason, source document read, rescan, open or fallback. Actual Contracts/Intelligence/Core compiled with genuine Acornima. 102 actual SQLite/TestServer and focused regressions plus seven extracted inert App callback cases passed. Native WinUI, deployed migration on real user data and Windows acceptance: NOT RUN.

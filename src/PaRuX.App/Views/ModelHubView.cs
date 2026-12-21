@@ -6728,7 +6728,8 @@ namespace PaRuX.Views
                 }
                 else if (PaRuX.Services.ModelDownloadStatusPolicy.CanResume(job))
                 {
-                    var resume = new Button { Content = T("Resume", "Riprendi") };
+                    var resume = new Button { Content = job.VerificationOnly
+                        ? T("Verify existing files", "Verifica i file esistenti") : T("Resume", "Riprendi") };
                     AutomationProperties.SetAutomationId(resume,
                         ModelDownloadPresentationPolicy.GetActionAutomationId("ModelHub", job.Id, "Resume"));
                     resume.Click += async (_, _) =>
@@ -6736,7 +6737,10 @@ namespace PaRuX.Views
                         try
                         {
                             await ModelDownloadClient.Current.StartDownloadAsync(new ModelDownloadRequest { ResumeFromDownloadId = job.Id }, CancellationToken.None);
-                            _status.Text = T("Re-queued " + job.FileName + " from its preserved partial download.", "Rimesso in coda: " + job.FileName + " dal download parziale conservato.");
+                            _status.Text = job.VerificationOnly
+                                ? T("Existing file verification requested. No download or activation was started.",
+                                    "Verifica dei file esistenti richiesta. Nessun download o attivazione avviato.")
+                                : T("Re-queued " + job.FileName + " from its preserved partial download.", "Rimesso in coda: " + job.FileName + " dal download parziale conservato.");
                             await RefreshAllAsync();
                         }
                         catch (Exception ex) { _status.Text = T("Resume failed: ", "Ripresa non riuscita: ") + ex.Message; }

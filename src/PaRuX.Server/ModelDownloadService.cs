@@ -60,6 +60,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         public string? ScopedPlanKey;
         public Guid? ManualReviewId;
         public Task? DispatchTask;
+        // Set only after this exact job has landed and entered the whole-set proof.
+        // Paused jobs in this lane may verify, but never start another transfer.
+        public bool SplitVerificationPending;
         /// <summary>The set request this file belongs to, or null for a single file.</summary>
         public SplitSetCompletionTracker? SplitSet { get; init; }
         public Entry(ModelDownloadStatus status, ModelDownloadRequest request,
@@ -1335,6 +1338,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     /// <summary>Test seam: how many plan start gates are registered. Zero once no start is in progress.</summary>
     internal Action<string>? BeforeMediaPlacementPublishForTests { get; init; }
+    internal Action? BeforeLandedSplitVerificationForTests { get; init; }
 
     internal int PlanStartSlotCountForTests
     {
@@ -1605,7 +1609,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
             ModelDownloadStatus status = Snapshot(entry);
             existing.Add(status);
-            if (status.Status is "completed" or "failed" or "cancelled" || entry.PlanInternet?.IsCurrent == false)
+            if (status.Status is "completed" or ModelDownloadStatus.VerifiedExisting or "failed" or "cancelled"
+                || entry.PlanInternet?.IsCurrent == false)
                 continue;
             // A paused exact file is not independent authority to resume one member of a set.
             if (entry.PlanInternet is not null && status.Status == "paused") continue;
@@ -1753,7 +1758,14 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string key = entry.ScopedPlanKey!;
         if (!internet.IsCurrent) throw new InvalidOperationException(reviewRequired);
         Task? previous;
-        lock (entry.Gate) previous = entry.DispatchTask;
+        lock (entry.Gate)
+        {
+            // A second click while the exact verification is running does not
+            // queue an automatic second proof if the first one later refuses.
+            if (entry.SplitVerificationPending && entry.Status.Status is not ("paused" or "failed"))
+                return null;
+            previous = entry.DispatchTask;
+        }
         if (previous is not null) await previous.WaitAsync(ct).ConfigureAwait(false);
 
         PlanStartSlot slot = AcquirePlanStartSlot(key);
@@ -1773,6 +1785,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                         || entry.Status.Status is not ("paused" or "failed")
                         || (gamingResume && (!entry.PausedForGaming || entry.Status.Status != "paused" || GamingActive())))
                         return null;
+                    string[]? verificationRoster = entry.SplitVerificationPending ? ids : null;
+                    if (verificationRoster is not null && (gamingResume || GamingActive()
+                        || !OwnsSplitVerificationRoster(entry, verificationRoster)))
+                        return null;
                     StartPlanOperation(internet, () =>
                     {
                         entry.PauseRequested = false;
@@ -1782,7 +1798,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                         entry.Status.FailureClass = null;
                         entry.Status.Remediation = null;
                         entry.Status.UpdatedUtc = DateTime.UtcNow;
-                        entry.DispatchTask = Task.Run(() => DispatchDownloadAsync(entry, entry.Request));
+                        entry.DispatchTask = Task.Run(() => DispatchDownloadAsync(entry, entry.Request, verificationRoster));
                         return true;
                     }, caller.Token);
                 }
@@ -2944,7 +2960,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         return true;
     }
 
-    private async Task DispatchDownloadAsync(Entry entry, ModelDownloadRequest request)
+    private async Task DispatchDownloadAsync(Entry entry, ModelDownloadRequest request, string[]? verificationRoster = null)
     {
         SemaphoreSlim destinationSlot = GetDestinationDownloadSlot(request.FileName);
         bool destinationAcquired = false;
@@ -2968,7 +2984,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             await _downloadSlots.WaitAsync(run.Token);
             downloadSlotAcquired = true;
             CheckPlanInternet(entry.PlanInternet, run.Token);
-            await RunDownloadAsync(entry, request, run);
+            if (verificationRoster is not null)
+                await VerifyLandedGuidedSplitAsync(entry, verificationRoster, run.Token).ConfigureAwait(false);
+            else
+                await RunDownloadAsync(entry, request, run).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -2989,6 +3008,91 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             lock (entry.Gate) entry.RunCancellation = null;
             if (downloadSlotAcquired) _downloadSlots.Release();
             if (destinationAcquired) destinationSlot.Release();
+        }
+    }
+
+    private const string SplitVerificationPaused = "The landed split set has not been verified. Resume checks the existing files without downloading.";
+
+    private bool OwnsSplitVerificationRoster(Entry entry, string[] roster)
+    {
+        if (entry.SplitSet is not { } set || entry.ScopedPlanKey is not { } key
+            || !_planDownloadJobs.TryGetValue(key, out string[]? current) || !ReferenceEquals(current, roster))
+            return false;
+        return roster.Contains(entry.Status.Id) && roster.All(id => _jobs.TryGetValue(id, out Entry? job)
+            && ReferenceEquals(job.SplitSet, set) && job.ScopedPlanKey == key
+            && ReferenceEquals(job.PlanInternet, entry.PlanInternet));
+    }
+
+    private async Task VerifyLandedGuidedSplitAsync(Entry entry, string[] roster, CancellationToken run)
+    {
+        using var gaming = new GamingHardOffWatch(GamingActive, run);
+        CancellationToken ct = gaming.Token;
+        string key = entry.ScopedPlanKey!;
+        PlanStartSlot slot = AcquirePlanStartSlot(key);
+        bool slotEntered = false;
+        try
+        {
+            await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
+            slotEntered = true;
+            CheckPlanInternet(entry.PlanInternet, ct);
+            if (!entry.SplitVerificationPending || GamingActive() || !OwnsSplitVerificationRoster(entry, roster))
+            {
+                MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+                return;
+            }
+
+            BeforeLandedSplitVerificationForTests?.Invoke();
+            SplitSetCompletionTracker set = entry.SplitSet!;
+            ModelDownloadLicenseEvidence? terms = entry.Request.LicenseEvidence;
+            // Keep every read handle across hashing and final proof. No pathname repair, new
+            // provenance, transfer, benchmark callback or activation belongs to this branch.
+            var result = await ManagedSplitSetAdmission.OpenAsync(ModelsDirectory, set.FirstPartPath, ct)
+                .ConfigureAwait(false);
+            using ManagedSplitSetAdmission? held = result.Admission;
+            if (held?.CaptureUpdateReview(ct) is not { } observed
+                || observed.RepoId != entry.Request.RepoId || observed.Revision != entry.Request.Revision
+                || terms?.PublisherDeclaredLicense != observed.License || observed.Parts.Length != set.Files.Count
+                || !observed.Parts.Zip(set.Files.OrderBy(file => file.Index), (part, pin) => part.FileName == pin.FileName
+                    && part.PublisherPath == pin.RepoFilePath && part.Sha256 == pin.Sha256 && part.Size == pin.SizeBytes).All(match => match))
+            {
+                MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+                return;
+            }
+
+            lock (entry.Gate)
+            {
+                if (!StartPlanOperation(entry.PlanInternet, () =>
+                {
+                    if (GamingActive() || !entry.SplitVerificationPending
+                        || entry.PauseRequested || !OwnsSplitVerificationRoster(entry, roster)
+                        || held.CaptureUpdateReview(ct) is not { } current || current.RepoId != observed.RepoId
+                        || current.Revision != observed.Revision || current.License != observed.License
+                        || !current.Parts.SequenceEqual(observed.Parts))
+                        return false;
+                    ct.ThrowIfCancellationRequested();
+                    entry.SplitVerificationPending = false;
+                    entry.Status.Status = ModelDownloadStatus.VerifiedExisting;
+                    entry.Status.LocalPath = Path.Combine(ModelsDirectory, entry.Request.FileName);
+                    entry.Status.VerificationStatus = "verified";
+                    entry.Status.Error = null;
+                    entry.Status.UpdatedUtc = DateTime.UtcNow;
+                    return true;
+                }, ct))
+                    MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+            }
+        }
+        catch (OperationCanceledException) when (gaming.Triggered && !run.IsCancellationRequested)
+        {
+            MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+        }
+        finally
+        {
+            if (slotEntered) slot.Gate.Release();
+            ReleasePlanStartSlot(key, slot);
         }
     }
 
@@ -3841,16 +3945,46 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         // On refusal the new bytes are preserved; the final job never reports completed.
         SplitSetCompletionTracker? completeSet = entry.SplitSet is { } group && group.TryMarkLanded(entry.Status.FileName)
             ? group : null;
-        using PlannedModelReadSet? finalProof = completeSet is null ? null
-            : await ReadPlannedModelSetAsync(completeSet.Files, allowMissing: false, ct).ConfigureAwait(false);
-        if (completeSet is not null)
+        bool recoverableProof = completeSet is { Files.Count: > 1 } && entry.GuidedAnonymousText
+            && entry.PlanInternet is not null && request.LicenseEvidence is
+                { MetadataStatus: ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense: { } license }
+            && ModelLicenseReviewRules.IsConservativePermissiveSpdx(license);
+        if (recoverableProof)
         {
-            finalProof!.RequireCurrentPaths();
-            ct.ThrowIfCancellationRequested();
-            _completionHandler?.OnGgufDownloaded(completeSet.FirstPartPath, completeSet.Label);
+            lock (entry.Gate) entry.SplitVerificationPending = true;
         }
+
+        // Failed initial proof keeps landed files, but may be checked again only
+        // through explicit same-job Resume. Dispatch never reopens the transfer lane.
+        PlannedModelReadSet? finalProof = null;
+        try
+        {
+            if (completeSet is not null)
+            {
+                if (recoverableProof) BeforeLandedSplitVerificationForTests?.Invoke();
+                finalProof = await ReadPlannedModelSetAsync(completeSet.Files, allowMissing: false, ct).ConfigureAwait(false);
+                finalProof.RequireCurrentPaths();
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        catch (Exception ex) when (recoverableProof
+            && ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            finalProof?.Dispose();
+            MarkPaused(entry, SplitVerificationPaused, pausedForGaming: false);
+            return;
+        }
+        catch
+        {
+            finalProof?.Dispose();
+            throw;
+        }
+        using var heldFinalProof = finalProof;
+        if (completeSet is not null)
+            _completionHandler?.OnGgufDownloaded(completeSet.FirstPartPath, completeSet.Label);
         lock (entry.Gate)
         {
+            entry.SplitVerificationPending = false;
             entry.Status.Status = "completed";
             entry.Status.LocalPath = publishedPath;
             entry.Status.ErrorDetail = placementRefusal;
@@ -3932,6 +4066,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             return new ModelDownloadStatus
             {
                 Id = s.Id, Status = s.Status, FileName = s.FileName,
+                VerificationOnly = entry.SplitVerificationPending || s.Status == ModelDownloadStatus.VerifiedExisting,
                 Revision = s.Revision,
                 BytesDownloaded = s.BytesDownloaded, TotalBytes = s.TotalBytes,
                 Error = s.Error, ErrorDetail = s.ErrorDetail, LocalPath = s.LocalPath,

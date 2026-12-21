@@ -1190,6 +1190,8 @@ namespace PaRuX.Services
                     throw new InvalidOperationException(string.IsNullOrWhiteSpace(failed.Error)
                         ? "The download " + failed.Status + "."
                         : failed.Error);
+                if (mine.Any(s => s.Status == ModelDownloadStatus.VerifiedExisting))
+                    throw new InvalidOperationException("The existing split files were verified without assigning any model roles. Review the installed set in Model Hub.");
                 ModelDownloadStatus? unverified = mine.FirstOrDefault(s =>
                     s.Status == "completed" && !string.Equals(s.VerificationStatus, "verified", StringComparison.OrdinalIgnoreCase));
                 if (unverified != null)

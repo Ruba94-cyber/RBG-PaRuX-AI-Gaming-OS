@@ -784,6 +784,154 @@ public sealed class ModelDownloadPlanDedupeTests
         Sha256 = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
     };
 
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("still-mismatched")]
+    [InlineData("manifest-mismatch")]
+    [InlineData("concurrent")]
+    [InlineData("proof-paused")]
+    [InlineData("retired")]
+    [InlineData("initial-success")]
+    public async Task Landed_guided_split_verification_does_not_restart_the_transfer(string scenario)
+    {
+        using var library = new IsolatedLibrary();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        const string firstName = "fixture-Q4_K_M-00001-of-00002.gguf";
+        const string lastName = "fixture-Q4_K_M-00002-of-00002.gguf";
+        byte[] firstBytes = [1, 2, 3];
+        byte[] lastBytes = [4, 5, 6, 7];
+        var files = new[] { (firstName, firstBytes), (lastName, lastBytes) };
+        string firstPath = Path.Combine(library.Root, firstName);
+        File.WriteAllBytes(firstPath, firstBytes);
+        DateTime firstStamp = File.GetLastWriteTimeUtc(firstPath);
+        DateTime deposited = DateTime.UtcNow;
+        ModelDownloadProvenance FirstRecord(string license) => new()
+        {
+            RepoId = "acme/split", Revision = Revision, RepoFilePath = firstName,
+            ModelCardUrl = $"https://huggingface.co/acme/split/tree/{Revision}",
+            PinnedSourceUrl = $"https://huggingface.co/acme/split/resolve/{Revision}/{firstName}",
+            SizeBytes = firstBytes.Length, FileLastWriteUtc = firstStamp,
+            CompletedUtc = deposited, MetadataObservedUtc = deposited,
+            LicenseMetadataStatus = ModelLicenseMetadataStatus.Declared, PublisherDeclaredLicense = license,
+            IntegrityStatus = "verified", ExpectedSha256 = PublisherPin(firstName, firstBytes).Sha256,
+            ComputedSha256 = PublisherPin(firstName, firstBytes).Sha256
+        };
+        ModelDownloadProvenanceManifestStore.Upsert(library.Root, firstName, FirstRecord("mit"));
+        string listing = JsonSerializer.Serialize(new
+        {
+            id = "acme/split", sha = Revision, @private = false, gated = false,
+            cardData = new { license = "mit" }, pipeline_tag = "text-generation",
+            siblings = files.Select(file => new
+            {
+                rfilename = file.Item1, size = file.Item2.Length,
+                lfs = new { size = file.Item2.Length, oid = PublisherPin(file.Item1, file.Item2).Sha256 }
+            })
+        });
+        using var handler = new PlanTransferHandler(listing, new Dictionary<string, byte[]> { [lastName] = lastBytes },
+            Task.CompletedTask, expectedListings: 1) { TreeJson = Tree(files) };
+        using var client = new HttpClient(handler);
+        var completion = new SplitCallbacks();
+        int proofs = 0;
+        var rechecking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseRecheck = new ManualResetEventSlim();
+        var service = new ModelDownloadService(client, client, completionHandler: completion)
+        {
+            GamingActive = () => false,
+            BeforeLandedSplitVerificationForTests = () =>
+            {
+                int proof = Interlocked.Increment(ref proofs);
+                if (proof == 1 && scenario != "initial-success")
+                {
+                    File.WriteAllBytes(firstPath, [8, 8, 8]);
+                    File.SetLastWriteTimeUtc(firstPath, firstStamp);
+                }
+                else if (proof == 2 && scenario is "concurrent" or "proof-paused")
+                {
+                    rechecking.TrySetResult();
+                    releaseRecheck.Wait(timeout.Token);
+                }
+            }
+        };
+        var internet = new InternetSettingsService(Path.Combine(library.Root, "internet"));
+        internet.SetEnabled(true);
+        var grant = RuntimeDependencyInternetAdmission.Capture(internet)!;
+        var job = Assert.Single(await service.StartPublisherPinnedDownloadPlanAsync(new()
+        {
+            RepoId = "acme/split", Revision = Revision, SetName = "fixture-Q4_K_M",
+            Quantization = "Q4_K_M", Directory = string.Empty, PartCount = 2,
+            ExpectedPublisherFiles = [PublisherPin(firstName, firstBytes), PublisherPin(lastName, lastBytes)],
+            LicenseEvidence = new() { MetadataStatus = ModelLicenseMetadataStatus.Declared,
+                PublisherDeclaredLicense = "mit", MetadataObservedUtc = DateTime.UtcNow }
+        }, grant, timeout.Token, textWeightsOnly: true));
+        await WaitForProofAsync(scenario == "initial-success" ? "completed" : "paused");
+        if (scenario == "initial-success")
+        {
+            Assert.Equal(1, completion.Completed);
+            return;
+        }
+
+        Assert.Equal(0, await service.ResumeGamingPausedAsync(timeout.Token));
+        Assert.Equal("paused", service.Get(job.Id)!.Status);
+        if (scenario != "still-mismatched")
+        {
+            File.WriteAllBytes(firstPath, firstBytes);
+            File.SetLastWriteTimeUtc(firstPath, firstStamp);
+        }
+        if (scenario == "manifest-mismatch")
+            ModelDownloadProvenanceManifestStore.Upsert(library.Root, firstName, FirstRecord("apache-2.0"));
+
+        int priorHeads = handler.HeadCount;
+        int priorTrees = handler.TreeCount;
+        int priorListings = handler.ListingCount;
+        if (scenario == "retired")
+        {
+            internet.SetEnabled(false);
+            internet.SetEnabled(true);
+            await Assert.ThrowsAsync<InvalidOperationException>(ResumeAsync);
+        }
+        else
+        {
+            ModelDownloadStatus resumed = await ResumeAsync();
+            Assert.Equal(job.Id, resumed.Id);
+            if (scenario is "concurrent" or "proof-paused")
+            {
+                try
+                {
+                    await rechecking.Task.WaitAsync(timeout.Token);
+                    if (scenario == "concurrent") await Assert.ThrowsAsync<InvalidOperationException>(ResumeAsync);
+                    else Assert.True(service.Pause(job.Id));
+                }
+                finally { releaseRecheck.Set(); }
+            }
+            await WaitForProofAsync(scenario is "resume" or "concurrent" ? ModelDownloadStatus.VerifiedExisting : "paused");
+            Assert.True(service.Get(job.Id)!.VerificationOnly);
+            Assert.Equal(2, proofs);
+        }
+        Assert.Equal(0, completion.Completed);
+        Assert.Equal(1, handler.TransferCount(lastName));
+        Assert.Equal(0, handler.TransferCount(firstName));
+        Assert.Equal(priorHeads, handler.HeadCount);
+        Assert.Equal(priorTrees, handler.TreeCount);
+        Assert.Equal(priorListings, handler.ListingCount);
+        Assert.Equal(lastBytes, File.ReadAllBytes(Path.Combine(library.Root, lastName)));
+
+        Task<ModelDownloadStatus> ResumeAsync() =>
+            service.CreateDownloadAsync(new() { ResumeFromDownloadId = job.Id }, timeout.Token);
+
+        async Task WaitForProofAsync(string expected)
+        {
+            while (service.Get(job.Id)?.Status is "queued" or "downloading" or "retrying")
+                await Task.Delay(10, timeout.Token);
+            Assert.Equal(expected, service.Get(job.Id)!.Status);
+        }
+    }
+
+    private sealed class SplitCallbacks : IModelDownloadCompletionHandler
+    {
+        public int Completed;
+        public void OnGgufDownloaded(string localPath, string label) => Interlocked.Increment(ref Completed);
+    }
+
     private static async Task<ModelDownloadStatus> WaitForTerminalAsync(ModelDownloadService service, string id)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
