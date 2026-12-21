@@ -1,3 +1,9 @@
+## 2026-12-21 — Measure actual successful Ollama handler duration
+
+Portable verification passed 340/340 including 23 new controlled-clock cases and 12 real ASP.NET callbacks with inert upstream. The exact predecessor passed 313/317 and lacked four measured successful terminal fields. Ollama JS 0.6.4 consumed all twelve exact route bodies through inert fetch. Four C# sources parsed. Native Ollama process, Windows and live provider or inference were NOT RUN; BIC-05 remains PARTIAL.
+
+Integration parent f6f13f09.
+
 ## 2026-12-21 — Reject same-listener pairs as independent benchmark evidence
 
 Portable checks passed 8/8 focused (4/8 exact prior), 314/314 inert producer (312/314 prior), 31/31 saved pair and 162/162 preview. The exact predecessor wrongly classified the same-listener saved pair and preview. No DNS, sockets, external providers, GPU, actual benchmarks or Windows were run; BIC-03 remains PARTIAL.

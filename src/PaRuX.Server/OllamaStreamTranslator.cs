@@ -10,7 +10,7 @@ namespace PaRuX.Server;
 /// Visible content is forwarded as soon as its SSE message is dispatched. Reasoning is forwarded only when the Ollama caller
 /// explicitly requested think=true; otherwise it remains hidden. Terminal finish reason and real
 /// OpenAI usage counts and a qualified terminal provider timing pair are retained.
-/// Total and load durations are never inferred from provider or transport timing.
+/// Optional total duration is measured by the existing local request handler. Load duration is not inferred.
 /// Opted-in token probabilities are limited to bounded OpenAI chat content evidence, not
 /// reasoning, refusal, tool tokens, or other provider-specific log-probability shapes.
 /// </summary>
@@ -25,6 +25,8 @@ internal sealed class OllamaStreamTranslator : Stream
     private readonly bool _includeThinking;
     private readonly bool _includeLogprobs;
     private readonly bool _observedUserInput;
+    private readonly OllamaRequestDuration? _requestDuration;
+    private bool _elapsedChoiceAmbiguous;
     private readonly int? _requestedTopLogprobs;
     private readonly OllamaStreamToolProposals? _toolProposals;
     private JsonArray? _completedToolProposals;
@@ -121,7 +123,8 @@ internal sealed class OllamaStreamTranslator : Stream
     }
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs, HashSet<string>? offeredTools = null,
-        OllamaStructuredFormat requestedFormat = OllamaStructuredFormat.None, bool observedUserInput = false)
+        OllamaStructuredFormat requestedFormat = OllamaStructuredFormat.None, bool observedUserInput = false,
+        OllamaRequestDuration? requestDuration = null)
     {
         _destination = destination;
         _model = model;
@@ -129,6 +132,7 @@ internal sealed class OllamaStreamTranslator : Stream
         _includeThinking = includeThinking;
         _includeLogprobs = includeLogprobs;
         _observedUserInput = observedUserInput;
+        _requestDuration = requestDuration;
         _requestedTopLogprobs = requestedTopLogprobs;
         if (requestedFormat != OllamaStructuredFormat.None)
             _structuredOutput = new OllamaStructuredCompletion(requestedFormat);
@@ -219,6 +223,7 @@ internal sealed class OllamaStreamTranslator : Stream
             ObserveTerminalDurations(parsed);
             return SseSignal.None;
         }
+        _elapsedChoiceAmbiguous |= parsed.AmbiguousChoice || (_doneReason is not null && parsed.ChoiceObserved);
         ObserveDispatchedMessage(parsed);
         if (parsed.Content is { Length: > 0 } content && _structuredOutput?.Append(content) == false)
             throw new IOException(OllamaStructuredCompletion.InvalidResult);
@@ -443,6 +448,11 @@ internal sealed class OllamaStreamTranslator : Stream
         if (done)
         {
             if (!_doneReasonConflict && _doneReason is not null) payload["done_reason"] = _doneReason;
+            if (_dispatchedDone && !_doneReasonConflict && !_elapsedChoiceAmbiguous && !_usageIdentityConflict
+                && !(_missingUsageId && _usageCompletionId is not null)
+                && PermitsExactCache(_doneReason) && (_doneReason != "tool_calls" || _confirmedToolStream)
+                && _requestDuration?.ReadNanoseconds() is long elapsed)
+                payload["total_duration"] = elapsed;
             if (_dispatchedDone && !_doneReasonConflict && _doneReason == "stop"
                 && !_timingChoiceConflict && !_usage.Conflict && !_usageIdentityConflict && !_missingUsageId)
                 _terminalDurations?.Write(payload);
@@ -505,9 +515,10 @@ internal sealed class OllamaStreamTranslator : Stream
             JsonElement choices = ReadCanonicalProperty(root, "choices");
             if (choices.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array))
                 throw new IOException(ProviderStreamError);
-            if (requireSingleChoice && OllamaReportedTokenUsage.HasAmbiguousChoice(choices))
+            bool ambiguousChoice = OllamaReportedTokenUsage.HasAmbiguousChoice(choices);
+            if (requireSingleChoice && ambiguousChoice)
                 throw new ReplayWitnessUnavailableException();
-            OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.HasAmbiguousChoice(choices)
+            OllamaReportedTokenUsage usage = ambiguousChoice
                 ? OllamaReportedTokenUsage.Conflicting : OllamaReportedTokenUsage.Read(root);
 
             string? content = null;
@@ -577,7 +588,7 @@ internal sealed class OllamaStreamTranslator : Stream
             return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid,
                 choiceObserved, id, idInvalid, providerModel, providerModelInvalid,
                 choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() == 0,
-                timingMentioned, noOrdinaryEvent, timingMentioned ? OllamaProviderDurations.Read(root) : null);
+                timingMentioned, noOrdinaryEvent, timingMentioned ? OllamaProviderDurations.Read(root) : null, ambiguousChoice);
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
@@ -702,7 +713,7 @@ internal sealed class OllamaStreamTranslator : Stream
         JsonArray? Logprobs, bool DoneReasonInvalid = false, bool ChoiceObserved = false, string? Id = null, bool IdInvalid = false,
         string? ProviderModel = null, bool ProviderModelInvalid = false,
         bool EmptyChoices = false, bool TimingMentioned = false, bool TimingOnly = false,
-        OllamaProviderDurations? Durations = null);
+        OllamaProviderDurations? Durations = null, bool AmbiguousChoice = false);
 }
 
 /// <summary>Canonical provider-reported llama.cpp prefill/decode measurements only.</summary>

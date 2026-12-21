@@ -50,17 +50,19 @@ public static class OllamaCompatibilityEndpoints
         app.MapPost("/api/chat", async (
             HttpRequest request, HttpResponse response, LocalApiServerService localApi, CancellationToken ct) =>
         {
+            var duration = OllamaRequestDuration.Start();
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return;
-            await AnswerAsync(body, response, localApi, generate: false, ct);
+            await AnswerAsync(body, response, localApi, generate: false, ct, duration);
         });
 
         app.MapPost("/api/generate", async (
             HttpRequest request, HttpResponse response, LocalApiServerService localApi, CancellationToken ct) =>
         {
+            var duration = OllamaRequestDuration.Start();
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return;
-            await AnswerAsync(body, response, localApi, generate: true, ct);
+            await AnswerAsync(body, response, localApi, generate: true, ct, duration);
         });
 
         app.MapGet("/api/ps", async (LocalAiProcessManager process, CancellationToken ct) =>
@@ -539,7 +541,8 @@ public static class OllamaCompatibilityEndpoints
     }
 
     private static async Task AnswerAsync(
-        string body, HttpResponse response, LocalApiServerService localApi, bool generate, CancellationToken ct)
+        string body, HttpResponse response, LocalApiServerService localApi, bool generate, CancellationToken ct,
+        OllamaRequestDuration duration)
     {
         string logicalModel;
         bool stream;
@@ -602,7 +605,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameWithStructuredFormat(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput); }
+            try { frame = FrameWithStructuredFormat(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput, duration); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -620,7 +623,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers["X-Accel-Buffering"] = "no";
 
         var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs,
-            requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput);
+            requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput, duration);
         string streamingRequest = WithStreaming(openAiRequest);
         LocalApiCompletionResult streamed = requiresManagedReasoningReplay
             ? await localApi.StreamOllamaReasoningReplayAsync(streamingRequest, translator, ct)
@@ -1341,7 +1344,8 @@ public static class OllamaCompatibilityEndpoints
 
     internal static string FrameWithStructuredFormat(
         string model, string createdAt, string openAiBody, bool generate, bool includeThinking, bool includeLogprobs, int? requestedTopLogprobs,
-        IReadOnlySet<string>? offeredTools, OllamaStructuredFormat requestedFormat, bool observedUserInput = false)
+        IReadOnlySet<string>? offeredTools, OllamaStructuredFormat requestedFormat, bool observedUserInput = false,
+        OllamaRequestDuration? duration = null)
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
@@ -1465,6 +1469,9 @@ public static class OllamaCompatibilityEndpoints
             CopyUsage(root, payload, message, content.Length > 0 || hasToolCalls || includeLogprobs, observedUserInput);
             if (doneReason == "stop" && !hasToolCalls)
                 OllamaProviderDurations.Read(root)?.Write(payload);
+            bool terminal = hasToolCalls ? doneReason is "stop" or "tool_calls" : doneReason is "stop" or "length";
+            if (terminal && duration?.ReadNanoseconds() is long elapsed)
+                payload["total_duration"] = elapsed;
         }
         return payload.ToJsonString();
     }
