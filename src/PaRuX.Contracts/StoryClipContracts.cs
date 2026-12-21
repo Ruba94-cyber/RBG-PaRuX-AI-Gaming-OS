@@ -42,6 +42,13 @@ public sealed record StorySubmittedVideoRoute(string Primary,
 
 public sealed record StoryClipCheckResult(string Status, IReadOnlyList<StoryClipCheckReceipt> Clips);
 
+/// <summary>Fixed, silent derived montage mode. It is not a request path or an executable option.</summary>
+public static class StoryFadeJoinContract
+{
+    public const string HeaderName = "X-PaRuX-Story-Fade-Joins";
+    public const string Mode = "fade-black-4-v1";
+}
+
 /// <summary>Normalized local PCM tied to one verified scene revision, not a path or a model instruction.</summary>
 public sealed record StoryNarrationClipInput(string RevisionId, string Sha256, byte[] Wave);
 

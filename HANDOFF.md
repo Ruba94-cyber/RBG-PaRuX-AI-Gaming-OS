@@ -1,3 +1,9 @@
+## 2026-12-21 — Export ordinary Standard storyboards with fixed fade-to-black joins
+
+Portable verification passed 34/34 including actual linked owner endpoint, assembler and jobs, and 17/17 inherited exact-base controls. Wiring 6/6 vs 1/6 and nine parsed sources. Installed Linux FFmpeg decoded the original 36 frames at 24 fps and 1.5 s, the same scene sequence and silence, and exact four-frame-per-side join effects. Source bytes were unchanged and invalid or changed clips were refused. No Windows, model, GPU or actual WinUI run; BIC-13 stays PARTIAL.
+
+Integration parent 772139d9.
+
 ## 2026-12-21 — Do not recommend hardware fit from contradictory Hugging Face metadata
 
 Portable verification passed 22/22 versus 16/22 on the exact prior, using extracted SearchAsync with frozen publisher replies, actual split planning and product footprint/fit estimators. Inert calls verified identical listing and existing detail request counts. Two C# files parsed. Live Hugging Face/Windows/native hardware and model execution were NOT RUN; BIC-16 stays P0 PARTIAL.

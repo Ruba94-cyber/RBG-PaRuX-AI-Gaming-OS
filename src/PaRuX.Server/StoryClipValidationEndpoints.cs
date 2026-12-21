@@ -112,6 +112,14 @@ internal static class StoryClipValidationEndpoints
         return await AssembleSelected(context, jobs, request!, narration: null);
     }
 
+    internal static async Task<IResult> AssembleFadeJoins(HttpContext context, MediaJobService jobs)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        var (request, refusal) = await ReadSelectionAsync(context, exactFadeSelection: true);
+        if (refusal != null) return refusal;
+        return await AssembleSelected(context, jobs, request!, narration: null, fadeJoins: true);
+    }
+
     internal static async Task<IResult> AssemblePortrait(HttpContext context, MediaJobService jobs)
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
@@ -160,19 +168,23 @@ internal static class StoryClipValidationEndpoints
     }
 
     private static async Task<IResult> AssembleSelected(HttpContext context, MediaJobService jobs,
-        StoryClipCheckRequest request, StoryNarrationTrack? narration, bool portrait = false)
+        StoryClipCheckRequest request, StoryNarrationTrack? narration, bool portrait = false, bool fadeJoins = false)
     {
         try
         {
-            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request, context.RequestAborted, narration, portrait);
+            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request, context.RequestAborted, narration, portrait, fadeJoins);
             if (output == null) return Results.NotFound(new { code = "missing_clip_receipt" });
             // Backstop for pipelines that fail before invoking the file result; disposal is idempotent.
             context.Response.RegisterForDispose(output);
-            return new CompletedStoryFile(output, holdNarration: narration?.HoldLastFrame == true);
+            return new CompletedStoryFile(output, holdNarration: narration?.HoldLastFrame == true, fadeJoins: fadeJoins);
         }
         catch (StoryRuntimeUnavailableException)
         {
             return Results.Json(new { code = "story_runtime_unavailable" }, statusCode: 409);
+        }
+        catch (StoryFadeJoinTooShortException)
+        {
+            return Results.Json(new { code = "story_clip_too_short_for_fade" }, statusCode: 422);
         }
         catch (StoryNarrationTooLongException)
         {
@@ -204,7 +216,7 @@ internal static class StoryClipValidationEndpoints
         }
     }
 
-    internal sealed class CompletedStoryFile(StoryAssemblyOutput output, TimeSpan? sendLimit = null, bool holdNarration = false) : IResult
+    internal sealed class CompletedStoryFile(StoryAssemblyOutput output, TimeSpan? sendLimit = null, bool holdNarration = false, bool fadeJoins = false) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
@@ -223,6 +235,8 @@ internal static class StoryClipValidationEndpoints
                         context.Response.Headers["X-PaRuX-Story-SHA256"] = output.Sha256;
                         if (holdNarration)
                             context.Response.Headers[StoryNarratedExportRequest.NarrationHoldHeader] = StoryNarratedExportRequest.NarrationHoldMode;
+                        if (fadeJoins)
+                            context.Response.Headers[StoryFadeJoinContract.HeaderName] = StoryFadeJoinContract.Mode;
                     }, deadline.Token).ConfigureAwait(false);
                 }
                 catch (InvalidDataException) when (!context.Response.HasStarted)
@@ -241,7 +255,7 @@ internal static class StoryClipValidationEndpoints
 
     private static IResult Forbidden() => Results.StatusCode(StatusCodes.Status403Forbidden);
 
-    private static async Task<(StoryClipCheckRequest? Request, IResult? Refusal)> ReadSelectionAsync(HttpContext context)
+    private static async Task<(StoryClipCheckRequest? Request, IResult? Refusal)> ReadSelectionAsync(HttpContext context, bool exactFadeSelection = false)
     {
         // A storyboard has at most 12 clip tuples. Read a fixed bound before deserializing.
         const int maxRequestBytes = 8192;
@@ -261,9 +275,17 @@ internal static class StoryClipValidationEndpoints
 
         try
         {
-            StoryClipCheckRequest? request = JsonSerializer.Deserialize<StoryClipCheckRequest>(body.AsSpan(0, total),
-                new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            if (StoryClipProvenance.ValidRequest(request)) return (request, null);
+            JsonSerializerOptions options = new(JsonSerializerDefaults.Web);
+            if (exactFadeSelection)
+            {
+                options.AllowDuplicateProperties = false;
+                options.PropertyNameCaseInsensitive = false;
+                options.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow;
+            }
+            StoryClipCheckRequest? request = JsonSerializer.Deserialize<StoryClipCheckRequest>(body.AsSpan(0, total), options);
+            if (StoryClipProvenance.ValidRequest(request)
+                && (!exactFadeSelection || request is { IncludeSubmittedVideoRoute: false, Clips.Count: >= 2 }))
+                return (request, null);
         }
         catch (JsonException) { }
         return (null, Results.BadRequest(new { error = "A valid ordered story clip request is required." }));

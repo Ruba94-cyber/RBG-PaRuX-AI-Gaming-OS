@@ -37,11 +37,11 @@ internal sealed class StoryClipAssembler
     }
 
     internal Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, CancellationToken ct,
-        StoryNarrationTrack? narration = null, bool portrait = false) =>
-        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct, narration, portrait);
+        StoryNarrationTrack? narration = null, bool portrait = false, bool fadeJoins = false) =>
+        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct, narration, portrait, fadeJoins);
 
     internal async Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
-        string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null, bool portrait = false)
+        string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null, bool portrait = false, bool fadeJoins = false)
     {
         if (!await SingleAssembly.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local story assembly is running.");
@@ -59,8 +59,8 @@ internal sealed class StoryClipAssembler
             _residualWorkspace = null;
             var gaming = GamingChildGate.Ambient;
             StoryAssemblyOutput output = gaming == null
-                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct, narration, portrait).ConfigureAwait(false)
-                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked, narration, portrait))
+                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct, narration, portrait, fadeJoins).ConfigureAwait(false)
+                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked, narration, portrait, fadeJoins))
                     .ConfigureAwait(false);
             transferred = true;
             return output;
@@ -73,11 +73,13 @@ internal sealed class StoryClipAssembler
 
     private async Task<StoryAssemblyOutput> AssembleCoreAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
         string scratchRoot, Action<StoryEncoderStillRunningException, string> hold, CancellationToken ct,
-        StoryNarrationTrack? narration, bool portrait)
+        StoryNarrationTrack? narration, bool portrait, bool fadeJoins)
     {
         if (sources.Count is < 1 or > StoryClipProvenance.MaximumClips)
             throw new InvalidDataException("A story must contain between one and twelve verified clips.");
         if (portrait && narration?.HoldLastFrame == true) throw new InvalidDataException("This narration mode is landscape-only.");
+        if (fadeJoins && (portrait || narration is not null || sources.Count < 2))
+            throw new InvalidDataException("Fade joins require at least two silent landscape storyboard clips.");
         if (narration != null && narration.SceneCount != sources.Count)
             throw new InvalidDataException("Story narration does not match the ordered scene count.");
         long total = 0;
@@ -126,6 +128,22 @@ internal sealed class StoryClipAssembler
                 if (normalizedDuration is < 100_000 or > MaxClipDurationUs || length > MaximumStoryOutputBytes - normalizedBytes)
                     throw new InvalidDataException("A story clip exceeded the supported duration or output size.");
                 int clipFrames = (int)((normalizedDuration * 24 + 500_000) / 1_000_000);
+                if (fadeJoins)
+                {
+                    bool fadeIn = i > 0, fadeOut = i + 1 < sources.Count;
+                    string filter = BuildFadeJoinFilter(clipFrames, fadeIn, fadeOut);
+                    string faded = "fade-" + ordinal + ".mp4";
+                    long fadedDuration = await _run(executable.Path, work, DerivedClipArgs(normalized, faded, filter),
+                        ProgressMetric.ClipFramesAt24Fps, limit.Token).ConfigureAwait(false);
+                    if (fadedDuration != FrameDurationUs(clipFrames))
+                        throw new InvalidDataException("The generated fade changed the planned scene length.");
+                    length = await RequireNormalizedMp4Async(Path.Combine(work, faded), MaximumClipOutputBytes, limit.Token, clipFrames)
+                        .ConfigureAwait(false);
+                    if (length > MaximumStoryOutputBytes - normalizedBytes)
+                        throw new InvalidDataException("The faded story exceeded the output size limit.");
+                    File.Delete(Path.Combine(work, normalized));
+                    normalized = faded;
+                }
                 int required = narration?.HoldLastFrame == true ? narration.RequiredFramesAt24Fps(i) : 0;
                 if (required > clipFrames)
                 {
@@ -175,7 +193,7 @@ internal sealed class StoryClipAssembler
             if (narration != null) File.Delete(narrationPath);
             StoryAssemblyOutput output = await StoryAssemblyOutput.BindAsync(work, MaximumStoryOutputBytes,
                 finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait, narrated: narration is not null,
-                holdNarration: narration?.HoldLastFrame == true).ConfigureAwait(false);
+                holdNarration: narration?.HoldLastFrame == true, exactSilentFrames: fadeJoins ? storyFrameCount : null).ConfigureAwait(false);
             retain = true;
             return output;
         }
@@ -298,12 +316,25 @@ internal sealed class StoryClipAssembler
             "-crf", "23", "-maxrate", "4M", "-bufsize", "8M", "-fs", "16777216", "-f", "mp4", output];
 
     private static IReadOnlyList<string> HoldLastFrameArgs(string input, string output, int frames) =>
+        DerivedClipArgs(input, output, "tpad=stop_mode=clone:stop=" + frames.ToString(CultureInfo.InvariantCulture));
+
+    private static IReadOnlyList<string> DerivedClipArgs(string input, string output, string fixedFilter) =>
         [.. CommonArgs, "-max_pixels", "2073600", "-threads", "2", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
             "-i", input, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-            "-filter_threads", "1", "-vf", "tpad=stop_mode=clone:stop=" + frames.ToString(CultureInfo.InvariantCulture),
+            "-filter_threads", "1", "-vf", fixedFilter,
             "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-color_range", "tv", "-colorspace", "bt709", "-crf", "23", "-maxrate", "4M", "-bufsize", "8M",
             "-fs", "16777216", "-f", "mp4", output];
+
+    internal static string BuildFadeJoinFilter(int frames, bool fadeIn, bool fadeOut)
+    {
+        const int fadeFrames = 4;
+        if ((!fadeIn && !fadeOut) || frames < 1 + (fadeIn ? fadeFrames : 0) + (fadeOut ? fadeFrames : 0))
+            throw new StoryFadeJoinTooShortException();
+        string end = FormattableString.Invariant($"fade=t=out:s={frames - fadeFrames - 1}:n={fadeFrames}:color=black");
+        const string start = "fade=t=in:s=0:n=4:color=black";
+        return fadeIn ? (fadeOut ? start + "," + end : start) : end;
+    }
 
     private static IReadOnlyList<string> ConcatArgs(string output) =>
         [.. CommonArgs, "-f", "concat", "-safe", "1", "-i", "clips.ffconcat", "-map", "0:v:0",
@@ -503,7 +534,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
 
     internal static async Task<StoryAssemblyOutput> BindAsync(string workspace, long cap, long durationMicroseconds,
         Action<string?>? release, CancellationToken ct, bool portrait = false, bool narrated = false,
-        bool holdNarration = false)
+        bool holdNarration = false, int? exactSilentFrames = null)
     {
         StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
         string path = Path.Combine(workspace, "story.mp4");
@@ -516,7 +547,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
             StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
             // Require complete framing on the same retained handle used for
             // the digest and delivery. Encoder progress alone is not proof.
-            long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct).ConfigureAwait(false);
+            long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct, exactSilentFrames).ConfigureAwait(false);
             if (portrait || holdNarration)
                 await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requireNarration: narrated, requirePortraitCanvas: portrait)
                     .ConfigureAwait(false);
@@ -649,3 +680,5 @@ internal sealed class StoryEncoderStillRunningException(Process process, GamingC
     internal Process Process { get; } = process;
     internal GamingChildLease Owned { get; } = owned;
 }
+
+internal sealed class StoryFadeJoinTooShortException : Exception;

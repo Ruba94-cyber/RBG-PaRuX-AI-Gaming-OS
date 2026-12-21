@@ -303,10 +303,16 @@ internal static class StoryMediaClient
         AssembleCoreAsync(peer, "assemble-portrait", selection, requireNarration: false, ownsVisit, ownsSelection, commit, ct,
             requirePortraitCanvas: true);
 
+    internal static Task AssembleFadeJoinsAsync(WorkflowQueueIdentity peer, StoryClipCheckRequest selection,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit,
+        Func<CancellationToken, Task> recheckDerivedSources, CancellationToken ct) =>
+        AssembleCoreAsync(peer, "assemble-fade-joins", selection, requireNarration: false, ownsVisit, ownsSelection, commit, ct,
+            recheckDerivedSources: recheckDerivedSources, requireFadeJoins: true);
+
     internal static Task AssembleNarratedAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct,
-        Func<CancellationToken, Task>? recheckHoldSources = null) =>
-        AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct, recheckHoldSources: recheckHoldSources);
+        Func<CancellationToken, Task>? recheckDerivedSources = null) =>
+        AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct, recheckDerivedSources: recheckDerivedSources);
 
     internal static Task AssembleNarratedPortraitAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
@@ -315,10 +321,11 @@ internal static class StoryMediaClient
 
     private static async Task AssembleCoreAsync<T>(WorkflowQueueIdentity peer, string route, T payload, bool requireNarration,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct, bool requirePortraitCanvas = false,
-        Func<CancellationToken, Task>? recheckHoldSources = null)
+        Func<CancellationToken, Task>? recheckDerivedSources = null, bool requireFadeJoins = false)
     {
         bool holdsLastFrame = payload is StoryNarratedExportRequest { HoldLastFrameForNarration: true };
-        if (holdsLastFrame != (recheckHoldSources is not null))
+        if ((holdsLastFrame || requireFadeJoins) != (recheckDerivedSources is not null)
+            || (requireFadeJoins && (requireNarration || requirePortraitCanvas)))
             throw new StoryMediaException("invalid_story_narration");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(6));
@@ -352,6 +359,10 @@ internal static class StoryMediaClient
             && (!response.Headers.TryGetValues(StoryNarratedExportRequest.NarrationHoldHeader, out var modes)
                 || !modes.SequenceEqual(new[] { StoryNarratedExportRequest.NarrationHoldMode }, StringComparer.Ordinal)))
             throw new StoryMediaException("invalid_story_output");
+        if (requireFadeJoins
+            && (!response.Headers.TryGetValues(StoryFadeJoinContract.HeaderName, out var fadeModes)
+                || !fadeModes.SequenceEqual(new[] { StoryFadeJoinContract.Mode }, StringComparer.Ordinal)))
+            throw new StoryMediaException("invalid_story_output");
         if (StoryExportBody.ReadReceipt(response) is not { } receipt) throw new StoryMediaException("invalid_story_output");
         StorageQuotaService.EnsureCapacity(receipt.Length);
         StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
@@ -371,10 +382,10 @@ internal static class StoryMediaClient
                     Convert.FromHexString(receipt.Digest), token, requireNarration, requirePortraitCanvas))
                     throw new StoryMediaException(IsCurrent() ? "invalid_story_output" : "story_export_selection_changed");
             }
-            if (recheckHoldSources is not null)
+            if (recheckDerivedSources is not null)
             {
                 if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
-                await recheckHoldSources(token);
+                await recheckDerivedSources(token);
             }
             await Task.Run(() => output.Flush(flushToDisk: true), token);
             if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");

@@ -453,17 +453,18 @@ public sealed class MediaJobService
 
     // An owner-authorized caller must have an exact durable receipt before this backend runs.
     internal Task<StoryAssemblyOutput?> AssembleStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
-        StoryNarrationTrack? narration = null, bool portrait = false) =>
-        narration?.HoldLastFrame == true ? AssembleStoryHoldingNarrationAsync(request, narration, ct, portrait) :
+        StoryNarrationTrack? narration = null, bool portrait = false, bool fadeJoins = false) =>
+        narration?.HoldLastFrame == true || fadeJoins
+            ? AssembleReviewedStandardStoryAsync(request, narration, ct, portrait, fadeJoins) :
         SelectStoryClipOutputs(request, ct) is { } selected
-            ? AssembleSelectedStoryAsync(selected, ct, narration, portrait)
+            ? AssembleSelectedStoryAsync(selected, ct, narration, portrait, fadeJoins)
             : Task.FromResult<StoryAssemblyOutput?>(null);
 
-    private async Task<StoryAssemblyOutput?> AssembleStoryHoldingNarrationAsync(StoryClipCheckRequest request,
-        StoryNarrationTrack narration, CancellationToken ct, bool portrait)
+    private async Task<StoryAssemblyOutput?> AssembleReviewedStandardStoryAsync(StoryClipCheckRequest request,
+        StoryNarrationTrack? narration, CancellationToken ct, bool portrait, bool fadeJoins)
     {
-        if (portrait || SelectStoryClipOutputs(request, ct, requireStandardRoute: true) is not { } exact) return null;
-        StoryAssemblyOutput? output = await AssembleSelectedStoryAsync(exact, ct, narration, portrait: false).ConfigureAwait(false);
+        if (portrait || (fadeJoins && (narration is not null || request.Clips is not { Count: >= 2 })) || SelectStoryClipOutputs(request, ct, requireStandardRoute: true) is not { } exact) return null;
+        StoryAssemblyOutput? output = await AssembleSelectedStoryAsync(exact, ct, narration, portrait: false, fadeJoins: fadeJoins).ConfigureAwait(false);
         if (output is null) return null;
         bool current = false;
         try
@@ -476,8 +477,8 @@ public sealed class MediaJobService
     }
 
     private static async Task<StoryAssemblyOutput?> AssembleSelectedStoryAsync(
-        List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait) =>
-        await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct, narration, portrait)
+        List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait, bool fadeJoins = false) =>
+        await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct, narration, portrait, fadeJoins)
             .ConfigureAwait(false);
 
     internal static MediaJobStatus MetadataStatus(MediaJobStatus snapshot)
