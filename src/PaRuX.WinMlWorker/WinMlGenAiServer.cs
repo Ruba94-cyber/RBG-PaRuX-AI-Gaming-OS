@@ -250,7 +250,7 @@ internal static class WinMlGenAiServer
         }
     }
 
-    private static (string Prompt, int PromptTokens) RenderPrompt(
+    private static string RenderPrompt(
         ServeCommand command,
         Tokenizer tokenizer,
         string chatTemplate)
@@ -263,15 +263,22 @@ internal static class WinMlGenAiServer
             }),
             JsonOptions);
         string effectiveTemplate = BindThinkingPreference(chatTemplate, command.EnableThinking);
-        string prompt = tokenizer.ApplyChatTemplate(effectiveTemplate, messagesJson, "[]", true);
-        using Sequences sequences = tokenizer.Encode(prompt);
-        int promptTokens = sequences.NumSequences == 0 ? 0 : checked((int)sequences[0].Length);
-        if (promptTokens <= 0) throw new InvalidDataException("The tokenizer produced an empty prompt.");
-        return (prompt, promptTokens);
+        return tokenizer.ApplyChatTemplate(effectiveTemplate, messagesJson, "[]", true);
     }
 
-    private static int CountPromptTokens(ServeCommand command, Tokenizer tokenizer, string chatTemplate) =>
-        RenderPrompt(command, tokenizer, chatTemplate).PromptTokens;
+    private static int ReadSinglePromptLength(Sequences sequences)
+    {
+        int length = sequences.NumSequences == 1 ? sequences[0].Length : 0;
+        if (length <= 0)
+            throw new InvalidDataException("The tokenizer did not produce one nonempty prompt sequence.");
+        return length;
+    }
+
+    private static int CountPromptTokens(ServeCommand command, Tokenizer tokenizer, string chatTemplate)
+    {
+        using Sequences sequences = tokenizer.Encode(RenderPrompt(command, tokenizer, chatTemplate));
+        return ReadSinglePromptLength(sequences);
+    }
 
     private static async Task GenerateAsync(
         ServeCommand command,
@@ -280,8 +287,8 @@ internal static class WinMlGenAiServer
         string chatTemplate,
         CancellationToken cancellationToken)
     {
-        (string prompt, int promptTokens) = RenderPrompt(command, tokenizer, chatTemplate);
-        using Sequences sequences = tokenizer.Encode(prompt);
+        using Sequences sequences = tokenizer.Encode(RenderPrompt(command, tokenizer, chatTemplate));
+        int promptTokens = ReadSinglePromptLength(sequences);
 
         int maxNewTokens = Math.Clamp(command.MaxNewTokens, 1, MaximumOutputTokens);
         long maxLengthLong = (long)promptTokens + maxNewTokens;
@@ -304,6 +311,8 @@ internal static class WinMlGenAiServer
 
         using var generator = new Generator(model, parameters);
         generator.AppendTokenSequences(sequences);
+        if (!generator.GetSequence(0).SequenceEqual(sequences[0]))
+            throw new InvalidDataException("The generator did not admit the exact encoded prompt sequence.");
         using TokenizerStream stream = tokenizer.CreateStream();
         int generated = 0;
         try
@@ -313,9 +322,13 @@ internal static class WinMlGenAiServer
                 cancellationToken.ThrowIfCancellationRequested();
                 generator.GenerateNextToken();
                 cancellationToken.ThrowIfCancellationRequested();
-                int? lastToken = GetLastToken(generator);
-                if (lastToken is null) continue;
-                string chunk = stream.Decode(lastToken.Value);
+                int? appendedToken = ReadAppendedToken(generator, promptTokens + generated);
+                if (appendedToken is not int token)
+                {
+                    if (generator.IsDone()) break; // A terminal step can end without appending another ID.
+                    throw new InvalidDataException("The generator made no token progress without ending the response.");
+                }
+                string chunk = stream.Decode(token);
                 generated++;
                 if (!string.IsNullOrEmpty(chunk))
                 {
@@ -370,10 +383,13 @@ internal static class WinMlGenAiServer
             hardware.DeviceId.ToString("x4"));
     }
 
-    private static int? GetLastToken(Generator generator)
+    private static int? ReadAppendedToken(Generator generator, int previousLength)
     {
         ReadOnlySpan<int> sequence = generator.GetSequence(0);
-        return sequence.IsEmpty ? null : sequence[^1];
+        if (sequence.Length == previousLength) return null;
+        if (sequence.Length != previousLength + 1 || sequence[^1] < 0)
+            throw new InvalidDataException("The generator did not append exactly one valid output token.");
+        return sequence[^1];
     }
 
     internal static void ValidateModelLayout(string modelPath)

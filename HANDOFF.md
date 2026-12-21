@@ -1,3 +1,9 @@
+## 2026-12-21 — Count only the WinML sequence actually admitted and appended
+
+The shipped WinML GenAI worker reuses the same encoded prompt, verifies initial generator sequence equality and advances accounting only with an actual new single token. A no-growth terminal adds no token or duplicate visible text; appended EOS/empty-decode can still count. Unexpected no-progress or invalid sequence uses the existing typed error path. Real worker method and JSON/protocol source, inert pinned-API sequence controls 76/76 versus 65/76 baseline; two sources parse. Native WinML/ORT, GPU, actual inference and full suite NOT RUN.
+
+Integration parent 236ffee5.
+
 ## 2026-12-21 — Separate discovered text fit from Vision recommendations
 
 Core and Discover omit discovered text-only cards from Vision tiers while ordinary browsing and explicit text-weight review remain. Onboarding shows localized text-only estimate and omits the role handoff for that exact panel row. Existing Chat, installed/curated choices and capabilities are unchanged. Actual portable Core and Discover 562/562 versus 558/562 exact baseline; actual extracted UI callback 7/7 versus 4/7; six changed C# sources parse. Native WinUI, downloads, projector/runtime and actual inference NOT RUN.
