@@ -42,6 +42,12 @@ if ($FullSuite) {
     }
 }
 
+. (Join-Path $PSScriptRoot 'local-validation-output.ps1')
+if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
+    $ResultsDirectory = Join-Path $root 'artifacts\local-validation'
+}
+$reviewedResultsRoot = Resolve-PaRuXLocalValidationOutput $ResultsDirectory -AllowMissing
+
 $validationSlot = 'Global\PaRuX.ServerThrottled.Validation.v1'
 $runGate = Enter-PaRuXThrottledRun -Name $validationSlot
 try {
@@ -51,12 +57,11 @@ if ($ExactSourceCommit) {
 if ($null -ne $fullSuiteSource) {
     Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $fullSuiteSource
 }
-if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
-    $ResultsDirectory = Join-Path $root 'artifacts\local-validation'
-}
-$ResultsDirectory = Join-Path ([System.IO.Path]::GetFullPath($ResultsDirectory)) (
+$null = Resolve-PaRuXLocalValidationOutput $reviewedResultsRoot -AllowMissing
+$ResultsDirectory = Join-Path $reviewedResultsRoot (
     [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
+$null = Resolve-PaRuXLocalValidationOutput $ResultsDirectory
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 . (Join-Path $PSScriptRoot 'foreground-validation-dotnet.ps1')
 
@@ -100,6 +105,7 @@ function Invoke-Checked([string]$Name, [string[]]$Arguments) {
 }
 
 function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [string[]]$Arguments, [switch]$RequireAllExecuted, [string[]]$RequiredClasses = @(), [string[]]$RequiredTests = @()) {
+    $null = Resolve-PaRuXLocalValidationOutput $ResultsDirectory
     $results.suites[$Key] = [ordered]@{ status = 'FAIL'; report = $FileName; counters = $null }
     $report = Join-Path $ResultsDirectory $FileName
     try {
@@ -237,6 +243,7 @@ try {
         $summaryText = [IO.File]::ReadAllText($reportFile.FullName)
         $proof = Read-PaRuXCompletedThrottleSummary -Text $summaryText -ExpectedCommit $throttledSource.Commit -NotBefore $notBefore -ExpectedInvocationId $invocationId
         if ($null -eq $proof) { throw 'The child did not produce fresh, complete throttled diagnostic evidence for this commit.' }
+        $null = Resolve-PaRuXLocalValidationOutput $ResultsDirectory
         [IO.File]::WriteAllText((Join-Path $ResultsDirectory $proofName), $summaryText)
         $results.suites['serverFull'].status = $proof.status
         $results.suites['serverFull'].counters = $proof
@@ -324,6 +331,7 @@ try {
 } finally {
     try {
         $results.completedUtc = [DateTime]::UtcNow.ToString('o')
+        $null = Resolve-PaRuXLocalValidationOutput $ResultsDirectory
         $results | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'run-summary.json') -Encoding UTF8
     } finally { Pop-Location }
 }

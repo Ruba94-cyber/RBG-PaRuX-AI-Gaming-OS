@@ -34,6 +34,14 @@ function Assert-PaRuXNativeWindowsAmd64 {}
     @'
 function Assert-PaRuXUnifiedLocalPilotInputs {}
 '@ | Set-Content -LiteralPath (Join-Path $validation 'assert-unified-local-pilot-inputs.ps1')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'local-validation-output.ps1') -Destination $validation
+    @'
+# Keep the real read-only tree walk; this fixture does not classify the host volume.
+function Resolve-PaRuXLocalValidationOutput([string]$Path, [switch]$AllowMissing) {
+    Assert-PaRuXOrdinaryValidationOutputTree $Path -AllowMissing:$AllowMissing
+    return $Path
+}
+'@ | Add-Content -LiteralPath (Join-Path $validation 'local-validation-output.ps1')
     @'
 function Enter-PaRuXThrottledRun {
     param([string]$Name)
@@ -42,10 +50,25 @@ function Enter-PaRuXThrottledRun {
         [IO.File]::AppendAllText((Join-Path $root 'tracked-fixture.txt'), 'synthetic change after admission')
         return [pscustomobject]@{ Inert = $true }
     }
+    $replaceOutput = Join-Path (Split-Path -Parent $root) 'replace-output-at-lease'
+    if (Test-Path -LiteralPath $replaceOutput -PathType Leaf) {
+        [IO.File]::WriteAllText($ResultsDirectory, 'inert obstruction')
+        return [pscustomobject]@{ Inert = $true }
+    }
+    if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'replace-output-after-create') -PathType Leaf) {
+        return [pscustomobject]@{ Inert = $true }
+    }
     throw 'Fixture stopped at the validation lease; no native work was started.'
 }
 function Exit-PaRuXThrottledRun { param([ref]$Lease) }
-function New-Item { throw 'Fixture stopped before a validation report could be written.' }
+function New-Item {
+    param([string]$ItemType, [string]$Path)
+    if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'replace-output-after-create') -PathType Leaf) {
+        [IO.File]::WriteAllText($Path, 'inert child obstruction')
+        return
+    }
+    throw 'Fixture stopped before a validation report could be written.'
+}
 '@ | Add-Content -LiteralPath (Join-Path $validation 'throttled-test-scope.ps1')
     [IO.File]::WriteAllText((Join-Path $Root 'tracked-fixture.txt'), 'synthetic source')
     $null = Invoke-FixtureGit $Root @('init', '-q')
@@ -91,6 +114,44 @@ try {
     [IO.File]::WriteAllText((Join-Path $repo 'tracked-fixture.txt'), 'synthetic source')
     Assert-Admission $repo @{ ExactSourceCommit = $commit } 'requires a clean tracked and untracked source tree' 'Exact source changed at lease is refused before any evidence'
     Remove-Item -LiteralPath $editAtLease
+    [IO.File]::WriteAllText((Join-Path $repo 'tracked-fixture.txt'), 'synthetic source')
+
+    # Both admission and the post-lease recheck must stop before creating
+    # a report child if an existing path component is now a file.
+    $runner = Join-Path $repo 'tools/validation-runs/verify-main-local.ps1'
+    $replaceOutput = Join-Path $base 'replace-output-at-lease'
+    foreach ($atLease in $false, $true) {
+        if ($atLease) { [IO.File]::WriteAllText($replaceOutput, 'inert fixture selector') }
+        else { [IO.File]::WriteAllText($evidence, 'inert obstruction') }
+        try {
+            & $runner -ResultsDirectory $evidence -ExactSourceCommit $commit -FullSuite *> $null
+            throw 'Expected report root refusal before evidence creation.'
+        } catch {
+            if (!$_.Exception.Message.Contains('non-directory path components', [StringComparison]::Ordinal)) { throw }
+        }
+        if ([IO.File]::ReadAllText($evidence) -cne 'inert obstruction') { throw 'The fixture obstruction changed.' }
+        Remove-Item -LiteralPath $evidence
+        $passed++
+        Write-Host "PASS: Report destination obstruction refused before write (introduced at lease: $atLease)"
+    }
+    Remove-Item -LiteralPath $replaceOutput
+
+    $replaceChild = Join-Path $base 'replace-output-after-create'
+    [IO.File]::WriteAllText($replaceChild, 'inert fixture selector')
+    $null = [IO.Directory]::CreateDirectory($evidence)
+    try {
+        & $runner -ResultsDirectory $evidence -ExactSourceCommit $commit -FullSuite *> $null
+        throw 'Expected changed child refusal before report handoff.'
+    } catch {
+        if (!$_.Exception.Message.Contains('non-directory path components', [StringComparison]::Ordinal)) { throw }
+    }
+    $children = @(Get-ChildItem -LiteralPath $evidence)
+    if ($children.Count -ne 1 -or $children[0] -isnot [IO.FileInfo] -or
+        [IO.File]::ReadAllText($children[0].FullName) -cne 'inert child obstruction') { throw 'Unexpected evidence was created.' }
+    Remove-Item -LiteralPath $evidence -Recurse
+    Remove-Item -LiteralPath $replaceChild
+    $passed++
+    Write-Host 'PASS: An invalid newly observed report child cannot reach suite handoff'
 
     # Verify the exact original selection is used again in all expensive phases.
     # This source-only assertion never executes a selected native test.

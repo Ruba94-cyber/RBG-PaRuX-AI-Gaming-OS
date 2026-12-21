@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Windows validation evidence in an ordinary local results root
+
+The read-only preflight refuses redirected, network, invalid, offline or non-directory report roots before the lease/SDK/build. The existing default missing ordinary suffix remains accepted and the unique report child is rechecked at existing handoff and writes; no guarantee against external sync or atomic namespace races. Actual PowerShell lexical/tree 29/29 and extracted wrapper/source/inert operations 13/13, prior unsafe root reached the lease. Windows/NTFS, test suite, MSI/UAC/sign or release: NOT RUN.
+
+Integration parent 2ba9d72e.
+
 ## 2026-12-21 — Paint or erase one exact inpaint mask stamp from the keyboard
 
 The existing current mask editor offers explicit X/Y pixel coordinates, maps pixel centers to the current mask grid with its existing brush and one undoable operation, and keeps prior pointer behavior. Busy, Gaming, pointer or retired/replaced state cannot change a different mask; no source write, render/job/network/extra read. Actual extracted controls and real mask logic plus inherited contracts: 31/31 vs 8/31 exact prior, five sources parse. Native WinUI/Windows keyboard, DPI, screen reader and media: NOT RUN.
