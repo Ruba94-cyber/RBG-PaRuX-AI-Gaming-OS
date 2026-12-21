@@ -1,3 +1,4 @@
+using PaRuX.Server;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
@@ -7,6 +8,132 @@ namespace PaRuX.Server.Tests;
 
 public sealed class SemanticIndexBenchmarkChurnTests
 {
+    [Theory]
+    [InlineData("success")]
+    [InlineData("cancelled")]
+    [InlineData("stale")]
+    [InlineData("wrong-workspace")]
+    [InlineData("missing-manifest")]
+    [InlineData("mutated-manifest")]
+    public void Single_edit_and_untouched_id_witness_use_exact_saved_SQLite_state(string scenario)
+    {
+        var temp = Directory.CreateTempSubdirectory("parux-bench-one-edit-");
+        string root = temp.CreateSubdirectory("repo").FullName;
+        string state = temp.CreateSubdirectory("state").FullName;
+        try
+        {
+            string[] extensions = [".cs", ".py", ".ts", ".go", ".java", ".js"];
+            var stable = extensions.Select((ext, index) =>
+                SemanticIndexBenchmarkChurn.MembershipProbe(index + 1, $"src/stable{index}{ext}")).ToArray();
+            var isolated = new SemanticIndexBenchmarkChurn.SymbolProbe(0, "src/edit.cs", "Mod000000", "Alt000000", 2);
+            const string bulkFile = "src/bulk.cs";
+            int totalFiles = stable.Length + 2;
+            void Write(string file, int index, int version = 1, bool rename = false) =>
+                SemanticIndexV2MultiLanguage50kBenchmark.WriteFile(root, file, index, version, null, renameChurnType: rename);
+            foreach (var witness in stable) Write(witness.RelativePath, witness.Index);
+            Write(isolated.RelativePath, isolated.Index);
+            Write(bulkFile, 7);
+            string isolatedPath = Path.Combine(root, isolated.RelativePath);
+            SemanticIndexBenchmarkChurn.RecordInitialEpoch(isolatedPath);
+            SemanticIndexBenchmarkChurn.RecordInitialEpoch(Path.Combine(root, bulkFile));
+            string key = Assert.IsType<string>(SavedRepoSymbolSearchPolicy.RepositoryKey(root));
+            string scope = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+            var graph = new ContextGraphStore(state);
+            var service = new SemanticIndexV2Service(state, new RepoIndexService(graph))
+            {
+                TypeScriptSourceForTests = _ => null, PythonSourceForTests = _ => null
+            };
+            service.Register(new() { Alias = "bench", RepositoryRoot = root });
+            SavedRepoSymbolSearchResult Search(string name) => SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"),
+                key, name, CancellationToken.None, isolated.RelativePath, filterFile: true);
+            SemanticRepositorySyncResult Sync() => service.Sync(new() { Aliases = ["bench"] }).Repositories.Single();
+            SemanticIndexBenchmarkChurn.StableIdentity Capture(SemanticIndexBenchmarkChurn.FileMembershipProbe witness) =>
+                SemanticIndexBenchmarkChurn.CaptureStableIdentity(state, graph, root, witness, CancellationToken.None);
+
+            Assert.True(Sync().FullRebuild);
+            var baseline = stable.Select(Capture).ToArray();
+            Assert.Equal(6, baseline.Select(item => item.FileId).Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(6, baseline.Select(item => item.SymbolId).Distinct(StringComparer.Ordinal).Count());
+            SemanticIndexBenchmarkChurn.RewritePreservingLength(Path.Combine(root, bulkFile), () => Write(bulkFile, 7, 2));
+            Assert.Equal(1, Sync().ChangedFiles);
+            Assert.Equal(baseline, stable.Select(Capture));
+            Assert.Equal(0, Sync().ChangedFiles);
+            Assert.Equal(baseline, stable.Select(Capture));
+
+            if (scenario is "missing-manifest" or "mutated-manifest")
+            {
+                using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false
+                }.ToString());
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = scenario == "missing-manifest"
+                    ? "DELETE FROM semantic_files WHERE alias='bench' AND relative_path=$file"
+                    : "UPDATE semantic_files SET sha256=$changed WHERE alias='bench' AND relative_path=$file";
+                command.Parameters.AddWithValue("$file", stable[0].RelativePath);
+                command.Parameters.AddWithValue("$changed", new string(baseline[0].Digest[0] == '0' ? '1' : '0', 64));
+                Assert.Equal(1, command.ExecuteNonQuery());
+                if (scenario == "missing-manifest")
+                    Assert.Throws<InvalidDataException>(() => Capture(stable[0]));
+                else
+                    Assert.NotEqual(baseline[0], Capture(stable[0]));
+                return;
+            }
+
+            byte[] original = File.ReadAllBytes(isolatedPath);
+            int writes = 0, calls = 0;
+            void Rewrite() { writes++; Write(isolated.RelativePath, isolated.Index, 2, rename: true); }
+            SemanticRepositorySyncResult Activate()
+            {
+                calls++;
+                if (scenario == "stale")
+                    return new() { Alias = "bench", RepositoryRoot = root, IndexedFiles = totalFiles, UnchangedFiles = totalFiles - 1, ChangedFiles = 1 };
+                var result = Sync();
+                if (scenario == "wrong-workspace") result.RepositoryRoot = Path.Combine(root, "other");
+                return result;
+            }
+            if (scenario == "cancelled")
+            {
+                var stopped = new CancellationToken(canceled: true);
+                Assert.Throws<OperationCanceledException>(() => SemanticIndexBenchmarkChurn.CaptureStableIdentity(
+                    state, graph, root, stable[0], stopped));
+                Assert.Throws<OperationCanceledException>(() => SemanticIndexBenchmarkChurn.MeasureSingleEdit(
+                    isolated, scope, root, Search, Rewrite, Activate, totalFiles, stopped));
+                Assert.Equal(0, writes);
+                Assert.Equal(0, calls);
+                Assert.Equal(original, File.ReadAllBytes(isolatedPath));
+            }
+            else if (scenario != "success")
+            {
+                Assert.Throws<InvalidDataException>(() => SemanticIndexBenchmarkChurn.MeasureSingleEdit(
+                    isolated, scope, root, Search, Rewrite, Activate, totalFiles, CancellationToken.None));
+                Assert.Equal(1, writes);
+                Assert.Equal(1, calls);
+            }
+            else
+            {
+                TimeSpan time = SemanticIndexBenchmarkChurn.MeasureSingleEdit(
+                    isolated, scope, root, Search, Rewrite, Activate, totalFiles, CancellationToken.None);
+                Assert.True(time >= TimeSpan.Zero);
+                Assert.Equal(1, writes);
+                Assert.Equal(1, calls);
+                Assert.Equal(original.Length, new FileInfo(isolatedPath).Length);
+                Assert.Empty(Search(isolated.Before).Symbols);
+                Assert.Contains(Search(isolated.After).Symbols, symbol => symbol.Name == isolated.After);
+                Assert.Equal(baseline, stable.Select(Capture));
+                Assert.Equal(0, Sync().ChangedFiles);
+                Assert.Equal(baseline, stable.Select(Capture));
+            }
+        }
+        finally
+        {
+            foreach (string file in new[] { "context-graph.db", "semantic-index-v2.db" })
+                SqlitePoolIsolation.ClearDatabasePools(Path.Combine(state, file));
+            temp.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void Same_length_rewrites_have_distinct_observed_epochs_even_if_raw_writes_share_a_timestamp()
     {

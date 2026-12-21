@@ -35,19 +35,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
 
     [BenchmarkOptInFact("PARUX_BENCH_50K")]
     public void Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers()
-        => RunCohort(Extensions, "legacy-mixed-v4");
+        => RunCohort(Extensions, "legacy-mixed-v5");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_JS")]
     public void Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v4");
+        => RunCohort(ExtensionsWithJavaScript, "js-ast-mixed-v5");
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_TS")]
     public void Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v4", useTypeScript: true);
+        => RunCohort(ExtensionsWithJavaScript, "ts-js-ast-mixed-v5", useTypeScript: true);
 
     [BenchmarkOptInFact("PARUX_BENCH_50K_MIXED_AST")]
     public void Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers()
-        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v4", useTypeScript: true, usePython: true);
+        => RunCohort(ExtensionsWithJavaScript, "py-ts-js-ast-mixed-v5", useTypeScript: true, usePython: true);
 
     private void RunCohort(string[] extensions, string cohort, bool useTypeScript = false, bool usePython = false)
     {
@@ -82,6 +82,20 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             var addedFiles = Enumerable.Range(0, 50)
                 .Select(offset => SemanticIndexBenchmarkChurn.MembershipProbe(FileCount + offset,
                     "added/Added" + offset.ToString("D4") + extensions[offset % extensions.Length])).ToArray();
+            var singleEditFile = SemanticIndexBenchmarkChurn.MembershipProbe(0, RelativePath(0, extensions));
+            var singleEdit = new SemanticIndexBenchmarkChurn.SymbolProbe(singleEditFile.Index, singleEditFile.RelativePath,
+                singleEditFile.Name, "Alt" + singleEditFile.Name[3..], singleEditFile.Line);
+            var untouched = Enumerable.Range(1, extensions.Length * 2)
+                .Where(index => !SemanticIndexBenchmarkChurn.Includes(index, edits))
+                .Select(index => SemanticIndexBenchmarkChurn.MembershipProbe(index, RelativePath(index, extensions)))
+                .GroupBy(probe => Path.GetExtension(probe.RelativePath), StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var stableProbes = extensions.Select(ext => untouched[ext]).ToArray();
+            Assert.Equal(".cs", Path.GetExtension(singleEdit.RelativePath)); // No extra parser-worker invocation.
+            Assert.DoesNotContain(singleEdit.Index, removedFiles.Select(probe => probe.Index));
+            Assert.Null(PlantedSymbolFor(singleEdit.Index));
+            Assert.All(stableProbes, probe => Assert.DoesNotContain(probe.Index, removedFiles.Select(item => item.Index)));
+
             void AssertFileMembership(bool edited)
             {
                 foreach (var probe in removedFiles.Concat(addedFiles))
@@ -100,7 +114,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                 string relative = RelativePath(index, extensions);
                 WriteFile(repoDir, relative, index, version: 1, symbol, normalizedPythonPlant: usePython,
                     importLine: importProbes.GetValueOrDefault(index)?.Line(edited: false));
-                if (SemanticIndexBenchmarkChurn.Includes(index, edits))
+                if (index == singleEdit.Index || SemanticIndexBenchmarkChurn.Includes(index, edits))
                     SemanticIndexBenchmarkChurn.RecordInitialEpoch(Path.Combine(repoDir, relative));
                 if (symbol != null) planted[symbol] = relative.Replace('\\', '/');
             }
@@ -146,6 +160,10 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             AssertSymbolRefresh(edited: false);
             AssertFileMembership(edited: false);
             AssertImportRefresh(edited: false);
+            var initialStable = stableProbes.Select(probe => SemanticIndexBenchmarkChurn.CaptureStableIdentity(
+                stateDir, graph, repoDir, probe, CancellationToken.None)).ToArray();
+            void AssertStableIdentities() => Assert.Equal(initialStable, stableProbes.Select(probe =>
+                SemanticIndexBenchmarkChurn.CaptureStableIdentity(stateDir, graph, repoDir, probe, CancellationToken.None)));
 
             for (int edit = 1; edit <= edits; edit++)
             {
@@ -177,6 +195,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             AssertSymbolRefresh(edited: true);
             AssertFileMembership(edited: true);
             AssertImportRefresh(edited: true);
+            AssertStableIdentities();
 
             clock.Restart();
             SemanticRepositorySyncResult noop = service.Sync(new SemanticIndexSyncRequest
@@ -189,6 +208,19 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(0, noop.AddedFiles);
             Assert.Equal(0, noop.RemovedFiles);
             Assert.Equal(0, noop.ChangedFiles);
+            AssertSymbolRefresh(edited: true);
+            AssertFileMembership(edited: true);
+            AssertImportRefresh(edited: true);
+
+            AssertStableIdentities();
+
+            TimeSpan oneEditElapsed = SemanticIndexBenchmarkChurn.MeasureSingleEdit(singleEdit, scopeTag, repoDir,
+                name => SavedRepoSymbolReader.Read(symbolDatabase, repoKey, name, CancellationToken.None,
+                    singleEdit.RelativePath, filterFile: true),
+                () => WriteFile(repoDir, singleEdit.RelativePath, singleEdit.Index, 2, null, renameChurnType: true),
+                () => service.Sync(new SemanticIndexSyncRequest { Aliases = new List<string> { "bench" } }).Repositories.Single(),
+                FileCount, CancellationToken.None);
+            AssertStableIdentities();
             AssertSymbolRefresh(edited: true);
             AssertFileMembership(edited: true);
             AssertImportRefresh(edited: true);
@@ -303,6 +335,8 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             _output.WriteLine($"BENCH50K verifiedAddedFiles={addedFiles.Length} verifiedRemovedFiles={removedFiles.Length}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
             _output.WriteLine($"BENCH50K noopSyncMs={noopMs} changed={noop.ChangedFiles}");
+            _output.WriteLine($"BENCH50K oneEditSyncMs={oneEditElapsed.Ticks / TimeSpan.TicksPerMillisecond} changed=1 verifiedRenamedDeclaration=1");
+            _output.WriteLine($"BENCH50K verifiedStableFiles={stableProbes.Length} stableLanguages={string.Join(",", stableProbes.Select(probe => Path.GetExtension(probe.RelativePath)[1..]))}");
             _output.WriteLine($"BENCH50K precision@{TopK}={hitsAtK}/{planted.Count} precision@1={hitsAt1}/{planted.Count} searchTotalMs={search.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K managedBytesBefore={managedBefore} afterInitialLive={managedAfterInitial} retainedAfterInitial={managedRetainedInitial} retainedAfterIncremental={managedRetainedIncremental} peakWorkingSet={Process.GetCurrentProcess().PeakWorkingSet64}");
         }

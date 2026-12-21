@@ -1,3 +1,9 @@
+## 2026-12-21 — Add one-edit and per-language stable-ID witnesses to the synthetic index benchmark
+
+The current 50k test harness adds a separately timed same-byte-length rename of an exact synthetic C# declaration, requires exactly one changed file and checks the old/new saved declaration. It samples one unchanged registered file and symbol identity and its saved manifest per represented language across bulk, no-op and one-edit checkpoints; this is not a claim about all assigned IDs. Existing final independent cold parity includes that edit. The v5 verifier requires all seven disjoint timed phases and exact witness counts; historical v4 artifacts remain unchanged but cannot certify v5. Actual linked Core and disposable SQLite: 28 passed (six new); strict receipt fixtures: 94 passed, versus 88 on the original. Full 50,000-file run, Windows worker/LSP and competitor performance: NOT RUN.
+
+Integration parent 1902f489.
+
 ## 2026-12-21 — Recover missing Playnite launcher focus without activating a control
 
 The raw accept and directional paths now recover only to the exact loaded foreground launcher Back/Close control when WinUI exposes no interactive popup or keyboard and focus is no longer owned. Exact root, dialog, visibility and focus are rechecked; absent, replaced, foreign or unwilling controls refuse without falling through. The recovery press never invokes; the existing translator keeps held input from becoming a fresh press. Normal nested and already-owned input remain unchanged. Actual source-linked translator and extracted inert desktop callbacks: 97 passed, against 93/96 comparable on the original. Native WinUI template/focus, physical controller, Playnite and TV: NOT RUN.

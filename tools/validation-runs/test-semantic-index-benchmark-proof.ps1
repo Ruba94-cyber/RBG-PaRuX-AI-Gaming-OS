@@ -18,12 +18,14 @@ function MetricsText($Spec) {
         'BENCH50K incrementalSyncMs=1240 added=50 removed=50 changed=500',
         'BENCH50K finalColdIndexMs=17000 verifiedParityFiles=50000 verifiedParityEntities=150000 verifiedParityRelations=100000 verifiedParityTopology=50000 verifiedParitySearches=25',
         'BENCH50K noopSyncMs=700 changed=0',
+        'BENCH50K oneEditSyncMs=208 changed=1 verifiedRenamedDeclaration=1',
+        "BENCH50K verifiedStableFiles=$($Spec.Languages.Split(',').Count) stableLanguages=$($Spec.Languages)",
         'BENCH50K precision@5=25/25 precision@1=19/25 searchTotalMs=600',
         'BENCH50K managedBytesBefore=1024 afterInitialLive=3000 retainedAfterInitial=900 retainedAfterIncremental=950 peakWorkingSet=300000'
     )
-    if ($Spec.Name -cne 'legacy-mixed-v4') { $lines += 'BENCH50K verifiedJavaScriptPlants=4' }
-    if ($Spec.Name -cin @('ts-js-ast-mixed-v4', 'py-ts-js-ast-mixed-v4')) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
-    if ($Spec.Name -ceq 'py-ts-js-ast-mixed-v4') { $lines += 'BENCH50K verifiedPythonPlants=5 pythonWorkerStarts=2' }
+    if ($Spec.Name -cne 'legacy-mixed-v5') { $lines += 'BENCH50K verifiedJavaScriptPlants=4' }
+    if ($Spec.Name -cin @('ts-js-ast-mixed-v5', 'py-ts-js-ast-mixed-v5')) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
+    if ($Spec.Name -ceq 'py-ts-js-ast-mixed-v5') { $lines += 'BENCH50K verifiedPythonPlants=5 pythonWorkerStarts=2' }
     return $lines -join "`r`n"
 }
 
@@ -64,6 +66,8 @@ try {
         Check ($null -ne $proof -and $proof.Total -eq 1 -and $proof.Skipped -eq 0 -and
             $proof.Metrics.cohort -ceq $spec.Name -and $proof.Metrics.hitsAt1 -eq 19 -and
             $proof.Metrics.verifiedCrossFileImports -eq $(if ($spec.JavaScriptPlants -gt 0) { 3 } else { 2 }) -and
+            $proof.Metrics.oneEditSyncMs -eq 208 -and $proof.Metrics.oneEditChanged -eq 1 -and
+            $proof.Metrics.verifiedStableFiles -eq $spec.Languages.Split(',').Length -and $proof.Metrics.stableLanguages -ceq $spec.Languages -and
             $proof.Metrics.finalColdIndexMs -eq 17000 -and $proof.Metrics.verifiedParityFiles -eq 50000 -and
             $proof.Metrics.verifiedParityTopology -eq 50000 -and $proof.Metrics.verifiedParitySearches -eq 25 -and
             $proof.Metrics.verifiedAddedFiles -eq 50 -and $proof.Metrics.verifiedRemovedFiles -eq 50 -and
@@ -84,16 +88,22 @@ try {
         ($text.Replace('verifiedParityRelations=100000', 'verifiedParityRelations=0')),
         ($text.Replace('verifiedParitySearches=25', 'verifiedParitySearches=24')),
         ($text.Replace('finalColdIndexMs=17000', 'finalColdIndexMs=400000')),
-        ($text.Replace('js-ast-mixed-v4', 'js-ast-mixed-v3')))) {
+        ($text.Replace('js-ast-mixed-v5', 'js-ast-mixed-v4')),
+        ($text -replace '(?m)^BENCH50K oneEditSyncMs=.*\r?\n', ''),
+        ($text.Replace('oneEditSyncMs=208 changed=1', 'oneEditSyncMs=208 changed=2')),
+        ($text.Replace('oneEditSyncMs=208', 'oneEditSyncMs=9223372036854775808')),
+        ($text.Replace('verifiedRenamedDeclaration=1', 'verifiedRenamedDeclaration=0')),
+        ($text.Replace('verifiedStableFiles=6', 'verifiedStableFiles=5')),
+        ($text.Replace('stableLanguages=cs,py,ts,go,java,js', 'stableLanguages=cs,py,ts,go,java,go')))) {
         Set-Content -LiteralPath $trx -Encoding utf8 -Value (TestXml $spec.Method $broken)
-        Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec)) 'missing or mismatched final cold comparison refused'
+        Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec)) 'missing or mismatched phase/parity/stability evidence refused'
     }
     $original = TestXml $spec.Method $text
-    # The fixture case spans 296,000 ms; the other four phases consume 8,350 ms.
+    # The fixture case spans 296,000 ms; the other measured phases consume 25,558 ms.
     foreach ($case in @(
-        @{ First = '270650'; Finish = '2026-01-01T10:04:58Z'; Expected = $true },
-        @{ First = '270651'; Finish = '2026-01-01T10:04:58Z'; Expected = $false },
-        @{ First = '270650'; Finish = '2026-01-01T10:04:57.9999999Z'; Expected = $false },
+        @{ First = '270442'; Finish = '2026-01-01T10:04:58Z'; Expected = $true },
+        @{ First = '270443'; Finish = '2026-01-01T10:04:58Z'; Expected = $false },
+        @{ First = '270442'; Finish = '2026-01-01T10:04:57.9999999Z'; Expected = $false },
         @{ First = '9223372036854775807'; Finish = '2026-01-01T10:04:58Z'; Expected = $false },
         @{ First = '0'; Finish = '2026-01-01T10:04:58Z'; Expected = $true })) {
         $scenario = (TestXml $spec.Method ($text.Replace('generationMs=1300', "generationMs=$($case.First)"))).
@@ -116,13 +126,13 @@ try {
         @{ Label = 'old receipt without cross-file probes'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
             Where-Object { $_ -cnotlike '*verifiedCrossFileImports*' }) -join "`n") },
         @{ Label = 'wrong cross-file evidence count'; Xml = TestXml $spec.Method ($text.Replace('verifiedCrossFileImports=3', 'verifiedCrossFileImports=2')) },
-        @{ Label = 'prior corpus version'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v4', 'js-ast-mixed-v1')) },
+        @{ Label = 'prior corpus version'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v5', 'js-ast-mixed-v1')) },
         @{ Label = 'wrong churn count'; Xml = TestXml $spec.Method ($text.Replace('verifiedChurnSymbols=6', 'verifiedChurnSymbols=5')) },
         @{ Label = 'old receipt without membership verification'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
             Where-Object { $_ -cnotlike '*verifiedAddedFiles*' }) -join "`n") },
         @{ Label = 'incorrect added membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedAddedFiles=50', 'verifiedAddedFiles=49')) },
         @{ Label = 'incorrect removed membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedRemovedFiles=50', 'verifiedRemovedFiles=49')) },
-        @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v4', 'legacy-mixed-v4')) },
+        @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v5', 'legacy-mixed-v5')) },
         @{ Label = 'wrong corpus count'; Xml = TestXml $spec.Method ($text.Replace('indexed=50000', 'indexed=50001')) },
         @{ Label = 'wrong no-op counter'; Xml = TestXml $spec.Method ($text.Replace('noopSyncMs=700 changed=0', 'noopSyncMs=700 changed=1')) },
         @{ Label = 'inconsistent precision'; Xml = TestXml $spec.Method ($text.Replace('precision@1=19/25', 'precision@1=26/25')) },
@@ -180,7 +190,7 @@ try {
 
     $mixed = Get-PaRuXSemanticBenchmarkSpec -Cohort MixedAst
     $mixedText = MetricsText $mixed
-    Set-Content -LiteralPath $trx -Encoding utf8 -Value (TestXml $mixed.Method ($mixedText.Replace('py-ts-js-ast-mixed-v4', 'py-ts-js-ast-mixed-v2')))
+    Set-Content -LiteralPath $trx -Encoding utf8 -Value (TestXml $mixed.Method ($mixedText.Replace('py-ts-js-ast-mixed-v5', 'py-ts-js-ast-mixed-v2')))
     Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $mixed)) 'older substring-scored cohort cannot certify current exact-rank precision'
 
     foreach ($wrong in @(

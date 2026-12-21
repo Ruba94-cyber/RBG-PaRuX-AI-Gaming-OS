@@ -380,15 +380,20 @@ The dedicated lane runs the exact selected synthetic test, takes the same local
 validation lock, limits CPU and test threads, and does not reuse a previous
 receipt. Other choices are `Legacy`, `TypeScript`, and `MixedAst`. The latter
 two require the existing local parser prerequisites; this benchmark does not
-install them. The v4 cohort performs a **second sequential fresh-state
+install them. The v5 cohort performs a **second sequential fresh-state
 index of the exact post-churn repository** in a separate disposable store.
 Allow time and local disk for both indexes; do not run another heavy suite.
 It compares the full file fingerprint manifest, exact file and declaration
 rows, containment/dependency relations and topology inputs, plus the 25
-ranked searches with exact symbol positions. Store-assigned IDs and graph publication
-timestamps are not compared; ties and duplicate projected rows in the observed results
-are not collapsed by the comparison. The fresh-state index time measures a
-new index, not a cold OS cache. Old v3 receipts cannot satisfy this run. Use
+ranked searches with exact symbol positions. Independent-store IDs and graph publication
+timestamps are not compared; observed ties and duplicate rows are not collapsed.
+Within the warm workspace, one untouched file per language must keep its exact
+saved declaration, file/symbol IDs and manifest entries after bulk churn, no-op
+and a distinct one-file edit. The separately timed one-file sync must report
+one change, no adds or removals, and publish the exact same-length rename
+without leaving the old declaration. These are spot checks, not all-file ID
+stability. Fresh-state index time measures a new index, not a cold OS cache.
+Old v4 receipts do not satisfy v5. Use
 `.ai/artifacts/semantic-index-50k` for the local receipt and raw TRX.
 Treat results as a measured synthetic diagnostic, not a full regression run,
 native LSP parity, competitor speed verdict or release gate.

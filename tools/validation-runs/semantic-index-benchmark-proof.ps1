@@ -4,16 +4,16 @@ function Get-PaRuXSemanticBenchmarkSpec {
     $prefix = 'PaRuX.Server.Tests.SemanticIndexV2MultiLanguage50kBenchmark.'
     $legacy = 'cs,py,ts,go,java'
     switch ($Cohort) {
-        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v4'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
+        Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v5'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
             Method = $prefix + 'Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 0; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v4'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
+        JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v5'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 0; PythonPlants = 0 }; break }
-        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v4'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
+        TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v5'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 0 }; break }
-        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v4'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
+        MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v5'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers'
             JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 5 }; break }
     }
@@ -43,6 +43,8 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         'incrementalSyncMs' = '\A(?<incrementalSyncMs>[0-9]+) added=(?<added>[0-9]+) removed=(?<removed>[0-9]+) changed=(?<changed>[0-9]+)\z'
         'finalColdIndexMs' = '\A(?<finalColdIndexMs>[0-9]+) verifiedParityFiles=(?<verifiedParityFiles>[0-9]+) verifiedParityEntities=(?<verifiedParityEntities>[0-9]+) verifiedParityRelations=(?<verifiedParityRelations>[0-9]+) verifiedParityTopology=(?<verifiedParityTopology>[0-9]+) verifiedParitySearches=(?<verifiedParitySearches>[0-9]+)\z'
         'noopSyncMs' = '\A(?<noopSyncMs>[0-9]+) changed=(?<noopChanged>[0-9]+)\z'
+        'oneEditSyncMs' = '\A(?<oneEditSyncMs>[0-9]+) changed=(?<oneEditChanged>[0-9]+) verifiedRenamedDeclaration=(?<oneEditVerifiedRename>[0-9]+)\z'
+        'verifiedStableFiles' = '\A(?<verifiedStableFiles>[0-9]+) stableLanguages=(?<stableLanguages>[a-z,]+)\z'
         'precision@5' = '\A(?<hitsAt5>[0-9]+)/(?<plants>[0-9]+) precision@1=(?<hitsAt1>[0-9]+)/(?<plantsAt1>[0-9]+) searchTotalMs=(?<searchTotalMs>[0-9]+)\z'
         'managedBytesBefore' = '\A(?<managedBytesBefore>[0-9]+) afterInitialLive=(?<managedBytesAfterInitial>[0-9]+) retainedAfterInitial=(?<managedRetainedAfterInitial>[0-9]+) retainedAfterIncremental=(?<managedRetainedAfterIncremental>[0-9]+) peakWorkingSet=(?<peakWorkingSetBytes>[0-9]+)\z'
     }
@@ -69,7 +71,7 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         if (-not $match.Success) { return $null }
         foreach ($name in $pattern.GetGroupNames() | Where-Object { $_ -ne '0' }) {
             $value = $match.Groups[$name].Value
-            if ($name -cin @('cohort', 'languages')) { $metrics[$name] = $value; continue }
+            if ($name -cin @('cohort', 'languages', 'stableLanguages')) { $metrics[$name] = $value; continue }
             [long]$number = 0
             if (-not [long]::TryParse($value, [Globalization.NumberStyles]::None,
                     [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $null }
@@ -77,6 +79,9 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         }
     }
     if ($metrics.cohort -cne $Spec.Name -or $metrics.languages -cne $Spec.Languages -or
+        $metrics.verifiedStableFiles -ne $Spec.Languages.Split(',').Count -or
+        $metrics.stableLanguages -cne $Spec.Languages -or
+        $metrics.oneEditChanged -ne 1 -or $metrics.oneEditVerifiedRename -ne 1 -or
         $metrics.verifiedChurnSymbols -ne $Spec.Languages.Split(',').Count -or
         $metrics.verifiedCrossFileImports -ne $(if ($Spec.JavaScriptPlants -gt 0) { 3 } else { 2 }) -or
         $metrics.verifiedAddedFiles -ne 50 -or $metrics.verifiedRemovedFiles -ne 50 -or
@@ -204,11 +209,11 @@ function Read-PaRuXSemanticBenchmarkProof {
         $reason = 'BENCHMARK_METRICS_REJECTED'
         $metrics = Read-PaRuXSemanticBenchmarkMetrics -Text $output[0].InnerText -Spec $Spec
         if ($null -eq $metrics) { return $null }
-        # The producer times six disjoint phases inside this exact test case.
-        # Decimal keeps even six Int64 counters and their tick conversion exact.
+        # The producer times seven disjoint phases inside this exact test case.
+        # Decimal keeps even seven Int64 counters and their tick conversion exact.
         $reason = 'BENCHMARK_PHASE_TIME_EXCEEDS_CASE'
         [decimal]$phaseTicks = 0
-        foreach ($phase in @('generationMs', 'initialIndexMs', 'incrementalSyncMs', 'noopSyncMs', 'searchTotalMs', 'finalColdIndexMs')) {
+        foreach ($phase in @('generationMs', 'initialIndexMs', 'incrementalSyncMs', 'noopSyncMs', 'oneEditSyncMs', 'searchTotalMs', 'finalColdIndexMs')) {
             $phaseTicks += [decimal]$metrics.$phase * [TimeSpan]::TicksPerMillisecond
         }
         if ($phaseTicks -gt ($caseFinish - $caseStart).Ticks) { return $null }

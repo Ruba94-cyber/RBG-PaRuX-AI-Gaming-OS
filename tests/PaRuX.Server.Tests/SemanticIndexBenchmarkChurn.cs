@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Server.ContextGraph;
 
@@ -161,6 +163,79 @@ internal static class SemanticIndexBenchmarkChurn
         if (result.Symbols.Any(row => row.RelativePath != path)) return false;
         var exact = result.Symbols.Where(row => string.Equals(row.Name, name, StringComparison.Ordinal)).ToArray();
         return exact is [var declaration] && declaration == new SavedRepoSymbol(name, path, line);
+    }
+
+    internal sealed record StableIdentity(string Source, string FileId, string SymbolId,
+        long Length, long WriteTicks, string Digest);
+
+    // Independent read-only spot witness in one exact synthetic registration.
+    // The full warm/fresh parity pass still proves natural rows for every file;
+    // these warm-store identities cannot be compared to separately allocated IDs.
+    internal static StableIdentity CaptureStableIdentity(string state, ContextGraphStore graph,
+        string root, FileMembershipProbe probe, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string key = SavedRepoSymbolSearchPolicy.RepositoryKey(root)
+            ?? throw new InvalidDataException("The benchmark workspace has no repository key.");
+        string source = RepoIndexService.RepoScope(root) + probe.RelativePath;
+        var saved = SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"), key, probe.Name,
+            token, probe.RelativePath, filterFile: true);
+        if (!MatchesFileMembership(probe, SavedRepoSymbolSearchPolicy.ScopeTag(key), true, saved))
+            throw new InvalidDataException("The exact stable declaration is unavailable.");
+        var files = graph.ListEntitiesBySource("file", source);
+        var declarations = graph.ListEntitiesBySource("symbol", source)
+            .Where(item => item.Name == probe.Name).ToArray();
+        if (files is not [var file] || declarations is not [var declaration] ||
+            file.Name != probe.RelativePath || file.Source != source || declaration.Source != source ||
+            string.IsNullOrWhiteSpace(file.Id) || string.IsNullOrWhiteSpace(declaration.Id) || file.Id == declaration.Id)
+            throw new InvalidDataException("The exact stable graph identities are unavailable.");
+
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(state, "semantic-index-v2.db"),
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT f.length_bytes, f.last_write_ticks, f.sha256
+            FROM semantic_files AS f JOIN semantic_repositories AS r ON f.alias = r.alias
+            WHERE r.repository_root = $root AND f.alias COLLATE BINARY = 'bench'
+                AND f.relative_path COLLATE BINARY = $file;
+            """;
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$file", probe.RelativePath);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read() || reader.GetValue(0) is not long length || length <= 0 ||
+            reader.GetValue(1) is not long ticks || ticks <= 0 || ticks > DateTime.MaxValue.Ticks ||
+            reader.GetValue(2) is not string digest || digest.Length != 64 ||
+            !digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') || reader.Read())
+            throw new InvalidDataException("The exact stable file manifest is unavailable.");
+        token.ThrowIfCancellationRequested();
+        return new(source, file.Id, declaration.Id, length, ticks, digest);
+    }
+
+    internal static TimeSpan MeasureSingleEdit(SymbolProbe probe, string scope, string root,
+        Func<string, SavedRepoSymbolSearchResult> exactFileSearch, Action rewrite,
+        Func<SemanticRepositorySyncResult> sync, int totalFiles, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!MatchesSymbolProbe(probe, scope, false, exactFileSearch))
+            throw new InvalidDataException("The single-file benchmark did not start at the expected declaration.");
+        token.ThrowIfCancellationRequested();
+        RewritePreservingLength(Path.Combine(root, probe.RelativePath), rewrite);
+        token.ThrowIfCancellationRequested();
+        long started = Stopwatch.GetTimestamp();
+        var result = sync();
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        token.ThrowIfCancellationRequested();
+        if (result.Alias != "bench" || result.RepositoryRoot != root || result.FullRebuild ||
+            result.ChangedFiles != 1 || result.AddedFiles != 0 ||
+            result.RemovedFiles != 0 || result.IndexedFiles != totalFiles || result.UnchangedFiles != totalFiles - 1 ||
+            !MatchesSymbolProbe(probe, scope, true, exactFileSearch))
+            throw new InvalidDataException("The one-file incremental edit did not converge exactly.");
+        return elapsed;
     }
 
     internal static void RecordInitialEpoch(string path) => ApplyEpoch(path, InitialWriteUtc);
