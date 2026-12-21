@@ -660,7 +660,9 @@ public sealed class ChatProxyService
                     mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint, request.Model ?? string.Empty, texts, token, modelPath);
             },
             token => TryCountFinalRenderedPromptAsync(request, toolSchemas, enginePreparation, renderedToolPrompt, promptCountLaunch, mcpRoute, token),
-            cancellationToken);
+            cancellationToken,
+            directOutputCap: enginePreparation.Selection is not null
+                ? LocalInferenceChatBridge.EffectiveDirectOutputCap(enginePreparation, request) : null);
 
     /// <summary>
     /// Plans the conversation window and, near the window, re-plans against the runtime's exact
@@ -676,14 +678,17 @@ public sealed class ChatProxyService
         bool directEngine,
         Func<IEnumerable<string>, CancellationToken, Task<RuntimeTokenCounter.PreparedCounter>> prepareCounter,
         Func<CancellationToken, Task<int?>> countFinalRendered,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? directOutputCap = null)
     {
         if (request.Messages == null || request.Messages.Count == 0 || contextTokens <= 0) return null;
 
-        // The output cap is forwarded on ordinary Chat and MCP alike. Reserve it
-        // before any pricing/compaction so a passing input count preserves the same
-        // budget the outgoing request actually carries.
+        // The baseline request keeps its original cap, including on an eligible
+        // direct-engine fallback. Also reserve the exact cap in the selected
+        // direct request; its workload default can exceed the baseline reserve.
         int replyReserveTokens = ReplyReserve(ChatSamplingOptions.EffectiveMaxTokens(request));
+        if (directEngine && directOutputCap is { } directCap)
+            replyReserveTokens = Math.Max(replyReserveTokens, directCap);
         int maximumRenderedPromptTokens = PromptLimitOrThrow(contextTokens, replyReserveTokens);
 
         List<ChatCompletionMessage> originalMessages = request.Messages.ToList();

@@ -1,3 +1,9 @@
+## 2026-12-21 — Reserve the actual direct reply budget for WinML and ExLlama
+
+Portable verification passed 40/40 vs 30/40 on the exact prior using the actual linked builder, fitter and both worker serializers. The previous direct wire could carry 4224 tokens for an explicit cap of 24. Exact boundary, normalization, cancellation and original fallback headroom were covered. Three C# files parsed; workers, real tokenization/model inference and native Windows were NOT RUN. BIC-11 stays PARTIAL.
+
+Integration parent 61ee80a9.
+
 ## 2026-12-21 — Show exact missing parts of an owned split set without offering repair
 
 Portable verification passed 25/25 vs 21/25 exact prior using actual synthetic managed files, typed route and App output, plus 7/7 permanent controls. The existing single no-store owner GET gains a conjunctive opt-in; no live request, hash of model bytes, runtime, activation, install, Windows or full suite was run. BIC-16 stays P0 PARTIAL.

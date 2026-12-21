@@ -307,6 +307,15 @@ public sealed class LocalInferenceChatBridge
         return Math.Clamp(answerBudget + Math.Max(0, reasoning.Budget), 4096, 24_576);
     }
 
+    internal static int EffectiveDirectOutputCap(
+        LocalInferenceChatPreparation preparation, ChatCompletionRequest request)
+    {
+        int recommended = RecommendMaxOutputTokens(preparation.Workload, preparation.Reasoning);
+        return ChatSamplingOptions.EffectiveMaxTokens(request) is { } explicitCap
+            ? Math.Min(recommended, explicitCap)
+            : recommended;
+    }
+
     internal static LocalInferenceRequest BuildEngineRequest(
         LocalInferenceChatPreparation preparation,
         ChatCompletionRequest request,
@@ -319,7 +328,7 @@ public sealed class LocalInferenceChatBridge
         return new LocalInferenceRequest(
             ModelVariantId: selection.Variant.StableKey,
             Messages: request.Messages.Select(message => (message.Role, message.Content ?? string.Empty)).ToList(),
-            MaxOutputTokens: RecommendMaxOutputTokens(preparation.Workload, preparation.Reasoning),
+            MaxOutputTokens: EffectiveDirectOutputCap(preparation, request),
             Temperature: request.PreferLowLatency ? 0.2 : 0.7,
             Stream: stream,
             Workload: preparation.Workload,
