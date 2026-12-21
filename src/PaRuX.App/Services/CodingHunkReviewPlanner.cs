@@ -869,7 +869,7 @@ namespace PaRuX.Services
             private sealed record HunkReviewFrame(CodingReviewHunk Hunk, IReadOnlyList<ContextPosition> Rows,
                 int Additions, int Removals);
             private sealed record HunkReviewLocation(int FileScope, IReadOnlyList<HunkReviewFrame> FileHunks,
-                int HunkOffset, int RecordOffset);
+                int HunkOffset, int RecordOffset, int? FocusedOffset = null);
             private sealed record MatchLocation(CodingReviewHunk Hunk, int Offset);
             private readonly record struct ContextPosition(int Offset, int Length, int? OldLine,
                 int? NewLine, bool IsMatch, bool HasNoFinalNewline);
@@ -936,14 +936,39 @@ namespace PaRuX.Services
             internal (string FileLabel, IReadOnlyList<SavedDiffContextLine> Context)? LocateSourceLine(
                 string lineText, int fileScopeIndex, bool oldSide)
             {
+                var match = FindExactSourceLine(lineText, fileScopeIndex, oldSide);
+                return match is not null && ReadMatchContext(match) is { } rows
+                    ? (match.FileLabel, rows) : null;
+            }
+
+            internal SavedDiffHunkReviewPage? OpenContainingSourceHunk(string lineText, int fileScope, bool oldSide)
+            {
+                if (FindExactSourceLine(lineText, fileScope, oldSide) is not { } match
+                    || !_matchLocations.TryGetValue(match, out var location)
+                    || ReadHunkReviewFrames(fileScope) is not { } frames) return null;
+                for (int h = 0; h < frames.Count; h++)
+                {
+                    if (!ReferenceEquals(frames[h].Hunk, location.Hunk)) continue;
+                    var records = frames[h].Rows;
+                    for (int i = 0; i < records.Count; i++)
+                    {
+                        if (records[i].Offset != location.Offset) continue;
+                        int pageOffset = i / MaximumHunkReviewRows * MaximumHunkReviewRows;
+                        return PublishHunkReview(new(fileScope, frames, h, pageOffset, location.Offset));
+                    }
+                }
+                return null;
+            }
+
+            private SavedDiffChangedLine? FindExactSourceLine(string lineText, int fileScope, bool oldSide)
+            {
                 // In a multi-file snapshot one line number may exist in many
                 // files. Never pick the first match from the all-files scope.
-                if (fileScopeIndex == 0 && _fileLabels.Count != 1
+                if (fileScope == 0 && _fileLabels.Count != 1
                     || !TryParseSnapshotLine(lineText, out int line)) return null;
-                var found = SearchLines(string.Empty, SavedDiffSearchSide.Both, fileScopeIndex,
+                var found = SearchLines(string.Empty, SavedDiffSearchSide.Both, fileScope,
                     SavedRecordScope.All, ignoreCase: false, requestedLine: line, oldSide: oldSide);
-                return found is { Total: 1 } && ReadMatchContext(found.Results[0]) is { } rows
-                    ? (found.Results[0].FileLabel, rows) : null;
+                return found is { Total: 1 } ? found.Results[0] : null;
             }
 
             internal SavedFindingDiff? ReadFindingFile(string path, int firstLine, int lastLine)
@@ -992,7 +1017,14 @@ namespace PaRuX.Services
                 return context.AsReadOnly();
             }
 
-            internal SavedDiffHunkReviewPage? BeginHunkReview(int fileScope)
+            internal SavedDiffHunkReviewPage? BeginHunkReview(int fileScope) =>
+                ReadHunkReviewFrames(fileScope) is { } frames
+                    ? PublishHunkReview(new(fileScope, frames, 0, 0)) : null;
+
+            internal bool OwnsHunkReviewPage(SavedDiffHunkReviewPage page, int fileScope) =>
+                _hunkReviewLocations.TryGetValue(page, out var location) && location.FileScope == fileScope;
+
+            private IReadOnlyList<HunkReviewFrame>? ReadHunkReviewFrames(int fileScope)
             {
                 string? selectedFile = NavigationFiles is { } files
                     ? fileScope > 0 && fileScope <= files.Count ? files[fileScope - 1].Path : null
@@ -1005,7 +1037,7 @@ namespace PaRuX.Services
                     if (frames.Count >= MaximumReviewHunks || ReadHunkReviewFrame(hunk) is not { } frame) return null;
                     frames.Add(frame);
                 }
-                return frames.Count > 0 ? PublishHunkReview(new(fileScope, frames.AsReadOnly(), 0, 0)) : null;
+                return frames.Count > 0 ? frames.AsReadOnly() : null;
             }
 
             internal SavedDiffHunkReviewPage? MoveHunkReview(SavedDiffHunkReviewPage page, int activeFileScope,
@@ -1017,7 +1049,7 @@ namespace PaRuX.Services
                 {
                     if (forward ? !page.HasLaterHunk : !page.HasEarlierHunk) return null;
                     int next = current.HunkOffset + (forward ? 1 : -1);
-                    return PublishHunkReview(current with { HunkOffset = next, RecordOffset = 0 });
+                    return PublishHunkReview(current with { HunkOffset = next, RecordOffset = 0, FocusedOffset = null });
                 }
 
                 if (forward ? !page.HasLaterRecords : !page.HasEarlierRecords) return null;
@@ -1068,7 +1100,7 @@ namespace PaRuX.Services
                 HunkReviewFrame frame = location.FileHunks[location.HunkOffset];
                 CodingReviewHunk hunk = frame.Hunk;
                 var displayed = frame.Rows.Skip(location.RecordOffset).Take(MaximumHunkReviewRows)
-                    .Select(row => new SavedDiffContextLine(row.OldLine, row.NewLine, false,
+                    .Select(row => new SavedDiffContextLine(row.OldLine, row.NewLine, row.Offset == location.FocusedOffset,
                         EscapeRecord(hunk.Text.AsSpan(row.Offset, row.Length)), row.HasNoFinalNewline)).ToArray();
                 var result = new SavedDiffHunkReviewPage(_fileLabels[hunk.RelativePath], location.HunkOffset + 1,
                     location.FileHunks.Count, hunk.OldStart, hunk.OldCount, hunk.NewStart, hunk.NewCount,

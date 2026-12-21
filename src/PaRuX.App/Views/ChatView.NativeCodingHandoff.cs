@@ -1194,7 +1194,8 @@ namespace PaRuX.Views
         }
 
         private static Expander BuildSavedDiffSourceLineLocator(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
-            ComboBox fileScope, Func<bool> ownsVisit, Action retire)
+            ComboBox fileScope, Func<bool> ownsVisit, Action retire,
+            Action<CodingHunkReviewPlanner.SavedDiffHunkReviewPage> openHunk)
         {
             var side = AutoId(new ComboBox { Header = T("Snapshot side", "Lato dello snapshot") },
                 "Chat_CodingTask_SavedDiff_SourceLineSide");
@@ -1209,6 +1210,12 @@ namespace PaRuX.Views
             {
                 Content = T("Show saved line in context", "Mostra la riga salvata nel contesto"), IsEnabled = false
             }, "Chat_CodingTask_SavedDiff_SourceLineGo");
+            var jump = AutoId(new Button
+            {
+                Content = T("Open containing saved hunk", "Apri il blocco salvato che contiene la riga"),
+                IsEnabled = false
+            }, "Chat_CodingTask_SavedDiff_OpenSourceHunk");
+            (string Line, int Scope, int Side, CodingHunkReviewPlanner.SavedDiffHunkReviewPage Page)? located = null;
             var result = AutoId(new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
@@ -1217,7 +1224,7 @@ namespace PaRuX.Views
             {
                 Header = T("Go to a saved source line", "Vai a una riga sorgente salvata"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Content = new StackPanel { Spacing = 6, Children = { side, line, locate, result } }
+                Content = new StackPanel { Spacing = 6, Children = { side, line, locate, result, jump } }
             }, "Chat_CodingTask_SavedDiff_SourceLine");
 
             bool OwnsPanel()
@@ -1227,8 +1234,14 @@ namespace PaRuX.Views
                 return false;
             }
             AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
+            void ClearJump()
+            {
+                located = null;
+                jump.IsEnabled = false;
+            }
             void Reset(bool expanded)
             {
+                ClearJump();
                 if (!OwnsPanel()) return;
                 result.Text = string.Empty;
                 bool selectedFile = snapshot.NavigationFiles is null
@@ -1245,20 +1258,39 @@ namespace PaRuX.Views
             fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
             panel.Expanding += (_, _) => Reset(expanded: true);
             panel.Collapsed += (_, _) => Reset(expanded: false);
+            panel.Unloaded += (_, _) => ClearJump();
             locate.Click += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded || !locate.IsEnabled || side.SelectedIndex is not (0 or 1)) return;
-                result.Text = snapshot.LocateSourceLine(line.Text, fileScope.SelectedIndex, oldSide: side.SelectedIndex == 1)
-                    is { } found
-                    ? found.FileLabel + "\n" + FormatSavedDiffContext(found.Context)
-                    : T("No unique saved row exists for this line on the chosen side.",
+                ClearJump();
+                string coordinate = line.Text;
+                int scope = fileScope.SelectedIndex, direction = side.SelectedIndex;
+                if (snapshot.LocateSourceLine(coordinate, scope, oldSide: direction == 1) is not { } found)
+                {
+                    result.Text = T("No unique saved row exists for this line on the chosen side.",
                         "Non c’è una riga salvata univoca per questo numero sul lato scelto.");
+                    return;
+                }
+                result.Text = found.FileLabel + "\n" + FormatSavedDiffContext(found.Context);
+                if (snapshot.OpenContainingSourceHunk(coordinate, scope, oldSide: direction == 1) is { } exact)
+                {
+                    located = (coordinate, scope, direction, exact);
+                    jump.IsEnabled = true;
+                }
+            };
+            jump.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsLoaded || !panel.IsExpanded || !jump.IsLoaded || !jump.IsEnabled
+                    || located is not { } exact || exact.Scope != fileScope.SelectedIndex || exact.Side != side.SelectedIndex
+                    || !string.Equals(exact.Line, line.Text, StringComparison.Ordinal)) return;
+                openHunk(exact.Page);
             };
             return panel;
         }
 
         private static Expander BuildSavedDiffHunkReview(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
-            ComboBox fileScope, Func<bool> ownsVisit, Action retire)
+            ComboBox fileScope, Func<bool> ownsVisit, Action retire,
+            out Action<CodingHunkReviewPlanner.SavedDiffHunkReviewPage> openHunk)
         {
             var previousHunk = AutoId(new Button { Content = T("Previous hunk", "Blocco precedente") },
                 "Chat_CodingTask_SavedDiff_PreviousHunk");
@@ -1325,10 +1357,11 @@ namespace PaRuX.Views
                 }
             }, "Chat_CodingTask_SavedDiff_HunkReview");
 
-            CodingHunkReviewPlanner.SavedDiffHunkReviewPage? current = null;
+            CodingHunkReviewPlanner.SavedDiffHunkReviewPage? current = null, pendingJump = null;
             bool OwnsPanel()
             {
                 if (ownsVisit()) return true;
+                pendingJump = null;
                 Render(null, false);
                 retire();
                 return false;
@@ -1406,10 +1439,30 @@ namespace PaRuX.Views
                 Render(snapshot.MoveHunkReview(before, fileScope.SelectedIndex, changeHunk: hunk, forward: forward), true);
             }
 
-            panel.Expanding += (_, _) => Reset(expanded: true);
-            panel.Collapsed += (_, _) => Reset(expanded: false);
-            panel.Unloaded += (_, _) => Render(null, false);
-            fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);
+            panel.Expanding += (_, _) =>
+            {
+                if (!OwnsPanel()) return;
+                var exact = pendingJump;
+                pendingJump = null;
+                if (exact is not null && snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex))
+                    Render(exact, true);
+                else Reset(expanded: true);
+            };
+            panel.Collapsed += (_, _) =>
+            {
+                pendingJump = null;
+                Reset(expanded: false);
+            };
+            panel.Unloaded += (_, _) =>
+            {
+                pendingJump = null;
+                Render(null, false);
+            };
+            fileScope.SelectionChanged += (_, _) =>
+            {
+                pendingJump = null;
+                Reset(panel.IsExpanded);
+            };
             compare.Toggled += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded) return;
@@ -1419,6 +1472,21 @@ namespace PaRuX.Views
             nextHunk.Click += (_, _) => Move(nextHunk, hunk: true, forward: true);
             previousRows.Click += (_, _) => Move(previousRows, hunk: false, forward: false);
             nextRows.Click += (_, _) => Move(nextRows, hunk: false, forward: true);
+            openHunk = exact =>
+            {
+                if (!OwnsPanel() || !panel.IsLoaded || !snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex))
+                    return;
+                // The jump is to a record page, even if comparison was open.
+                compare.IsOn = false;
+                if (!panel.IsExpanded)
+                {
+                    pendingJump = exact;
+                    panel.IsExpanded = true;
+                }
+                if (!OwnsPanel() || !panel.IsLoaded || !panel.IsExpanded
+                    || !snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex)) return;
+                Render(exact, true);
+            };
             Render(null, false);
             return panel;
         }
@@ -1719,8 +1787,9 @@ namespace PaRuX.Views
                 if (snapshot is not null && searchPanel is not null && dialog.Content is StackPanel snapshotContent)
                 {
                     snapshotContent.Children.Insert(1, searchPanel);
-                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview));
-                    snapshotContent.Children.Insert(3, BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview));
+                    var hunkReview = BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview, out var openHunk);
+                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview, openHunk));
+                    snapshotContent.Children.Insert(3, hunkReview);
                     snapshotContent.Children.Insert(4, BuildSavedDiffFileOverview(snapshot, fileScope, OwnsReview, RetireReview));
                 }
                 if (OwnsReview()) await dialog.ShowAsync();

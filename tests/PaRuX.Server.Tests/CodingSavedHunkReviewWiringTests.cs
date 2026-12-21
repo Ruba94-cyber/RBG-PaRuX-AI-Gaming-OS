@@ -19,13 +19,16 @@ public sealed class CodingSavedHunkReviewWiringTests
         string hunk = view[start..end];
         Assert.Contains("if (!OwnsPanel() || !panel.IsExpanded || !invoked.IsEnabled || current is not { } before) return;", hunk);
         Assert.Contains("snapshot.MoveHunkReview(before, fileScope.SelectedIndex, changeHunk: hunk, forward: forward)", hunk);
-        Assert.Contains("fileScope.SelectionChanged += (_, _) => Reset(panel.IsExpanded);", hunk);
-        Assert.Contains("panel.Collapsed += (_, _) => Reset(expanded: false);", hunk);
+        Assert.Contains("fileScope.SelectionChanged += (_, _) =>", hunk);
+        Assert.Contains("pendingJump = null;\n                Reset(panel.IsExpanded);", hunk.Replace("\r\n", "\n"));
+        Assert.Contains("panel.Collapsed += (_, _) =>", hunk);
+        Assert.Contains("pendingJump = null;\n                Reset(expanded: false);", hunk.Replace("\r\n", "\n"));
         Assert.Contains("current = page;", hunk);
         Assert.Contains("Render(expanded ? snapshot.BeginHunkReview(fileScope.SelectedIndex) : null, expanded);", hunk);
         Assert.Contains("snapshot.CompareHunk(exact, fileScope.SelectedIndex)", hunk);
         Assert.Contains("beforeText.Text = afterText.Text = comparisonCaption.Text = string.Empty;", hunk);
-        Assert.Contains("panel.Unloaded += (_, _) => Render(null, false);", hunk);
+        Assert.Contains("panel.Unloaded += (_, _) =>", hunk);
+        Assert.Contains("pendingJump = null;\n                Render(null, false);", hunk.Replace("\r\n", "\n"));
         Assert.Contains("if (!OwnsPanel() || !panel.IsExpanded) return;", hunk);
         Assert.Contains("IsTextSelectionEnabled = false", hunk);
         Assert.DoesNotContain("Clipboard", hunk);
@@ -38,7 +41,8 @@ public sealed class CodingSavedHunkReviewWiringTests
         int create = dialog.IndexOf("BuildSavedDiffHunkReview(snapshot, fileScope,", StringComparison.Ordinal);
         Assert.True(check >= 0 && create > check);
         Assert.Contains("dialog.Closed += (_, _) => reviewClosed = true;", dialog[..create]);
-        Assert.Contains("BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview)", dialog[create..]);
+        Assert.Contains("BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview, out var openHunk)", dialog[create..]);
+        Assert.Contains("!snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex)", hunk);
     }
 
     [Fact]
@@ -62,7 +66,7 @@ public sealed class CodingSavedHunkReviewWiringTests
         Assert.Contains("bool OwnsAdmission() => !admission.IsCancellationRequested && OwnsReview();", dialog);
         Assert.Contains("if (OwnsReview()) await dialog.ShowAsync();", dialog);
         Assert.Contains("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview)", dialog);
-        Assert.Contains("BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview)", dialog);
+        Assert.Contains("BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview, openHunk)", dialog);
         Assert.Contains("if (!OwnsReview()) { RetireReview(); return; }", dialog);
         Assert.Contains("IsVisibleSavedDiffTrigger(trigger) ? trigger.XamlRoot : null", dialog);
         Assert.Contains("node is UIElement { Visibility: not Visibility.Visible }", dialog);

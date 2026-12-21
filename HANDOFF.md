@@ -1,3 +1,9 @@
+## 2026-12-21 — Open the exact saved hunk containing a reviewed source line
+
+From a confirmed saved source location, the existing Coding Editor hunk review can open the same immutable file, hunk and row page and show the exact highlighted record. Stale input visits, retired controls and mismatched snapshots cannot hand off. Normal expand and navigation are unchanged; no Git, working-tree reads, clipboard or Apply is used. Replayed 159 focused policy and extracted inert callback checks, including old and new sides and multi-file saved diffs. Native WinUI, Windows and Apply: NOT RUN.
+
+Integration parent e7e0d5d4.
+
 ## 2026-12-21 — Pinned Ollama JavaScript acceptance observes exact reply identity
 
 The existing opt-in pinned SDK now checks buffered Chat plus the returned logical alias and boolean lifecycle on each yielded Generate and cancellable Chat frame. Natural early termination does not certify cancellation; unobserved trailers and server work are not inferred. Metadata-only stays the default. Replayed 21 of 21 tests with the genuine locked JavaScript SDK on an owned synthetic IPv4 localhost (four before). No real Core, provider, inference or Windows acceptance was exercised.
