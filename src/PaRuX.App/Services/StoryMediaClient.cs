@@ -81,8 +81,9 @@ internal static class StoryMediaClient
 
     internal static async Task<bool> RecoverClipAsync(WorkflowQueueIdentity peer, StoryClipRecoveryRequest selection,
         Func<ChatAttachment, string, bool> commit, Func<bool> ownsVisit, CancellationToken ct,
-        bool waitForNewReceipt = false)
+        bool waitForNewReceipt = false, StoryClipRecoveryBody.Receipt? restoreExact = null)
     {
+        if (restoreExact is not null && (waitForNewReceipt || !OperatingSystem.IsWindows())) return false;
         bool OwnsPeer() => !ct.IsCancellationRequested && ownsVisit()
             && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
 
@@ -116,6 +117,9 @@ internal static class StoryMediaClient
             return null;
         }
         if (StoryClipRecoveryBody.ReadReceipt(response, selection.JobId, OwnsPeer) is not { } receipt) return false;
+        if (restoreExact is not null)
+            return StoryClipRecoveryBody.MatchesOriginal(receipt, restoreExact)
+                && await RestoreExactCopyAsync(response, selection.JobId, receipt, commit, OwnsPeer, ct).ConfigureAwait(false);
         long length = receipt.Length;
         string digest = receipt.Digest;
 
@@ -161,6 +165,45 @@ internal static class StoryMediaClient
             }
         }
 
+    }
+
+    // Existing retained-output transport. The separately admitted restored
+    // copy is created and optionally removed only through its held handle.
+    private static async Task<bool> RestoreExactCopyAsync(HttpResponseMessage response, string jobId,
+        StoryClipRecoveryBody.Receipt receipt, Func<ChatAttachment, string, bool> commit,
+        Func<bool> ownsPeer, CancellationToken ct)
+    {
+        string folder = AppPaths.GeneratedVideosDir;
+        StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+        StorageQuotaService.EnsureCapacity(receipt.Length);
+        string id = Guid.NewGuid().ToString("N");
+        string stagedPath = Path.Combine(folder, id + ".story-restored.partial");
+        string final = Path.Combine(folder, id + ".mp4");
+        if (!ownsPeer()) return false;
+        using var stage = DocumentFileIntake.OpenWindowsStage(stagedPath, needRead: true);
+        bool committed = false;
+        try
+        {
+            DocumentFileIntake.VerifyWindowsHandle(stage.SafeFileHandle, stagedPath);
+            if (!await StoryClipRecoveryBody.CopyAsync(response, stage, receipt, ownsPeer, ct).ConfigureAwait(false)) return false;
+            stage.Flush(flushToDisk: true);
+            stage.Position = 0;
+            byte[] digest = await System.Security.Cryptography.SHA256.HashDataAsync(stage, ct).ConfigureAwait(false);
+            if (stage.Length != receipt.Length || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                digest, Convert.FromHexString(receipt.Digest)) || !ownsPeer()) return false;
+
+            StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
+            if (!ownsPeer() || !DocumentFileIntake.RenameWindowsStage(stage.SafeFileHandle, final)) return false;
+            DocumentFileIntake.VerifyWindowsHandle(stage.SafeFileHandle, final);
+            if (!ownsPeer()) return false;
+            committed = commit(new ChatAttachment { Id = id, LocalPath = final, FileName = "story-clip.mp4",
+                MediaType = "video/mp4", SizeBytes = receipt.Length, MediaJobId = jobId }, receipt.Digest);
+            return committed;
+        }
+        finally
+        {
+            if (!committed) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle);
+        }
     }
 
     internal static Task AssembleAsync(WorkflowQueueIdentity peer, StoryClipCheckRequest selection,

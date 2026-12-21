@@ -135,6 +135,8 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardRangeCheckFollowUp(trimmed) is { } rangeCheck) return (Story, rangeCheck);
         if (TryStoryboardOrderedExportFollowUp(trimmed) is { } orderedExport)
             return (Story, orderedExport);
+        if (TryMissingClipRestoreFollowUp(trimmed) is { } restoreMissing)
+            return (Story, restoreMissing);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryPreviousClipPreviewNumber(trimmed) is not null
             || StoryboardStillComparison.Parse(trimmed) is not null)
@@ -321,6 +323,22 @@ internal static class ChatCharacterReferencePolicy
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal const string RecoverStoryboardClip = "recover-clip";
+    internal const string RestoreMissingStoryboardClip = "restore-missing-clip";
+    private static readonly Regex MissingClipRestoreFollowUp = new(
+        @"\A(?:restore the missing copy for storyboard scene (?<number>[1-9][0-9]?)|ripristina la copia mancante della scena (?<number>[1-9][0-9]?) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static string? TryMissingClipRestoreFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "restore the missing copy for storyboard scene", "ripristina la copia mancante della scena");
+        if (prefix == 0 || text.EndsWith('?') || (text.Length > prefix && !char.IsWhiteSpace(text[prefix])
+            && !char.IsPunctuation(text[prefix]))) return null;
+        if (!IsBoundedLine(text, 120)) return "invalid";
+        Match match = MissingClipRestoreFollowUp.Match(text);
+        return match.Success && TryCanonicalFocusedSceneNumber(match.Groups["number"].Value, out int scene)
+            ? FormattableString.Invariant($"{RestoreMissingStoryboardClip} {scene}") : "invalid";
+    }
+
     private static readonly Regex RecoverClipFollowUp = new(
         @"^(?:recover the clip for storyboard scene (?<number>-?[0-9]+)|recupera la clip della scena (?<number>-?[0-9]+) dello storyboard)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -1952,6 +1970,57 @@ internal static class ChatCharacterReferencePolicy
     private const int MaximumRecoveryHistory = 4_096;
     private const int MaximumRecoverySuffix = 512;
 
+    internal sealed record CompletedStoryboardCopy(string ChatId, string Scope, string? Activation, string SceneId,
+        string Revision, string RequestId, string ReplyId, string JobId, string? ModelId, StoryboardVideoSource Start,
+        string AssetId, string FileName, string Path, string MediaType, long Size, string Digest)
+    {
+        internal StoryClipRecoveryRequest Request => new(Scope, JobId, Revision, Start.Digest);
+
+        internal bool CanAdopt(ChatAttachment output, string digest) =>
+            output.MediaJobId == JobId && output.SizeBytes == Size && output.MediaType == MediaType
+            && LocalStoryboardRenderArchive.IsCanonicalId(output.Id) && output.Id != AssetId
+            && System.IO.Path.IsPathFullyQualified(output.LocalPath)
+            && string.Equals(System.IO.Path.GetDirectoryName(output.LocalPath), System.IO.Path.GetDirectoryName(Path), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(System.IO.Path.GetFileName(output.LocalPath), output.Id + ".mp4", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(output.LocalPath, Path, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(digest, Digest, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static CompletedStoryboardCopy? CaptureCompletedStoryboardCopy(Conversation chat, Storyboard board,
+        int sceneNumber, long imageLimit)
+    {
+        if (chat.IsIncognito || chat.ParentMessageId is not null || chat.ParentConversationId is not null
+            || !LocalStoryboardRenderArchive.IsCanonicalId(chat.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || chat.Messages.Count is < 2 or > MaximumRecoveryHistory || !MatchesRenderStoryboard(chat, board)
+            || NumberedScene(board, sceneNumber) is not { } target) return null;
+        int index = chat.Messages.FindLastIndex(row => row.CharacterStorySceneId == target.RevisionId
+            && row.CharacterReferenceAction is Video or VideoRender);
+        if (index < Math.Max(1, chat.Messages.Count - MaximumRecoverySuffix + 1)) return null;
+        ChatMessage reply = chat.Messages[index], request = chat.Messages[index - 1];
+        if (reply is not { Role: "assistant", MediaJobKind: "video", MediaJobState: ChatMediaJobReconciler.Completed,
+                IsError: false, IsStreaming: false, SwitchedToUncensored: false, MediaChainVideoPending: false,
+                TextInterruption: null, MediaJobId: { } job, CharacterReferenceDigest: { } digest }
+            || !LocalStoryboardRenderArchive.IsCanonicalId(job) || !IsDigest(digest) || request.SwitchedToUncensored
+            || request.IsStreaming || request.IsError || request.TextInterruption is not null
+            || request.CharacterReferenceOwnerId != chat.Id || reply.CharacterReferenceOwnerId != chat.Id
+            || chat.Messages.Count(row => string.Equals(row.MediaJobId, job, StringComparison.OrdinalIgnoreCase)) != 1
+            || ExactVideoAttachment(reply) is not { MediaType: "video/mp4" } asset
+            || !LocalStoryboardRenderArchive.IsCanonicalId(asset.Id)
+            || asset.SizeBytes is < StoryExportBody.MinimumBytes or > StoryClipRecoveryRequest.MaximumBytes
+            || CaptureStoryboardVideoPair(chat, board, request, reply, imageLimit, tailOnly: false) is not { } pair
+            || !Unique(pair.RequestId) || !Unique(pair.ReplyId))
+            return null;
+
+        var (still, startDigest, _) = ResolveLiveStoryboardStill(chat, board, target, imageLimit);
+        if (still is null || !ReferenceEquals(ResolveLiveStoryboardClip(chat, board, target, still, startDigest, out _), reply))
+            return null;
+        return new(chat.Id, pair.Binding.ScopeId, board.ReopenedById, target.Id, pair.Binding.RevisionId,
+            pair.RequestId, pair.ReplyId, job, reply.ModelId, pair.Source, asset.Id, asset.FileName, asset.LocalPath,
+            asset.MediaType, asset.SizeBytes, digest);
+
+        bool Unique(string id) => chat.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+    }
+
     internal static StoryboardVideoDispatch? CaptureInterruptedStoryboardClip(Conversation chat, Storyboard board,
         int sceneNumber, long imageLimit) =>
         NumberedScene(board, sceneNumber) is { } scene
@@ -2217,6 +2286,9 @@ internal static class ChatCharacterReferencePolicy
             if (range.Length == 2 && TrySceneNumber(range[0], out int first) && TrySceneNumber(range[1], out int last) && first < last)
                 return new(command, string.Empty, first, last);
         }
+        if (command == RestoreMissingStoryboardClip)
+            return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int restoreScene)
+                ? new(command, string.Empty, restoreScene) : new("invalid", string.Empty);
         if ((command is "show-scene" or "check-scene" or "assemble-narrated-except" or RecoverStoryboardClip) && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);
         if ((command is "image" or "video" or "narration" or "narration-clear" or "narration-restore" or "narration-restore-previous" or "remove") && TrySceneNumber(value, out int number))

@@ -707,6 +707,32 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(finished, candidate.UpdatedUtc) : null;
         }
 
+        internal static TrackedStoryboardClipCommit? SaveRestoredStoryboardCopy(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.Storyboard board, int ordinal, long imageLimit,
+            ChatCharacterReferencePolicy.CompletedStoryboardCopy exact, ChatAttachment output, string digest, Func<bool> ownsVisit)
+        {
+            bool Matches(Conversation chat) =>
+                ChatCharacterReferencePolicy.CaptureCompletedStoryboardCopy(chat, board, ordinal, imageLimit) == exact;
+            if (!ownsVisit() || !exact.CanAdopt(output, digest) || !Matches(owner) || !Matches(checkpoint.Conversation)
+                || owner.Messages.Count != checkpoint.Conversation.Messages.Count
+                || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || CloneConversation(owner) is not { } candidate || !Matches(candidate)) return null;
+
+            ChatMessage reply = candidate.Messages.Single(row => row.MessageId == exact.ReplyId);
+            // Change only the physical attachment pointer, keeping the original
+            // job, digest, byte length, name, reply status and every other turn.
+            reply.Attachments[0].LocalPath = output.LocalPath;
+            reply.Attachments[0].Id = output.Id;
+            if (!ownsVisit()) return null;
+
+            bool saved = SaveCore(candidate, localCheckpoint: true, checkpoint, (_, durable) =>
+                ownsVisit() && Matches(owner) && Matches(durable)
+                && owner.Messages.Count == checkpoint.Conversation.Messages.Count
+                && MatchesNamedStoryboardEditableHistory(owner, checkpoint),
+                retainSupersededPath: false, confirmExactWrite: ownsVisit);
+            return saved ? new(reply, candidate.UpdatedUtc) : null;
+        }
+
         // Scoped manual Retry may target a valid adjacent pair that is no longer the latest
         // chat turn. It still uses one guarded checkpoint and publishes no live reply before CAS.
         internal static TrackedStoryboardClipCommit? SaveAcceptedStoryboardRetryClip(Conversation owner,

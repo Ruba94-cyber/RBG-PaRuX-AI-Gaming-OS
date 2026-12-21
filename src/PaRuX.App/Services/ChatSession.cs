@@ -628,6 +628,16 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.RestoreMissingStoryboardClip
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Restore the missing copy in the original storyboard chat without attachments or a one-time skill.",
+                        "Ripristina la copia mancante nella chat originale dello storyboard, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.RecoverStoryboardClip
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -1532,6 +1542,11 @@ namespace PaRuX.Services
             {
                 int limit = ChatCharacterReferencePolicy.StoryRenderSceneBudget(command.Operation, board.Scenes.Count);
                 await RenderCharacterStoryAsync(board, limit, command.Operation == ChatCharacterReferencePolicy.RenderNextScene);
+                return;
+            }
+            if (command.Operation == ChatCharacterReferencePolicy.RestoreMissingStoryboardClip)
+            {
+                await RestoreMissingStoryboardCopyAsync(boardOwner, boardVisit, board, command.Number);
                 return;
             }
             if (command.Operation == ChatCharacterReferencePolicy.RecoverStoryboardClip)

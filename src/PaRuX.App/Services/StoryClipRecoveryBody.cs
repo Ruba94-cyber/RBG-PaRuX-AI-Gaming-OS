@@ -34,6 +34,10 @@ internal static class StoryClipRecoveryBody
             response.Headers.NonValidated.TryGetValues(name, out var values) && values.Count == 1 ? values.First() : null;
     }
 
+    internal static bool MatchesOriginal(Receipt actual, Receipt accepted) =>
+        actual.Length == accepted.Length && ChatCharacterReferencePolicy.IsDigest(accepted.Digest)
+        && string.Equals(actual.Digest, accepted.Digest, StringComparison.OrdinalIgnoreCase);
+
     internal static async Task<bool> CopyAsync(HttpResponseMessage response, Stream stage, Receipt receipt,
         Func<bool> ownsPeer, CancellationToken ct)
     {

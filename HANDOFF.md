@@ -1,3 +1,9 @@
+## 2026-12-21 — Restore a positively missing exact saved storyboard clip without rendering
+
+The explicit ordinary scene command binds the original completed same-chat receipt and confirmed missing managed local copy to the same already-attested Core retained-output route. The returned size and digest must equal the recorded clip before opening a destination, and the same new held stage verifies, publishes without replacement or discards only itself. An exact durable row update changes only the original attachment pointer, never the missing path or source history. Replayed 196 linked checks with actual Linux FFmpeg synthetic MP4, retained response framing and disposable SQLite. Native Windows handle operations, WinUI, live Core transport, inference and playback: NOT RUN.
+
+Integration parent b0fe7d07.
+
 ## 2026-12-21 — Keep queued Playnite Launcher focus in the exact current input surface
 
 Queued focus from initial opening, ordinary navigation or lost-focus rescue now stays bound to the exact foreground launcher, page and root, and respects a valid new selection on the destination. Stale, hidden, disabled, replaced or nested foreground conditions do not retarget focus. Existing legitimate default and Back anchors remain, and no activation or tile invocation is added. Replayed 25 linked focus and source cases and 16 exact extracted inert callback checks (eight before). Native WinUI, foreground/input effects, physical controller and Playnite: NOT RUN.
