@@ -1,3 +1,9 @@
+## 2026-12-21 — Add native Chat acceptance for printable STL references and revisions
+
+The existing opt-in FlaUI isolated host now exercises the current ordinary cable-clip and phone-stand routes, then checks separately saved continuing revisions and original-byte custody. Portable geometry checks measure topology, extents, bed contact and sampled channel/bore boundaries without claiming physical clearance or printing. Actual linked geometry 19/19, one exact new source-wiring comparator versus 0/1 prior, three changed C# sources parse. Actual FlaUI/Windows, printer and fit NOT RUN.
+
+Integration parent ae9853f4.
+
 ## 2026-12-21 — Join Windows release observations to the exact verifier receipt
 
 The existing local Windows verifier's exit result now requires its exact bounded JSON receipt, and the separately observed selected MSI size/digest and envelope digest must agree with the receipt and matching provenance. The existing extraction boundary rechecks metadata, then exact byte identity is re-observed before any pass or manifest; no atomic extraction/loaded code claim, no signing or native execution here. Actual inert receipt boundary 21/21, provenance 53/53 vs prior 52/53 and inherited manifest and 17 Android parser checks green. Native verifier/extraction/UAC/full suite NOT RUN.

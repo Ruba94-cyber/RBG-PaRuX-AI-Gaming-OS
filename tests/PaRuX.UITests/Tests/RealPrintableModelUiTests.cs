@@ -68,4 +68,104 @@ public sealed class RealPrintableModelUiTests
             throw;
         }
     }
+
+    [RealCodingFact, Trait("Category", "HardwareE2E"), Trait("Category", "PrintableModel"), Trait("Category", "FlaUI")]
+    public void Normal_chat_refits_the_exact_reference_cable_clip_without_overwriting_it() =>
+        CheckReferenceFollowUp(cableClip: true);
+
+    [RealCodingFact, Trait("Category", "HardwareE2E"), Trait("Category", "PrintableModel"), Trait("Category", "FlaUI")]
+    public void Normal_chat_bores_the_exact_reference_phone_stand_without_overwriting_it() =>
+        CheckReferenceFollowUp(cableClip: false);
+
+    private static void CheckReferenceFollowUp(bool cableClip)
+    {
+        string artifacts = Path.Combine(RealCodingProduct.RequireVariable(RealCodingProduct.ArtifactsVariable),
+            (cableClip ? "reference-clip-" : "reference-stand-") + Guid.NewGuid().ToString("N"));
+        string workspace = Path.Combine(artifacts, "workspace");
+        Directory.CreateDirectory(workspace);
+        using var product = new RealCodingProduct(artifacts, workspace, studioMode: true);
+        var page = new PageObjects.ChatPage(product.MainWindow);
+        string generated = Path.Combine(product.DataRoot, "generated", "3d");
+        Assert.Empty(CurrentFiles());
+        try
+        {
+            Send(cableClip ? "Create a cable clip for a 5 mm cable" :
+                "Create a tilted phone stand for a phone 72 mm wide and 8 mm thick");
+            string original = WaitForNewStl(null,
+                "Built from a parametric reference shape.", "Creato da una forma parametrica di riferimento.");
+            byte[] originalBytes = ReadExact(original);
+            Assert.Null(PrintableStlAcceptance.CheckClosedSolid(originalBytes));
+
+            // Keep the same Chat and ordinary composer; do not attach, reopen,
+            // reroute or start a new design to make the revision pass.
+            Send(cableClip ? "Fit this clip to a 8 mm cable" :
+                "Add a 5 mm through hole at X=0 Y=-25 mm");
+            string revised = cableClip
+                ? WaitForNewStl(original, "The channel and opening in this copy were checked", "Ho verificato il canale e l’apertura di questa copia")
+                : WaitForNewStl(original, "The 5 mm through hole was checked at the requested position.",
+                    "Foro passante da 5 mm verificato nella posizione richiesta.");
+            byte[] revisedBytes = ReadExact(revised);
+            Assert.Equal(originalBytes, ReadExact(original));
+            Assert.Null(PrintableStlAcceptance.CheckReferenceRevision(originalBytes, revisedBytes, cableClip));
+            Retain("original.stl", originalBytes);
+            Retain("revision.stl", revisedBytes);
+            product.Capture("reference-and-follow-up");
+        }
+        catch
+        {
+            product.Capture("reference-failure");
+            throw;
+        }
+
+        void Send(string prompt)
+        {
+            page.EnterPrompt(prompt);
+            var send = page.Send;
+            UiWait.AssertEnabled(send);
+            if (send.Patterns.Invoke.PatternOrDefault != null)
+                send.Patterns.Invoke.Pattern.Invoke();
+            else
+                send.Click(moveMouse: false);
+        }
+
+        string[] CurrentFiles() => Directory.Exists(generated) ?
+            Directory.EnumerateFiles(generated, "*.stl", SearchOption.TopDirectoryOnly).Take(3).ToArray() : [];
+
+        string WaitForNewStl(string? before, string english, string italian)
+        {
+            string? observed = null;
+            UiWait.For(() =>
+            {
+                string[] files = CurrentFiles();
+                if (files.Length != (before is null ? 1 : 2)
+                    || (before is not null && !files.Contains(before, StringComparer.OrdinalIgnoreCase))) return false;
+                string path = files.Single(f => !string.Equals(f, before, StringComparison.OrdinalIgnoreCase));
+                string screen = AllTexts(product);
+                if (!(screen.Contains(english, StringComparison.Ordinal) || screen.Contains(italian, StringComparison.Ordinal))
+                    || !(screen.Contains("STL file: " + path, StringComparison.OrdinalIgnoreCase)
+                        || screen.Contains("File STL: " + path, StringComparison.OrdinalIgnoreCase))) return false;
+                observed = path;
+                return true;
+            }, "the exact STL and matching ordinary Chat receipt", TimeSpan.FromMinutes(2));
+            return Assert.IsType<string>(observed);
+        }
+
+        static byte[] ReadExact(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = stream.Length;
+            Assert.InRange(length, 84L, PrintableStlAcceptance.MaximumBytes);
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            Assert.Equal(-1, stream.ReadByte());
+            return bytes;
+        }
+
+        void Retain(string leaf, byte[] bytes)
+        {
+            using var evidence = new FileStream(Path.Combine(artifacts, leaf), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None);
+            evidence.Write(bytes);
+        }
+    }
 }

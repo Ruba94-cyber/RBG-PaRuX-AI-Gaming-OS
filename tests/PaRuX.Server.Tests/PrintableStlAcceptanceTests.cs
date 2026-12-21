@@ -71,6 +71,85 @@ public sealed class PrintableStlAcceptanceTests
         Assert.DoesNotContain("File.WriteAllBytes", probe);
     }
 
+    [Fact]
+    public void Native_reference_probe_requires_the_exact_chat_result_before_retaining_a_separate_revision()
+    {
+        const string relative = "tests/PaRuX.UITests/Tests/RealPrintableModelUiTests.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("Normal_chat_refits_the_exact_reference_cable_clip_without_overwriting_it", source);
+        Assert.Contains("Normal_chat_bores_the_exact_reference_phone_stand_without_overwriting_it", source);
+        int start = source.IndexOf("private static void CheckReferenceFollowUp", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string native = source[start..];
+        Assert.Contains("using var product = new RealCodingProduct", native);
+        Assert.Contains("Assert.Empty(CurrentFiles())", native);
+        Assert.Contains("""STL file: " + path""", native);
+        Assert.Contains("""File STL: " + path""", native);
+        int reviewed = native.IndexOf("CheckReferenceRevision(originalBytes, revisedBytes, cableClip)", StringComparison.Ordinal);
+        int unchanged = native.IndexOf("Assert.Equal(originalBytes, ReadExact(original))", StringComparison.Ordinal);
+        int retained = native.IndexOf("""Retain("original.stl", originalBytes)""", StringComparison.Ordinal);
+        Assert.True(unchanged >= 0 && reviewed > unchanged && retained > reviewed);
+        Assert.Contains("""Retain("revision.stl", revisedBytes)""", native);
+        Assert.Contains("FileMode.CreateNew,", native);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Real_reference_recipe_outputs_pass_the_native_probe_comparator(bool cableClip)
+    {
+        (byte[] before, byte[] after) = await ReferenceRevision(cableClip);
+        Assert.Null(PrintableStlAcceptance.CheckReferenceRevision(before, after, cableClip));
+    }
+
+    [Theory]
+    [InlineData("unrelated-solid")]
+    [InlineData("translated-from-bed")]
+    [InlineData("unchanged")]
+    [InlineData("wrong-hole-location")]
+    [InlineData("wrong-hole-diameter")]
+    [InlineData("truncated")]
+    public async Task Closed_solid_alone_does_not_certify_the_requested_reference_revision(string scenario)
+    {
+        (byte[] before, byte[] after) = await ReferenceRevision(false,
+            scenario switch
+            {
+                "wrong-hole-location" => "Add a 5 mm through hole at X=12 Y=-25 mm",
+                "wrong-hole-diameter" => "Add a 6 mm through hole at X=0 Y=-25 mm",
+                _ => null
+            });
+        if (scenario == "unrelated-solid") after = Tetrahedron();
+        if (scenario == "translated-from-bed")
+            for (int face = 0; face < (after.Length - 84) / 50; face++)
+                for (int vertex = 0; vertex < 3; vertex++)
+                {
+                    Span<byte> z = after.AsSpan(104 + face * 50 + vertex * 12, 4);
+                    BinaryPrimitives.WriteSingleLittleEndian(z, BinaryPrimitives.ReadSingleLittleEndian(z) + 1);
+                }
+        if (scenario == "unchanged") after = before;
+        if (scenario == "truncated") after = after[..^1];
+        Assert.Equal(scenario == "truncated", PrintableStlAcceptance.CheckClosedSolid(after) is not null);
+        Assert.NotNull(PrintableStlAcceptance.CheckReferenceRevision(before, after, cableClip: false));
+    }
+
+    private static async Task<(byte[] Before, byte[] After)> ReferenceRevision(bool cableClip, string? instruction = null)
+    {
+        var service = new PrintableDesignService((_, _) =>
+            throw new InvalidOperationException("The exact local reference and revision must not call a model."));
+        var reference = await service.DesignAsync(cableClip ? "Create a cable clip for a 5 mm cable" :
+            "Create a tilted phone stand for a phone 72 mm wide and 8 mm thick", default);
+        Assert.Equal("reference_template", reference.GenerationKind);
+        byte[] before = Convert.FromBase64String(reference.StlBase64);
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(before));
+        var revision = await service.ReviseBoundAsync(instruction ?? (cableClip ? "Fit this clip to a 8 mm cable" :
+            "Add a 5 mm through hole at X=0 Y=-25 mm"), reference.RecipeJson!, digest, default);
+        Assert.True(string.IsNullOrEmpty(revision.ErrorCode), revision.Error);
+        return (before, Convert.FromBase64String(revision.StlBase64));
+    }
+
     private static byte[] Tetrahedron()
     {
         Vector3 o = Vector3.Zero, x = Vector3.UnitX, y = Vector3.UnitY, z = Vector3.UnitZ;
