@@ -1,3 +1,9 @@
+## 2026-12-21 — Reorder every existing text storyboard scene in one Chat save
+
+Portable coverage passed 104/104, including nine actual SQLite SaveCore cases, four current Chat publication cases, and nine EN/IT parser and inverse cases. The exact predecessor passed 82/82 existing controls without the new command. Five C# sources parsed. No rendering, private or paired processing, media operations or native Windows run.
+
+Integration parent 5bf50727.
+
 ## 2026-12-21 — Issue a named desktop session before replacing its predecessor
 
 Portable verification passed 182/182 vs 173/182 on the exact prior, including deterministic synthetic SQLite vault and reviewed ownership cases for cancellation, sign-out, role/credential/disable changes, writer contention and competing issuance. Existing limiter, cooldown and private/redacted responses pass. Seven C# files parsed. The configured one-second SQLite busy limit is not an end-to-end timing guarantee. Windows ACL, DPAPI, actual named accounts and native WinUI were NOT RUN.

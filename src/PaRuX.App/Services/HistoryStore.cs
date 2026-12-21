@@ -511,6 +511,37 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(Array.AsReadOnly(rows), staged.UpdatedUtc) : null;
         }
 
+        internal sealed record TextStoryboardWholeOrderCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
+
+        internal static TextStoryboardWholeOrderCommit? SaveTextStoryboardWholeOrder(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, TextStoryboardPlanning.WholeOrder review, IReadOnlyList<string> markerIds,
+            string noticeText, Func<bool> ownsWrite)
+        {
+            if (!ownsWrite() || !PaRuX.Contracts.ComicStoryDraft.ValidLine(noticeText, 512)
+                || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || !TextStoryboardPlanning.WholeOrderPredecessor(checkpoint.Conversation, review.Before)
+                || CloneConversation(owner) is not { } staged
+                || TextStoryboardPlanning.StageWholeOrder(staged, review, markerIds) is not { } changes) return null;
+
+            var notice = new ChatMessage
+            {
+                Role = "assistant", Content = noticeText, CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
+                CharacterReferenceOwnerId = staged.Id
+            };
+            int prefixCount = staged.Messages.Count - changes.Markers.Length;
+            staged.Messages.Add(notice);
+            ChatMessage[] rows = changes.Markers.Append(notice).ToArray();
+            bool saved = SaveCore(staged, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && TextStoryboardPlanning.WholeOrderPredecessor(durable, review.Before)
+                && candidate.Messages.Count == prefixCount + rows.Length
+                && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: rows.Length)
+                && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages.TakeLast(rows.Length), JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(rows, JsonOpts))
+                && TextStoryboardPlanning.WholeOrderPredecessor(candidate, changes.After),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: ownsWrite);
+            return saved ? new(Array.AsReadOnly(rows), staged.UpdatedUtc) : null;
+        }
+
         internal sealed record TextComicStoryboardBatchCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
 
         // Own the exact staged suffix here instead of allowing the UI to submit

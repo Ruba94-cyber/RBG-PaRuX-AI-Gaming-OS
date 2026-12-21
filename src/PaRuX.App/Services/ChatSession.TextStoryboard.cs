@@ -39,6 +39,12 @@ public sealed partial class ChatSession
             return true;
         }
 
+        if (command.Operation == TextStoryboardPermutation)
+        {
+            CommitWholeTextStoryboardOrder(owner, visit, plan, command);
+            return true;
+        }
+
         if (command.Operation is FindTextStoryboardScenes or FindStoryboardScenes)
         {
             if (plan is null || command.Text.Length == 0)
@@ -194,6 +200,52 @@ public sealed partial class ChatSession
         }
         return true;
     }
+    private void CommitWholeTextStoryboardOrder(Conversation owner, long visit, Storyboard? board, StoryCommand command)
+    {
+        string ownerId = owner.Id;
+        bool Current() => ReferenceEquals(owner, Conversation) && owner.Id == ownerId && ConversationRevision == visit
+            && !owner.IsIncognito && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+
+        HistoryStore.TextStoryboardWholeOrderCommit? saved = null;
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            if (board is not null && TextStoryboardPlanning.ReviewWholeOrder(owner, board, command) is { } exact
+                && HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is { } checkpoint
+                && Current())
+            {
+                string inverse = string.Join(", ", exact.Inverse.Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                string notice = T(
+                    $"Full text storyboard order saved. Scene text and existing attachments are unchanged. Undo only reverses the last move. Before any other scene change, reverse the whole reorder with: Reorder text storyboard scenes: {inverse}",
+                    $"Ordine completo dello storyboard testuale salvato. Testi e allegati esistenti invariati. Annulla inverte solo l’ultimo spostamento. Prima di altre modifiche alle scene, inverti tutto il riordino con: Riordina le scene dello storyboard testuale: {inverse}");
+                string[] markerIds = exact.After.Skip(1).Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+                saved = HistoryStore.SaveTextStoryboardWholeOrder(owner, checkpoint, exact, markerIds, notice,
+                    () => Current() && TextStoryboardPlanning.WholeOrderPredecessor(owner, exact.Before));
+                if (saved is not null)
+                {
+                    owner.Messages.AddRange(saved.Rows);
+                    owner.UpdatedUtc = saved.UpdatedUtc;
+                }
+            }
+        }
+        if (saved is null)
+        {
+            if (Current())
+                RecordStoryNotice(T(
+                    "The saved text storyboard was not changed. List each current scene number once in the new order, for example: Reorder text storyboard scenes: 3, 1, 2.",
+                    "Lo storyboard testuale salvato non è stato modificato. Indica una volta ogni numero di scena nel nuovo ordine, ad esempio: Riordina le scene dello storyboard testuale: 3, 1, 2."),
+                    error: true, persist: false);
+            return;
+        }
+        ChatMessage? previous = null;
+        foreach (ChatMessage row in saved.Rows)
+        {
+            if (!Current()) break;
+            PublishWholeSceneEditRow(new(owner, ownerId, visit, row, previous));
+            previous = row;
+        }
+    }
+
     private void SearchSavedTextStoryboardTitles(Conversation owner, long visit, Storyboard board, string fragment)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito

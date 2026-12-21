@@ -160,6 +160,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
+        if (TryTextStoryboardPermutationFollowUp(trimmed) is { } permutation) return (Story, permutation);
         if (IsTextStoryboardReorderReviewFollowUp(trimmed)) return (Story, ReviewTextStoryboardReorder);
         if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
         if (TryQuotedStoryboardTitleFollowUp(trimmed, "find text storyboard scenes with title containing",
@@ -921,6 +922,40 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal const string ComparePromptEdit = "compare-prompt-edit";
+    internal const string TextStoryboardPermutation = "plan-reorder-all";
+
+    private static string? TryTextStoryboardPermutationFollowUp(string text)
+    {
+        foreach (string lead in new[] { "reorder text storyboard scenes:", "riordina le scene dello storyboard testuale:" })
+        {
+            if (!text.StartsWith(lead, StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.Length - lead.Length > 96) return TextStoryboardPermutation;
+            string tail = text[lead.Length..];
+            return TryTextStoryboardPermutation(tail, out _)
+                ? TextStoryboardPermutation + " " + tail.Trim(' ') : TextStoryboardPermutation;
+        }
+        return null;
+    }
+
+    internal static bool TryTextStoryboardPermutation(string text, out int[] order)
+    {
+        order = [];
+        if (text.Length is < 3 or > 96 || text.Any(char.IsControl)) return false;
+        string[] fields = text.Split(',');
+        if (fields.Length is < 2 or > MaximumScenes) return false;
+        var seen = new HashSet<int>();
+        var numbers = new int[fields.Length];
+        for (int i = 0; i < fields.Length; i++)
+        {
+            string token = fields[i].Trim(' ');
+            if (!TrySceneNumber(token, out int ordinal) || ordinal > fields.Length
+                || token != ordinal.ToString(CultureInfo.InvariantCulture) || !seen.Add(ordinal)) return false;
+            numbers[i] = ordinal;
+        }
+        order = numbers;
+        return true;
+    }
+
     internal const string ReviewTextStoryboardReorder = "plan-review-last-reorder";
 
     private static bool IsTextStoryboardReorderReviewFollowUp(string text)
@@ -2404,6 +2439,8 @@ internal static class ChatCharacterReferencePolicy
         if (command is RenderSelectedScene or DiscardFocusedStoryboardResume or CheckSceneNarration)
             return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
+        if (command == TextStoryboardPermutation)
+            return new(command, !input.Any(char.IsControl) && TryTextStoryboardPermutation(value, out _) ? value : string.Empty);
         if (command is ShowStoryboardProgress or ReviewTextStoryboardReorder)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or ExportPortraitStoryboard or ExportNarratedPortraitStoryboard or "runtime"
@@ -2582,7 +2619,7 @@ internal static class ChatCharacterReferencePolicy
     {
         int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
         string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
-        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or FindTextStoryboardScenes or ReviewTextStoryboardReorder or "plan-close";
+        return operation is TextStoryStartCommand or TextStoryRenameCommand or TextStoryReopenCommand or TextStoryUndoPromptCommand or FindTextStoryboardScenes or ReviewTextStoryboardReorder or TextStoryboardPermutation or "plan-close";
     }
 
     internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>

@@ -12,6 +12,67 @@ internal static class TextStoryboardPlanning
     internal sealed record Mutation(Storyboard? Before, ClosedStoryboard? ClosedBefore,
         ChatMessage Marker, Storyboard? After, ClosedStoryboard? ClosedAfter);
 
+    internal sealed record WholeOrder(Storyboard Before, Scene[] After, int[] Inverse);
+    internal sealed record WholeOrderRows(ChatMessage[] Markers, Storyboard After);
+
+    internal static WholeOrder? ReviewWholeOrder(Conversation owner, Storyboard board, StoryCommand command)
+    {
+        if (command.Operation != TextStoryboardPermutation || !TryTextStoryboardPermutation(command.Text, out int[] order)
+            || order.Length != board.Scenes.Count || !WholeOrderPredecessor(owner, board)) return null;
+        Scene[] after = order.Select(n => board.Scenes[n - 1]).ToArray();
+        if (after.SequenceEqual(board.Scenes)) return null;
+        int[] inverse = new int[order.Length];
+        for (int i = 0; i < order.Length; i++) inverse[order[i] - 1] = i + 1;
+        return new(board, after, inverse);
+    }
+
+    internal static bool WholeOrderPredecessor(Conversation owner, Storyboard board) =>
+        !owner.IsIncognito && (owner.Branches?.Count ?? 0) == 0 && !HasActiveStoryJobs(owner)
+        && LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+        && (board.ReopenedById is null || LocalStoryboardRenderArchive.IsCanonicalId(board.ReopenedById))
+        && board.Scenes.Count is >= 2 and <= MaximumScenes
+        && board.Scenes.Select(scene => scene.Id).Distinct(StringComparer.Ordinal).Count() == board.Scenes.Count
+        && board.Scenes.All(scene => LocalStoryboardRenderArchive.IsCanonicalId(scene.Id)
+            && LocalStoryboardRenderArchive.IsCanonicalId(scene.RevisionId))
+        && CurrentComicPin(owner) is null && ReadStoryboard(owner) is null && PrepareStoryboardReopen(owner) is null
+        && ReadTextStoryboard(owner) is { Active: { } active, Closed: null } && Same(board, active);
+
+    // All rows are ordinary legacy moves. A single enclosing HistoryStore transaction
+    // publishes them together; old readers still replay the exact same scene projection.
+    internal static WholeOrderRows? StageWholeOrder(Conversation staging, WholeOrder review, IReadOnlyList<string> markerIds)
+    {
+        if (!WholeOrderPredecessor(staging, review.Before) || markerIds.Count != review.After.Length - 1
+            || markerIds.Any(id => !LocalStoryboardRenderArchive.IsCanonicalId(id))
+            || markerIds.Distinct(StringComparer.Ordinal).Count() != markerIds.Count
+            || staging.Messages.Any(row => row.MessageId is { } used && markerIds.Contains(used, StringComparer.Ordinal))
+            || review.After.Length != review.Before.Scenes.Count || !review.Before.Scenes.All(review.After.Contains)
+            || review.After.Distinct().Count() != review.Before.Scenes.Count)
+            return null;
+        var working = review.Before.Scenes.ToList();
+        var rows = new List<ChatMessage>();
+        Storyboard current = review.Before;
+        for (int i = 0; i < working.Count - 1; i++)
+        {
+            int from = working.IndexOf(review.After[i]);
+            if (from < i) return null;
+            if (from == i) continue;
+            if (Prepare(staging, new("move", string.Empty, from + 1, i + 1), markerIds[rows.Count]) is not { After: { } after } step
+                || !Same(current, step.Before)) return null;
+            Scene item = working[from];
+            working.RemoveAt(from);
+            working.Insert(i, item);
+            if (!working.SequenceEqual(after.Scenes)) return null;
+            rows.Add(step.Marker);
+            staging.Messages.Add(step.Marker);
+            current = after;
+        }
+        return rows.Count > 0 && current.Scenes.SequenceEqual(review.After)
+            && current.Title == review.Before.Title && current.ScopeId == review.Before.ScopeId
+            && current.ReopenedById == review.Before.ReopenedById
+            && current.UndoRemoval is null && current.UndoPromptEdit is null
+            ? new(rows.ToArray(), current) : null;
+    }
+
     internal static bool IsFieldEdit(string operation) => operation is "rename-scene" or "edit-still" or "edit-motion"
         or NamedSceneTitleEdit or NamedSceneStillEdit or NamedSceneMotionEdit or NamedSceneEdit;
 
