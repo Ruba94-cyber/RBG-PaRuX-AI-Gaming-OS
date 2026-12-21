@@ -12,7 +12,16 @@ public static class CSharpDeclarationIndex
     private const int MaxSignatureCharacters = 300;
 
     public static List<(string Name, string Signature, int LineNumber)>? TryRead(
-        string[] lines, CancellationToken cancellationToken = default)
+        string[] lines, CancellationToken cancellationToken = default) =>
+        TryReadCore(lines, SourceCodeKind.Regular, cancellationToken);
+
+    /// <summary>Parse ordinary C# script declarations without binding or resolving script directives.</summary>
+    public static List<(string Name, string Signature, int LineNumber)>? TryReadScript(
+        string[] lines, CancellationToken cancellationToken = default) =>
+        TryReadCore(lines, SourceCodeKind.Script, cancellationToken);
+
+    private static List<(string Name, string Signature, int LineNumber)>? TryReadCore(
+        string[] lines, SourceCodeKind kind, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long size = 0;
@@ -23,7 +32,7 @@ public static class CSharpDeclarationIndex
             if (size > MaxCharacters) return null;
         }
         var tree = CSharpSyntaxTree.ParseText(string.Join('\n', lines),
-            new CSharpParseOptions(LanguageVersion.Latest), cancellationToken: cancellationToken);
+            new CSharpParseOptions(LanguageVersion.Latest, kind: kind), cancellationToken: cancellationToken);
         var root = tree.GetRoot(cancellationToken);
         if (root.ContainsDiagnostics
             && tree.GetDiagnostics(cancellationToken).Any(d => d.Severity == DiagnosticSeverity.Error))

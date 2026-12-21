@@ -390,7 +390,7 @@ public sealed class RepoIndexService
                     priorEntityIds.Add(oldFile.Id);
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
-                if (!IsPythonStubExtension(Path.GetExtension(path)))
+                if (!IsNavigationOnlySourceExtension(Path.GetExtension(path)))
                     priorSymbolNames.UnionWith(oldSymbols.Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity))
                         .Select(entity => entity.Name));
             }
@@ -465,7 +465,7 @@ public sealed class RepoIndexService
                 if (seedFileEntities.TryGetValue(path, out ContextEntityDto? oldFile)) priorEntityIds.Add(oldFile.Id);
                 List<ContextEntityDto> oldSymbols = _graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, path));
                 priorEntityIds.UnionWith(oldSymbols.Select(entity => entity.Id));
-                if (!IsPythonStubExtension(Path.GetExtension(path)))
+                if (!IsNavigationOnlySourceExtension(Path.GetExtension(path)))
                     priorSymbolNames.UnionWith(oldSymbols.Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity))
                         .Select(entity => entity.Name));
             }
@@ -498,7 +498,7 @@ public sealed class RepoIndexService
         if (!fullTopologyFallback)
         {
             var changedSymbolNames = new HashSet<string>(priorSymbolNames, StringComparer.OrdinalIgnoreCase);
-            foreach (string relativePath in changed.Where(path => !IsPythonStubExtension(Path.GetExtension(path))))
+            foreach (string relativePath in changed.Where(path => !IsNavigationOnlySourceExtension(Path.GetExtension(path))))
                 changedSymbolNames.UnionWith(_graph.ListEntitiesBySource(EntityTypeSymbol, FileSource(repoRoot, relativePath))
                     .Where(entity => !ContextGraphStore.IsJavaScriptNavigationBinding(entity)).Select(entity => entity.Name));
             AddSourcePaths(affectedSources, scope, _graph.FindTopologyCallReferrers(scope, _graph.FilterNamesStillResolvable(scope, changedSymbolNames, SeedSources(repoRoot, seedPaths))));
@@ -680,7 +680,7 @@ public sealed class RepoIndexService
             ct.ThrowIfCancellationRequested();
             bool navigationBinding = JavaScriptDeclarationIndex.SupportsExtension(extension)
                 && signature == JavaScriptDeclarationIndex.NavigationBindingKind + " " + name;
-            string? embeddingBase64 = !navigationBinding && _embeddings != null
+            string? embeddingBase64 = !navigationBinding && !IsCSharpScriptExtension(extension) && _embeddings != null
                 ? EncodeBase64OrNull(_embeddings.TryEmbed(signature))
                 : null;
             string metadata = "{\"relativePath\":" + JsonQuote(relativePath)
@@ -1203,7 +1203,7 @@ public sealed class RepoIndexService
         HashSet<string> targets = changedPaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path.Replace('\\', '/').Trim('/'))
-            .Where(path => !IsPythonStubExtension(Path.GetExtension(path)))
+            .Where(path => !IsNavigationOnlySourceExtension(Path.GetExtension(path)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (targets.Count == 0) return;
 
@@ -1286,7 +1286,7 @@ public sealed class RepoIndexService
         var candidates = new HashSet<string>(GetTestCodeCandidatePaths(relativePath), StringComparer.OrdinalIgnoreCase);
         string fileName = Path.GetFileNameWithoutExtension(relativePath);
         string extension = Path.GetExtension(relativePath);
-        if (IsCppInlineImplementationExtension(extension) || IsPythonStubExtension(extension)) return Array.Empty<string>();
+        if (IsCppInlineImplementationExtension(extension) || IsNavigationOnlySourceExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(relativePath)?.Replace('\\', '/') ?? string.Empty;
         string[] directories = new[] { directory }.Concat(GetMirroredTestDirectories(directory)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         string[] extensions = IsCppExtension(extension)
@@ -1324,7 +1324,7 @@ public sealed class RepoIndexService
     {
         string fileName = Path.GetFileNameWithoutExtension(testRelativePath);
         string extension = Path.GetExtension(testRelativePath);
-        if (IsCppInlineImplementationExtension(extension) || IsPythonStubExtension(extension)) return Array.Empty<string>();
+        if (IsCppInlineImplementationExtension(extension) || IsNavigationOnlySourceExtension(extension)) return Array.Empty<string>();
         string directory = Path.GetDirectoryName(testRelativePath)?.Replace('\\', '/') ?? string.Empty;
         string? candidateBaseName = null;
         foreach (string suffix in TestSuffixes.OrderByDescending(value => value.Length))
@@ -1376,17 +1376,23 @@ public sealed class RepoIndexService
     internal static bool UsesCppImportSyntax(string extension) =>
         IsCppExtension(extension) || IsCppInlineImplementationExtension(extension);
 
-    // Type stubs are declaration sources, not runtime modules or call targets.
+    // Type stubs and syntax-only C# scripts are navigable source files, but
+    // are not passed to runtime import, test-counterpart or call inference.
     internal static bool IsPythonStubExtension(string extension) =>
         extension.Equals(".pyi", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsCSharpScriptExtension(string extension) =>
+        extension.Equals(".csx", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNavigationOnlySourceExtension(string extension) =>
+        IsPythonStubExtension(extension) || IsCSharpScriptExtension(extension);
 
     internal static bool IsPythonDeclarationExtension(string extension) =>
         extension.Equals(".py", StringComparison.OrdinalIgnoreCase) || IsPythonStubExtension(extension);
 
     private static bool IsIndexableSourceExtension(string extension) =>
         IndexableExtensions.Contains(extension) || IsCppInlineImplementationExtension(extension)
-        || IsPythonStubExtension(extension);
-
+        || IsNavigationOnlySourceExtension(extension);
 
     private void AddImportResolutionCandidates(
         string root,
@@ -1449,7 +1455,7 @@ public sealed class RepoIndexService
             string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
             string? canonical = NormalizeWithinRoot(root, normalizedSpec);
-            if (canonical != null && !IsPythonStubExtension(Path.GetExtension(canonical)))
+            if (canonical != null && !IsNavigationOnlySourceExtension(Path.GetExtension(canonical)))
             {
                 if (IsTypeScriptExtensionlessImport(spec, extension))
                 {
@@ -1470,7 +1476,7 @@ public sealed class RepoIndexService
             if (UsesCppImportSyntax(extension))
             {
                 string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
-                if (rootRelative != null && !IsPythonStubExtension(Path.GetExtension(rootRelative))) candidates.Add(rootRelative);
+                if (rootRelative != null && !IsNavigationOnlySourceExtension(Path.GetExtension(rootRelative))) candidates.Add(rootRelative);
             }
         }
     }
@@ -1943,7 +1949,7 @@ public sealed class RepoIndexService
     private static ContextGraphStore.TopologyInputs BuildTopologyInputs(string relativePath, string[] lines,
         CancellationToken ct, JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, HashSet<string>? directJvm = null,
         HashSet<string>? refusedJvm = null) =>
-        IsPythonStubExtension(Path.GetExtension(relativePath)) ? new("[]", "[]")
+        IsNavigationOnlySourceExtension(Path.GetExtension(relativePath)) ? new("[]", "[]")
             : new(JsonSerializer.Serialize(ExtractImportSpecs(relativePath, lines, ct, jsSyntax, directJvm, refusedJvm)),
                 JsonSerializer.Serialize(ExtractCallIdentifiers(lines)));
 
@@ -2037,7 +2043,7 @@ public sealed class RepoIndexService
         string normalizedSpec = CombineRelative(sourceDirectory, spec.Replace('\\', '/'));
 
         string? canonicalRelative = NormalizeWithinRoot(root, normalizedSpec);
-        if (canonicalRelative == null || IsPythonStubExtension(Path.GetExtension(canonicalRelative))) return null;
+        if (canonicalRelative == null || IsNavigationOnlySourceExtension(Path.GetExtension(canonicalRelative))) return null;
         if (IsTypeScriptExtensionlessImport(spec, sourceExtension))
         {
             // Without a project resolver, do not invent module precedence or
@@ -2073,7 +2079,7 @@ public sealed class RepoIndexService
         if (UsesCppImportSyntax(sourceExtension))
         {
             string? rootRelative = NormalizeWithinRoot(root, spec.Replace('\\', '/'));
-            if (rootRelative != null && !IsPythonStubExtension(Path.GetExtension(rootRelative)) && allPaths.Contains(rootRelative)) return rootRelative;
+            if (rootRelative != null && !IsNavigationOnlySourceExtension(Path.GetExtension(rootRelative)) && allPaths.Contains(rootRelative)) return rootRelative;
         }
         return null;
     }
@@ -2359,6 +2365,8 @@ public sealed class RepoIndexService
     {
         cancellationToken.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
+        if (IsCSharpScriptExtension(extension))
+            return PaRuX.Intelligence.CSharpDeclarationIndex.TryReadScript(lines, cancellationToken) ?? [];
         if (extension == ".cs" && PaRuX.Intelligence.CSharpDeclarationIndex.TryRead(lines, cancellationToken) is { } parsed)
             return parsed;
         if (JavaScriptDeclarationIndex.SupportsExtension(extension)

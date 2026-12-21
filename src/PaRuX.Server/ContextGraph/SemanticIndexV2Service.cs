@@ -1053,7 +1053,8 @@ FROM semantic_repositories r ORDER BY r.alias COLLATE NOCASE;";
         if (ExcludedFileNames.Contains(name)) return false;
         string extension = Path.GetExtension(name);
         return IndexableFileNames.Contains(name) || IndexableExtensions.Contains(extension)
-            || RepoIndexService.IsCppInlineImplementationExtension(extension) || RepoIndexService.IsPythonStubExtension(extension);
+            || RepoIndexService.IsCppInlineImplementationExtension(extension) || RepoIndexService.IsPythonStubExtension(extension)
+            || RepoIndexService.IsCSharpScriptExtension(extension);
     }
 
     private static IEnumerable<string> EnumerateIndexableFiles(string root, CancellationToken ct)

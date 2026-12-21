@@ -662,7 +662,7 @@ WHERE to_entity_id IN (SELECT id FROM context_entities WHERE +entity_type IN ('f
     // Existing symbol metadata, not a second store or schema. This marker
     // describes an Acornima binding location, never a proven call target.
     internal const string JavaScriptNavigationBindingMarker = "\"jsBindingNavigationOnly\":true";
-    private const string CallCandidateFilterSql = " AND substr(source, -4) <> '.pyi' COLLATE NOCASE"
+    private const string CallCandidateFilterSql = " AND lower(substr(source, -4)) NOT IN ('.pyi','.csx')"
         + " AND NOT ((lower(substr(source, -3)) = '.js' OR lower(substr(source, -4)) IN ('.mjs','.cjs'))"
         + " AND instr(coalesce(metadata_json,''), '" + JavaScriptNavigationBindingMarker + "') > 0)";
 

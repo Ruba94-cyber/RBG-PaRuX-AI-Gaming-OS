@@ -1,3 +1,9 @@
+## 2026-12-21 — Index exact Roslyn C-sharp script declaration lines for Saved Symbols
+
+Actual linked pinned Roslyn and SQLite registered, ordinary, detached and saved-line checks passed 113/113 versus 110/113 exact prior. Physical line mapping, stale anchor rejection, unchanged neighboring aliases and .cs identity/manual links were covered. Six sources parsed. Native Editor/WinUI, LSP, 50000-file benchmark and complete solution were NOT RUN. BIC-10 stays PARTIAL.
+
+Integration parent 698f1400.
+
 ## 2026-12-21 — Give the same 4B launch one fresh idle interval after foreground work
 
 Actual linked idle service, coordinator and passive stop tests passed 171/171 versus 163/171 exact prior; all 160 inherited cases passed. Writer drain and queued cancellation, fresh stamps, unchanged native consent/Gaming/shutdown fences and no duplicate cache request or attempted stop were covered. Native Windows process/descendant exit, live ComfyUI/4B, GPU/VRAM/watcher/WinUI and full suite were NOT RUN.
