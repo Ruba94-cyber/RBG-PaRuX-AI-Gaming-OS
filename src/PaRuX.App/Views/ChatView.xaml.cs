@@ -4014,6 +4014,16 @@ namespace PaRuX.Views
                     "Mostra un’immagine salvata senza cambiare il riferimento attivo."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(text) is { ReferenceSlot: not null } referencePair)
+            {
+                bool local = referencePair.ReferenceSlot > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Compare saved images · local", "Confronta immagini salvate · locale")
+                    : T("Image comparison unavailable", "Confronto delle immagini non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Displays the chosen saved reference and scene. It does not change the active reference.",
+                    "Mostra il riferimento e la scena salvati che hai scelto. Non cambia il riferimento attivo."));
+                return;
+            }
             if (StoryboardStillComparison.Parse(text) is { PreviousRevision: true } versions)
             {
                 bool local = versions.Second > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -4312,7 +4322,10 @@ namespace PaRuX.Views
                         : T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
                             "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
                 else if (stillPair.Second == 0)
-                    ShowTransientStatus(stillPair.WithPinnedReference || stillPair.PreviewOnly || stillPair.PreviousRevision
+                    ShowTransientStatus(stillPair.ReferenceSlot is not null
+                        ? T("Choose a saved reference number from 1 to 3 and a scene number from 1 to 12.",
+                            "Indica un riferimento salvato da 1 a 3 e una scena da 1 a 12.")
+                        : stillPair.WithPinnedReference || stillPair.PreviewOnly || stillPair.PreviousRevision
                         ? T("Use one storyboard scene number from 1 to 12.", "Indica un numero di scena da 1 a 12.")
                         : T("Use two different storyboard scene numbers from 1 to 12.",
                             "Indica due numeri di scena diversi, da 1 a 12."));

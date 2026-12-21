@@ -1,3 +1,9 @@
+## 2026-12-21 — Compare an exact numbered reference with a saved scene still
+
+A localized ordinary Chat command selects one exact numbered existing reference and one exact saved scene still for side-by-side review. The same ordinary durable chat row and selected file evidence must be verified before and after bounded reads, and stale, changed, private or replaced evidence refuses. It does not re-pin, edit, render or infer a causal link. Replayed 194 actual linked and synthetic PNG and SQLite fixtures; exact differential 178 after versus 175 plus three targeted refusals before. Native Windows, WinUI/WIC and inference: NOT RUN.
+
+Integration parent c1029cbf.
+
 ## 2026-12-21 — Verify installed model shards against their existing pin without Internet
 
 The explicit local Update Manager check uses the exact current bound owner connection and held local split-set roster. All ordinary shards must match the recorded reviewed immutable pin and retain that identity through the check. It shares the existing serialized review gate, is cancellable and yields to observed Gaming, generation and transfer activity. No provider, repair, write, model start or AUTO is granted. Replayed 80 actual-source cases with disposable tiny fixture bytes and inert view transport, including all 41 exact inherited cases. Native Windows, production held-file paths, live weights, full-size responsiveness and GPU: NOT RUN.

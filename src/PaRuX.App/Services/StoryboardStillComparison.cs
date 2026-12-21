@@ -14,7 +14,7 @@ namespace PaRuX.Services;
 internal static class StoryboardStillComparison
 {
     internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
-        bool PreviewReference = false, bool PreviousRevision = false);
+        bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png",
         string? RenderRowId = null, string? RequestRowId = null);
@@ -31,6 +31,10 @@ internal static class StoryboardStillComparison
 
     private static readonly Regex ReferenceCommand = new(
         @"\A(?:compare the pinned character reference with storyboard scene (?<scene>[0-9]{1,2})|confronta il riferimento fissato del personaggio con la scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex NumberedReferenceCommand = new(
+        @"\A(?:compare pinned character reference (?<slot>[1-9]) with storyboard scene (?<scene>[0-9]{1,2})|confronta il riferimento fissato (?<slot>[1-9]) del personaggio con la scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex ReferencePreviewCommand = new(
@@ -55,6 +59,16 @@ internal static class StoryboardStillComparison
                 ? CompareSceneVersions.Match(text) : Match.Empty;
             return comparison.Success && Number(comparison.Groups["scene"].Value, out int scene)
                 ? new(0, scene, PreviousRevision: true) : new(0, 0, PreviousRevision: true);
+        }
+        if (StartsCommand(text, "compare pinned character reference")
+            || StartsNumberedReferenceItalian(text))
+        {
+            Match comparison = text.Length <= 150 && input is not null && !input.Any(char.IsControl)
+                ? NumberedReferenceCommand.Match(text) : Match.Empty;
+            return comparison.Success && int.TryParse(comparison.Groups["slot"].Value, out int slot)
+                && slot <= MaximumReferenceSetCount && Number(comparison.Groups["scene"].Value, out int scene)
+                ? new(0, scene, WithPinnedReference: true, ReferenceSlot: slot)
+                : new(0, 0, WithPinnedReference: true, ReferenceSlot: 0);
         }
         if (StartsCommand(text, "preview pinned character reference")
             || StartsCommand(text, "mostra l’anteprima del riferimento fissato")
@@ -98,12 +112,19 @@ internal static class StoryboardStillComparison
             && (value.Length == stem.Length || char.IsWhiteSpace(value[stem.Length])
                 || char.IsPunctuation(value[stem.Length]));
 
+        static bool StartsNumberedReferenceItalian(string value) =>
+            StartsCommand(value, "confronta il riferimento fissato")
+            && !StartsCommand(value, "confronta il riferimento fissato del personaggio")
+            && value.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase);
+
         static bool Number(string digits, out int value) => int.TryParse(digits, out value)
             && digits[0] != '0' && value is >= 1 and <= MaximumScenes;
     }
 
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
+        if (selection.ReferenceSlot is not null)
+            return CaptureNumberedPair(owner, selection, limit);
         if (selection.PreviousRevision)
             return CaptureVersions(owner, selection, limit);
         if (selection.PreviewReference)
@@ -141,6 +162,33 @@ internal static class StoryboardStillComparison
                     job, still.SizeBytes, digest!) : null;
         }
     }
+
+    private static Pair? CaptureNumberedPair(Conversation owner, Selection selection, long limit)
+    {
+        if (selection is not { ReferenceSlot: int slot, First: 0, WithPinnedReference: true,
+                PreviewOnly: false, PreviewReference: false, PreviousRevision: false }
+            || owner.ParentConversationId is not null || owner.ParentMessageId is not null
+            || CaptureReferencePreview(owner, new(0, slot, PreviewOnly: true, PreviewReference: true), limit) is not { } reference
+            || CurrentComicPin(owner) is not { SwitchedToUncensored: false }
+            || Capture(owner, new(0, selection.Second, PreviewOnly: true), limit) is not { } still
+            || still.First.JobId is not { } job) return null;
+
+        var records = owner.Messages.Where(row => string.Equals(row.MediaJobId, job,
+            StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (records is not [var render] || render.Role != "assistant" || !IsOwnedBy(owner, render)
+            || render.CharacterReferenceAction != Render || render.CharacterStoryScopeId != still.Scope
+            || render.IsError || render.IsStreaming || render.SwitchedToUncensored || render.TextInterruption is not null
+            || !LocalStoryboardRenderArchive.IsCanonicalId(render.MessageId)
+            || owner.Messages.Count(row => string.Equals(row.MessageId, render.MessageId, StringComparison.OrdinalIgnoreCase)) != 1)
+            return null;
+
+        return still with { First = reference.First, Second = still.First with { RenderRowId = render.MessageId } };
+    }
+
+    internal static bool MatchesSavedNumberedComparison(Conversation owner, Conversation? saved,
+        Selection selection, long limit, Pair expected) =>
+        selection.ReferenceSlot is not null && saved is not null && saved.Id == owner.Id
+        && expected == Capture(owner, selection, limit) && expected == Capture(saved, selection, limit);
 
     private static Pair? CaptureVersions(Conversation owner, Selection selection, long limit)
     {

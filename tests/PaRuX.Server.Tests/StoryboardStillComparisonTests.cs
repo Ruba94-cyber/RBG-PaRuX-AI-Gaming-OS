@@ -263,6 +263,97 @@ public sealed class StoryboardStillComparisonTests
         Assert.Equal(scene < 0 ? null : Story, Parse(text, RouteKind.ChatNormal).Action);
     }
 
+    [Theory]
+    [InlineData("Compare pinned character reference 2 with storyboard scene 1.", 2, 1)]
+    [InlineData("Confronta il riferimento fissato 3 del personaggio con la scena 2 dello storyboard", 3, 2)]
+    [InlineData("Compare pinned character reference 4 with storyboard scene 1", 0, 0)]
+    [InlineData("Compare pinned character reference 02 with storyboard scene 1", 0, 0)]
+    [InlineData("Compare pinned character reference 2 with storyboard scene 13", 0, 0)]
+    [InlineData("Compare pinned character reference 2 with storyboard scene 01", 0, 0)]
+    [InlineData("Compare pinned character reference 2 with storyboard scene 1 and render", 0, 0)]
+    [InlineData("Compare pinned character reference 2 with storyboard scene 1?", -1, -1)]
+    [InlineData("How to compare pinned character reference 2 with storyboard scene 1", -1, -1)]
+    [InlineData("Compare the pinned character reference with storyboard scene 1", -1, 1)]
+    public void Numbered_reference_comparison_uses_only_the_exact_local_form(string text, int slot, int scene)
+    {
+        var selection = StoryboardStillComparison.Parse(text);
+        Assert.Equal(slot, selection?.ReferenceSlot ?? -1);
+        Assert.Equal(scene, selection?.Second ?? -1);
+    }
+
+    [Fact]
+    public async Task Numbered_reference_and_still_use_distinct_exact_saved_sources_without_repin_or_write()
+    {
+        using var sandbox = new DisposableComparisonDirectory();
+        var (owner, render) = RecordNumberedPair(sandbox.Root);
+        var selected = StoryboardStillComparison.Parse("Compare pinned character reference 2 with storyboard scene 1")!.Value;
+        var pair = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(owner, selected, Limit));
+        var pin = owner.Messages[0];
+        Assert.Equal(1, pin.CharacterReferenceIndex);
+        Assert.Equal(pin.Attachments[1].Id, pair.First.Id);
+        Assert.Equal(render.Attachments[0].Id, pair.Second!.Id);
+        Assert.Equal(render.MessageId, pair.Second.RenderRowId);
+        Assert.Equal(pin.Attachments[0].Id, StoryboardStillComparison.Capture(owner, new(0, 1, true), Limit)!.First.Id);
+
+        var stored = Roundtrip(owner);
+        Assert.True(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, stored, selected, Limit, pair));
+        Assert.False(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, null, selected, Limit, pair));
+        Assert.Null(StoryboardStillComparison.Capture(owner, selected with { ReferenceSlot = 3 }, Limit));
+        Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(owner), selected, Limit));
+        stored.ParentConversationId = Guid.NewGuid().ToString("N");
+        Assert.False(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, stored, selected, Limit, pair));
+        stored = Roundtrip(owner);
+        stored.Messages[0].CharacterReferenceDigests![1] = PinDigest;
+        Assert.False(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, stored, selected, Limit, pair));
+        stored = Roundtrip(owner);
+        stored.Messages.Single(row => row.MessageId == render.MessageId).MessageId = Guid.NewGuid().ToString("N");
+        Assert.False(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, stored, selected, Limit, pair));
+        stored = Roundtrip(owner);
+        stored.Messages.Add(new ChatMessage { MediaJobId = render.MediaJobId });
+        Assert.False(StoryboardStillComparison.MatchesSavedNumberedComparison(owner, stored, selected, Limit, pair));
+
+        Assert.Equal(RedPng, await StoryboardStillComparison.ReadVerifiedAsync(pair.First, sandbox.Root, sandbox.Root, default));
+        Assert.Equal(BluePng, await StoryboardStillComparison.ReadVerifiedAsync(pair.Second, sandbox.Root, sandbox.Root, default));
+        await File.WriteAllBytesAsync(pair.First.Path, BluePng);
+        Assert.Null(await StoryboardStillComparison.ReadVerifiedAsync(pair.First, sandbox.Root, sandbox.Root, default));
+        Assert.Equal(1, pin.CharacterReferenceIndex);
+        Assert.Equal(pair, StoryboardStillComparison.Capture(owner, selected, Limit));
+    }
+
+    [Fact]
+    public void Numbered_review_rechecks_unchanged_durable_row_before_verification_and_before_display()
+    {
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        int durable = view.IndexOf("if (!await MatchesSavedReferenceAsync())", StringComparison.Ordinal);
+        int read = view.IndexOf("ReadVerifiedAsync(accepted.First", StringComparison.Ordinal);
+        int paint = view.IndexOf("var action = await dialog.ShowAsync()", StringComparison.Ordinal);
+        Assert.True(durable >= 0 && read > durable && paint > read);
+        Assert.Contains("MatchesSavedNumberedComparison(owner, checkpoint.Conversation, selection, limit, accepted)", view);
+        Assert.Contains("savedIdentity != checkpoint.Identity", view);
+        Assert.Contains("!await MatchesSavedReferenceAsync() || !Current()", view[read..paint]);
+        Assert.Contains("selection.PreviewOnly && !selection.PreviewReference", view[read..paint]);
+        Assert.Contains("or { ReferenceSlot: not null }", ReadFile("Services", "ChatSession.DictationAdmission.cs"));
+    }
+
+    internal static (Conversation Chat, ChatMessage StillRender) RecordNumberedPair(string root)
+    {
+        var (chat, _, _, render) = RecordVersions(root);
+        var pin = chat.Messages[0];
+        string referencePath = Path.Combine(root, Guid.NewGuid().ToString("N") + ".png");
+        File.WriteAllBytes(referencePath, RedPng);
+        File.WriteAllBytes(render.Attachments[0].LocalPath, BluePng);
+        pin.Attachments.Add(new ChatAttachment { FileName = "second.png", LocalPath = referencePath, SizeBytes = RedPng.Length });
+        pin.CharacterReferenceDigests = [PinDigest, Digest(RedPng)];
+        pin.CharacterReferenceIndex = 1;
+        return (chat, render);
+    }
+
+    private sealed class DisposableComparisonDirectory : IDisposable
+    {
+        internal string Root { get; } = Directory.CreateTempSubdirectory("px-numbered-compare-").FullName;
+        public void Dispose() => Directory.Delete(Root, recursive: true);
+    }
+
     [Fact]
     public void Review_uses_the_active_saved_reference_and_exact_later_scene_never_an_inactive_or_ambiguous_pin()
     {

@@ -37,6 +37,8 @@ public sealed partial class ChatView
                 : selection.PreviewOnly
                 ? T("This scene needs a recorded local PNG still to preview.",
                     "Per l’anteprima serve un’immagine PNG locale registrata per questa scena.")
+                : selection.ReferenceSlot is not null
+                ? T("Both numbered images must be saved in this chat.", "Entrambe le immagini numerate devono essere salvate in questa chat.")
                 : selection.WithPinnedReference
                 ? T("Compare the active saved reference with a recorded still from this storyboard.",
                     "Confronta il riferimento salvato attivo con un’immagine registrata in questo storyboard.")
@@ -51,13 +53,15 @@ public sealed partial class ChatView
         HistoryStore.NamedStoryboardRowIdentity? savedIdentity = null;
         async Task<bool> MatchesSavedReferenceAsync()
         {
-            if (!selection.PreviewReference && !selection.PreviousRevision) return true;
+            if (!selection.PreviewReference && !selection.PreviousRevision && selection.ReferenceSlot is null) return true;
             if (!Current()) return false;
             var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true));
             if (!Current() || checkpoint is null || (savedIdentity is not null && savedIdentity != checkpoint.Identity)
                 || !(selection.PreviousRevision
                     ? StoryboardStillComparison.MatchesSavedVersionComparison(owner, checkpoint.Conversation, selection, limit, accepted)
-                    : StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted)))
+                    : selection.ReferenceSlot is not null
+                        ? StoryboardStillComparison.MatchesSavedNumberedComparison(owner, checkpoint.Conversation, selection, limit, accepted)
+                        : StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted)))
                 return false;
             savedIdentity = checkpoint.Identity;
             return true;
@@ -103,7 +107,7 @@ public sealed partial class ChatView
         void StoryChanged(ChatMessage change)
         {
             if (change.CharacterReferenceAction is null) return;
-            if ((selection.PreviewReference || selection.PreviousRevision)
+            if ((selection.PreviewReference || selection.PreviousRevision || selection.ReferenceSlot is not null)
                 && change.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
             {
                 visit.Retire();
@@ -184,6 +188,9 @@ public sealed partial class ChatView
                     : selection.PreviewOnly
                     ? T("Viewing the exact recorded image for this scene. No image was generated or changed.",
                         "Stai visualizzando l’immagine registrata per questa scena. Nessuna immagine è stata generata o modificata.")
+                    : selection.ReferenceSlot is not null
+                    ? T("Compare these saved images visually. This does not identify which reference the renderer used or score character identity.",
+                        "Confronta a vista queste immagini salvate. Il confronto non indica quale riferimento è stato usato né valuta l’identità del personaggio.")
                     : accepted.First.IsReference
                     ? T("Compare the pinned reference and saved scene visually. The local files match their saved records; identity was not scored.",
                         "Confronta a vista il riferimento fissato e la scena salvata. I file locali corrispondono ai record salvati; l’identità non è stata valutata.")
@@ -228,7 +235,7 @@ public sealed partial class ChatView
                     (png, width, height, ct) => session.SaveReviewedStoryboardStillCopyAsync(owner, source, exact,
                         selection, accepted, limit, png, width, height, OwnsUnchangedDraft, ct)));
             }
-            if ((selection.PreviewReference || selection.PreviousRevision)
+            if ((selection.PreviewReference || selection.PreviousRevision || selection.ReferenceSlot is not null)
                 && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
             if (OwnsUnchangedDraft())
             {
