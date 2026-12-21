@@ -14,7 +14,12 @@ internal sealed record ExecutionResourceDecision(
     double? SystemRamUsedPercent,
     double? MaximumVramUsedPercent,
     double? MaximumGpuTemperatureC,
-    string Message);
+    string Message)
+{
+    // Media may reclaim its own cached working set only for a RAM-only refusal.
+    // Unknown/future refusal producers do not imply permission to evict.
+    internal bool IsRamOnlyRefusal { get; init; }
+}
 
 /// <summary>
 /// Measured admission guard for the resource limits carried by Execution Profiles. It consumes the
@@ -90,14 +95,15 @@ internal static class ExecutionResourceGuard
         // stuck in front of a threshold they have no stated way to get under. The usual cause of
         // each of these is specific enough to name.
         var remedies = new List<string>();
-        if (enforceCurrentSystemRam
+        bool overRam = enforceCurrentSystemRam
             && admissionRamUsed.HasValue
-            && admissionRamUsed.Value > budget.MaxSystemRamPercent)
+            && admissionRamUsed.Value > budget.MaxSystemRamPercent;
+        if (overRam)
         {
             string reclaimNote = snapshot.SystemRamReclaimablePercent > 0
                 ? $" after excluding {snapshot.SystemRamReclaimablePercent:0.0}% held by the PaRuX runtime being replaced"
                 : string.Empty;
-            violations.Add($"system RAM {admissionRamUsed.Value:0.0}% > {budget.MaxSystemRamPercent}%{reclaimNote}");
+            violations.Add($"system RAM {admissionRamUsed.GetValueOrDefault():0.0}% > {budget.MaxSystemRamPercent}%{reclaimNote}");
             remedies.Add(snapshot.SystemRamReclaimablePercent > 0
                 ? "free memory used by other applications"
                 : "free system memory by closing heavy applications or stopping any loaded model or media runtime in Runtime Manager");
@@ -137,7 +143,10 @@ internal static class ExecutionResourceGuard
                 maxVramUsed,
                 maxTemperature,
                 "Execution Profile resource admission rejected the workload: " + string.Join("; ", violations) + ". "
-                + "To run it, " + string.Join("; ", remedies) + ".");
+                + "To run it, " + string.Join("; ", remedies) + ".")
+            {
+                IsRamOnlyRefusal = overRam && violations.Count == 1
+            };
         }
 
         string message = unknown.Count == 0

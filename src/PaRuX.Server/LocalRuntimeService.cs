@@ -446,7 +446,7 @@ public sealed class LocalRuntimeService
         Func<CancellationToken, Task>? settleDelay = null)
     {
         ExecutionResourceDecision decision = await checkRam().ConfigureAwait(false);
-        if (decision.Allowed || getMediaWorkingSetBytes() <= MediaCachedWeightsEvictThresholdBytes)
+        if (decision.Allowed || !decision.IsRamOnlyRefusal || getMediaWorkingSetBytes() <= MediaCachedWeightsEvictThresholdBytes)
             return decision;
 
         await tryFreeMediaCachedModels(cancellationToken).ConfigureAwait(false);
@@ -455,7 +455,7 @@ public sealed class LocalRuntimeService
             : Task.Delay(MediaCacheEvictionSettleDelay, cancellationToken)).ConfigureAwait(false);
 
         decision = await checkRam().ConfigureAwait(false);
-        if (decision.Allowed || getMediaWorkingSetBytes() <= MediaStaleProcessRestartThresholdBytes)
+        if (decision.Allowed || !decision.IsRamOnlyRefusal || getMediaWorkingSetBytes() <= MediaStaleProcessRestartThresholdBytes)
             return decision;
 
         if (!await evictStaleMediaRuntime(cancellationToken).ConfigureAwait(false))

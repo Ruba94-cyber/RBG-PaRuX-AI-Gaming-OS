@@ -32,21 +32,21 @@ public sealed class MediaCachedRamAdmissionTests : IDisposable
         return ((IPEndPoint)l.LocalEndpoint).Port;
     }
 
-    private static ExecutionResourceDecision RejectedRam(double ramPercent = 91.5) => new(
-        Allowed: false,
-        TelemetryComplete: true,
-        SystemRamUsedPercent: ramPercent,
-        MaximumVramUsedPercent: 50,
-        MaximumGpuTemperatureC: 65,
-        Message: $"Execution Profile resource admission rejected the workload: system RAM {ramPercent:0.0}% > 86%.");
+    private static ExecutionResourceDecision RejectedRam(double ramPercent = 91.5) => Guard(ramPercent);
 
-    private static ExecutionResourceDecision AdmittedRam(double ramPercent = 72.0) => new(
-        Allowed: true,
-        TelemetryComplete: true,
-        SystemRamUsedPercent: ramPercent,
-        MaximumVramUsedPercent: 50,
-        MaximumGpuTemperatureC: 65,
-        Message: "Execution Profile resource admission passed measured hardware guardrails.");
+    private static ExecutionResourceDecision AdmittedRam(double ramPercent = 72.0) => Guard(ramPercent);
+
+    private static ExecutionResourceDecision Guard(double? ram, double? temperature = 65, int? vramUsed = 50,
+        bool enforceVram = false) =>
+        ExecutionResourceGuard.Evaluate(new ExecutionResourceSnapshot(ram,
+            [new PaRuX.Contracts.GpuPerformanceTelemetryDto
+            {
+                TemperatureC = temperature, MemoryTotalMib = 100, MemoryUsedMib = vramUsed
+            }]),
+            new PaRuX.Contracts.ExecutionResourceBudget
+            {
+                MaxSystemRamPercent = 86, MaxGpuTemperatureC = 80, MaxVramPercent = 85
+            }, enforceCurrentVram: enforceVram);
 
     [Fact]
     public void GetMediaWorkingSetBytes_returns_zero_when_no_media_process_is_tracked()
@@ -236,5 +236,70 @@ public sealed class MediaCachedRamAdmissionTests : IDisposable
         Assert.Equal(1, checks);
         Assert.Equal(0, frees);
         Assert.Equal(0, evicts);
+    }
+    [Theory]
+    [InlineData("thermal")]
+    [InlineData("ram-thermal")]
+    [InlineData("vram")]
+    [InlineData("ram-vram")]
+    [InlineData("opaque")]
+    public async Task Denied_non_ram_only_snapshot_never_touches_the_media_runtime(string reason)
+    {
+        ExecutionResourceDecision refusal = reason switch
+        {
+            "thermal" => Guard(72, 81),
+            "ram-thermal" => Guard(92, 81),
+            "vram" => Guard(72, vramUsed: 86, enforceVram: true),
+            "ram-vram" => Guard(92, vramUsed: 86, enforceVram: true),
+            _ => new(false, false, null, null, null, "Unknown refusal")
+        };
+        Assert.False(refusal.Allowed);
+        int checks = 0, workingSets = 0, frees = 0, stops = 0, waits = 0;
+        var observed = await LocalRuntimeService.EvaluateRamWithMediaCacheEvictionAsync(
+            () => Task.FromResult(++checks == 1 ? refusal : AdmittedRam()),
+            () => { workingSets++; return 3_000_000_000L; },
+            _ => { frees++; return Task.FromResult(true); },
+            _ => { stops++; return Task.FromResult(true); },
+            CancellationToken.None,
+            _ => { waits++; return Task.CompletedTask; });
+        Assert.Equal((1, 0, 0, 0, 0), (checks, workingSets, frees, stops, waits));
+        Assert.Same(refusal, observed);
+    }
+
+    [Fact]
+    public async Task Ram_reclaim_does_not_restart_the_runtime_when_the_second_snapshot_is_thermal()
+    {
+        ExecutionResourceDecision refusal = Guard(92, 81);
+        int checks = 0, frees = 0, waits = 0, workingSets = 0;
+        var observed = await LocalRuntimeService.EvaluateRamWithMediaCacheEvictionAsync(
+            () => Task.FromResult(++checks == 1 ? RejectedRam() : refusal),
+            () => { workingSets++; return 3_000_000_000L; },
+            _ => { frees++; return Task.FromResult(true); },
+            _ => throw new InvalidOperationException("A thermal refusal must not restart the runtime."),
+            CancellationToken.None,
+            _ => { waits++; return Task.CompletedTask; });
+        Assert.Same(refusal, observed);
+        Assert.Equal(2, checks);
+        Assert.Equal(1, workingSets);
+        Assert.Equal(1, frees);
+        Assert.Equal(1, waits);
+    }
+    [Fact]
+    public async Task Known_ram_only_refusal_keeps_existing_reclaim_policy_when_temperature_is_unavailable()
+    {
+        ExecutionResourceDecision initial = Guard(92, null);
+        Assert.False(initial.Allowed);
+        Assert.False(initial.TelemetryComplete);
+        int checks = 0, frees = 0;
+        var observed = await LocalRuntimeService.EvaluateRamWithMediaCacheEvictionAsync(
+            () => Task.FromResult(++checks == 1 ? initial : Guard(72, null)),
+            () => 3_000_000_000L,
+            _ => { frees++; return Task.FromResult(true); },
+            _ => throw new InvalidOperationException("Reclaim was enough."),
+            CancellationToken.None,
+            _ => Task.CompletedTask);
+        Assert.True(observed.Allowed);
+        Assert.Equal(2, checks);
+        Assert.Equal(1, frees);
     }
 }

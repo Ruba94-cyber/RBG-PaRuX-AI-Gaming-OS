@@ -1,3 +1,9 @@
+## 2026-12-21 — Skip cache reclamation when media admission is not RAM-only
+
+Portable checks passed 11/11 vs 5/11 with actual ExecutionResourceGuard and extracted reclaim flow using inert runtime operations. The exact predecessor could perform an unnecessary cache release and settle and then readmit a thermally refused request; the candidate performs neither. No process, actual GPU temperature, Comfy, model or native Windows run. BIC-04 remains PARTIAL.
+
+Integration parent 95c26c0c.
+
 ## 2026-12-21 — Keep the inspected Android image region during live resize
 
 Portable K2 and Compose-linked verification passed 13/13, including actual tap and resize callbacks. The exact baseline passed 5/6 and reset a 3x zoom to 1x. Native Android, real Coil device lifecycle, physical foldable and paired Windows were NOT RUN. No API, new request, persisted state or media permission changed.
