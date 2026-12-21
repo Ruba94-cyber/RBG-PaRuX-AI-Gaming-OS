@@ -3977,7 +3977,7 @@ namespace PaRuX.Views
             };
             undoDuplicate.Click += (_, _) =>
             {
-                if (lastDuplicate is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoDuplicate.IsLoaded || lastDuplicate is not { } ticket) return;
                 lastDuplicate = null;
                 if (!ticket.TryUndo(steps))
                 {
@@ -4022,7 +4022,7 @@ namespace PaRuX.Views
             };
             undoPriorityChange.Click += (_, _) =>
             {
-                if (lastPriorityChange is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoPriorityChange.IsLoaded || lastPriorityChange is not { } ticket) return;
                 lastPriorityChange = null;
                 if (!ticket.TryUndo(steps))
                 {
@@ -4037,7 +4037,7 @@ namespace PaRuX.Views
             };
             undoReplacement.Click += (_, _) =>
             {
-                if (lastReplacement is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoReplacement.IsLoaded || lastReplacement is not { } ticket) return;
                 lastReplacement = null;
                 if (!ticket.TryUndo(steps))
                 {
@@ -4052,7 +4052,7 @@ namespace PaRuX.Views
             };
             undoSplice.Click += (_, _) =>
             {
-                if (lastSplice is not { } splice) return;
+                if (!RangeVisitCurrent() || !undoSplice.IsLoaded || lastSplice is not { } splice) return;
                 lastSplice = null;
                 if (!WorkflowStepEditor.TryUndoSplice(steps, splice))
                 {
@@ -4096,7 +4096,7 @@ namespace PaRuX.Views
             };
             undoMove.Click += (_, _) =>
             {
-                if (lastMove is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoMove.IsLoaded || lastMove is not { } ticket) return;
                 if (!WorkflowStepEditor.TryUndoMove(steps, ticket))
                 {
                     error.Text = T("The previous order is no longer valid for this draft. No steps were changed.",

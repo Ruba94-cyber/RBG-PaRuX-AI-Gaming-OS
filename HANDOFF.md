@@ -1,3 +1,9 @@
+## 2026-12-21 — Workflow draft Undo stays on the loaded editing visit
+
+Undo for copy, input priority, input replacement, splice and single-step move now requires the existing current editor visit, available control and idle save state. Retired, unloaded or saving callbacks cannot mutate the draft or redraw a stale editor. Valid current behavior and range controls are unchanged. Replayed 262 actual-source editor and inert callback checks (252 before). Native WinUI, FlaUI and real save timing: NOT RUN.
+
+Integration parent 1f7b7028.
+
 ## 2026-12-21 — Playnite shortcut preview follows the taskbar menu destination
 
 Toggling the existing taskbar-menu destination now updates the read-only preview and Create state from one exact action selection. Empty actions do not advertise a taskbar update, and an unavailable executable retires old plans before planning. No shortcut is written and no game is launched. Replayed 9 of 9 extracted actual builder and preview events against inert boundaries (3 of 9 on the exact prior source); both changed files passed syntax parsing. The new toggle-only FlaUI case, WinUI, Windows shell and physical controller: NOT RUN.
