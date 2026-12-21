@@ -214,7 +214,7 @@ public sealed class PrintableStandRefitTests
         string receipt = Digest(source);
         var previous = Assert.IsType<PrintableRecipe>(PrintableRecipe.Read(source.RecipeJson!));
         var cutter = Assert.IsType<PrintablePart>(PrintableStlBuilder.PlanThroughHole(previous.Parts, new Vector2(0, -29), 5));
-        var extra = previous with { Parts = [..previous.Parts, cutter] };
+        var extra = previous with { Parts = [..previous.Parts, cutter with { Z = -0.5 }] };
         foreach (var trial in new[]
         {
             (widthEdit, source.RecipeJson!, (string?)null, "revision_receipt_required"),

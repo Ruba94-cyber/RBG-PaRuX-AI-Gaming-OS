@@ -168,22 +168,33 @@ public sealed class PrintableDesignService
 
         return await Task.Run(() =>
         {
-            if (recipe.Parts is not [var stock, { Shape: "box" } back, var lip] || !IsReferenceGeometry(recipe))
-                return Fail("stand_refit_unavailable", "Only the reference phone stand without holes or other added features can be adjusted. No copy was created.");
+            if (recipe.Parts.Length < ReferencePartCount || recipe.Parts[1] is not { Shape: "box" } back
+                || !IsReferenceWithPlannedBores(recipe, ct))
+                return Fail("stand_refit_unavailable", "Only the exact reference phone stand and its verified through holes can be adjusted. No copy was created.");
             var (before, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
             if (before is null || !ReproducesStl(before, previousStlSha256!)) return ChangedSource();
             if (back.Width == width)
                 return Fail("stand_width_unchanged", "This reference stand already has that nominal width setting. No copy was created.");
 
-            PrintableRecipe revised = recipe with
-            {
-                Parts = [stock with { Width = width + 10 }, back with { Width = width }, lip with { Width = width - 8 }]
-            };
-            if (!IsReferenceGeometry(revised))
+            PrintablePart[] oldStand = recipe.Parts[..ReferencePartCount];
+            PrintablePart[] bores = recipe.Parts[ReferencePartCount..];
+            PrintablePart[] newStand =
+                [oldStand[0] with { Width = width + 10 }, back with { Width = width }, oldStand[2] with { Width = width - 8 }];
+            PrintableRecipe resizedStand = recipe with { Parts = newStand };
+            if (!IsReferenceGeometry(resizedStand))
                 return Fail("stand_width_unverified", "The requested reference stand width could not be verified. No copy was created.");
+
+            // Keep each exact cut in its existing world position and order.
+            // Revalidate them against the narrower or wider stock before meshing.
+            PrintableRecipe revised = resizedStand with { Parts = [.. newStand, .. bores] };
+            if (bores.Length > 0 && !IsReferenceWithPlannedBores(revised, ct))
+                return Fail("stand_width_hole_clearance",
+                    "The requested width would leave an existing through hole without verified stock and clearance. No copy was created.");
+
             var (after, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
             if (after is null || !PrintableBoreEvidence.ObservesReferenceStandWidth(before, after,
-                    recipe.Parts, revised.Parts, revised.HeightScale, ct))
+                    oldStand, newStand, revised.HeightScale, ct)
+                || !PrintableBoreEvidence.PreservesEarlierBores(before, after, bores, ct))
                 return Fail("stand_width_unverified", "The changed width or preserved stand geometry could not be verified. No copy was created.");
 
             ct.ThrowIfCancellationRequested();

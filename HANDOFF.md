@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve existing phone stand through holes during exact width edits
+
+Two actual synthetic binary STL geometry and linked same-Chat cases passed versus 0/2 exact prior, plus 14/14 related inherited controls. On one raised stand, both exact 5 mm openings retained original positions, independent probes checked closed triangles and bed contact, and the inverse returned byte-identical prior STL. Four sources parsed. Native WinUI, natural-language inference, installed-app file publication, slicer, printer and physical fit were NOT RUN.
+
+Integration parent 98788d07.
+
 ## 2026-12-21 — Keep contradictory direct-provider reply totals out of exact token accounting
 
 Actual linked direct HTTP/SSE dispatcher, downstream bridge and reader passed 269/269 versus 263/269 exact prior with a real synthetic loopback listener; all 257 inherited cases passed, including existing vLLM exact render/generation byte equality. Verified exact serialized cap, matched terminal model/response identity and unchanged output. No live provider, model inference, Windows or full suite was run. BIC-11 stays PARTIAL.

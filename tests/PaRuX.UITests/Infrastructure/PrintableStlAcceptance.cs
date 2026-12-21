@@ -97,6 +97,33 @@ internal static class PrintableStlAcceptance
             Math.Abs(left.X - right.X) <= .15f && Math.Abs(left.Y - right.Y) <= .15f && Math.Abs(left.Z - right.Z) <= .15f;
     }
 
+    // Independent check of emitted triangles for the retained-hole width
+    // scenario; recipe fields are not evidence of a surviving opening.
+    internal static string? CheckStandWidthWithHoles(ReadOnlySpan<byte> original, ReadOnlySpan<byte> revision,
+        float originalWidth, float newWidth, IReadOnlyList<(Vector2 Center, float Diameter)> holes)
+    {
+        if (original.SequenceEqual(revision)) return "The follow-up did not produce different STL bytes.";
+        if (ReadClosedSolid(original, out Vector3[]? before) is { } beforeError) return "Original: " + beforeError;
+        if (ReadClosedSolid(revision, out Vector3[]? after) is { } afterError) return "Revision: " + afterError;
+        var a = Measure(before!);
+        var b = Measure(after!);
+        if (Math.Abs(a.MinZ) > .001f || Math.Abs(b.MinZ) > .001f || a.BedArea < 20 || b.BedArea < 20
+            || Math.Abs(a.Size.X - originalWidth) > .01f || Math.Abs(b.Size.X - newWidth) > .01f
+            || Math.Abs(a.Size.Y - b.Size.Y) > .01f || Math.Abs(a.Size.Z - b.Size.Z) > .15f)
+            return "The separate revision changed an unrequested dimension or did not retain the flat base.";
+        foreach (var (center, diameter) in holes)
+            foreach (var direction in new[] { Vector2.UnitX, -Vector2.UnitX, Vector2.UnitY, -Vector2.UnitY })
+            {
+                var jitter = new Vector2(.03f, .04f);
+                Vector2 inside = center + direction * (diameter * .5f - .3f) + jitter;
+                Vector2 outside = center + direction * (diameter * .5f + .4f) + jitter;
+                if (!ThroughRay(before!, inside) || !ThroughRay(after!, inside)
+                    || ThroughRay(before!, outside) || ThroughRay(after!, outside))
+                    return "A retained hole no longer matches the original opening and surrounding stock at the same position.";
+            }
+        return null;
+    }
+
     private static (Vector3 Size, float MinZ, double BedArea) Measure(Vector3[] vertices)
     {
         Vector3 min = vertices[0], max = vertices[0];
