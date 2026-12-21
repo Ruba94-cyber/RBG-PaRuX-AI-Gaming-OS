@@ -625,6 +625,30 @@ internal static class StoryNarrationWav
         return new(peak, extrema, pcm.Frames, pcm.Rate, first < 0 ? null : (first, end));
     }
 
+    internal static async Task<FileStream> HoldVerifiedEditSourceAsync(string folder,
+        StoryNarrationReceipt receipt, CancellationToken ct)
+    {
+        if (!IsReceipt(receipt)) throw Invalid();
+        string path = ManagedFile(folder, receipt.AssetId);
+        FileStream held = OpenOrdinaryWindowsStageRead(path);
+        try
+        {
+            if (held.Length != receipt.SizeBytes
+                || !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(held, ct), Convert.FromHexString(receipt.Sha256)))
+                throw Invalid();
+            DocumentFileIntake.VerifyWindowsHandle(held.SafeFileHandle, path);
+            return held;
+        }
+        catch
+        {
+            await held.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal static void VerifyHeldEditSource(string folder, StoryNarrationReceipt receipt, FileStream held) =>
+        DocumentFileIntake.VerifyWindowsHandle(held.SafeFileHandle, ManagedFile(folder, receipt.AssetId));
+
     internal static async Task<byte[]> ReadVerifiedAsync(string managedRoot, StoryNarrationReceipt receipt, CancellationToken ct)
     {
         if (!IsReceipt(receipt)) throw Invalid();

@@ -3005,6 +3005,35 @@ internal static class ChatCharacterReferencePolicy
         return marker?.CharacterStoryNarration is { } receipt ? new(marker, receipt) : null;
     }
 
+    internal sealed record NarrationEditIdentity(NarrationTarget Target, string? BoardActivation,
+        int Ordinal, string? MarkerId, StoryNarrationReceipt Receipt);
+
+    internal static NarrationEditIdentity? CaptureNarrationEditIdentity(Conversation chat, NarrationTarget target)
+    {
+        if (chat.IsIncognito || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+            || chat.Messages.Count > 10_000 || HasActiveStoryJobs(chat)
+            || ReadStoryboard(chat) is not { } board || board.ScopeId != target.ScopeId
+            || ActiveNarration(chat, target) is not { CharacterStoryNarration: { } receipt } marker
+            || marker.IsError || marker.IsStreaming || marker.SwitchedToUncensored || marker.TextInterruption is not null
+            || marker.CharacterReferenceOwnerId != chat.Id
+            || marker.MessageId is { } id && (!LocalStoryboardRenderArchive.IsCanonicalId(id)
+                || chat.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) != 1)
+            || chat.Messages.Any(row => string.Equals(row.CharacterStoryNarration?.AssetId, receipt.AssetId,
+                StringComparison.OrdinalIgnoreCase) && (row.CharacterStoryNarration != receipt
+                    || row.CharacterStoryScopeId != target.ScopeId || row.CharacterStorySceneId != target.RevisionId))
+            || chat.Messages.Any(row => !ReferenceEquals(row, marker)
+                && string.Equals(row.CharacterStorySceneId, target.RevisionId, StringComparison.OrdinalIgnoreCase)
+                && (row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear)
+                && (row.CharacterStoryScopeId != target.ScopeId || row.CharacterStorySceneId != target.RevisionId
+                    || row.CharacterReferenceOwnerId != chat.Id || row.Role != "assistant" || row.IsError
+                    || row.IsStreaming || row.SwitchedToUncensored || row.TextInterruption is not null
+                    || row.CharacterReferenceAction == StoryNarration && !StoryNarrationWav.IsReceipt(row.CharacterStoryNarration)
+                    || row.CharacterReferenceAction == StoryNarrationClear && row.CharacterStoryNarration is not null
+                    || row.CharacterReferenceAction is not (StoryNarration or StoryNarrationClear)))) return null;
+
+        return new(target, board.ReopenedById, chat.Messages.IndexOf(marker), marker.MessageId, receipt);
+    }
+
     internal sealed record NarrationGain(NarrationTarget Target, NarrationReplacement Replacement,
         int Number, int Percent, ChatMessage Pin, string Digest);
 

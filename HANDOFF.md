@@ -1,3 +1,9 @@
+## 2026-12-21 — Commit existing narration edits only against the exact saved scene
+
+The four existing pure PCM edit paths capture the exact saved scene and retained source receipt, use the existing create-only held output and then an exact SQLite compare-and-save with no pending render. A stale/retired edit does not write a fallback notice to history or sync anything. Existing ordinary opt-in paired sync runs only after a positively committed and still-current immutable snapshot; restore, generation and picker unchanged. 63/63 portable including 11 actual SQLite controls and seven actual sync dispatch checks with inert transport; current snapshot is rechecked before attachment preparation, after the await and immediately before the existing send; unguarded prior generic save reproduces replacement of the active history containing the newer turn, without establishing permanent deletion. Five sources parse. Native Windows file/dialog, paired sync and playback/export: NOT RUN.
+
+Integration parent 2c20047a.
+
 ## 2026-12-21 — Review literal line differences between two returned document excerpts
 
 The bounded local action deterministically aligns literal lines from the exact selected returned excerpts, scopes line numbers to A/B, discloses newline normalization, and limits displayed changes with remaining count. Clipped/invalid/over-limit inputs refuse; changed selection retires the result. Actual ordinary synthetic file indexing and SQLite-to-returned passages are covered, including after originals removed. 83/83 linked after separate inherited fixture alignment; actual extracted UI 11/11 vs 2/11 prior, four syntax clean. Native WinUI/Office/RAG inference/full test suite: NOT RUN.

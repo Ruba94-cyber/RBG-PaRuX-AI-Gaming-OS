@@ -255,7 +255,7 @@ public sealed partial class ChatSession
             || ChatCharacterReferencePolicy.CaptureNarrationReplacement(owner, target) is not { } prior)
         {
             RecordStoryNotice(T("Choose a saved scene with current local narration, outside Gaming Mode and after other scene work stops.",
-                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true, persist: false);
             return;
         }
         await SaveStoryNarrationAsync(owner, target, generated: false, token =>
@@ -270,7 +270,7 @@ public sealed partial class ChatSession
         if (GamingManager.Current.IsActive || ChatCharacterReferencePolicy.CaptureNarrationGain(owner, scene, percent) is not { } gain)
         {
             RecordStoryNotice(T("Choose a saved scene with current local narration, outside Gaming Mode and after other scene work stops.",
-                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true, persist: false);
             return;
         }
         await SaveStoryNarrationAsync(owner, gain.Target, generated: false, token =>
@@ -285,7 +285,7 @@ public sealed partial class ChatSession
         if (GamingManager.Current.IsActive || ChatCharacterReferencePolicy.CaptureNarrationDelay(owner, scene, milliseconds) is not { } delay)
         {
             RecordStoryNotice(T("Choose a saved scene with current local narration, outside Gaming Mode and after other scene work stops.",
-                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true, persist: false);
             return;
         }
         long visit = ConversationRevision;
@@ -315,7 +315,7 @@ public sealed partial class ChatSession
         long visit = ConversationRevision;
         bool StillOwnsIntake() => ownsIntake is null || (!pickerToken.IsCancellationRequested && ownsIntake());
         bool CanReport() => ReferenceEquals(owner, Conversation) && StillOwnsIntake()
-            && (copy is null || visit == ConversationRevision);
+            && (copy is null && !editExistingPcm || visit == ConversationRevision);
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation) && StillOwnsIntake()
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
             && (copy is null || (copy.Destination == target && visit == ConversationRevision && !gaming.IsActive
@@ -323,6 +323,24 @@ public sealed partial class ChatSession
             && (gain is null || (gain.Target == target && ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, gaming.IsActive)))
             && (!fenceReplacement || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming.IsActive, replacement));
         if (IsBusy || _characterIntake || !StillOwnsScene()) return;
+        ChatCharacterReferencePolicy.NarrationEditIdentity? pcmEdit = null;
+        HistoryStore.NamedStoryboardCheckpoint? pcmCheckpoint = null;
+        if (editExistingPcm)
+        {
+            pcmEdit = ChatCharacterReferencePolicy.CaptureNarrationEditIdentity(owner, target);
+            if (pcmEdit is null || replacement is null || pcmEdit.Receipt != replacement.Receipt
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } exactSaved
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exactSaved)
+                || ChatCharacterReferencePolicy.CaptureNarrationEditIdentity(exactSaved.Conversation, target) != pcmEdit
+                || !StillOwnsScene())
+            {
+                if (CanReport()) RecordStoryNotice(T("The current saved narration could not be confirmed. No edit was saved.",
+                    "Non è stato possibile confermare la narrazione salvata. Nessuna modifica è stata salvata."),
+                    error: true, persist: false);
+                return;
+            }
+            pcmCheckpoint = exactSaved;
+        }
         using var cts = ownsIntake is null ? new CancellationTokenSource() : CancellationTokenSource.CreateLinkedTokenSource(pickerToken);
         _cts = cts;
         IsBusy = true;
@@ -355,27 +373,6 @@ public sealed partial class ChatSession
                 if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             }
             string directory = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, target);
-            var saved = await StoryNarrationWav.SaveAsync(directory, audio, cts.Token);
-            pendingPath = saved.FullPath;
-            if (replacement is not null || copy is not null)
-                await StoryNarrationWav.ReadVerifiedAsync(directory, saved.Receipt, cts.Token);
-            if (copy is not null)
-            {
-                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
-                await StoryNarrationWav.VerifyCopySourceAsync(StoryNarrationRoot, owner, copy, cts.Token);
-            }
-            else if (gain is not null)
-            {
-                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
-                await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token);
-            }
-            else if (rangeEdit && replacement is not null)
-            {
-                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
-                await StoryNarrationWav.VerifyEditSourceAsync(StoryNarrationRoot, owner, target, replacement, cts.Token);
-            }
-            cts.Token.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
             string notice = gain is not null
                 ? T($"Narration reduced to {gain.Percent}% of its previous level. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
@@ -401,6 +398,27 @@ public sealed partial class ChatSession
                 : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
                     $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
             if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
+            if (editExistingPcm)
+            {
+                if (pcmEdit is not { } edit || pcmCheckpoint is not { } checkpoint) return;
+                if (!await CommitExactStoryboardPcmEditAsync(owner, visit, edit, checkpoint, directory, audio, notice,
+                        () => ReferenceEquals(_cts, cts) && !cts.IsCancellationRequested && StillOwnsScene(), cts.Token)
+                    && CanReport())
+                    RecordStoryNotice(T("The narration edit was not saved. The original WAV was left unchanged.",
+                        "La modifica non è stata salvata. Il WAV originale non è stato modificato."), error: true, persist: false);
+                return;
+            }
+            var saved = await StoryNarrationWav.SaveAsync(directory, audio, cts.Token);
+            pendingPath = saved.FullPath;
+            if (replacement is not null || copy is not null)
+                await StoryNarrationWav.ReadVerifiedAsync(directory, saved.Receipt, cts.Token);
+            if (copy is not null)
+            {
+                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
+                await StoryNarrationWav.VerifyCopySourceAsync(StoryNarrationRoot, owner, copy, cts.Token);
+            }
+            cts.Token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain,
                 ownsIntake: generated || copy is not null ? StillOwnsScene : ownsIntake is null ? null : StillOwnsIntake,
                 generatedCheckpoint: generatedCheckpoint))
@@ -408,7 +426,7 @@ public sealed partial class ChatSession
                 if (CanReport())
                     RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                         "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true,
-                        persist: !generated);
+                        persist: !generated && !editExistingPcm);
                 return;
             }
             pendingPath = null;
@@ -422,7 +440,7 @@ public sealed partial class ChatSession
                     : silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
                     : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
                     ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
-                    : T("Narration attachment stopped.", "Associazione della narrazione interrotta."), persist: !generated);
+                    : T("Narration attachment stopped.", "Associazione della narrazione interrotta."), persist: !generated && !editExistingPcm);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException
             or UnauthorizedAccessException or System.Security.SecurityException or LocalAiException
@@ -449,7 +467,7 @@ public sealed partial class ChatSession
                     ? T("Could not produce a local narration of at most 20 seconds. Check the offline voice is installed, or try a shorter line.",
                         "Non è stato possibile generare una narrazione locale di massimo 20 secondi. Verifica che la voce offline sia installata o prova un testo più breve.")
                     : T("Choose a local WAV in your profile: 16-bit PCM, 1 or 2 channels, 16/24/44.1/48 kHz, at most 20 seconds.",
-                        "Scegli un WAV locale nel tuo profilo: PCM a 16 bit, 1 o 2 canali, 16/24/44,1/48 kHz, al massimo 20 secondi."), error: true, persist: !generated);
+                        "Scegli un WAV locale nel tuo profilo: PCM a 16 bit, 1 o 2 canali, 16/24/44,1/48 kHz, al massimo 20 secondi."), error: true, persist: !generated && !editExistingPcm);
         }
         finally
         {
@@ -464,6 +482,64 @@ public sealed partial class ChatSession
                 RaiseState();
             }
         }
+    }
+
+    private async Task<bool> CommitExactStoryboardPcmEditAsync(Conversation owner, long visit,
+        ChatCharacterReferencePolicy.NarrationEditIdentity edit, HistoryStore.NamedStoryboardCheckpoint checkpoint,
+        string directory, StoryNarrationWav.Audio audio, string notice, Func<bool> ownsEdit, CancellationToken ct)
+    {
+        bool Owns() => !ct.IsCancellationRequested && ownsEdit() && ConversationRevision == visit
+            && ReferenceEquals(owner, Conversation) && !GamingManager.Current.IsActive
+            && ChatCharacterReferencePolicy.CaptureNarrationEditIdentity(owner, edit.Target) == edit;
+        if (!Owns()) return false;
+        using var prior = await StoryNarrationWav.HoldVerifiedEditSourceAsync(directory, edit.Receipt, ct);
+        if (!Owns()) return false;
+        var proof = new ChatWavNarrationHandoff.Wave(
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(audio.Bytes)), audio.Bytes.Length,
+            audio.Frames, audio.Rate, audio.Channels);
+        ChatMessage? published = null;
+        var deferSync = new HistoryStore.DeferredConversationSync();
+        bool saved = await StoryNarrationWav.CommitReviewedWaveCopyAsync(directory, audio, proof, Owns, receipt =>
+        {
+            lock (_persistGate)
+            {
+                if (!Owns()) return false;
+                StoryNarrationWav.VerifyHeldEditSource(directory, edit.Receipt, prior);
+                var marker = new ChatMessage
+                {
+                    Role = "assistant", MessageId = Guid.NewGuid().ToString("N"), Content = notice,
+                    CharacterReferenceAction = ChatCharacterReferencePolicy.StoryNarration,
+                    CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = edit.Target.ScopeId,
+                    CharacterStorySceneId = edit.Target.RevisionId, CharacterStoryNarration = receipt
+                };
+                if (HistoryStore.SaveExactStoryboardPcmEdit(owner, checkpoint, edit, proof, marker, Owns, deferSync) is not { } committed)
+                    return false;
+                owner.Messages.Add(marker);
+                owner.UpdatedUtc = committed.UpdatedUtc;
+                owner.Branches = committed.Branches;
+                published = marker;
+                return true;
+            }
+        }, ct);
+        if (saved && published is not null)
+        {
+            // The exact history is already committed and the WAV's writing handle is closed.
+            // Keep the existing ordinary opt-in sync, never sending a replaced snapshot.
+            try
+            {
+                if (deferSync.Saved is { } snapshot)
+                {
+                    bool MaySync() => ReferenceEquals(owner, Conversation) && ConversationRevision == visit
+                        && !owner.IsIncognito && !GamingManager.Current.IsActive
+                        && HistoryStore.MatchesDeferredStoryboardExport(snapshot);
+                    if (MaySync()) _ = ConversationSyncClient.Current.PushAsync(snapshot, MaySync);
+                }
+            }
+            catch (Exception) { } // Paired transport is best effort, not part of local success.
+            try { MessageAdded?.Invoke(published); ConversationPersisted?.Invoke(); }
+            catch (Exception) { } // An unrelated listener cannot undo the linked copy.
+        }
+        return saved;
     }
 
     internal Task<StoryNarrationWav.Audio> ReadStorySpeechValidationSampleAsync(Conversation owner,

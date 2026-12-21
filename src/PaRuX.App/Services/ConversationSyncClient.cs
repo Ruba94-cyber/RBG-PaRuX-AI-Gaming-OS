@@ -25,9 +25,11 @@ namespace PaRuX.Services
         public static ConversationSyncClient Current { get; } = new ConversationSyncClient();
         private ConversationSyncClient() { }
 
-        public async Task PushAsync(Conversation conversation)
+        public Task PushAsync(Conversation conversation) => PushAsync(conversation, isCurrent: null);
+
+        internal async Task PushAsync(Conversation conversation, Func<bool>? isCurrent)
         {
-            if (conversation == null || !DesktopChatWireHistory.IsShareable(conversation)) return;
+            if (conversation == null || !DesktopChatWireHistory.IsShareable(conversation) || isCurrent?.Invoke() == false) return;
 
             // The local HistoryStore write already succeeded before PushAsync is scheduled. Any
             // assistant-owned files in that persisted conversation are therefore safe to catalog
@@ -44,6 +46,9 @@ namespace PaRuX.Services
                 Log.Write("ConversationSyncClient artifact capture skipped (non-fatal): " + ex.Message);
             }
 
+            // A reviewed caller can lose exact custody while ordinary artifact
+            // capture is suspended. Nothing after that await inherits custody.
+            if (isCurrent?.Invoke() == false) return;
             try
             {
                 ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
@@ -60,7 +65,9 @@ namespace PaRuX.Services
                     Content = JsonContent.Create(request)
                 };
                 req.Headers.Add("X-PaRuX-Token", server.Token);
+                if (isCurrent?.Invoke() == false) return;
                 using HttpResponseMessage response = await Http.SendAsync(req).ConfigureAwait(false);
+                if (isCurrent?.Invoke() == false) return;
                 if (!response.IsSuccessStatusCode)
                     Log.Write("ConversationSyncClient.PushAsync: server rejected the push (" + (int)response.StatusCode + ").");
             }
