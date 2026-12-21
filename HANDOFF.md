@@ -1,3 +1,9 @@
+## 2026-12-21 — Show existing Corporate Operator controls after confirmed sign-in
+
+The optional two-second own-role read uses only the exact existing live capability, same attested peer and current visible visit. Only confirmed Operator reveals already authorized offline/history controls; explicit Role check supersedes pending presentation, and an unavailable role retains the confirmed login. Existing keyboard focus, Viewer authority and permissions remain. Actual source-linked role/visit callbacks with inert peer: 15/15 vs 1/15. Whole sources syntax pass. Actual Windows named-account sign-in, WinUI and DPAPI: NOT RUN.
+
+Integration parent 09670880.
+
 ## 2026-12-21 — Confirm the exact stored proof after a successful manual model recommendation
 
 The actual confirmation requires both the normal matching response and an exact read of the same captured challenger/reference/dispatch witness used for explicit ambiguous-outcome review. A failed, stale, unavailable or changed proof stays unconfirmed. There is no replay, activation claim, download, routing or new authority. Managed source-linked and existing persisted observer tests: 104/104; prior inherited 98/98 and six adapted exact-old false-commit controls reproduced. Three sources parse; native WinUI, Windows socket, model and GPU: NOT RUN.

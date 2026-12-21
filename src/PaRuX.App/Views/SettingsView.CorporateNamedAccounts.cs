@@ -58,10 +58,14 @@ public sealed partial class SettingsView
         internal string Capability { get; } = capability;
         internal Action? CloseHistory { get; set; }
         internal bool OperatorHint { get; set; } // Presentation only; Core always checks the live role.
+        internal object? InitialRoleReview { get; set; } = new();
+        internal Action? RefreshRoleControls { get; set; }
         internal bool EmbeddingCheckActive { get; set; } // Allows the exact account to sign out while its check is pending.
 
         internal void RetireOperations()
         {
+            InitialRoleReview = null;
+            RefreshRoleControls = null;
             try { _operations.Cancel(); }
             catch (AggregateException) { } // A retired UI callback cannot retain the named account card.
             finally { _operations.Dispose(); }
@@ -264,22 +268,34 @@ public sealed partial class SettingsView
                 end.Click += async (_, _) => await CheckOrEndNamedSessionAsync(button, status, Owns, session, end: true,
                     RefreshNamedSessionControls);
                 sessionControls.Children.Add(access);
-                if (session.OperatorHint)
+                var roleControls = new StackPanel { Visibility = Visibility.Collapsed };
+                sessionControls.Children.Add(roleControls);
+                sessionControls.Children.Add(check);
+                sessionControls.Children.Add(end);
+                void RefreshRoleControls()
                 {
+                    if (!Owns() || !ReferenceEquals(_namedDesktopSession, session)
+                        || !sessionControls.Children.Contains(roleControls)) return;
+                    // Keep the existing session controls (and their keyboard
+                    // focus) in place while the optional role read completes.
+                    roleControls.Children.Clear();
+                    roleControls.Visibility = Visibility.Collapsed;
+                    if (!session.OperatorHint) return;
                     var history = new Button { Content = T("Review my security history", "Verifica la mia cronologia di sicurezza") };
                     history.Click += async (_, _) => await ShowOwnNamedSecurityHistoryAsync(button, status, VisibleRoot, Owns,
                         session, RefreshNamedSessionControls);
-                    sessionControls.Children.Add(history);
+                    roleControls.Children.Add(history);
                     var asset = new Button { Content = T("Check offline MiniLM model file", "Controlla il file offline del modello MiniLM") };
                     asset.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot, Owns, session);
-                    sessionControls.Children.Add(asset);
+                    roleControls.Children.Add(asset);
                     var starter = new Button { Content = T("Check offline Chat fallback", "Controlla il modello di riserva offline per la chat") };
                     starter.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot,
                         Owns, session, chatStarter: true);
-                    sessionControls.Children.Add(starter);
+                    roleControls.Children.Add(starter);
+                    roleControls.Visibility = Visibility.Visible;
                 }
-                sessionControls.Children.Add(check);
-                sessionControls.Children.Add(end);
+                session.RefreshRoleControls = RefreshRoleControls;
+                RefreshRoleControls();
             }
             foreach (CorporateNamedAccountRow account in review.Accounts)
             {
@@ -391,9 +407,11 @@ public sealed partial class SettingsView
                 status.Text = NamedSignInUnavailable();
                 return;
             }
-            _namedDesktopSession = new(visit, peer, capability);
-            status.Text = T("Named sign-in confirmed on this card.", "Login nominativo confermato in questa scheda.");
+            var session = _namedDesktopSession = new(visit, peer, capability);
+            string confirmed = T("Named sign-in confirmed on this card.", "Login nominativo confermato in questa scheda.");
+            status.Text = confirmed;
             renderSession();
+            _ = ReadInitialNamedRoleAsync(status, owns, session, confirmed);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -406,12 +424,58 @@ public sealed partial class SettingsView
         }
     }
 
+    private async Task ReadInitialNamedRoleAsync(TextBlock status, Func<bool> owns,
+        NamedDesktopSession session, string confirmed)
+    {
+        if (session.InitialRoleReview is not { } review) return;
+        bool Current() => owns() && ReferenceEquals(_namedDesktopSession, session)
+            && !session.Visit.Token.IsCancellationRequested && ReferenceEquals(session.InitialRoleReview, review)
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer && owns();
+        void ExplainUnconfirmed()
+        {
+            if (Current() && string.Equals(status.Text, confirmed, StringComparison.Ordinal))
+                status.Text = T("Named sign-in confirmed. Use Show my current role to verify the role when ready.",
+                    "Login nominativo confermato. Usa Mostra il mio ruolo attuale per verificare il ruolo.");
+        }
+        try
+        {
+            if (!Current()) return;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(session.OperationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            var access = await OwnerRecordsClient.Current.ReadNamedHumanOwnAccessAtPeerAsync(session.Peer,
+                session.Capability, timeout.Token);
+            if (!Current()) return;
+            if (timeout.IsCancellationRequested || !access.IsDisplayable()
+                || access.State != CorporateNamedHumanOwnAccess.Confirmed)
+            {
+                ExplainUnconfirmed();
+                return;
+            }
+            if (access.Role == CorporateNamedAccountReview.Operator)
+            {
+                session.OperatorHint = true;
+                session.RefreshRoleControls?.Invoke();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Optional initial metadata only. It never retires a confirmed
+            // sign-in, supplies a role from the owner list, or retries the read.
+            ExplainUnconfirmed();
+        }
+        finally
+        {
+            if (ReferenceEquals(session.InitialRoleReview, review)) session.InitialRoleReview = null;
+        }
+    }
+
     private async Task ShowOwnNamedAccessAsync(Button refresh, TextBlock status, Func<bool> owns,
         NamedDesktopSession session, Action renderSession)
     {
         bool OwnsSession() => owns() && ReferenceEquals(_namedDesktopSession, session) && !session.Visit.Token.IsCancellationRequested;
         bool OnPeer() => PaRuXServerController.TryReadReviewedCoreIdentity() == session.Peer;
         if (!refresh.IsEnabled || !OwnsSession()) return;
+        session.InitialRoleReview = null; // An explicit read supersedes presentation from initial hydration.
         refresh.IsEnabled = false;
         try
         {
