@@ -1,3 +1,9 @@
+## 2026-12-21 — Continue long Android Incognito chats within the private request limit
+
+Portable verification passed 22 Kotlin JUnit tests, five actual extracted Send checks and six cross-wire checks against unchanged Core admission. The exact predecessor had 17 inherited Kotlin controls; its oversized count and byte requests are rejected as 400 and 413. Current exact limits forward once to inert Core; unpaired still refuses. Five Kotlin syntax and two resource XML checks passed. No APK, Compose platform lifecycle, real device, paired Windows, model or live request was run.
+
+Integration parent 561ade36.
+
 ## 2026-12-21 — Defer passive media-assistant release when foreground work arrives
 
 Portable checks passed 137/137, versus 133/137 on the exact prior, using the actual coordinator and idle service with inert hooks. Four regressions cover queued or cancelled foreground arrival during cache release, arrival at the final retained-handle gate, and a writer completing during the retry interval. Native Windows, Gaming, process stop and VRAM measurements were NOT RUN.

@@ -78,7 +78,7 @@ sealed interface ChatStreamEvent {
 class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: String) {
 
     companion object {
-        private const val PROJECT_SCOPE_PARAMETER = "__parux_project_scope"
+        internal const val PROJECT_SCOPE_PARAMETER = "__parux_project_scope"
         private const val MAX_ERROR_BODY_BYTES = 16L * 1024
     }
 
@@ -92,22 +92,10 @@ class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: S
     ): Request {
         // Never translate a private media turn to a saved/public operation.
         require(!incognito || request.model == "local-default" && request.messages.all { it.images.isEmpty() })
-        val base = PaRuXHttpClient.json
-            .encodeToJsonElement(ChatCompletionRequest.serializer(), request)
-            .jsonObject
-        val fields = base.toMutableMap()
-        if (incognito) {
-            fields.remove("skillId")
-            fields["incognito"] = JsonPrimitive(true)
-            fields["includeConversationHistory"] = JsonPrimitive(false)
-        }
-        conversationId?.takeUnless { incognito }?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            fields["conversationId"] = JsonPrimitive(it)
-        }
-        projectId?.takeUnless { incognito }?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            fields["skillParameters"] = JsonObject(mapOf(PROJECT_SCOPE_PARAMETER to JsonPrimitive(it)))
-        }
-        val jsonBody = JsonObject(fields).toString().toRequestBody("application/json".toMediaType())
+        val jsonBody = encodeChatRequest(request, conversationId, projectId, incognito)
+            .toRequestBody("application/json".toMediaType())
+        if (incognito) require(request.messages.size <= IncognitoTextWindow.MaximumMessages &&
+            jsonBody.contentLength() <= IncognitoTextWindow.MaximumBodyBytes)
         // A private turn may already have reached local inference. Do not let
         // OkHttp replay its text after an ambiguous failure or HTTP follow-up.
         val body = if (incognito) object : RequestBody() {

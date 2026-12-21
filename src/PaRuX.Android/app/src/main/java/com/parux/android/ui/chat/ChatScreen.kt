@@ -269,6 +269,10 @@ internal fun ChatScreen(viewModel: ChatViewModel, privateChatWindow: AndroidPriv
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
+                if (privateChatVisible && state.privateContextOmitted)
+                    Text(stringResource(R.string.chat_incognito_context_omitted),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall)
                 if (privateLaneCurrent && windowAdmitted == false)
                     Text(stringResource(R.string.chat_incognito_window_unavailable),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),

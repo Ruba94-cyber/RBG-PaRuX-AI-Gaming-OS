@@ -8,6 +8,7 @@ import com.parux.android.core.AppContainer
 import com.parux.android.core.network.ChatCompletionMessage
 import com.parux.android.core.network.ChatCompletionRequest
 import com.parux.android.core.network.ChatImageContent
+import com.parux.android.core.network.IncognitoTextWindow
 import com.parux.android.core.network.ChatModelRoutingClient
 import com.parux.android.core.network.ChatRoutingPreference
 import com.parux.android.core.network.ChatStreamClient
@@ -48,6 +49,7 @@ data class ChatUiState(
     val isStreaming: Boolean = false,
     /** Incognito transcript stays in this screen session; inference runs on the paired Core. */
     val incognito: Boolean = false,
+    val privateContextOmitted: Boolean = false,
     // Null while private; a new marker on return retires callbacks from the earlier ordinary visit.
     internal val sharedRoutingVisit: Any? = if (incognito) null else Any(),
     // Exact current publication only, so the screen can withhold an old
@@ -195,7 +197,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     if (retiredOrdinaryVisit) allowInitialProjectChoice = false
                     val current = _state.value
                     _state.value = current.withoutMediaReview().copy(
-                        current = UiConversation(), sharedRoutingVisit = if (current.incognito) null else Any(),
+                        current = UiConversation(), privateContextOmitted = false, sharedRoutingVisit = if (current.incognito) null else Any(),
                         ordinaryDisplayClient = displayClient,
                         privateDisplayVisit = if (current.incognito && (client == null || route?.client === client))
                             ChatPrivateDisplayVisit(client) else null,
@@ -520,7 +522,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         historyOpenJob?.cancel()
         retireMediaReview()
         if (_state.value.voiceModeEnabled) stopVoiceMode()
-        _state.value = _state.value.withoutMediaReview().copy(current = UiConversation(), attachmentComposerVisit = Any())
+        _state.value = _state.value.withoutMediaReview().copy(current = UiConversation(), privateContextOmitted = false, attachmentComposerVisit = Any())
     }
 
     /** Switching modes always starts a fresh conversation so a saved chat never becomes incognito (or vice versa) mid-way. */
@@ -533,7 +535,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val client = if (enabled) container.client.value else null
         val privateDisplayVisit = if (enabled && (client == null || container.ownsCurrentClient(client)))
             ChatPrivateDisplayVisit(client) else null
-        _state.value = _state.value.withoutMediaReview().copy(incognito = enabled,
+        _state.value = _state.value.withoutMediaReview().copy(incognito = enabled, privateContextOmitted = false,
             privateDisplayVisit = privateDisplayVisit, sharedRoutingVisit = if (enabled) null else Any(),
             modelRoutingClient = null,
             current = UiConversation(), attachmentComposerVisit = Any(), errorMessage = null,
@@ -886,16 +888,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_not_connected))
             return false
         }
+        val privateWindow = if (admitted.incognito) {
+            val fitted = if (text.length > IncognitoTextWindow.MaximumBodyBytes) null else {
+                val instruction = RouterService.systemPrompt(RouterService.classify(text))
+                val history = admitted.current.messagesForModel().map {
+                    ChatCompletionMessage(it.role, it.content,
+                        images = it.imageAttachment?.let { image ->
+                            listOf(ChatImageContent(image.fileName, image.mediaType, image.base64Data))
+                        } ?: emptyList())
+                }
+                IncognitoTextWindow.prepare(instruction, history, text)
+            }
+            fitted ?: run {
+                _state.value = admitted.copy(errorMessage = container.appContext.getString(R.string.chat_incognito_context_too_large))
+                return false
+            }
+        } else null
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         chatJob?.cancel()
         chatJob = viewModelScope.launch {
             val current = _state.value
             if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch
+            if (admitted.incognito && (current.current !== admitted.current ||
+                current.privateDisplayVisit !== admitted.privateDisplayVisit)) return@launch
             if (pickedAttachment != null && !ownsAttachmentPickerScope(pickedAttachment)) return@launch
             if (regeneration != null && regeneration.currentPrompt(current, currentPairedRoutingClient()) == null)
                 return@launch
             runChatTurn(text, image, oneShotSkillId,
-                expectedClient = client, expectedOrdinaryVisit = ordinaryVisit, regeneration = regeneration)
+                expectedClient = client, expectedOrdinaryVisit = ordinaryVisit, regeneration = regeneration,
+                privateWindow = privateWindow)
         }
         return true
     }
@@ -1057,6 +1078,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         regeneration: ChatRegenerateScope? = null,
         expectedVoiceVisit: ChatLiveVoiceVisit<PaRuXHttpClient.AuthenticatedClient>? = null,
         expectedOrdinaryVisit: ChatOrdinaryPairingVisit.Visit? = null,
+        privateWindow: IncognitoTextWindow? = null,
     ): String? {
         if (text.isBlank() && image == null) return null
         val client = currentPairedRoutingClient() ?: return null
@@ -1079,14 +1101,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val ordinaryVisit = expectedOrdinaryVisit ?: ordinaryPairedVisit.capture(ordinaryRoute)
         if (!incognito && (ordinaryRoute?.client !== client || !ordinaryPairedVisit.admits(ordinaryVisit, ordinaryRoute)))
             return null
-        if (incognito && (image != null || !privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client))
+        if (incognito && (privateWindow == null || image != null || !privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client))
             return null
         val userMessage = UiMessage(role = "user", content = text, route = RouterService.label(route), imageAttachment = image)
         val assistantMessage = UiMessage(role = "assistant", content = "", isStreaming = true)
         val conversation = previous.copy(messages = previous.messages + userMessage + assistantMessage, updatedUtc = Instant.now().toString())
-        _state.value = _state.value.copy(current = conversation, isStreaming = true, errorMessage = null)
+        _state.value = _state.value.copy(current = conversation, isStreaming = true, errorMessage = null,
+            privateContextOmitted = incognito && privateWindow?.omittedEarlierPairs == true)
 
-        val wireMessages = buildList {
+        val wireMessages = if (incognito) mutableListOf() else buildList {
             var system = RouterService.systemPrompt(route)
             if (!additionalSystemPrompt.isNullOrBlank()) system = if (system.isNullOrBlank()) additionalSystemPrompt else system + "\n\n" + additionalSystemPrompt
             system?.takeIf { it.isNotBlank() }?.let { add(ChatCompletionMessage(role = "system", content = it)) }
@@ -1181,7 +1204,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                 return null
             }
-            val request = ChatCompletionRequest(
+            val request = if (incognito) checkNotNull(privateWindow).request else ChatCompletionRequest(
                 model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId)
             val turnContext = currentCoroutineContext()
             val events = sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
