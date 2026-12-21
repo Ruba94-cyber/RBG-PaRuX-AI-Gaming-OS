@@ -163,6 +163,75 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData("hardware_changed", false, "verified device profile differs")]
+    [InlineData("hardware_changed", true, "profilo verificato del dispositivo")]
+    [InlineData("host_attestation_unavailable", false, "could not verify the current hardware and runtime")]
+    [InlineData("host_attestation_unavailable", true, "non ha potuto verificare")]
+    [InlineData("runtime_changed", false, "text runtime version differs")]
+    [InlineData("runtime_changed", true, "versione verificata del runtime")]
+    [InlineData("runtime_dependencies_changed", false, "text runtime files differ")]
+    [InlineData("launch_configuration_mismatch", false, "different launch settings")]
+    public void Strict_empty_environment_refusals_explain_actual_mismatch_without_a_winner_or_authority(
+        string diagnostic, bool italian, string expected)
+    {
+        var request = new CandidateUtilityComparisonRequest(new string('a',64), "reviewed.gguf")
+        { ReviewedPublisherSha256 = new string('b',64), ReviewedPublisherSizeBytes = 512 };
+        var reply = new CandidateMeasuredShortlistRead("NoWinner", "comparison_environment_not_exact", [], null, null, null, null)
+        { EnvironmentDiagnostic = diagnostic };
+        string report = ModelDiscoverPolicy.MeasuredShortlistText(reply, [request], DateTimeOffset.UtcNow, italian,
+            out string? review, out bool admitted);
+        Assert.Contains(expected, report, StringComparison.Ordinal);
+        Assert.Contains(italian ? "Nessun vincitore." : "No winner.", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok/s", report, StringComparison.Ordinal);
+        Assert.DoesNotContain(request.ReviewedPublisherSha256!, report, StringComparison.Ordinal);
+        Assert.Null(review);
+        Assert.False(admitted);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("wrong-reason")]
+    [InlineData("missing-request-pin")]
+    [InlineData("same-digest-challengers")]
+    [InlineData("contradictory-rows")]
+    [InlineData("contradictory-date")]
+    [InlineData("contradictory-runtime")]
+    [InlineData("conflicting-recovery")]
+    [InlineData("leader")]
+    public void Environment_diagnostic_cannot_admit_an_unreviewed_or_contradictory_response(string scenario)
+    {
+        var request = new CandidateUtilityComparisonRequest(new string('a',64), "reviewed.gguf")
+        { ReviewedPublisherSha256 = new string('b',64), ReviewedPublisherSizeBytes = 512 };
+        var reply = new CandidateMeasuredShortlistRead("NoWinner", "comparison_environment_not_exact", [], null, null, null, null)
+        { EnvironmentDiagnostic = "hardware_changed" };
+        var now = DateTimeOffset.UtcNow;
+        reply = scenario switch
+        {
+            "unknown" => reply with { EnvironmentDiagnostic = "unknown" },
+            "wrong-reason" => reply with { ReasonCode = "quality_insufficient_runs" },
+            "contradictory-rows" => reply with { Items = [new(new string('c',64), true, 12, now, false)] },
+            "contradictory-date" => reply with { VerifiedUtc = now },
+            "contradictory-runtime" => reply with { HistoricalRuntime = System.Text.Json.JsonSerializer.SerializeToElement(new { backend = "text-cuda", build = 1 }) },
+            "conflicting-recovery" => reply with { EvidenceRecovery = new("challenger", "fresh_quality_runs") },
+            "leader" => reply with { Disposition = "ReviewOnly", ReviewCandidateKey = request.CandidateKey },
+            _ => reply
+        };
+        CandidateUtilityComparisonRequest[] selection = scenario switch
+        {
+            "missing-request-pin" => [request with { ReviewedPublisherSha256 = null }],
+            "same-digest-challengers" => [request,
+                new(new string('d',64), "second.gguf") { ReviewedPublisherSha256 = request.ReviewedPublisherSha256, ReviewedPublisherSizeBytes = 512 }],
+            _ => [request]
+        };
+        string report = ModelDiscoverPolicy.MeasuredShortlistText(reply, selection, now, false, out var leader, out bool admitted);
+        Assert.Contains("Comparable verified evidence is unavailable.", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("verified device profile", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok/s", report, StringComparison.Ordinal);
+        Assert.Null(leader);
+        Assert.False(admitted);
+    }
+
+    [Theory]
     [InlineData("incumbent", false, "active reference model")]
     [InlineData("incumbent", true, "modello di riferimento attivo")]
     [InlineData("challenger", false, "reviewed.gguf")]

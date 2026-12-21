@@ -1,3 +1,9 @@
+## 2026-12-21 — Explain why an exact measured Model Hub comparison remains NoWinner
+
+Existing confirmed launch provenance can explain an exact NoWinner using only bounded labels for settings, hardware profile, runtime, dependency bytes or unavailable verification. This response exposes no identifiers, metrics, scopes or approval. Both reviewed files, current launch, host reobservation, current visit, policy and evidence ledger must survive the existing bounds. Replayed 624 actual Core and linked view-policy cases, including all 594 exact inherited outcomes, plus 30 added diagnostic and stale-view cases. Native Windows, CUDA/Vulkan, actual inference and matched performance: NOT RUN.
+
+Integration parent a04cfb2e.
+
 ## 2026-12-21 — Keep machine-local identity and account state out of Corporate distributions
 
 The Corporate staged producer and exact held archive verification now share the same bounded canonical name policy for known machine-local state, named account vaults, anchors, locks, sidecars and observed staging forms. Reserved member bytes are not opened for member verification; ordinary neighboring assets remain supported. An otherwise correctly bound synthetic archive with a reserved fixture was accepted before and is refused now. Replayed 80 real PowerShell package assertions and five producer/process guard checks. No real account data, signed package, native Windows install or release: NOT RUN.

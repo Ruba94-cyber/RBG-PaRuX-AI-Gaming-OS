@@ -247,6 +247,7 @@ public sealed record CandidateMeasuredShortlistRead(string Disposition, string R
     public string? EvidenceRecoveryChallengerKey { get; init; }
     public IReadOnlyList<CandidateShortlistEvidenceGap>? EvidenceRecoveryItems { get; init; }
     public JsonElement? HistoricalRuntime { get; init; }
+    public string? EnvironmentDiagnostic { get; init; }
 }
 
 /// <summary>
@@ -701,6 +702,35 @@ public static class ModelDiscoverPolicy
             || challengers.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() != challengers.Count
             || challengers.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != challengers.Count)
             return noWinner + unavailable + noChange;
+        if (response.EnvironmentDiagnostic is { } diagnostic)
+        {
+            // Diagnostics may explain only an exactly scoped refusal. Never
+            // combine them with rankings, recovery or a manual review ticket.
+            if (response is not { Disposition: "NoWinner", ReasonCode: "comparison_environment_not_exact",
+                    Items.Count: 0, VerifiedUtc: null, ReviewCandidateKey: null, EvidenceRecovery: null,
+                    EvidenceRecoveryChallengerKey: null, EvidenceRecoveryItems: null, HistoricalRuntime: null,
+                    WorkloadId: null, WorkloadVersion: null }
+                || challengers.Any(item => !SafeShortlistFileName(item.ManagedFileName)
+                    || CandidateUtilityReviewedPublisherPin.FromRequest(item) is null)
+                || challengers.Select(item => item.ReviewedPublisherSha256).Distinct(StringComparer.Ordinal).Count() != challengers.Count)
+                return noWinner + unavailable + noChange;
+            string detail = diagnostic switch
+            {
+                "launch_configuration_mismatch" => Text(" The verified reference is running with different launch settings from the saved evidence.",
+                    " Il riferimento verificato usa impostazioni di avvio diverse da quelle delle prove salvate."),
+                "host_attestation_unavailable" => Text(" PaRuX could not verify the current hardware and runtime. It cannot tell whether the historical setup matches.",
+                    " PaRuX non ha potuto verificare hardware e runtime attuali e non può stabilire se coincidano con quelli delle prove storiche."),
+                "hardware_changed" => Text(" The verified device profile differs from the saved evidence. This includes hardware, driver and system changes.",
+                    " Il profilo verificato del dispositivo è diverso da quello delle prove salvate. Include hardware, driver e sistema."),
+                "runtime_changed" => Text(" The verified text runtime version differs from the one used for the saved evidence.",
+                    " La versione verificata del runtime testuale è diversa da quella usata per le prove salvate."),
+                "runtime_dependencies_changed" => Text(" The verified text runtime files differ from those used for the saved evidence.",
+                    " I file verificati del runtime testuale sono diversi da quelli usati per le prove salvate."),
+                _ => unavailable
+            };
+            return noWinner + detail + noChange;
+        }
+
         if (response.ReasonCode == CandidateShortlistEvidenceGap.CohortReason || response.EvidenceRecoveryItems is not null)
         {
             if (response is not { Disposition: "NoWinner", ReasonCode: CandidateShortlistEvidenceGap.CohortReason,

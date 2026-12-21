@@ -25,6 +25,9 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateMeasuredRuntime? HistoricalRuntime { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? EnvironmentDiagnostic { get; init; }
+
     internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
 
     internal static CandidateMeasuredShortlistResult RefuseWithoutDecode(
@@ -240,8 +243,29 @@ internal sealed partial class CandidateEvidenceService
             CandidateLaunchHost? host = await exactFence.CaptureHostForLaunchAsync(launch, ct).ConfigureAwait(false);
             if (host is null && !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch()))
                 return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
-            if (!CandidateLaunchScope.Check(qualityScope, performanceScope, live, live.ModelPath, host).Admissible)
-                return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
+            CandidateLaunchScopeResult incumbentScope = CandidateLaunchScope.Check(
+                qualityScope, performanceScope, live, live.ModelPath, host);
+            bool comparableHostIdentity = host is not null
+                && HasCanonicalDigest(host.HardwareFingerprint, EvaluationHardwareFingerprint.CurrentPrefix)
+                && HasCanonicalDigest(host.BinaryFingerprint, RuntimeDependencyFingerprint.Prefix);
+            string? environmentDiagnostic = incumbentScope.Outcome switch
+            {
+                CandidateLaunchScopeOutcome.LaunchConfigurationMismatch => "launch_configuration_mismatch",
+                CandidateLaunchScopeOutcome.HostAttestationUnavailable => "host_attestation_unavailable",
+                CandidateLaunchScopeOutcome.HardwareChanged when comparableHostIdentity => "hardware_changed",
+                CandidateLaunchScopeOutcome.RuntimeChanged when comparableHostIdentity => "runtime_changed",
+                CandidateLaunchScopeOutcome.RuntimeDependenciesChanged when comparableHostIdentity => "runtime_dependencies_changed",
+                _ => null
+            };
+            const string environmentRefusal = "comparison_environment_not_exact";
+            if (!incumbentScope.Admissible && environmentDiagnostic is null)
+                return CandidateMeasuredShortlistResult.Refuse(environmentRefusal);
+
+            // Give an explanation for a guarded refusal, not for unverified
+            // metadata. Validate the very same held files and live scope without
+            // asking to plan challengers on an already incompatible reference.
+            CandidateMeasuredShortlistResult Refuse(string reason) =>
+                CandidateMeasuredShortlistResult.Refuse(environmentDiagnostic is not null ? environmentRefusal : reason);
 
             foreach (CandidateEvidenceIdentity identity in identities)
             {
@@ -249,23 +273,23 @@ internal sealed partial class CandidateEvidenceService
                 CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
                     identity.CandidateKey, identity.ManagedFileName, ct).ConfigureAwait(false);
                 if (lease is null)
-                    return CandidateMeasuredShortlistResult.Refuse("installed_candidate_unavailable");
+                    return Refuse("installed_candidate_unavailable");
                 leases.Add(lease);
                 if (!SameIdentity(lease.Identity, identity))
-                    return CandidateMeasuredShortlistResult.Refuse("comparison_identity_changed");
-                if (identity == incumbent) continue;
+                    return Refuse("comparison_identity_changed");
+                if (identity == incumbent || environmentDiagnostic is not null) continue;
                 string path = Path.Combine(_modelsDirectory, identity.ManagedFileName);
                 TextLaunchDescriptorResult plan = await fence.PlanAsync(path, ct).ConfigureAwait(false);
                 if (routingRevision != _readRoutingRevision())
-                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                    return Refuse("comparison_scope_changed");
                 if (!CandidateLaunchScope.Check(qualityScope, performanceScope, plan.Descriptor, path, host).Admissible)
-                    return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
+                    return Refuse("comparison_environment_not_exact");
             }
 
             // Re-attest after hashing all selected files. Do not mix epochs or report the verified subset.
             CandidateLaunchHost? afterHost = await exactFence.CaptureHostForLaunchAsync(launch, ct).ConfigureAwait(false);
             if (host != afterHost || !Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
-                return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                return Refuse("comparison_scope_changed");
             try
             {
                 ct.ThrowIfCancellationRequested();
@@ -274,14 +298,14 @@ internal sealed partial class CandidateEvidenceService
                     || identities.Any(identity => !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
                         || !IsProvenanceSnapshotCurrent(identity) || !HasVerifiedPublisherPin(identity))
                     || !scopeStillCurrent())
-                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                    return Refuse("comparison_scope_changed");
                 if (identities.Skip(1).Any(identity => !IsStandardShortlistChallenger(identity)))
-                    return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
+                    return Refuse("shortlist_requires_standard_candidate");
                 DateTime verifiedUtc = _utcNow();
                 if (verifiedUtc.Kind != DateTimeKind.Utc || verifiedUtc < observed)
-                    return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
+                    return Refuse("measurement_time_inconsistent");
                 if (trending is not null && !trending.IsCurrent(verifiedUtc))
-                    return CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
+                    return Refuse("trending_cohort_changed");
                 // Evidence writers do not take the metadata gate. Recheck the
                 // reviewed comparison inputs after scope and clock reads, while excluding a
                 // writer from the final point-in-time result. Unrelated attempts do not
@@ -293,7 +317,9 @@ internal sealed partial class CandidateEvidenceService
                         || routingRevision != _readRoutingRevision()
                         || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
                         || !IsExactActiveReferenceMapping(incumbent))
-                        return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                        return Refuse("comparison_scope_changed");
+                    if (environmentDiagnostic is not null)
+                        return Refuse(environmentRefusal) with { EnvironmentDiagnostic = environmentDiagnostic };
                     DateTimeOffset verified = verifiedUtc;
                     if (deferredRecovery is not null)
                     {
@@ -324,7 +350,7 @@ internal sealed partial class CandidateEvidenceService
                     {
                         HistoricalRuntime = ReadShortlistHistoricalRuntime(qualityScope, performanceScope, live, host)
                     };
-                }) ?? CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                }) ?? Refuse("comparison_scope_changed");
             }
             finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
         }

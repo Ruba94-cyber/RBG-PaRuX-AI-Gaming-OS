@@ -286,6 +286,33 @@ public sealed class SimpleTrendingReviewTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Current_scope_can_explain_environment_refusal_but_a_retired_review_cannot(bool retired, bool italian)
+    {
+        var (catalog, rows) = Fixture();
+        var review = Assert.IsType<SimpleTrendingReview>(
+            SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        bool current = true;
+        string? summary = await review.CompareAsync(true, () => current, async (requests, token) =>
+        {
+            Assert.NotEmpty(requests);
+            Assert.All(requests, request => Assert.NotNull(request.ReviewedPublisherSha256));
+            await Task.Yield();
+            current = !retired;
+            return new("NoWinner", "comparison_environment_not_exact", [], null, null, null, null)
+            { EnvironmentDiagnostic = "runtime_dependencies_changed" };
+        }, italian, default, _ => throw new InvalidOperationException("No review allowed"), requireAdmittedResult: true);
+        if (retired) Assert.Null(summary);
+        else
+        {
+            Assert.Contains(italian ? "file verificati del runtime" : "verified text runtime files differ", summary);
+            Assert.DoesNotContain("tok/s", summary);
+        }
+    }
+
+    [Theory]
     [InlineData("nonempty")]
     [InlineData("review key")]
     [InlineData("time receipt")]

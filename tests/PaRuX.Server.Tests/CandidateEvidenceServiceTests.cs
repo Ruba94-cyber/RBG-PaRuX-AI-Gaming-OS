@@ -1145,6 +1145,16 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("single-gap-stale-review", "NoWinner", "comparison_scope_changed")]
     [InlineData("quality-future", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-hardware", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-unavailable", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-runtime", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-dependencies", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-configuration", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-retired-file", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-retired-hardware", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-retired-ledger", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-retired-visit", "NoWinner", "comparison_environment_not_exact")]
+    [InlineData("diagnostic-retired-launch", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("planning-profile-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-profile-changed", "NoWinner", "comparison_scope_changed")]
@@ -1323,6 +1333,23 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Host = new("text-cuda", scenario is "mixed-host" or "single-gap-stale-host" ? "other-gpu" : quality.HardwareFingerprint,
                 quality.RuntimeFingerprint, quality.BinaryFingerprint)
         };
+        if (scenario.StartsWith("diagnostic-", StringComparison.Ordinal))
+        {
+            fence.Host = scenario switch
+            {
+                "diagnostic-unavailable" => null,
+                "diagnostic-runtime" => fence.Host! with { RuntimeFingerprint = "text-cuda:b98765" },
+                "diagnostic-dependencies" => fence.Host! with { BinaryFingerprint = RuntimeDependencyFingerprint.Prefix + new string('d', 64) },
+                "diagnostic-configuration" => fence.Host,
+                _ => fence.Host! with { HardwareFingerprint = EvaluationHardwareFingerprint.CurrentPrefix + new string('c', 64) }
+            };
+            if (scenario == "diagnostic-configuration")
+                fence.LiveConfiguration = "ld1-sha256:" + new string('d',64);
+            if (scenario == "diagnostic-retired-hardware")
+                fence.OnHost = n => { if (n == 2) fence.Host = fence.Host! with { AdapterObservation = "second-adapter" }; };
+            if (scenario == "diagnostic-retired-launch")
+                fence.OnHost = n => { if (n == 2) fence.ReplaceLaunch(); };
+        }
         if (scenario is "final-adapter-replaced" or "stable-adapter" or "single-gap-stale-adapter")
         {
             fence.Host = fence.Host! with { AdapterObservation = "observed-adapter-1" };
@@ -1338,7 +1365,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             fence.OnPlan = () => _routingRevision += 2;  // Switch profiles and restore: same launch shape, new epoch.
         if (scenario is "planning-launch-replaced" or "single-gap-replaced-launch")
             fence.OnPlan = fence.ReplaceLaunch;
-        if (scenario == "single-gap-stale-file")
+        if (scenario is "single-gap-stale-file" or "diagnostic-retired-file")
         {
             // Keep path, length and metadata; bytes no longer match the reviewed pin.
             fence.OnHost = read =>
@@ -1481,7 +1508,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         bool ScopeStillCurrent()
         {
-            if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed" or "single-gap-stale-ledger")
+            if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed" or "single-gap-stale-ledger" or "diagnostic-retired-ledger")
                 RecordNewPerformanceAttempt();
             if (scenario == "final-scope-launch-replaced") fence.ReplaceLaunch();
             if (scenario == "final-non-utc")
@@ -1489,12 +1516,46 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             if (scenario == "final-profile-changed") _routingRevision++;
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
             if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
-            return scenario is not ("scope-changed" or "gaps-scope-changed" or "single-gap-stale-review");
+            return scenario is not ("scope-changed" or "gaps-scope-changed" or "single-gap-stale-review" or "diagnostic-retired-visit");
         }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
+        string? expectedDiagnostic = scenario switch
+        {
+            "diagnostic-hardware" => "hardware_changed",
+            "diagnostic-unavailable" => "host_attestation_unavailable",
+            "diagnostic-runtime" => "runtime_changed",
+            "diagnostic-dependencies" => "runtime_dependencies_changed",
+            "diagnostic-configuration" => "launch_configuration_mismatch",
+            _ => null
+        };
+        Assert.Equal(expectedDiagnostic, result.EnvironmentDiagnostic);
+        if (expectedDiagnostic is not null)
+        {
+            Assert.Null(result.ReviewCandidateKey);
+            Assert.Null(result.VerifiedUtc);
+            Assert.Null(result.EvidenceRecovery);
+            Assert.Null(result.EvidenceRecoveryChallengerKey);
+            Assert.Null(result.EvidenceRecoveryItems);
+            Assert.Empty(result.Items);
+            var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            string serialized = JsonSerializer.Serialize(result, wire);
+            Assert.DoesNotContain("hw2-sha256:", serialized);
+            Assert.DoesNotContain("rtv2-sha256:", serialized);
+            Assert.DoesNotContain("ld1-sha256:", serialized);
+            Assert.DoesNotContain(challenger.LocalSha256, serialized);
+            Assert.DoesNotContain(challenger.ManagedFileName, serialized);
+            var desktop = JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(serialized, wire)!;
+            string summary = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now,
+                false, out var leader, out bool admitted);
+            Assert.DoesNotContain("tok/s", summary);
+            Assert.Contains("No winner", summary);
+            Assert.DoesNotContain("The comparison conditions do not match or have changed.", summary);
+            Assert.Null(leader);
+            Assert.False(admitted);
+        }
         if (result.Items.Count == 0 || scenario == "noncanonical-runtime-tag")
             Assert.Null(result.HistoricalRuntime);
         else
