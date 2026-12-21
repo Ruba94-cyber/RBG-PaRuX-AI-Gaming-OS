@@ -1029,6 +1029,7 @@ public sealed class ComfyWorkflowRunner
         if (mediaType != null && CompanionResolutionEnabled) ApplyResolvedCompanionChoices(request, mediaType);
         // Live preflight: a missing file, node or offered value is refused here with one typed reason,
         // before anything is queued. It reads ComfyUI's own catalogue, so it sees what that server really has.
+        bool useBoundedOwnedVideoHistory = false;
         if (LivePreflightEnabled)
         {
             Uri preflightAddress = CurrentComfyUiBaseAddress;
@@ -1040,7 +1041,10 @@ public sealed class ComfyWorkflowRunner
                 await ComfyLivePreflight.EnsureSubmittableAsync(Http, preflightAddress, request, ct,
                     minimumVersion, _runtime?.GetMediaProcessIdentityKey());
             else
+            {
                 await ComfyLivePreflight.EnsureOwnedVideoSubmittableAsync(owned, request, ct, minimumVersion);
+                useBoundedOwnedVideoHistory = validateSavedOutput is not null;
+            }
         }
 
         using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -1091,9 +1095,28 @@ public sealed class ComfyWorkflowRunner
             SubmissionObserver.Value?.Invoke(clientId, id, saveNode);
 
             DateTime deadline = DateTime.UtcNow + timeout;
-            while (DateTime.UtcNow < deadline)
+            long watchStarted = Stopwatch.GetTimestamp();
+            var pollInterval = TimeSpan.FromMilliseconds(500);
+            while (useBoundedOwnedVideoHistory ? Stopwatch.GetElapsedTime(watchStarted) < timeout : DateTime.UtcNow < deadline)
             {
-                await Task.Delay(500, ct);
+                TimeSpan wait = timeout - Stopwatch.GetElapsedTime(watchStarted);
+                await Task.Delay(useBoundedOwnedVideoHistory && wait < pollInterval
+                    ? (wait > TimeSpan.Zero ? wait : TimeSpan.Zero) : pollInterval, ct);
+                if (useBoundedOwnedVideoHistory)
+                {
+                    TimeSpan remaining = timeout - Stopwatch.GetElapsedTime(watchStarted);
+                    if (remaining <= TimeSpan.Zero) break;
+                    TimeSpan budget = remaining < ComfyPromptRecovery.ProbeTimeout ? remaining : ComfyPromptRecovery.ProbeTimeout;
+                    var observed = await ComfySavedOutputValidator.ObserveOwnedVideoHistoryAsync(Http,
+                        MediaEndpoint + "/history/" + id, id, saveNode, budget, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (Stopwatch.GetElapsedTime(watchStarted) >= timeout) break;
+                    if (observed.State == ComfySavedOutputValidator.HistoryState.Failed)
+                        throw new InvalidOperationException("Generation failed: ComfyUI reported a terminal error.");
+                    if (observed.State == ComfySavedOutputValidator.HistoryState.Complete)
+                        return validateSavedOutput!(observed.Filename!, observed.Subfolder!);
+                    continue;
+                }
                 using HttpResponseMessage historyResponse = await Http.GetAsync(MediaEndpoint + "/history/" + id, ct);
                 if (!historyResponse.IsSuccessStatusCode) continue;
                 JsonElement history = JsonDocument.Parse(await historyResponse.Content.ReadAsStringAsync(ct)).RootElement;

@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep incomplete owned-video history observations pending
+
+Portable verification passed 52/52: 29 new and 23 inherited using the complete changed runner, output validator and inert HTTP. Exact prior passed 23/23 existing controls; wiring passed 5/5 vs 3/5. Three C# files parsed. Bounded content and deadline are distinguished from caller cancellation. Windows, actual Comfy, rendering, GPU and complete Server suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 0dfdb636.
+
 ## 2026-12-21 — Continue long Android Incognito chats within the private request limit
 
 Portable verification passed 22 Kotlin JUnit tests, five actual extracted Send checks and six cross-wire checks against unchanged Core admission. The exact predecessor had 17 inherited Kotlin controls; its oversized count and byte requests are rejected as 400 and 413. Current exact limits forward once to inert Core; unpaired still refuses. Five Kotlin syntax and two resource XML checks passed. No APK, Compose platform lifecycle, real device, paired Windows, model or live request was run.
