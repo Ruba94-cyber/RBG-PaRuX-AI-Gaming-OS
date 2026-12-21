@@ -16,10 +16,29 @@ internal static class JoinedMp4VideoSamples
 
     internal readonly record struct MediaExtent(long Start, long End);
 
-    internal static void RequireExact(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents, int expected,
-        CancellationToken ct)
+    // Independent pairs are currently limited to the approved short-video canvas
+    // envelope and its exact 16 fps clock; they do not raise any model cap.
+    internal readonly record struct ShortSilentClock(int Width, int Height)
     {
-        if (expected is < 1 or > MaximumSamples || movie.Length > MaximumMovieBytes || mediaExtents.Count == 0)
+        internal const int Fps = 16;
+        internal const int MaximumFrames = 34;
+        internal bool IsSupported => Width is >= 16 and <= 640 && Height is >= 16 and <= 640
+            && Width % 16 == 0 && Height % 16 == 0 && Width * Height <= 640 * 352;
+    }
+
+    internal readonly record struct ShortSilentShape(int Width, int Height, int Frames);
+
+    internal static void RequireExact(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents, int expected,
+        CancellationToken ct) => _ = Require(movie, mediaExtents, expected, inspectShortSilent: false, ct);
+
+    internal static ShortSilentShape InspectShortSilent(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents,
+        CancellationToken ct) => Require(movie, mediaExtents, expectedSamples: null, inspectShortSilent: true, ct)
+            ?? throw InvalidOutput();
+
+    private static ShortSilentShape? Require(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents,
+        int? expectedSamples, bool inspectShortSilent, CancellationToken ct)
+    {
+        if (expectedSamples is < 1 or > MaximumSamples || movie.Length > MaximumMovieBytes || mediaExtents.Count == 0)
             throw InvalidOutput();
         int remainingBoxes = 4096;
         // FFmpeg maps one plain video track with -an. Extra/fragmented tracks do not
@@ -43,7 +62,7 @@ internal static class JoinedMp4VideoSamples
             || reference.Size - reference.Header != 4 || Read32(dataReference[(8 + reference.Header)..]) != 1)
             throw InvalidOutput();
 
-        ReadOnlySpan<byte> description = default, sizes = default, timing = default, chunkMap = default, chunkOffsets = default;
+        ReadOnlySpan<byte> description = default, sizes = default, timing = default, chunkMap = default, chunkOffsets = default, composition = default;
         int offsetWidth = 0;
         while (!table.IsEmpty)
         {
@@ -55,6 +74,9 @@ internal static class JoinedMp4VideoSamples
                 case Stsd: description = OnlyValue(description, box); break;
                 case Stsz: sizes = OnlyValue(sizes, box); break;
                 case Stts: timing = OnlyValue(timing, box); break;
+                case 0x63747473 /* ctts */ when inspectShortSilent:
+                    composition = OnlyValue(composition, box);
+                    break;
                 case Stsc: chunkMap = OnlyValue(chunkMap, box); break;
                 case Stco:
                 case Co64:
@@ -80,10 +102,29 @@ internal static class JoinedMp4VideoSamples
             || BinaryPrimitives.ReadUInt16BigEndian(avc[6..]) != 1)
             throw InvalidOutput();
         _ = RequireOnly(avc[78..], 0x61766343 /* avcC */, 0x73696e66 /* sinf */, ref remainingBoxes, ct);
-
         // stsz either declares one constant positive size or exactly one entry per sample.
-        if (sizes.Length < 12 || Read32(sizes) != 0 || Read32(sizes[8..]) != (uint)expected)
-            throw InvalidOutput();
+        if (sizes.Length < 12 || Read32(sizes) != 0) throw InvalidOutput();
+        uint actual = Read32(sizes[8..]);
+        if (actual is 0 or > MaximumSamples || (expectedSamples is int required && actual != required)
+            || (inspectShortSilent && actual > ShortSilentClock.MaximumFrames)) throw InvalidOutput();
+        int expected = (int)actual;
+        var shape = new ShortSilentShape(BinaryPrimitives.ReadUInt16BigEndian(avc[24..]),
+            BinaryPrimitives.ReadUInt16BigEndian(avc[26..]), expected);
+        if (inspectShortSilent && !new ShortSilentClock(shape.Width, shape.Height).IsSupported) throw InvalidOutput();
+        uint clockStep = 0;
+        if (inspectShortSilent)
+        {
+            ReadOnlySpan<byte> mediaHeader = RequireOnly(media, 0x6d646864 /* mdhd */, 0, ref remainingBoxes, ct);
+            if (mediaHeader.Length is not (24 or 36) || (Read32(mediaHeader) & 0x00ffffff) != 0
+                || (mediaHeader.Length == 24 ? mediaHeader[0] != 0 : mediaHeader[0] != 1)) throw InvalidOutput();
+            int clockField = mediaHeader[0] == 0 ? 12 : 20;
+            uint scale = Read32(mediaHeader[clockField..]);
+            ulong duration = mediaHeader[0] == 0 ? Read32(mediaHeader[(clockField + 4)..])
+                : BinaryPrimitives.ReadUInt64BigEndian(mediaHeader[(clockField + 4)..]);
+            if (scale == 0 || scale % ShortSilentClock.Fps != 0) throw InvalidOutput();
+            clockStep = scale / ShortSilentClock.Fps;
+            if (duration != (ulong)clockStep * (uint)expected) throw InvalidOutput();
+        }
         uint uniform = Read32(sizes[4..]);
         if (sizes.Length != 12 + (uniform == 0 ? 4 * expected : 0)) throw InvalidOutput();
         // stts aggregates decode timing by run, so sum the sample counts, not
@@ -97,12 +138,87 @@ internal static class JoinedMp4VideoSamples
         {
             ct.ThrowIfCancellationRequested();
             uint countHere = Read32(timing[i..]);
-            if (countHere is 0 || countHere > (uint)expected - samples || Read32(timing[(i + 4)..]) is 0)
-                throw InvalidOutput();
+            uint delta = Read32(timing[(i + 4)..]);
+            if (countHere is 0 || countHere > (uint)expected - samples || delta is 0
+                || (inspectShortSilent && delta != clockStep)) throw InvalidOutput();
             samples += countHere;
         }
         if (samples != (uint)expected) throw InvalidOutput();
+        if (inspectShortSilent)
+        {
+            long firstPresentation = composition.IsEmpty ? 0 : RequireSimplePresentationClock(composition, expected, clockStep, ct);
+            RequireSimpleEditTimeline(movie, track, firstPresentation, expected, ref remainingBoxes, ct);
+        }
         RequireChunkExtents(chunkMap, chunkOffsets, offsetWidth, sizes, uniform, mediaExtents, expected, ct);
+        return inspectShortSilent ? shape : null;
+    }
+
+    private static long RequireSimplePresentationClock(ReadOnlySpan<byte> offsets, int frames, uint step, CancellationToken ct)
+    {
+        if (offsets.Length < 8 || offsets[0] > 1 || (Read32(offsets) & 0x00ffffff) != 0) throw InvalidOutput();
+        uint rows = Read32(offsets[4..]);
+        if (rows is 0 || rows > (uint)frames || offsets.Length != 8 + 8 * (int)rows) throw InvalidOutput();
+        Span<long> times = stackalloc long[ShortSilentClock.MaximumFrames];
+        int sample = 0;
+        for (int i = 8; i < offsets.Length; i += 8)
+        {
+            ct.ThrowIfCancellationRequested();
+            uint countHere = Read32(offsets[i..]), raw = Read32(offsets[(i + 4)..]);
+            long offset = offsets[0] == 0 ? raw : (int)raw;
+            if (countHere is 0 || countHere > (uint)(frames - sample) || offset % step != 0) throw InvalidOutput();
+            for (int j = 0; j < (int)countHere; j++, sample++) times[sample] = (long)sample * step + offset;
+        }
+        if (sample != frames) throw InvalidOutput();
+        times = times[..frames];
+        times.Sort();
+        for (int i = 1; i < times.Length; i++)
+            if (times[i] - times[i - 1] != step) throw InvalidOutput();
+        return times[0];
+    }
+
+    private static void RequireSimpleEditTimeline(ReadOnlySpan<byte> movie, ReadOnlySpan<byte> track, long firstPresentation,
+        int frames, ref int budget, CancellationToken ct)
+    {
+        const uint mvhd = 0x6d766864, tkhd = 0x746b6864, edts = 0x65647473, elst = 0x656c7374;
+        var movieClock = RequireOnly(movie, mvhd, 0, ref budget, ct);
+        var trackHeader = RequireOnly(track, tkhd, 0, ref budget, ct);
+        if (movieClock.Length < 20 || trackHeader.Length < 76 || movieClock[0] > 1 || trackHeader[0] > 1)
+            throw InvalidOutput();
+        int scaleAt = movieClock[0] == 0 ? 12 : 20;
+        int matrixAt = trackHeader[0] == 0 ? 40 : 52;
+        if (movieClock.Length < scaleAt + 4 || trackHeader.Length < matrixAt + 36) throw InvalidOutput();
+        uint scale = Read32(movieClock[scaleAt..]);
+        if (scale == 0) throw InvalidOutput();
+        // For this narrow operation exclude any display rotation/mirroring
+        // or perspective transforms that could be interpreted differently.
+        for (int i = 0; i < 9; i++)
+            if (Read32(trackHeader[(matrixAt + 4 * i)..]) != (i == 8 ? 0x40000000u : i is 0 or 4 ? 0x00010000u : 0))
+                throw InvalidOutput();
+
+        ReadOnlySpan<byte> edits = default;
+        while (!track.IsEmpty)
+        {
+            var box = ReadBox(track, ref budget, ct);
+            if (box.Type == edts) edits = OnlyValue(edits, track[box.Header..box.Size]);
+            track = track[box.Size..];
+        }
+        if (edits.IsEmpty)
+        {
+            if (firstPresentation != 0) throw InvalidOutput();
+            return;
+        }
+        var edit = RequireOnly(edits, elst, 0, ref budget, ct);
+        if (edit.Length is not (20 or 28) || (Read32(edit) & 0x00ffffff) != 0
+            || (edit.Length == 20 ? edit[0] != 0 : edit[0] != 1) || Read32(edit[4..]) != 1
+            || Read32(edit[^4..]) != 0x00010000u) throw InvalidOutput();
+        ulong duration = edit[0] == 0 ? Read32(edit[8..]) : BinaryPrimitives.ReadUInt64BigEndian(edit[8..]);
+        long mediaStart = edit[0] == 0 ? BinaryPrimitives.ReadInt32BigEndian(edit[12..])
+            : BinaryPrimitives.ReadInt64BigEndian(edit[16..]);
+        // ISO-BMFF's movie clock may quantize the total (usually milliseconds).
+        // One movie tick is tolerated; no empty, repeated or speed-adjusted edits.
+        if (mediaStart < 0 || mediaStart != firstPresentation || duration == 0 || duration > (ulong)scale * 3
+            || Math.Abs((long)duration * ShortSilentClock.Fps - (long)frames * scale) > ShortSilentClock.Fps)
+            throw InvalidOutput();
     }
 
     // Exact shape for the dedicated silent owned AVC portrait export only.

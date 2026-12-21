@@ -4553,6 +4553,14 @@ namespace PaRuX.Views
                 }
                 return;
             }
+            if (ChatSavedShotJoin.IsExplicitCommand(slash.stripped))
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Join clips from their saved chat without new attachments or a one-time skill.",
+                        "Unisci le clip dalla chat in cui sono salvate, senza nuovi allegati o skill per il singolo invio."));
+                else _ = ReviewSavedShotJoinAsync(owner, text);
+                return;
+            }
             if (ChatCharacterReferencePolicy.MissingStoryboardStillNumber(slash.stripped) is { } missingStill)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))

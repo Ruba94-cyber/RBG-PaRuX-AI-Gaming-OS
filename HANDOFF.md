@@ -1,3 +1,9 @@
+## 2026-12-21 — Join two reviewed short silent clips from the same saved Chat
+
+The narrow owner flow accepts only two distinct current completed ordinary local AVC clips with self-contained exact samples and matching fixed supported canvas and 16 fps. It requires separate natural playback of each from the exact held inputs in the chosen order and default-cancel confirmation. The existing WinRT surface is used with a fixed-capacity stream, readback and no-replace publication while the exact durable same-Chat review remains current. No audio is omitted from a non-silent input, no regeneration, history rewrite, or original-generation provenance assertion. Actual linked/SQLite/MP4 controls 46/46, Linux FFmpeg synthetic 29 frame order fixture; seven sources parse. Native WinRT encoder/playback, Windows and release: NOT RUN.
+
+Integration parent ffbd6d86.
+
 ## 2026-12-21 — Import the exact supported Cutout model from a local file
 
 The existing Cutout setup offers a separate owner-current picker and default-cancel confirmation only for the known empty managed slot. It pins the same fixed official length/hash as Core, uses existing no-recall held source/directory/copy and exact readback with exclusive no-replace publication; any refusal deletes only its owned staging. No network, probe, Core operation, load, or unrelated managed/unmanaged change. Full portable Contracts/Intelligence/Server built; ten C# syntax. 44 new controls, exact raw 200 pass plus the same 10 inherited fixture failures versus 156 pass plus the same 10; with separately fixed reflection fixture 210/210 and prior 166/166. Native Windows picker/NTFS, model/ONNX execution and GPU: NOT RUN.

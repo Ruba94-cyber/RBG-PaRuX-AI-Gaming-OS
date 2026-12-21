@@ -6,7 +6,17 @@ namespace PaRuX.Contracts;
 internal static class CompleteMp4Envelope
 {
     internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false,
-        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false)
+        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false) =>
+        _ = await InspectAsync(stream, ct, requireNarration, expectedJoinedSamples, requirePortraitCanvas,
+            inspectShortSilent: false).ConfigureAwait(false);
+
+    internal static async Task<JoinedMp4VideoSamples.ShortSilentShape> InspectShortSilentAsync(Stream stream, CancellationToken ct) =>
+        await InspectAsync(stream, ct, requireNarration: false, expectedJoinedSamples: null,
+            requirePortraitCanvas: false, inspectShortSilent: true).ConfigureAwait(false)
+        ?? throw JoinedMp4VideoSamples.InvalidOutput();
+
+    private static async Task<JoinedMp4VideoSamples.ShortSilentShape?> InspectAsync(Stream stream, CancellationToken ct,
+        bool requireNarration, int? expectedJoinedSamples, bool requirePortraitCanvas, bool inspectShortSilent)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
@@ -14,7 +24,7 @@ internal static class CompleteMp4Envelope
         const int maxBoxes = 1024;
         bool sawMovie = false, sawMedia = false;
         long movieStart = 0, movieEnd = 0;
-        List<JoinedMp4VideoSamples.MediaExtent>? media = expectedJoinedSamples.HasValue ? [] : null;
+        List<JoinedMp4VideoSamples.MediaExtent>? media = expectedJoinedSamples.HasValue || inspectShortSilent ? [] : null;
         var header = new byte[16];
         long offset = 0;
         for (int box = 0; offset < openedLength; box++)
@@ -50,7 +60,7 @@ internal static class CompleteMp4Envelope
                 movieStart = offset + headerSize;
                 movieEnd = offset + (long)declaredLength;
             }
-            if ((expectedJoinedSamples.HasValue || requirePortraitCanvas) && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
+            if ((expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent) && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
                 throw JoinedMp4VideoSamples.InvalidOutput();
             if (type == mdat)
             {
@@ -62,7 +72,8 @@ internal static class CompleteMp4Envelope
         }
         if (!sawMovie || !sawMedia) throw InvalidOutput();
         if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
-        if (expectedJoinedSamples.HasValue || requirePortraitCanvas)
+        JoinedMp4VideoSamples.ShortSilentShape? result = null;
+        if (expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent)
         {
             long length = movieEnd - movieStart;
             if (length > JoinedMp4VideoSamples.MaximumMovieBytes
@@ -72,10 +83,12 @@ internal static class CompleteMp4Envelope
             stream.Position = movieStart;
             await ReadHeaderAsync(stream, movie, ct).ConfigureAwait(false);
             if (expectedJoinedSamples is int exact) JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
+            if (inspectShortSilent) result = JoinedMp4VideoSamples.InspectShortSilent(movie, media!, ct);
             if (requirePortraitCanvas) JoinedMp4VideoSamples.RequirePortraitCanvas(movie, ct, narrated: requireNarration);
         }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();
+        return result;
     }
 
     /// <summary>Inspect only moov/trak/mdia/hdlr; sample data and unknown children are never buffered or scanned.</summary>
