@@ -1,3 +1,9 @@
+## 2026-12-21 — Review bounded local Corporate owner account activity
+
+The explicit Settings action reads a bounded chronological cross-account window from the same installation, registry revision and SQLite vault transaction. The response protects the existing owner/same-Core scope, shows only current account labels and fixed local desktop owner provenance, and refuses changed ownership, stale review or unsupported responses without mutating or exporting history. Actual isolated SQLite 33/33; mapped ASP.NET route 1/1 vs 0/1 prior; exact UI callback 9/9; eleven C# files parse. Reconciled stale missing-persistence wording without closing wider named-human authorization or native gates. Windows WinUI, DPAPI, actual user vault and full suite NOT RUN.
+
+Integration parent 61bf0726.
+
 ## 2026-12-21 — Count only the WinML sequence actually admitted and appended
 
 The shipped WinML GenAI worker reuses the same encoded prompt, verifies initial generator sequence equality and advances accounting only with an actual new single token. A no-growth terminal adds no token or duplicate visible text; appended EOS/empty-decode can still count. Unexpected no-progress or invalid sequence uses the existing typed error path. Real worker method and JSON/protocol source, inert pinned-API sequence controls 76/76 versus 65/76 baseline; two sources parse. Native WinML/ORT, GPU, actual inference and full suite NOT RUN.

@@ -31,6 +31,9 @@ public sealed record CorporateNamedAccountAccessSnapshot(CorporateNamedAccountRe
     [JsonIgnore]
     internal bool EnrollmentReceiptSupported { get; init; }
 
+    [JsonIgnore]
+    internal bool OwnerActivitySupported { get; init; }
+
     internal bool IsDisplayable() => Review is not null && Review.IsDisplayable()
         && (Review.State == CorporateNamedAccountReview.Reviewed
             ? CorporateNamedAccountSetup.IsReview(Selection) : Selection is null);

@@ -83,6 +83,86 @@ public sealed class CorporateHumanAccountVaultTests
         Assert.DoesNotContain(verifier, visible);
     }
 
+    [Fact]
+    public void Owner_activity_lists_current_names_and_recorded_changes_in_commit_order()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = sandbox.Open();
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Initialize(owner));
+        var request = new PaRuX.Contracts.CorporateNamedOwnerActivityRequest(Guid.NewGuid(), new string('a', 32));
+        Assert.False(vault.ReadNamedOwnerActivity(owner, Review(0), request)!.Limited);
+        Assert.Empty(vault.ReadNamedOwnerActivity(owner, Review(0), request)!.Events);
+        var first = vault.Enroll(owner, Review(0), FixtureName, CorporateHumanRole.Viewer, InitialPassword).Account!;
+        var second = vault.Enroll(owner, Review(1), "Second Fixture", CorporateHumanRole.Operator, InitialPassword).Account!;
+        var changed = vault.ChangeAccess(owner, Review(2), first.Id, first.SessionGeneration, CorporateHumanRole.Operator, true).Account!;
+        vault.Rename(owner, Review(3), first.Id, changed.SessionGeneration, "Renamed Fixture");
+        Assert.Null(sandbox.Open().ReadNamedOwnerActivity(owner, Review(3), request));
+        var reviewed = sandbox.Open().ReadNamedOwnerActivity(owner, Review(4), request)!;
+
+        Assert.True(reviewed.IsDisplayable(request.RequestId));
+        Assert.False(reviewed.Limited);
+        Assert.Equal(new[] { "Renamed Fixture", "Renamed Fixture", "Second Fixture", "Renamed Fixture" },
+            reviewed.Events.Select(row => row.CurrentName));
+        Assert.Equal(new[] { "account-renamed", "access-changed", "enrolled", "enrolled" },
+            reviewed.Events.Select(row => row.Change.Event.Action));
+        Assert.True(reviewed.Events[0].Change.SavedEnabled);
+        Assert.False(reviewed.Events[3].Change.SavedEnabled);
+        Assert.Equal("viewer", reviewed.Events[3].Change.SavedRole);
+        string visible = JsonSerializer.Serialize(reviewed);
+        foreach (string hidden in new[] { first.Id, second.Id, FixtureName, InitialPassword, "SessionGeneration", "Actor", "Revision" })
+            Assert.DoesNotContain(hidden, visible);
+
+        Assert.Null(vault.ReadNamedOwnerActivity(owner, new(OtherInstallation, 4), request));
+        Assert.Null(vault.ReadNamedOwnerActivity(owner, Review(4), request with { Selection = "" }));
+        Assert.False(reviewed.IsDisplayable(Guid.NewGuid()));
+        Assert.False((reviewed with { Events = [reviewed.Events[0] with
+            { Change = reviewed.Events[0].Change with { Event = reviewed.Events[0].Change.Event with { Action = "unsupported" } } }] })
+            .IsDisplayable(request.RequestId));
+        sandbox.Execute("DELETE FROM owner_audit WHERE revision = 3;");
+        Assert.Null(sandbox.Open().ReadNamedOwnerActivity(owner, Review(4), request));
+    }
+
+    [Theory]
+    [InlineData("browser", "127.0.0.1", true)]
+    [InlineData("paired", "127.0.0.1", true)]
+    [InlineData("api-key", "127.0.0.1", true)]
+    [InlineData(null, "127.0.0.1", true)]
+    [InlineData("desktop", "192.0.2.1", true)]
+    [InlineData("desktop", "127.0.0.1", false)]
+    public void Aggregate_cannot_be_read_through_other_roles_or_deployments(string? principal, string remote, bool corporate)
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = sandbox.Open();
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Initialize(owner));
+        Assert.Equal(CorporateHumanVaultOutcome.Applied,
+            vault.Enroll(owner, Review(0), FixtureName, CorporateHumanRole.Viewer, InitialPassword).Outcome);
+        var request = new PaRuX.Contracts.CorporateNamedOwnerActivityRequest(Guid.NewGuid(), new string('a', 32));
+        Assert.Null(sandbox.Open(corporate: () => corporate).ReadNamedOwnerActivity(Principal(principal, remote), Review(1), request));
+    }
+
+    [Theory]
+    [InlineData(2, 4, 2)]
+    [InlineData(100, 26, 25)]
+    public void Aggregate_explicitly_marks_a_retained_or_display_capped_window(int retained, int revision, int count)
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = sandbox.Open(retainAuditEvents: retained);
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Initialize(owner));
+        var account = vault.Enroll(owner, Review(0), FixtureName, CorporateHumanRole.Viewer, InitialPassword).Account!;
+        for (int previous = 1; previous < revision; previous++)
+            account = vault.Revoke(owner, Review(previous), account.Id, account.SessionGeneration).Account!;
+
+        var request = new PaRuX.Contracts.CorporateNamedOwnerActivityRequest(Guid.NewGuid(), new string('a', 32));
+        var reviewed = vault.ReadNamedOwnerActivity(owner, Review(revision), request)!;
+        Assert.True(reviewed.IsDisplayable(request.RequestId));
+        Assert.True(reviewed.Limited);
+        Assert.Equal(count, reviewed.Events.Count);
+        Assert.All(reviewed.Events, row => Assert.Equal("sessions-revoked", row.Change.Event.Action));
+    }
+
     [Theory]
     [InlineData("desktop", "192.0.2.1", true)]
     [InlineData("browser", "127.0.0.1", true)]

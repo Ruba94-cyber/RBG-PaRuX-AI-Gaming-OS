@@ -329,6 +329,19 @@ internal sealed class CorporateHumanInstallationBootstrap
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
+    internal CorporateNamedOwnerActivity? ReadNamedOwnerActivity(HttpContext owner, CorporateHumanReviewStamp shown,
+        CorporateNamedOwnerActivityRequest request, Func<bool> stillConfigured)
+    {
+        try
+        {
+            var bound = BindNamedVault(owner, stillConfigured);
+            if (bound?.Vault.ReadNamedOwnerActivity(owner, shown, request) is not { } result) return null;
+            return CorporateHumanAccountVault.MatchesNamedActivity(bound.Vault.ReadReviewedAccounts(owner), shown)
+                && bound.Matches(owner) ? result : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
     internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner,
         CorporateHumanCredentialWitness identity, Func<bool> stillConfigured)
     {

@@ -71,6 +71,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
                 selection = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 _snapshot = new(selection, clock.GetTimestamp(), issuer, new(registry.InstallationId, registry.Revision));
                 context.Response.Headers[CorporateNamedAccountAccess.RenameCapabilityHeader] = "1";
+                context.Response.Headers[CorporateNamedOwnerActivity.CapabilityHeader] = "1";
                 context.Response.Headers[CorporateNamedAccountEnrollment.ReceiptCapabilityHeader] = "1";
             }
             return Results.Ok(new CorporateNamedAccountAccessSnapshot(projection, selection));
@@ -120,10 +121,48 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             CorporateNamedOwnerHistory.Unavailable, request.RequestId, []));
     }
 
+    internal async Task<IResult> ReadOwnerActivityAsync(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Allowed(context)) return Denied();
+        var request = await ReadHistoryBodyAsync<CorporateNamedOwnerActivityRequest>(context.Request, context.RequestAborted,
+            CorporateNamedOwnerActivity.MaximumRequestBytes);
+        if (!Allowed(context)) return Denied();
+        if (request?.IsValid() != true) return Results.BadRequest();
+
+        Snapshot? shown;
+        lock (_gate)
+        {
+            shown = _snapshot;
+            if (shown?.Nonce != request.Selection || !OwnsReview())
+                return Allowed(context) ? Unconfirmed() : Denied();
+        }
+
+        var history = shown!.Issuer.ReadNamedOwnerActivity(context, shown.Stamp, request, OwnsReview);
+        bool available = history?.IsDisplayable(request.RequestId) == true && OwnsReview();
+        return !Allowed(context) ? Denied() : available ? Results.Ok(history) : Unconfirmed();
+
+        bool OwnsReview()
+        {
+            lock (_gate)
+                return !_committing && shown is not null && ReferenceEquals(shown, _snapshot) && Fresh(shown.ReviewedAt)
+                    && Allowed(context) && shown.Issuer.SameConfiguredRoots(bootstrap()) && Allowed(context);
+        }
+
+        IResult Unconfirmed() => Results.Ok(new CorporateNamedOwnerActivity(
+            CorporateNamedOwnerActivity.Unavailable, request.RequestId, false, []));
+    }
+
     private static async Task<CorporateNamedOwnerHistoryRequest?> ReadOwnerHistoryRequestAsync(HttpRequest request, CancellationToken ct)
     {
-        const int cap = CorporateNamedOwnerHistory.MaximumRequestBytes;
-        if (!request.HasJsonContentType() || request.ContentLength is > cap) return null;
+        var parsed = await ReadHistoryBodyAsync<CorporateNamedOwnerHistoryRequest>(request, ct,
+            CorporateNamedOwnerHistory.MaximumRequestBytes);
+        return parsed?.IsValid() == true ? parsed : null;
+    }
+
+    private static async Task<T?> ReadHistoryBodyAsync<T>(HttpRequest request, CancellationToken ct, int cap) where T : class
+    {
+        if (!request.HasJsonContentType() || (request.ContentLength is long length && length > cap)) return null;
         var buffer = new byte[cap + 1];
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(5));
@@ -137,8 +176,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
                 read += next;
             }
             if (read > cap) return null;
-            var parsed = JsonSerializer.Deserialize<CorporateNamedOwnerHistoryRequest>(buffer.AsSpan(0, read), HistoryWire);
-            return parsed?.IsValid() == true ? parsed : null;
+            return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, read), HistoryWire);
         }
         catch (Exception ex) when (ex is IOException or JsonException or OperationCanceledException or InvalidOperationException)
         { return null; }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -297,6 +299,14 @@ public sealed partial class SettingsView
                 session.RefreshRoleControls = RefreshRoleControls;
                 RefreshRoleControls();
             }
+            if (snapshot.OwnerActivitySupported && snapshot.Selection is { } activitySelection)
+            {
+                var activity = new Button { Content = T("Review local account activity", "Verifica le attività degli account locali") };
+                AutomationProperties.SetAutomationId(activity, "Settings_NamedOwnerActivity");
+                activity.Click += async (_, _) => await ShowNamedOwnerActivityAsync(button, status, VisibleRoot, Owns,
+                    peer, visit, activitySelection, review.Accounts);
+                list.Children.Add(activity);
+            }
             foreach (CorporateNamedAccountRow account in review.Accounts)
             {
                 string name = account.DisplayName ?? T("Name withheld", "Nome non mostrato");
@@ -509,6 +519,110 @@ public sealed partial class SettingsView
         finally
         {
             if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
+        }
+    }
+
+    private async Task ShowNamedOwnerActivityAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
+        Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, string selection,
+        IReadOnlyList<CorporateNamedAccountRow> accounts)
+    {
+        if (!refresh.IsEnabled || visibleRoot() is not { } root) return;
+        var namedVisit = _namedDesktopSession;
+        if (namedVisit?.CloseHistory is not null) return;
+        bool OwnsView() => owns() && ReferenceEquals(visibleRoot(), root) && !visit.Token.IsCancellationRequested;
+        bool Current() => OwnsView() && ReferenceEquals(_namedDesktopSession, namedVisit)
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && OwnsView();
+        if (!Current()) return;
+
+        refresh.IsEnabled = false;
+        string unavailable = T("Could not verify recorded account activity. Review local accounts again.",
+            "Impossibile verificare le attività registrate. Verifica di nuovo gli account locali.");
+        try
+        {
+            var reviewed = await OwnerRecordsClient.Current.ReadNamedOwnerActivityAtPeerAsync(peer, selection, visit.Token);
+            if (!Current()) return;
+            var names = accounts.Where(row => row.DisplayName is not null)
+                .Select(row => row.DisplayName!).ToHashSet(StringComparer.Ordinal);
+            if (reviewed.State != CorporateNamedOwnerActivity.Reviewed
+                || reviewed.Events.Any(row => !names.Contains(row.CurrentName)))
+            {
+                status.Text = unavailable;
+                return;
+            }
+
+            var entries = new StackPanel { Spacing = 8 };
+            entries.Children.Add(Line(T(
+                "Most recent recorded changes first, under current account names. The recorded actor is the local desktop owner, not a verified named sign-in. Ordinary activity and sign-ins are not recorded here.",
+                "Modifiche registrate più recenti per prime, con i nomi attuali. L’autore registrato è il proprietario locale del desktop, non un utente autenticato per nome. L’attività ordinaria e gli accessi non compaiono qui.")));
+            if (reviewed.Limited)
+                entries.Children.Add(Line(T("Only part of the recorded history is available in this window.",
+                    "In questa finestra è disponibile solo una parte della cronologia registrata.")));
+            if (reviewed.Events.Count == 0)
+                entries.Children.Add(Line(T("No recorded owner changes for current accounts in this window.",
+                    "Nessuna modifica registrata del proprietario per gli account attuali in questa finestra.")));
+            foreach (var row in reviewed.Events)
+            {
+                var item = row.Change;
+                string action = item.Event.Action switch
+                {
+                    CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
+                    CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
+                    CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                    CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
+                    CorporateNamedHumanSecurityEvent.CredentialReset => T("Credential replaced", "Credenziale sostituita"),
+                    _ => string.Empty
+                };
+                if (action.Length == 0) { status.Text = unavailable; return; }
+                string role = item.SavedRole == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
+                string saved = item.SavedEnabled ? T("Enabled at the time", "Abilitato in quel momento")
+                    : T("Disabled at the time", "Disabilitato in quel momento");
+                entries.Children.Add(Line($"{row.CurrentName} · {item.Event.EventUtc:u} · {action} · {role} · {saved}"));
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Recorded local account activity", "Attività registrate degli account locali"),
+                Content = new ScrollViewer { Content = entries, MaxHeight = 360 },
+                CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
+            };
+            bool showing = false, retired = false;
+
+            void Scrub()
+            {
+                if (retired) return;
+                retired = true;
+                entries.Children.Clear();
+                dialog.Title = string.Empty;
+                dialog.Content = null;
+                if (showing)
+                {
+                    try { dialog.Hide(); }
+                    catch (InvalidOperationException) { }
+                }
+            }
+
+            if (namedVisit is not null) namedVisit.CloseHistory = Scrub;
+            using var retirement = visit.Token.Register(Scrub);
+            try
+            {
+                if (retired || !Current()) return;
+                showing = true;
+                await dialog.ShowAsync();
+            }
+            finally
+            {
+                showing = false;
+                if (namedVisit is not null && namedVisit.CloseHistory == Scrub) namedVisit.CloseHistory = null;
+                Scrub();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Current()) status.Text = unavailable;
+        }
+        finally
+        {
+            if (OwnsView()) refresh.IsEnabled = true;
         }
     }
 

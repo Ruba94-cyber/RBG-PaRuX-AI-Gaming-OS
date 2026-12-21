@@ -272,6 +272,41 @@ internal sealed class CorporateHumanAccountVault
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
+    internal CorporateNamedOwnerActivity? ReadNamedOwnerActivity(HttpContext owner, CorporateHumanReviewStamp shown,
+        CorporateNamedOwnerActivityRequest request)
+    {
+        if (!Authorized(owner) || shown.InstallationId != _installationId || !request.IsValid()) return null;
+        try
+        {
+            using var db = OpenExisting();
+            using var read = db.BeginTransaction(deferred: true);
+            State state = ReadState(db, read);
+            if (!MatchesNamedActivity(state.Registry, shown) || !Authorized(owner)) return null;
+            var rows = ReadVerifiedAuditWindow(db, read, state, CorporateNamedOwnerActivity.MaximumEvents);
+            if (rows is null || !Authorized(owner)) return null;
+            var events = new List<CorporateNamedOwnerActivityRow>(rows.Count);
+            bool limited = state.FirstRetainedAuditRevision > 1 || state.Registry.Revision > rows.Count;
+            foreach (var row in rows)
+            {
+                if (!state.Registry.Accounts.TryGetValue(row.AccountId, out var current)
+                    || !CorporateNamedAccountReview.IsDisplayNameSafe(current.DisplayName))
+                {
+                    limited = true;
+                    continue;
+                }
+
+                events.Add(new(current.DisplayName, new(new(HumanAuditLabel(row.Action), row.EventUtc),
+                    row.Role == CorporateHumanRole.Viewer ? CorporateNamedAccountReview.Viewer : CorporateNamedAccountReview.Operator,
+                    row.Enabled)));
+            }
+            return Authorized(owner) ? new(CorporateNamedOwnerActivity.Reviewed, request.RequestId, limited, events) : null;
+        }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
+    internal static bool MatchesNamedActivity(CorporateHumanAccountRegistry? registry, CorporateHumanReviewStamp shown) =>
+        registry is not null && registry.InstallationId == shown.InstallationId && registry.Revision == shown.RegistryRevision;
+
     internal static bool MatchesNamedHistoryRow(CorporateHumanAccountRegistry? registry, CorporateHumanReviewStamp shown,
         CorporateNamedOwnerHistoryRequest request) =>
         registry is not null && registry.InstallationId == shown.InstallationId && registry.Revision == shown.RegistryRevision

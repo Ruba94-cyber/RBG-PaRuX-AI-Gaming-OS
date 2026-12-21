@@ -24,6 +24,7 @@ public sealed record CorporateNamedHumanSignIn(string State, string? Capability)
             || string.Equals(normalized, CorporateNamedHumanOwnAccess.Route, StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, CorporateNamedHumanSecurityHistory.Route, StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, CorporateNamedOwnerHistory.Route, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, CorporateNamedOwnerActivity.Route, StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, CorporateNamedEmbeddingAssetCheck.Route, StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, CorporateNamedEmbeddingAssetCheck.ChatStarterRoute, StringComparison.OrdinalIgnoreCase);
     }

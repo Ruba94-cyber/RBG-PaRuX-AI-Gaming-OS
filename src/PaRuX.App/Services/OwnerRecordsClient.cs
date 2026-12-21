@@ -116,11 +116,14 @@ namespace PaRuX.Services
             WorkflowQueueIdentity peer, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(peer);
-            bool canRename = false, canCheckEnrollment = false;
+            bool canRename = false, canCheckEnrollment = false, canReadOwnerActivity = false;
             var view = await ReadAuditAsync<CorporateNamedAccountAccessSnapshot>(HttpMethod.Get, CorporateNamedAccountAccess.Route,
                 null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer, observeHeaders: response =>
                 {
                     canRename = HasNamedAccountRenameCapability(response);
+                    canReadOwnerActivity = response.Headers.CacheControl?.NoStore == true
+                        && response.Headers.TryGetValues(CorporateNamedOwnerActivity.CapabilityHeader, out var activity)
+                        && activity.SequenceEqual(new[] { "1" }, StringComparer.Ordinal);
                     canCheckEnrollment = response.Headers.CacheControl?.NoStore == true
                         && response.Headers.TryGetValues(CorporateNamedAccountEnrollment.ReceiptCapabilityHeader, out var values)
                         && values.SequenceEqual(new[] { "1" }, StringComparer.Ordinal);
@@ -128,7 +131,8 @@ namespace PaRuX.Services
             return view.IsDisplayable() ? view with
             {
                 RenameSupported = canRename && view.Selection is not null,
-                EnrollmentReceiptSupported = canCheckEnrollment && view.Selection is not null
+                EnrollmentReceiptSupported = canCheckEnrollment && view.Selection is not null,
+                OwnerActivitySupported = canReadOwnerActivity && view.Selection is not null
             } : null;
         }
 
@@ -244,6 +248,17 @@ namespace PaRuX.Services
             var result = await ReadAuditAsync<CorporateNamedOwnerHistory>(HttpMethod.Post, CorporateNamedOwnerHistory.Route,
                 request, ct, CorporateNamedOwnerHistory.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
             return result.IsDisplayable(request.RequestId) ? result : throw new LocalAiException("Invalid named account history response.");
+        }
+
+        internal async Task<CorporateNamedOwnerActivity> ReadNamedOwnerActivityAtPeerAsync(WorkflowQueueIdentity peer,
+            string selection, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(peer);
+            var request = new CorporateNamedOwnerActivityRequest(Guid.NewGuid(), selection);
+            if (!request.IsValid()) throw new LocalAiException("Invalid owner activity review.");
+            var result = await ReadAuditAsync<CorporateNamedOwnerActivity>(HttpMethod.Post, CorporateNamedOwnerActivity.Route,
+                request, ct, CorporateNamedOwnerActivity.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+            return result.IsDisplayable(request.RequestId) ? result : throw new LocalAiException("Invalid owner activity response.");
         }
 
         internal async Task<CorporateNamedHumanSecurityHistory> ReadNamedHumanOwnSecurityHistoryAtPeerAsync(

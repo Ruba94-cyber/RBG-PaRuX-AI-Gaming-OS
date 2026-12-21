@@ -1286,6 +1286,87 @@ public sealed partial class CorporateNamedAccountReviewTests
     }
 
     [Fact]
+    public async Task Named_owner_activity_requires_current_local_review_and_no_actor_or_private_identifiers_escape()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = InitEnrollmentVault(sandbox);
+        var first = EnableNamed(vault, sandbox, "Fixture A");
+        _ = EnableNamed(vault, sandbox, "Fixture B");
+        var clock = new SetupClock();
+        await using var core = WebApplication.CreateBuilder().Build();
+        core.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        var view = Principal("desktop");
+        Assert.Equal(200, (await AccessSnapshot(core, view)).Status);
+        Assert.Equal("1", view.Response.Headers[CorporateNamedOwnerActivity.CapabilityHeader]);
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var request = new CorporateNamedOwnerActivityRequest(Guid.NewGuid(), await AccessSelection(core));
+        string payload = JsonSerializer.Serialize(request, wire);
+        var auditContext = Principal("desktop");
+        var response = await Post(core, CorporateNamedOwnerActivity.Route, payload, auditContext);
+        Assert.Equal("no-store", auditContext.Response.Headers.CacheControl.ToString());
+        var received = JsonSerializer.Deserialize<CorporateNamedOwnerActivity>(response.Body, wire);
+        Assert.Equal(200, response.Status);
+        Assert.True(received?.IsDisplayable(request.RequestId));
+        Assert.Equal("reviewed", received!.State);
+        Assert.Equal(new[] { "Fixture B", "Fixture B", "Fixture A", "Fixture A" },
+            received.Events.Select(row => row.CurrentName));
+        Assert.DoesNotContain(first.Id, response.Body);
+        Assert.DoesNotContain("desktop-owner", response.Body);
+        Assert.DoesNotContain(request.Selection, response.Body);
+        Assert.True(CorporateNamedHumanSignIn.IsPrivateRoute(CorporateNamedOwnerActivity.Route));
+
+        foreach (var actor in new[] { "browser", "paired", "api-key", "device:fixture" })
+            Assert.Equal(403, (await Post(core, CorporateNamedOwnerActivity.Route, payload, Principal(actor))).Status);
+        Assert.Equal(403, (await Post(core, CorporateNamedOwnerActivity.Route, payload, Principal(null))).Status);
+        Assert.Equal(403, (await Post(core, CorporateNamedOwnerActivity.Route, payload, Principal("desktop", "192.0.2.1"))).Status);
+        Assert.Equal(400, (await Post(core, CorporateNamedOwnerActivity.Route, payload.Replace("}", ",\"extra\":true}"), null)).Status);
+        Assert.Equal(400, (await Post(core, CorporateNamedOwnerActivity.Route,
+            payload.PadRight(CorporateNamedOwnerActivity.MaximumRequestBytes + 1), null)).Status);
+
+        async Task AssertUnavailable(WebApplication app, string sent)
+        {
+            var refused = await Post(app, CorporateNamedOwnerActivity.Route, sent, null);
+            var unconfirmed = JsonSerializer.Deserialize<CorporateNamedOwnerActivity>(refused.Body, wire);
+            Assert.Equal(200, refused.Status);
+            Assert.Equal("unavailable", unconfirmed?.State);
+            Assert.Empty(unconfirmed!.Events);
+        }
+
+        await using var replacement = WebApplication.CreateBuilder().Build();
+        replacement.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+        _ = await AccessSelection(replacement);
+        await AssertUnavailable(replacement, payload);
+        _ = await AccessSelection(core); // retiring the shown review does not change the durable state.
+        await AssertUnavailable(core, payload);
+
+        var current = request with { Selection = await AccessSelection(core) };
+        string beforeChange = JsonSerializer.Serialize(current, wire);
+        var registry = vault.ReadReviewedAccounts(owner)!;
+        Assert.Equal(CorporateHumanVaultOutcome.Applied,
+            vault.Revoke(owner, new(sandbox.InstallationId(), registry.Revision), first.Id, first.SessionGeneration).Outcome);
+        await AssertUnavailable(core, beforeChange); // Revocation left the same display rows but retired the durable revision.
+
+        using var substituted = new Sandbox();
+        _ = InitEnrollmentVault(substituted);
+        await using var reconfigured = WebApplication.CreateBuilder().Build();
+        CorporateHumanInstallationBootstrap Configured() => sandbox.Open();
+        Func<CorporateHumanInstallationBootstrap> pickStore = Configured;
+        reconfigured.MapCorporateNamedAccountReview(() => true, () => pickStore(), clock);
+        var originalStore = request with { Selection = await AccessSelection(reconfigured) };
+        pickStore = substituted.Open;
+        await AssertUnavailable(reconfigured, JsonSerializer.Serialize(originalStore, wire));
+
+        await using var retiredDeployment = WebApplication.CreateBuilder().Build();
+        bool corporate = true;
+        retiredDeployment.MapCorporateNamedAccountReview(() => corporate, sandbox.Open, clock);
+        var latest = request with { Selection = await AccessSelection(retiredDeployment) };
+        corporate = false;
+        Assert.Equal(403, (await Post(retiredDeployment, CorporateNamedOwnerActivity.Route,
+            JsonSerializer.Serialize(latest, wire), null)).Status);
+    }
+
+    [Fact]
     public async Task Named_rename_keeps_identity_and_verifier_across_reload_and_revokes_only_that_human()
     {
         using var sandbox = new Sandbox();
