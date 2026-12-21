@@ -1,3 +1,9 @@
+## 2026-12-21 — Index unambiguous exact qualified C++ method definitions
+
+The additive bounded textual index admits only supported conventional explicitly qualified single-line definitions with exact body opener and actual existing lexical observation; previous leaves and special members remain. Ambiguous overloads withhold the alias rather than choosing a row. Changed-file reindex and exact saved lookup were exercised with real SQLite, stable unaffected links and synthetic ordinary code. 90/90 vs 88/90 exact baseline. No migration of old unchanged indexes, compiler/LSP or executed code. Native Windows and 50k test: NOT RUN.
+
+Integration parent 06c419be.
+
 ## 2026-12-21 — Disable automatic text assistance in Windows private editors
 
 Existing private WinUI fields receive only supported per-control input assistance flags at exact binder admission. Private buffer and Undo retire before restoring the ordinary object's captured values; Paste, explicit reviewed no-history Copy, current routes and settings are unchanged. No OS, IME or screen-capture claim. 10/10 actual extracted callbacks vs prior 2/10, 17/17 inherited privacy source contracts and two parsed files. Native WinUI/Windows, IME/clipboard, paired devices and full tests: NOT RUN.

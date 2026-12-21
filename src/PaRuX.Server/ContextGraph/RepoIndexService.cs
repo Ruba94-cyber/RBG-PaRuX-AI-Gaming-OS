@@ -666,7 +666,7 @@ public sealed class RepoIndexService
             ? new JavaScriptDeclarationIndex.FileSyntax(extension, lines, ct) : null;
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
             : pythonSyntax != null ? ProjectPythonDeclarations(pythonSyntax, lines, maxSymbols, ct)
-            : ExtractSymbols(relativePath, lines, ct, jsSyntax);
+            : ExtractSymbols(relativePath, lines, ct, jsSyntax, maxSymbols);
         JvmQualifiedDeclarationIndex.Declaration? qualifiedJvm = JvmQualifiedDeclarationIndex.TryRead(relativePath, extension, lines, ct);
         bool hasJvmAlias = qualifiedJvm is not null && declarations.Count < maxSymbols;
         if (hasJvmAlias)
@@ -2283,6 +2283,13 @@ public sealed class RepoIndexService
         + @"(?<owner>[A-Za-z_][A-Za-z0-9_]*)::(?<destructor>~)?(?<member>[A-Za-z_][A-Za-z0-9_]*))"
         + @"[ \t]*\((?<parameters>[A-Za-z0-9_ \t:,*&<>\[\].=]*)\)[ \t]*(?:noexcept[ \t]*)?\{",
         RegexOptions.NonBacktracking, SymbolMatchTimeout);
+    // Add a qualified location without replacing the legacy leaf projection.
+    // This accepts only a built-in return type and a same-line body opener.
+    private static readonly Regex CppQualifiedFunctionDefinition = new(
+        @"^[ \t]*(?:inline[ \t]+)?(?:constexpr[ \t]+)?(?:void|bool|char|short|int|long|float|double|wchar_t|char8_t|char16_t|char32_t)"
+        + @"[ \t]+(?<name>(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z_][A-Za-z0-9_]*)"
+        + @"[ \t]*\((?<parameters>[ \t]*(?:[A-Za-z_][A-Za-z0-9_ \t:*&\[\]]*(?:,[ \t]*[A-Za-z_][A-Za-z0-9_ \t:*&\[\]]*)*)?)\)[ \t]*(?:const[ \t]*)?(?:noexcept[ \t]*)?\{",
+        RegexOptions.NonBacktracking, SymbolMatchTimeout);
     // Keep the semantic name in the graph and the raw spelling in the signature.
     // A malformed raw identifier must not degrade into the prefix "r".
     private const string RustRawNamePrefix = @"(?:r#(?!(?:crate|self|super|Self|_)\b))?";
@@ -2309,7 +2316,7 @@ public sealed class RepoIndexService
 
     internal static List<(string Name, string Signature, int LineNumber)> ExtractSymbols(
         string relativePath, string[] lines, CancellationToken cancellationToken = default,
-        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null)
+        JavaScriptDeclarationIndex.FileSyntax? jsSyntax = null, int maxSymbols = int.MaxValue)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(relativePath).ToLowerInvariant();
@@ -2318,7 +2325,7 @@ public sealed class RepoIndexService
         if (JavaScriptDeclarationIndex.SupportsExtension(extension)
             && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken, jsSyntax) is { } jsDeclarations)
             return jsDeclarations;
-        var textual = ExtractTextualSymbols(extension, lines, cancellationToken);
+        var textual = ExtractTextualSymbols(extension, lines, cancellationToken, maxSymbols);
         if (extension == ".go")
         {
             // Do not publish a new grouped location on top of a name the
@@ -2337,7 +2344,7 @@ public sealed class RepoIndexService
     }
 
     private static List<(string Name, string Signature, int LineNumber)> ExtractTextualSymbols(
-        string extension, string[] lines, CancellationToken cancellationToken)
+        string extension, string[] lines, CancellationToken cancellationToken, int maxSymbols = int.MaxValue)
     {
         if (IsPythonDeclarationExtension(extension))
             return ExtractTextualPythonSymbols(lines, cancellationToken);
@@ -2375,16 +2382,19 @@ public sealed class RepoIndexService
             results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
         }
         if (extension != ".c" && UsesCppImportSyntax(extension))
-            AppendCppQualifiedSpecialMembers(lines, results, cancellationToken);
+            AppendCppQualifiedDefinitions(lines, results, maxSymbols, cancellationToken);
         // Preserve the previous declaration order and projection budget.
         if (rustMacros is not null) results.AddRange(rustMacros);
         return results;
     }
 
-    private static void AppendCppQualifiedSpecialMembers(string[] lines,
-        List<(string Name, string Signature, int LineNumber)> results, CancellationToken cancellationToken)
+    private static void AppendCppQualifiedDefinitions(string[] lines,
+        List<(string Name, string Signature, int LineNumber)> results, int maxSymbols, CancellationToken cancellationToken)
     {
         var lexical = new CppIncludeLexicalState();
+        List<(string Name, string Signature, int LineNumber)>? functions = null;
+        HashSet<string>? unique = null;
+        HashSet<string>? ambiguous = null;
         for (int i = 0; i < lines.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -2393,14 +2403,45 @@ public sealed class RepoIndexService
                 || !line.Contains("::", StringComparison.Ordinal))
                 continue;
             Match match = SafeMatch(CppQualifiedSpecialMember, line);
-            if (!match.Success
-                || !match.Groups["owner"].ValueSpan.SequenceEqual(match.Groups["member"].ValueSpan)
-                || match.Groups["destructor"].Success && !match.Groups["parameters"].ValueSpan.Trim().IsEmpty
-                || match.Groups["parameters"].Length > 512
-                || match.Groups["name"].Length > SavedRepoSymbolSearchPolicy.MaximumQueryLength)
+            if (match.Success
+                && match.Groups["owner"].ValueSpan.SequenceEqual(match.Groups["member"].ValueSpan)
+                && (!match.Groups["destructor"].Success || match.Groups["parameters"].ValueSpan.Trim().IsEmpty)
+                && FitsQualifiedDefinition(match))
+            {
+                results.Add(QualifiedDefinition(match, line, i + 1));
                 continue;
-            results.Add((match.Groups["name"].Value, Truncate(line[..match.Length].Trim(), 300), i + 1));
+            }
+
+            Match function = SafeMatch(CppQualifiedFunctionDefinition, line);
+            if (function.Success && FitsQualifiedDefinition(function))
+            {
+                var definition = QualifiedDefinition(function, line, i + 1);
+                // The existing saved-name search is case insensitive.
+                if ((unique ??= new(StringComparer.OrdinalIgnoreCase)).Add(definition.Name))
+                    (functions ??= []).Add(definition);
+                else
+                    (ambiguous ??= new(StringComparer.OrdinalIgnoreCase)).Add(definition.Name);
+            }
         }
+
+        // Preserve the existing order and projection budget for all earlier symbols.
+        if (functions is not null && results.Count < maxSymbols)
+        {
+            foreach (var function in functions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ambiguous?.Contains(function.Name) == true) continue;
+                results.Add(function);
+                if (results.Count == maxSymbols) break;
+            }
+        }
+
+        static bool FitsQualifiedDefinition(Match match) =>
+            match.Groups["parameters"].Length <= 512
+            && match.Groups["name"].Length <= SavedRepoSymbolSearchPolicy.MaximumQueryLength;
+
+        static (string Name, string Signature, int LineNumber) QualifiedDefinition(Match match, string line, int number) =>
+            (match.Groups["name"].Value, Truncate(line[..match.Length].Trim(), 300), number);
     }
 
     private static List<(string Name, string Signature, int LineNumber)> ExtractTextualPythonSymbols(
