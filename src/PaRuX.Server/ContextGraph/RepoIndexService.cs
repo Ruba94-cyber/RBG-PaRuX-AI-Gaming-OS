@@ -2275,6 +2275,14 @@ public sealed class RepoIndexService
     private static readonly Regex CppFunctionDeclaration = new(
         @"^\s*(?:(?:inline|static|virtual|constexpr|consteval|constinit|extern|friend|explicit)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b)(?:[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:\s*[*&]+)?(?:\s*<[^;{}()]+>)?\s+)+(?:(?:[A-Za-z_]\w*::)*~?([A-Za-z_]\w*)|operator\s*([^\s(]+))\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept(?:\([^)]*\))?\s*)?(?:->\s*[^;{]+)?(?:\{|;|$)",
         RegexOptions.Compiled, SymbolMatchTimeout);
+    // A deliberately narrow source-location projection for C++ definitions
+    // without a return type. No templates, initializer lists, multiline
+    // families or preprocessor evaluation are claimed.
+    private static readonly Regex CppQualifiedSpecialMember = new(
+        @"^[ \t]*(?:inline[ \t]+)?(?:constexpr[ \t]+)?(?<name>(?:[A-Za-z_][A-Za-z0-9_]*::)*"
+        + @"(?<owner>[A-Za-z_][A-Za-z0-9_]*)::(?<destructor>~)?(?<member>[A-Za-z_][A-Za-z0-9_]*))"
+        + @"[ \t]*\((?<parameters>[A-Za-z0-9_ \t:,*&<>\[\].=]*)\)[ \t]*(?:noexcept[ \t]*)?\{",
+        RegexOptions.NonBacktracking, SymbolMatchTimeout);
     // Keep the semantic name in the graph and the raw spelling in the signature.
     // A malformed raw identifier must not degrade into the prefix "r".
     private const string RustRawNamePrefix = @"(?:r#(?!(?:crate|self|super|Self|_)\b))?";
@@ -2366,9 +2374,33 @@ public sealed class RepoIndexService
             string signature = rust ? ReadContinuation(lines, ref first) : text;
             results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
         }
+        if (extension != ".c" && UsesCppImportSyntax(extension))
+            AppendCppQualifiedSpecialMembers(lines, results, cancellationToken);
         // Preserve the previous declaration order and projection budget.
         if (rustMacros is not null) results.AddRange(rustMacros);
         return results;
+    }
+
+    private static void AppendCppQualifiedSpecialMembers(string[] lines,
+        List<(string Name, string Signature, int LineNumber)> results, CancellationToken cancellationToken)
+    {
+        var lexical = new CppIncludeLexicalState();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string line = lines[i];
+            if (!lexical.Observe(line, cancellationToken) || line.Length > 4096
+                || !line.Contains("::", StringComparison.Ordinal))
+                continue;
+            Match match = SafeMatch(CppQualifiedSpecialMember, line);
+            if (!match.Success
+                || !match.Groups["owner"].ValueSpan.SequenceEqual(match.Groups["member"].ValueSpan)
+                || match.Groups["destructor"].Success && !match.Groups["parameters"].ValueSpan.Trim().IsEmpty
+                || match.Groups["parameters"].Length > 512
+                || match.Groups["name"].Length > SavedRepoSymbolSearchPolicy.MaximumQueryLength)
+                continue;
+            results.Add((match.Groups["name"].Value, Truncate(line[..match.Length].Trim(), 300), i + 1));
+        }
     }
 
     private static List<(string Name, string Signature, int LineNumber)> ExtractTextualPythonSymbols(

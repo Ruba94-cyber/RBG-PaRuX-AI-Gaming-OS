@@ -1,3 +1,9 @@
+## 2026-12-21 — Index exact qualified C++ constructors and destructors
+
+The bounded textual observer recognizes only supported qualified owner/member definitions with an exact same-line body opener and current C++ file extension; current comment/raw-string guards apply. No inference, external parser/execution, migration, general modern C++ grammar or call edges. Actual RepoIndex and Saved Symbols with managed SQLite: 88/88 vs 84/88 exact prior, including changed files/rename and untouched manual-link IDs. Native WinUI/compiler/LSP/Windows/50k: NOT RUN.
+
+Integration parent 407f40e9.
+
 ## 2026-12-21 — Support the owned Ollama typical sampling option
 
 The pinned Ollama and bundled llama-server behavior share a strictly positive single-precision probability through 1, with 1 neutral. Only that representable domain is forwarded; no default or routing change, unsupported options still refuse. Actual managed endpoint, inert owned provider and pinned JavaScript serialization: 153/153 vs 131/153 prior. Added full-factory tests not run. Native Windows, real SDK socket, sampler output and inference: NOT RUN.
