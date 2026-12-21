@@ -90,7 +90,8 @@ public static class OllamaCompatibilityEndpoints
         {
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return Results.Empty;
-            return HandleEmbedWith(body, () => request.HttpContext.RequestServices.GetRequiredService<LocalApiEmbeddingsService>(), ct);
+            return HandleEmbedWith(body, (payload, truncate, token) => request.HttpContext.RequestServices
+                .GetRequiredService<LocalApiEmbeddingsService>().CreateEmbeddings(payload, truncate, token), ct);
         });
     }
 
@@ -170,6 +171,7 @@ public static class OllamaCompatibilityEndpoints
         embed_empty_batch = true,
         embed_truncate = true,
         embed_dimensions = new[] { EmbeddingService.Dimensions },
+        embed_prefix_dimensions = new { min = 1, max = EmbeddingService.Dimensions - 1 },
         ps = true,
         options = SupportedSamplingOptions,
         unsupported_status = 400
@@ -264,14 +266,18 @@ public static class OllamaCompatibilityEndpoints
 
     /// <summary>
     /// The embedding service takes a model and text. The modern route can explicitly select
-    /// the fixed native width (or use zero for the default), and can control truncation.
-    /// Options that would change the embedding geometry or residency are not emulated.
+    /// a bounded normalized prefix of the native width (zero means the default), and
+    /// control text truncation. No per-request model or residency options are emulated.
     /// </summary>
     internal static IResult? ReadEmbeddingRequest(string body, bool legacy,
-        out JsonNode? input, out bool truncate)
+        out JsonNode? input, out bool truncate) => ReadEmbeddingRequest(body, legacy, out input, out truncate, out _);
+
+    private static IResult? ReadEmbeddingRequest(string body, bool legacy,
+        out JsonNode? input, out bool truncate, out int dimensions)
     {
         input = null;
         truncate = true;
+        dimensions = 0;
         try
         {
             JsonObject root = ReadCompletionRequest(body);
@@ -292,11 +298,10 @@ public static class OllamaCompatibilityEndpoints
                     if (value is not JsonValue dimensionValue || !dimensionValue.TryGetValue(out int dimension)
                         || dimension < 0)
                         return InvalidEmbeddingRequest("'dimensions' must be a non-negative integer");
-                    // Ollama treats zero like omission. This ONNX pack is fixed
-                    // width; never truncate, pad or renormalize its coordinates.
-                    if (dimension != 0 && dimension != EmbeddingService.Dimensions)
-                        return InvalidEmbeddingRequest("The local embedding model supports only dimensions="
-                            + EmbeddingService.Dimensions + " (or 0 for the default)");
+                    if (dimension > EmbeddingService.Dimensions)
+                        return InvalidEmbeddingRequest("The local embedding model supports dimensions from 0 to "
+                            + EmbeddingService.Dimensions + " (0 for the default)");
+                    dimensions = dimension;
                     continue;
                 }
                 string guidance = name switch
@@ -383,12 +388,14 @@ public static class OllamaCompatibilityEndpoints
     }
 
     internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default) =>
-        HandleEmbedWith(body, () => embeddingsApi, ct);
+        HandleEmbedWith(body, (payload, truncate, token) => embeddingsApi.CreateEmbeddings(payload, truncate, token), ct);
 
-    private static IResult HandleEmbedWith(string body, Func<LocalApiEmbeddingsService> resolveEmbeddings, CancellationToken ct)
+    internal static IResult HandleEmbedWith(string body,
+        Func<string, bool, CancellationToken, LocalApiCompletionResult> createEmbeddings, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input, out bool truncate) is IResult rejected) return rejected;
+        if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input, out bool truncate,
+            out int dimensions) is IResult rejected) return rejected;
 
         // An explicitly empty modern batch needs no inference or residency
         // changes. All request validation, including the exact model alias,
@@ -403,7 +410,7 @@ public static class OllamaCompatibilityEndpoints
             ["input"] = input!.DeepClone()
         };
 
-        LocalApiCompletionResult result = resolveEmbeddings().CreateEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
+        LocalApiCompletionResult result = createEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
         ct.ThrowIfCancellationRequested();
         if (result.StatusCode != StatusCodes.Status200OK)
         {
@@ -416,12 +423,14 @@ public static class OllamaCompatibilityEndpoints
         }
 
         int inputCount = input is JsonArray batch ? batch.Count : 1;
-        IResult translated = TranslateEmbedResponse(result.Body, inputCount, expectedDimensions: EmbeddingService.Dimensions);
+        IResult translated = TranslateEmbedResponse(result.Body, inputCount, expectedDimensions: EmbeddingService.Dimensions,
+            requestedDimensions: dimensions);
         ct.ThrowIfCancellationRequested();
         return translated;
     }
 
-    internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false, int? expectedDimensions = null)
+    internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false,
+        int? expectedDimensions = null, int requestedDimensions = 0)
     {
         try
         {
@@ -461,6 +470,15 @@ public static class OllamaCompatibilityEndpoints
                         || !float.IsFinite(value)) return InvalidEmbedResponse();
                     vector[column++] = value;
                 }
+                // Read and validate all native coordinates before projecting an
+                // explicit prefix; malformed tails cannot certify a partial result.
+                if (requestedDimensions > dimensions) return InvalidEmbedResponse();
+                if (!legacy && requestedDimensions > 0 && requestedDimensions < dimensions)
+                {
+                    if (!TryNormalizeEmbeddingPrefix(vector, requestedDimensions, out float[] prefix))
+                        return InvalidEmbedResponse();
+                    vector = prefix;
+                }
                 embeddings[index] = vector;
             }
 
@@ -480,6 +498,20 @@ public static class OllamaCompatibilityEndpoints
             });
         }
         catch (JsonException) { return InvalidEmbedResponse(); }
+    }
+
+    // Ollama v0.13.5 EmbedHandler normalizes a sliced prefix with float
+    // accumulation and a 1e-12 denominator floor. PaRuX's embedding service
+    // already returns a normalized full vector; never change that default wire.
+    private static bool TryNormalizeEmbeddingPrefix(float[] vector, int dimensions, out float[] prefix)
+    {
+        prefix = vector[..dimensions];
+        float sumSquares = 0;
+        foreach (float component in prefix) sumSquares += component * component;
+        if (!float.IsFinite(sumSquares)) return false;
+        float multiplier = (float)(1.0 / Math.Max(Math.Sqrt(sumSquares), 1e-12));
+        for (int i = 0; i < prefix.Length; i++) prefix[i] *= multiplier;
+        return true;
     }
 
     private static IResult InvalidEmbedResponse() =>

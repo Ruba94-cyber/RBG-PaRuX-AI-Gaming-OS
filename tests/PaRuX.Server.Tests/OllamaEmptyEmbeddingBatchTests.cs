@@ -17,7 +17,8 @@ public sealed class OllamaEmptyEmbeddingBatchTests
     [InlineData("""{"input":[]}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":[],"input":["fixture"]}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":[],"truncate":"false"}""", 400)]
-    [InlineData("""{"model":"parux-embedding","input":[],"dimensions":1}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":[],"dimensions":1}""", 200)]
+    [InlineData("""{"model":"parux-embedding","input":[],"dimensions":385}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":[],"keep_alive":0}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":[],"options":{"num_ctx":2048}}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":null}""", 400)]
@@ -34,7 +35,7 @@ public sealed class OllamaEmptyEmbeddingBatchTests
         builder.Services.AddSingleton<LocalApiServerService>(_ => throw new InvalidOperationException("No text provider"));
         builder.Services.AddSingleton<LocalAiProcessManager>(_ => throw new InvalidOperationException("No process manager"));
         await using var app = builder.Build();
-        app.MapOllamaCompatibilityEndpoints();
+        OllamaCompatibilityEndpoints.MapOllamaCompatibilityEndpoints(app);
         var route = FindRoute(app, "/api/embed");
         using var request = new MemoryStream(Encoding.UTF8.GetBytes(body));
         using var response = new MemoryStream();
@@ -68,7 +69,7 @@ public sealed class OllamaEmptyEmbeddingBatchTests
         builder.Services.AddSingleton<LocalApiServerService>(_ => throw new InvalidOperationException("No text provider"));
         builder.Services.AddSingleton<LocalAiProcessManager>(_ => throw new InvalidOperationException("No process manager"));
         await using var app = builder.Build();
-        app.MapOllamaCompatibilityEndpoints();
+        OllamaCompatibilityEndpoints.MapOllamaCompatibilityEndpoints(app);
         using var request = new MemoryStream(Encoding.UTF8.GetBytes(body));
         using var response = new MemoryStream();
         var context = Request(app, request, response, path);
@@ -92,7 +93,7 @@ public sealed class OllamaEmptyEmbeddingBatchTests
         builder.Services.AddSingleton<LocalApiServerService>(_ => throw new InvalidOperationException("No text provider"));
         builder.Services.AddSingleton<LocalAiProcessManager>(_ => throw new InvalidOperationException("No process manager"));
         await using var app = builder.Build();
-        app.MapOllamaCompatibilityEndpoints();
+        OllamaCompatibilityEndpoints.MapOllamaCompatibilityEndpoints(app);
         using var request = new CancelAtEndOfBody("""{"model":"parux-embedding","input":[]}""", abort);
         using var response = new MemoryStream();
         var context = Request(app, request, response, "/api/embed");

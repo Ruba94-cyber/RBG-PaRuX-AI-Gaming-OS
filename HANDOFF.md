@@ -1,3 +1,9 @@
+## 2026-12-21 — Support explicit smaller vectors on modern Ollama Embed
+
+The same authorized modern endpoint validates every native component and batch index before computing the explicitly requested normalized prefix. Omitted, null, zero and native width keep the unchanged full wire; malformed and too-large requests refuse, and an eligible empty batch still requires no embedding service. Native embedding calculation, stored RAG, legacy and OpenAI routes unchanged. Actual linked endpoint 47/47, including six pinned JavaScript client request shapes over inert routing; exact prior comparable 32/36. Native Windows, real runtime and deployed client NOT RUN.
+
+Integration parent 57c8451c.
+
 ## 2026-12-21 — Read supported PDF and RTF text in reviewed local Office folders
 
 The advertised offline connector reads PDF text layers and complete RTF framing through its existing scope, from one ordinary fixed local held ancestor chain and exact checked single-link leaf. Partial PDF page samples are labeled, classic documents and RAG behavior are not broadened, and pause/reselect/cancellation withhold stale results. Actual portable parser, connector, owner route, model tool and custody 52/52, one separate native-wiring source check, exact no-feature prior 18/20. Eight C# sources parse. Native Windows same-handle/external Office/user data or provider tests NOT RUN.
