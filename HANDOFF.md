@@ -1,3 +1,9 @@
+## 2026-12-21 — Disable automatic text assistance in Windows private editors
+
+Existing private WinUI fields receive only supported per-control input assistance flags at exact binder admission. Private buffer and Undo retire before restoring the ordinary object's captured values; Paste, explicit reviewed no-history Copy, current routes and settings are unchanged. No OS, IME or screen-capture claim. 10/10 actual extracted callbacks vs prior 2/10, 17/17 inherited privacy source contracts and two parsed files. Native WinUI/Windows, IME/clipboard, paired devices and full tests: NOT RUN.
+
+Integration parent ded8ba91.
+
 ## 2026-12-21 — Guide Standard Media to exact supported image-to-video offers
 
 The existing current Standard Media catalogue can be narrowed to a start-image task and separate exact read-only bundled graph review. Absent/incomplete/stale or contradictory catalogue/hardware evidence, ambiguous and text-only choices are withheld. All and manually requested search remain distinct; no weights, new network access, runtime start, activation or model dispatch. Actual bundled graph controls and extracted App callbacks: 183/183 vs 143/143 unchanged, 40 new tests; six sources parse. Native WinUI, live publisher, actual Comfy/GPU and generation: NOT RUN.

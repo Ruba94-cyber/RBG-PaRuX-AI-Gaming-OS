@@ -145,6 +145,42 @@ public sealed class ChatExplicitCopyPrivacyTests
     }
 
     [Fact]
+    public void Private_composer_restricts_input_assistance_until_the_exact_ordinary_visit_is_scrubbed_and_bound()
+    {
+        string view = ReadView();
+        InOrder(Member(view, "public ChatView()", "private void OnLoaded("),
+            "InitializeComponent();", "_composerDraftWasPrivate = _composerOwner.IsIncognito;",
+            "if (_composerDraftWasPrivate)", "RestrictComposerInputAssistance();",
+            "_observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);");
+        InOrder(Member(view, "private bool TryBindComposerEditor(", "private bool OwnsComposerVisit("),
+            "if (current.IsIncognito)", "RestrictComposerInputAssistance();", "if (!StillObserved()) return false;",
+            "InputBox.Text = draft;", "InputBox.ClearUndoRedoHistory();", "if (!StillObserved()) return false;",
+            "_boundAttachmentVisit = visit;", "if (!current.IsIncognito && _ordinaryComposerInputSettings is { } ordinary)",
+            "InputBox.IsSpellCheckEnabled = ordinary.SpellCheck;", "if (!StillObserved()) return false;",
+            "InputBox.IsTextPredictionEnabled = ordinary.Prediction;", "if (!StillObserved()) return false;",
+            "_ordinaryComposerInputSettings = null;");
+    }
+
+    [Fact]
+    public void Both_message_editors_mark_input_private_before_assigning_private_text()
+    {
+        string view = ReadView();
+        foreach (string editor in new[]
+        {
+            Member(view, "private void BeginEditingMessage(", "private static bool IsGrillMeTurn("),
+            Member(view, "private async Task EditAndResendAsync(", "private async Task<string?> ReadPrivateMessageEditAsync("),
+        })
+            InOrder(editor, "var box = new TextBox", "ProtectPrivateMessageEditor(box, incognito);",
+                "box.Text = message.Content ?? string.Empty;");
+
+        InOrder(Member(view, "private static void ProtectPrivateMessageEditor(", "private Button BuildActionButton("),
+            "if (!incognito) return;", "SetPrivateEditorInputHints(box);",
+            "box.CopyingToClipboard +=", "box.CuttingToClipboard +=");
+        InOrder(Member(view, "private static void SetPrivateEditorInputHints(", "private bool OwnsComposerVisit("),
+            "box.IsSpellCheckEnabled = false;", "box.IsTextPredictionEnabled = false;");
+    }
+
+    [Fact]
     public void Composer_send_draft_and_activation_do_not_consume_the_editor_until_its_exact_visit_is_bound()
     {
         string view = ReadView();

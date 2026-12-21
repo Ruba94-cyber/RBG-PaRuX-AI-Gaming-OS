@@ -95,6 +95,8 @@ namespace PaRuX.Views
         private Conversation? _composerOwner;
         // Kept until the old editor value and its Undo stack have both been replaced.
         private bool _composerDraftWasPrivate;
+        private sealed record ComposerInputSettings(bool SpellCheck, bool Prediction);
+        private ComposerInputSettings? _ordinaryComposerInputSettings;
         private sealed record ComposerAttachmentVisit(Conversation Owner);
         // Observed immediately when Chat changes, not when the Dispatcher later
         // catches up. Returning to the same Conversation object starts a new visit.
@@ -118,6 +120,8 @@ namespace PaRuX.Views
             InitializeComponent();
             _composerOwner = ChatSession.Current.Conversation;
             _composerDraftWasPrivate = _composerOwner.IsIncognito;
+            if (_composerDraftWasPrivate)
+                RestrictComposerInputAssistance();
             _observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);
             RefreshConversationPrivacyBadge(_composerOwner, _boundAttachmentVisit);
             RefreshLocalMediaTools(_composerOwner);
@@ -738,12 +742,12 @@ namespace PaRuX.Views
 
             var box = new TextBox
             {
-                Text = message.Content,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 80
             };
             ProtectPrivateMessageEditor(box, incognito);
+            box.Text = message.Content ?? string.Empty;
             panel.Children.Add(box);
 
             void RestoreRenderedView()
@@ -2767,8 +2771,9 @@ namespace PaRuX.Views
                 ShowTransientStatus(T("Stop the current generation before editing a message.", "Interrompi la generazione in corso prima di modificare un messaggio."));
                 return;
             }
-            var box = new TextBox { Text = message.Content ?? string.Empty, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MinWidth = 420 };
+            var box = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MinWidth = 420 };
             ProtectPrivateMessageEditor(box, incognito);
+            box.Text = message.Content ?? string.Empty;
             AutomationProperties.SetAutomationId(box, "Chat_UserMessage_Edit_TextBox");
             var dialog = new ContentDialog
             {
@@ -2855,6 +2860,7 @@ namespace PaRuX.Views
         private static void ProtectPrivateMessageEditor(TextBox box, bool incognito)
         {
             if (!incognito) return;
+            SetPrivateEditorInputHints(box);
             // Keep selection, editing and paste, but never offer native Windows Copy/Cut.
             box.CopyingToClipboard += (_, args) => args.Handled = true;
             box.CuttingToClipboard += (_, args) => args.Handled = true;
@@ -2909,6 +2915,9 @@ namespace PaRuX.Views
             if (InputBox is null || !StillObserved()) return false;
             bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;
             _composerDraftWasPrivate = replacePrivateEditorState;
+            if (current.IsIncognito)
+                RestrictComposerInputAssistance();
+            if (!StillObserved()) return false;
             string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(current.Id);
 
             // The previous view retains editor ownership until the text and any
@@ -2927,11 +2936,33 @@ namespace PaRuX.Views
             _composerDraftWasPrivate = current.IsIncognito;
             _composerOwner = current;
             _boundAttachmentVisit = visit;
+            if (!current.IsIncognito && _ordinaryComposerInputSettings is { } ordinary)
+            {
+                // No private value or undo history remains in this exact bound visit.
+                InputBox.IsSpellCheckEnabled = ordinary.SpellCheck;
+                if (!StillObserved()) return false;
+                InputBox.IsTextPredictionEnabled = ordinary.Prediction;
+                if (!StillObserved()) return false;
+                _ordinaryComposerInputSettings = null;
+            }
             return true;
 
             bool StillObserved() => ReferenceEquals(visit.Owner, current)
                 && ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)
                 && ReferenceEquals(ChatSession.Current.Conversation, current);
+        }
+
+        private void RestrictComposerInputAssistance()
+        {
+            _ordinaryComposerInputSettings ??= new(InputBox.IsSpellCheckEnabled, InputBox.IsTextPredictionEnabled);
+            SetPrivateEditorInputHints(InputBox);
+        }
+
+        private static void SetPrivateEditorInputHints(TextBox box)
+        {
+            // These are WinUI editor features, not a guarantee about external IMEs.
+            box.IsSpellCheckEnabled = false;
+            box.IsTextPredictionEnabled = false;
         }
 
         private bool OwnsComposerVisit(Conversation owner, ComposerAttachmentVisit? visit) =>
