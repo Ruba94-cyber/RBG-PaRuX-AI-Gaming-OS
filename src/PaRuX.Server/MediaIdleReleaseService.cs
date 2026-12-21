@@ -406,6 +406,13 @@ public sealed class MediaIdleReleaseService
             string? assistantError = null;
             AssistantReleaseAttempt assistant = new(null);
             bool assistantScopeUnavailable = false;
+            bool assistantAdmissionRetired = false;
+            long? writerArrival = acquired.IdleAssistantWriterArrival;
+            MediaExecutionCoordinator? assistantCoordinator = acquired.Coordinator;
+            MediaExecutionCoordinator.Lease? assistantLease = acquired;
+            bool OwnsAssistantPhase() => writerArrival is long arrival && assistantCoordinator is not null
+                && assistantLease is { } held && assistantCoordinator.OwnsIdleAssistantPhase(held, endedTransition, arrival);
+            bool CurrentAssistantScope() => OwnsAssistantPhase() && assistantScope?.Invoke() != false && OwnsAssistantPhase();
             await using (acquired)
             {
                 if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
@@ -427,11 +434,16 @@ public sealed class MediaIdleReleaseService
                 // Comfy cache release is independent. A missing or retired
                 // drain witness cannot hand the assistant lane to a new launch.
                 assistantScopeUnavailable = assistantDrainScope?.Invoke() == false;
-                if (!assistantScopeUnavailable)
-                    assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, assistantScope)).ConfigureAwait(false);
+                assistantAdmissionRetired = !OwnsAssistantPhase();
+                if (!assistantScopeUnavailable && !assistantAdmissionRetired)
+                {
+                    assistant = await AttemptAssistant(ct => _hooks.ReleaseAssistant(ct, CurrentAssistantScope)).ConfigureAwait(false);
+                    assistantAdmissionRetired = assistant.Confirmed != true && !OwnsAssistantPhase();
+                }
             }
 
-            for (int attempt = 0; (assistant.ProcessGateBusy || assistant.SlotsBusy) && assistant.RetryBeforeStop is { } retry
+            for (int attempt = 0; !assistantAdmissionRetired && (assistant.ProcessGateBusy || assistant.SlotsBusy)
+                && assistant.RetryBeforeStop is { } retry
                 && attempt < BusyRetryCount; attempt++)
             {
                 // Do not hold maintenance capacity while the foreground
@@ -452,7 +464,14 @@ public sealed class MediaIdleReleaseService
                         assistantScopeUnavailable = true;
                         break;
                     }
+                    assistantLease = admission.Lease;
+                    if (!OwnsAssistantPhase())
+                    {
+                        assistantAdmissionRetired = true;
+                        break;
+                    }
                     assistant = await AttemptAssistant(retry).ConfigureAwait(false);
+                    assistantAdmissionRetired = assistant.Confirmed != true && !OwnsAssistantPhase();
                 }
             }
 
@@ -586,7 +605,9 @@ public sealed class MediaIdleReleaseService
                 : "The current ComfyUI listener did not confirm the cache unload request.";
             string assistantMessage = assistantScopeUnavailable
                 ? " No assistant from the exact completed media job remained eligible; no assistant stop was attempted."
-                : assistantReleased switch
+                : assistantAdmissionRetired
+                    ? " No assistant stop was confirmed under the exact idle admission after foreground activity."
+                    : assistantReleased switch
             {
                 true => " The verified media assistant process exited; memory recovery is not measured.",
                 false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",

@@ -15,11 +15,12 @@ public sealed class MediaIdleReleaseServiceTests
         public bool? AssistantResult;
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
+        public Func<Task<bool>>? FreeAsync;
         public Func<bool?>? ReleaseAssistant;
         public Func<CancellationToken, Func<bool>?, Task<bool?>>? ReleaseAssistantAsync;
         public Func<MediaIdleReleaseService.AssistantReleaseAttempt>? AssistantAttempt;
         public Func<bool>? FreeScope;
-        public Func<bool>? AssistantScope;
+        public bool AssistantScopeAtProbe;
         public Action? OnAcquiredMaintenance;
         public readonly MediaIdleReleaseService Service;
 
@@ -29,10 +30,10 @@ public sealed class MediaIdleReleaseServiceTests
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
-                (_, scope) => { FreeScope = scope; Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
+                (_, scope) => { FreeScope = scope; Interlocked.Increment(ref FreeCalls); return FreeAsync?.Invoke() ?? Task.FromResult(FreeResult()); },
                 async (ct, scope) =>
                 {
-                    AssistantScope = scope;
+                    AssistantScopeAtProbe = scope?.Invoke() != false;
                     Interlocked.Increment(ref AssistantCalls);
                     if (AssistantAttempt is { } attempt) return attempt();
                     return new(ReleaseAssistantAsync is { } asyncRelease ? await asyncRelease(ct, scope)
@@ -71,6 +72,112 @@ public sealed class MediaIdleReleaseServiceTests
             }
             throw new TimeoutException("The idle timer was not armed.");
         }
+    }
+
+    [Theory]
+    [InlineData("none", 1)]
+    [InlineData("queued", 0)]
+    [InlineData("cancelled", 0)]
+    public async Task Foreground_arrival_during_acknowledged_cache_release_retires_only_the_assistant_phase(
+        string scenario, int expectedAssistantProbes)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var acknowledge = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig { AssistantResult = true, FreeAsync = () => { entered.SetResult(); return acknowledge.Task; } };
+        using var request = new CancellationTokenSource();
+        Task<MediaExecutionCoordinator.Lease>? writer = null;
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            (await rig.WaitForDelayAsync(0)).SetResult();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            if (scenario != "none")
+            {
+                writer = rig.Coordinator.AcquireAsync("runtime-action:foreground-fixture", request.Token).AsTask();
+                Assert.False(writer.IsCompleted);
+                if (scenario == "cancelled")
+                {
+                    request.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await writer; });
+                }
+            }
+
+            acknowledge.SetResult(true);
+            await rig.Service.WhenIdleForTests().WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.True(rig.Service.Snapshot().CachedModelsReleased);
+            Assert.Equal(expectedAssistantProbes, rig.AssistantCalls);
+            Assert.Equal(expectedAssistantProbes == 1 ? true : null, rig.Service.Snapshot().AssistantUnloaded);
+            Assert.Equal(expectedAssistantProbes == 1 ? "released" : "partially-released", rig.Service.Snapshot().State);
+            if (scenario == "queued") using (await writer!.WaitAsync(TimeSpan.FromSeconds(4))) { }
+        }
+        finally { request.Cancel(); acknowledge.TrySetResult(false); rig.Service.CancelPending(); }
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Foreground_queued_at_final_retained_handle_observation_cannot_authorize_assistant_stop(
+        bool demand, int expectedStops)
+    {
+        var rig = new Rig();
+        using var request = new CancellationTokenSource();
+        Task<MediaExecutionCoordinator.Lease>? writer = null;
+        int stops = 0;
+        rig.ReleaseAssistantAsync = async (ct, scope) =>
+            await PassiveMediaAssistantRelease.TryStopAsync(() => scope?.Invoke() != false,
+                _ => Task.CompletedTask, finalFence =>
+                {
+                    if (demand)
+                        writer = rig.Coordinator.AcquireAsync("runtime-action:foreground-at-handle", request.Token).AsTask();
+                    if (!finalFence()) return false;
+                    stops++;
+                    return true;
+                }, ct, ct);
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            (await rig.WaitForDelayAsync(0)).SetResult();
+            await rig.Service.WhenIdleForTests().WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.Equal(1, rig.AssistantCalls);
+            Assert.Equal(expectedStops, stops);
+            Assert.True(rig.Service.Snapshot().CachedModelsReleased);
+            Assert.Equal(!demand, rig.Service.Snapshot().AssistantUnloaded);
+            if (demand) using (await writer!.WaitAsync(TimeSpan.FromSeconds(4))) { }
+        }
+        finally { request.Cancel(); rig.Service.CancelPending(); }
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task A_new_writer_during_the_probe_retry_delay_cannot_revalidate_the_previous_idle_cycle(
+        bool demand, int expectedRetries)
+    {
+        var rig = new Rig();
+        int retries = 0;
+        rig.AssistantAttempt = () => MediaIdleReleaseService.AssistantReleaseAttempt.BusyBeforeProbe(_ =>
+        {
+            retries++;
+            return Task.FromResult(new MediaIdleReleaseService.AssistantReleaseAttempt(true));
+        });
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            (await rig.WaitForDelayAsync(0)).SetResult();
+            var retryDelay = await rig.WaitForDelayAsync(1);
+            // This writer is not another tracked media job. The previous timer
+            // remains present, but its original assistant admission is retired.
+            if (demand) using (await rig.Coordinator.AcquireAsync("runtime-action:foreground-during-retry", default)) { }
+            retryDelay.SetResult();
+            await rig.Service.WhenIdleForTests().WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.Equal(1, rig.AssistantCalls);
+            Assert.Equal(expectedRetries, retries);
+            Assert.True(rig.Service.Snapshot().CachedModelsReleased);
+        }
+        finally { rig.Service.CancelPending(); }
     }
 
     private sealed record ProcessObservation(int Pid, long StartUtcTicks);
@@ -633,7 +740,7 @@ public sealed class MediaIdleReleaseServiceTests
             await rig.Service.WhenIdleForTests();
             Assert.Equal("released", rig.Service.Snapshot().State);
             Assert.Same(stillOwned, rig.FreeScope);
-            Assert.Same(stillOwned, rig.AssistantScope);
+            Assert.True(rig.AssistantScopeAtProbe);
             Assert.Equal(1, rig.FreeCalls);
             Assert.Equal(1, rig.AssistantCalls);
         }
@@ -665,7 +772,7 @@ public sealed class MediaIdleReleaseServiceTests
             Assert.Equal("released", rig.Service.Snapshot().State);
             Assert.False(rig.Service.Snapshot().ImageCycle);
             Assert.Null(rig.FreeScope);
-            Assert.Null(rig.AssistantScope);
+            Assert.True(rig.AssistantScopeAtProbe);
         }
         finally { rig.Service.CancelPending(); }
     }

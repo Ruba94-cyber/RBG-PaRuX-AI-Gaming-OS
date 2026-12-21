@@ -82,6 +82,7 @@ public sealed class MediaExecutionCoordinator
     private bool _quarantinedOwnerReleased;
     private DateTime? _activeMediaSinceUtc;
     private int _waitingMedia;
+    private long _foregroundWriterArrival;
     private int _activeText;
     private TaskCompletionSource<bool> _stateChanged = NewSignal();
 
@@ -147,6 +148,7 @@ public sealed class MediaExecutionCoordinator
             ThrowIfMediaQuarantined();
             parked = ParkReader(scope);
             _waitingMedia++;
+            _foregroundWriterArrival++;
             SignalStateChangedUnderLock();
         }
 
@@ -277,6 +279,17 @@ public sealed class MediaExecutionCoordinator
         }
     }
 
+    // A latch rather than a live count: a writer that queues and cancels
+    // must not make an older passive assistant admission current again.
+    internal bool OwnsIdleAssistantPhase(Lease lease, long endedTransition, long initialWriterArrival)
+    {
+        lock (_gate)
+            return ReferenceEquals(_activeMediaLease, lease) && ReferenceEquals(lease.Coordinator, this)
+                && lease.IdleAssistantWriterArrival == initialWriterArrival
+                && _foregroundWriterArrival == initialWriterArrival && !_mediaQuarantined
+                && endedTransition > 0 && _lastTrackedMediaTransition == endedTransition;
+    }
+
     internal enum IdleReleaseAdmission { Acquired, Busy, Superseded, Quarantined }
 
     internal (IdleReleaseAdmission Outcome, Lease? Lease) TryAcquireIdleRelease(long endedTransition)
@@ -290,9 +303,10 @@ public sealed class MediaExecutionCoordinator
                 return (IdleReleaseAdmission.Superseded, null);
 
             // Monitor locks are reentrant; keep the freshness checks and lease admission atomic.
-            return TryAcquireMaintenance("media-idle:release", out Lease? lease)
-                ? (IdleReleaseAdmission.Acquired, lease)
-                : (IdleReleaseAdmission.Busy, null);
+            if (!TryAcquireMaintenance("media-idle:release", out Lease? lease) || lease is null)
+                return (IdleReleaseAdmission.Busy, null);
+            lease.IdleAssistantWriterArrival = _foregroundWriterArrival;
+            return (IdleReleaseAdmission.Acquired, lease);
         }
     }
 
@@ -559,6 +573,7 @@ public sealed class MediaExecutionCoordinator
         // changes observation state. The original authority label is unchanged.
         internal Func<bool>? ExplicitMediaIdleProof { get; set; }
         internal long? ReplacedMediaPredecessor { get; set; }
+        internal long? IdleAssistantWriterArrival { get; set; }
 
 
         internal void CompleteDeferredRelease(MediaExecutionCoordinator coordinator) =>

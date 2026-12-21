@@ -1,3 +1,9 @@
+## 2026-12-21 — Defer passive media-assistant release when foreground work arrives
+
+Portable checks passed 137/137, versus 133/137 on the exact prior, using the actual coordinator and idle service with inert hooks. Four regressions cover queued or cancelled foreground arrival during cache release, arrival at the final retained-handle gate, and a writer completing during the retry interval. Native Windows, Gaming, process stop and VRAM measurements were NOT RUN.
+
+Integration parent 0ffffe41.
+
 ## 2026-12-21 — Keep an exact historical workflow restore edit in memory
 
 Portable checks passed 49/49 vs 40/49 on the exact prior, with the actual graph/history and extracted editor callback plus existing SQLite draft regressions. Three C# files parsed. Wrong source, head, peer and ambiguous history refuse without replacing the prior slot. Native WinUI, actual save and workflow execution were NOT RUN.
