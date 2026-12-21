@@ -387,4 +387,79 @@ foreach ($mode in @('good','switched-before','switched-after', 'invalid-envelope
         $report.gates.candidateUseCustody.status -ceq 'NOT RUN' -and $reportJson -notmatch '[a-f0-9]{64}|fixture[.]gguf') "Exact pair outcome/scope failed: $mode."
 }
 
+# Typed handoff is an expectation only: exact public ids, fixed fields, byte/pin and age limits.
+$profileRevision = 'c' * 40
+$profilePublisherFile = 'published/candidate.gguf'
+$profileKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+    [Text.Encoding]::UTF8.GetBytes("huggingface`nfixture/candidate`n$profileRevision`n$profilePublisherFile"))).ToLowerInvariant()
+function New-ExactProfile {
+    [ordered]@{
+        schemaVersion = 1; issuedUtc = '2026-12-19T14:00:00Z'; candidateKey = $profileKey
+        managedFileName = 'candidate.gguf'; publisherRepository = 'fixture/candidate'; publisherRevision = $profileRevision
+        publisherFile = $profilePublisherFile; publisherSha256 = 'b' * 64; publisherSizeBytes = 1024L
+        referenceCandidateKey = 'f' * 64; referenceManagedFileName = 'incumbent.gguf'; referenceRevision = '1' * 40
+        referenceSha256 = '2' * 64; referenceSizeBytes = 512L
+    }
+}
+foreach ($mode in @('good','issued-boundary','expiry-boundary','expired','future','unknown-field','wrong-case','missing-field',
+        'string-size','huge-size','key-alias','publisher-path-alias','absolute-name','wrong-hash',
+        'same-pin','same-key','same-name','invalid-offset','duplicate','case-duplicate','too-large','status-field')) {
+    $fixture = New-ExactProfile
+    $time = $start.AddMinutes(2)
+    switch ($mode) {
+        'issued-boundary' { $time = $start }
+        'expiry-boundary' { $time = $start.AddMinutes(15) }
+        'expired' { $time = $start.AddMinutes(15).AddTicks(1) }
+        'future' { $time = $start.AddTicks(-1) }
+        'unknown-field' { $fixture['host'] = 'host-fixture' }
+        'wrong-case' { $fixture.Remove('issuedUtc'); $fixture['IssuedUtc'] = '2026-12-19T14:00:00Z' }
+        'missing-field' { $fixture.Remove('referenceSizeBytes') }
+        'string-size' { $fixture['publisherSizeBytes'] = '1024' }
+        'huge-size' { $fixture['publisherSizeBytes'] = 16GB + 1 }
+        'key-alias' { $fixture['candidateKey'] = 'a' * 64 }
+        'publisher-path-alias' { $fixture['publisherFile'] = 'swapped/candidate.gguf' }
+        'absolute-name' { $fixture['referenceManagedFileName'] = 'private/incumbent.gguf' }
+        'wrong-hash' { $fixture['publisherSha256'] = 'x' * 64 }
+        'same-pin' { $fixture['referenceSha256'] = $fixture['publisherSha256'] }
+        'same-key' { $fixture['referenceCandidateKey'] = $fixture['candidateKey'] }
+        'same-name' { $fixture['referenceManagedFileName'] = $fixture['managedFileName'].ToUpperInvariant() }
+        'invalid-offset' { $fixture['issuedUtc'] = '2026-12-19T15:00:00+01:00' }
+        'too-large' { $fixture['extra'] = 'a' * 4096 }
+        'status-field' { $fixture['status'] = 'PASS' }
+    }
+    $json = ConvertTo-Json -InputObject $fixture -Depth 4 -Compress
+    if ($mode -ceq 'duplicate') { $json = $json.Insert(1, '"schemaVersion":1,') }
+    if ($mode -ceq 'case-duplicate') { $json = $json.Insert(1, '"SchemaVersion":1,') }
+    $profile = $null
+    try { $profile = Convert-ExactPairInput ([Text.Encoding]::UTF8.GetBytes($json)) $time } catch { }
+    $expected = $mode -cin @('good', 'issued-boundary', 'expiry-boundary')
+    Check (($null -ne $profile) -eq $expected) "Unexpected exact input outcome: $mode."
+    if ($expected) {
+        Check ($profile.profile['candidateKey'] -ceq $profileKey -and $profile.issued -eq $start) "Input identity changed: $mode."
+    }
+}
+
+foreach ($mode in @('current','expired-before','expires-after-read','expires-after-peer','changed-reference')) {
+    $state = @{ clock = 0; peers = 0; receipts = 0 }
+    $report = Invoke-ExactPairObservation (New-ExactPairReport) $exactRequest $exactIncumbent 24 {
+        $state.peers++
+        return $testPeer
+    } {
+        $state.receipts++
+        $reply = New-WholePairReply
+        if ($mode -ceq 'changed-reference') { $reply.recommendationProofWitness.referenceRevision = '0' * 40 }
+        return @{ reply = To-Wire $reply; start = $start; finish = $end }
+    } -profileIssued $start -utcNow {
+        $state.clock++
+        if ($mode -ceq 'expired-before' -or ($mode -ceq 'expires-after-read' -and $state.clock -eq 3) -or
+            ($mode -ceq 'expires-after-peer' -and $state.clock -eq 4)) {
+            return $start.AddMinutes(15).AddTicks(1)
+        }
+        return $start.AddSeconds(3)
+    }
+    Check ($report.status -ceq $(if ($mode -ceq 'current') { 'PASS' } else { 'NOT RUN' }) -and
+        $state.receipts -eq $(if ($mode -ceq 'expired-before') { 0 } else { 1 }) -and
+        $report.gates.candidateUseCustody.status -ceq 'NOT RUN') "Input cannot stand in for live exact witness: $mode."
+}
+
 Write-Output "$count checks PASS. Windows, Core attachment, providers, GPU and native UI NOT RUN."

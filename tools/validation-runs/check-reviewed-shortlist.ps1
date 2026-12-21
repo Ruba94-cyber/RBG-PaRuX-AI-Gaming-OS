@@ -2,6 +2,8 @@
 # -ReviewExactExistingPair checks a saved Standard Chat comparison on a running
 # Core only. The optional age limit (default 24 hours) is an operator pilot
 # gate, not a change to Core policy. NoWinner without a whole witness is NOT RUN.
+# Optionally use -ExactReviewedPairInputPath with a current private JSON selection from Model Hub.
+# This replaces only the two literal pinned model argument sets, not explicit mode or peer paths.
 [CmdletBinding()]
 param(
     [switch]$ReviewExistingEvidence,
@@ -18,6 +20,7 @@ param(
     [switch]$CheckExistingCandidateFile,
     [ValidateSet('Matched','Mismatch','Unavailable')][string]$ExpectFile,
     [switch]$ReviewExactExistingPair,
+    [string]$ExactReviewedPairInputPath,
     [string]$CandidatePublisherRepository,
     [string]$CandidatePublisherRevision,
     [string]$CandidatePublisherFile,
@@ -83,6 +86,56 @@ function Test-ExactPublisherCandidateKey($key, $repo, $revision, $path) {
     try { $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes("huggingface`n$repo`n$revision`n$path") }
     catch [Text.EncoderFallbackException] { return $false }
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant() -ceq $key
+}
+
+function Test-ExactPairInputFresh($issued, [DateTimeOffset]$now) {
+    $null -ne $issued -and $now.Offset -eq [TimeSpan]::Zero -and
+        $issued -le $now -and ($now - $issued) -le [TimeSpan]::FromMinutes(15)
+}
+
+function Convert-ExactPairInput([byte[]]$bytes, [DateTimeOffset]$now) {
+    if ($bytes.Length -lt 2 -or $bytes.Length -gt 4096) { throw 'invalid-reviewed-pair-input' }
+    $profile = Convert-ShortlistJson $bytes
+    $required = @('schemaVersion', 'issuedUtc', 'candidateKey', 'managedFileName', 'publisherRepository',
+        'publisherRevision', 'publisherFile', 'publisherSha256', 'publisherSizeBytes', 'referenceCandidateKey',
+        'referenceManagedFileName', 'referenceRevision', 'referenceSha256', 'referenceSizeBytes')
+    if ($profile.Count -ne $required.Count) { throw 'invalid-reviewed-pair-input' }
+    foreach ($field in $required) {
+        if (-not $profile.ContainsKey($field)) { throw 'invalid-reviewed-pair-input' }
+    }
+    $issued = Get-ShortlistUtc $profile['issuedUtc']
+    if (-not (Test-ShortlistInt $profile['schemaVersion']) -or $profile['schemaVersion'] -ne 1 -or
+        -not (Test-ExactPairInputFresh $issued $now)) { throw 'invalid-reviewed-pair-input' }
+    if (-not (Test-ExactPublisherCandidateKey $profile['candidateKey'] $profile['publisherRepository'] $profile['publisherRevision'] $profile['publisherFile']) -or
+        -not (Test-ExactPairDigest $profile['publisherSha256']) -or -not (Test-ExactPairDigest $profile['referenceCandidateKey']) -or
+        -not (Test-ExactPairDigest $profile['referenceSha256']) -or -not (Test-ExactPairRevision $profile['referenceRevision']) -or
+        -not (Test-ShortlistFileName $profile['managedFileName']) -or -not (Test-ShortlistFileName $profile['referenceManagedFileName']) -or
+        $profile['managedFileName'] -cne $profile['publisherFile'].Split('/')[-1] -or
+        $profile['publisherFile'] -match '[\p{Cf}\p{Cs}]' -or $profile['referenceManagedFileName'] -match '[\p{Cf}\p{Cs}]' -or
+        $profile['candidateKey'] -ceq $profile['referenceCandidateKey'] -or $profile['publisherSha256'] -ceq $profile['referenceSha256'] -or
+        $profile['managedFileName'] -ieq $profile['referenceManagedFileName']) { throw 'invalid-reviewed-pair-input' }
+    foreach ($field in @('publisherSizeBytes', 'referenceSizeBytes')) {
+        if (-not (Test-ShortlistInt $profile[$field]) -or $profile[$field] -le 0 -or $profile[$field] -gt 16GB) {
+            throw 'invalid-reviewed-pair-input'
+        }
+    }
+    return @{ profile = $profile; issued = $issued }
+}
+
+function Read-ExactPairInput([string]$path) {
+    $file = Get-FixedShortlistFile $path
+    if ($file.Extension -ine '.json') { throw 'invalid-reviewed-pair-input' }
+    $stamp = $file.LastWriteTimeUtc
+    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($stream.Length -lt 2 -or $stream.Length -gt 4096) { throw 'invalid-reviewed-pair-input' }
+        $bytes = [byte[]]::new([int]$stream.Length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+        if ($stream.ReadByte() -ne -1) { throw 'invalid-reviewed-pair-input' }
+        $current = Get-FixedShortlistFile $file.FullName
+        if ($current.LastWriteTimeUtc -ne $stamp -or $current.Length -ne $bytes.Length) { throw 'invalid-reviewed-pair-input' }
+        return (Convert-ExactPairInput $bytes ([DateTimeOffset]::UtcNow))
+    } finally { $stream.Dispose() }
 }
 
 function Test-ExactPairPin($pin, [string]$digest, [long]$bytes) {
@@ -163,15 +216,24 @@ function Test-ExactReviewedPair($reply, $request, $reference, [int]$maximumAgeHo
 }
 
 function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximumAgeHours,
-    [scriptblock]$readPeer, [scriptblock]$readReceipt) {
+    [scriptblock]$readPeer, [scriptblock]$readReceipt, $profileIssued = $null,
+    [scriptblock]$utcNow = { [DateTimeOffset]::UtcNow }) {
+    function Test-CurrentExactPairInput {
+        if ($null -eq $profileIssued -or (Test-ExactPairInputFresh $profileIssued (& $utcNow))) { return $true }
+        $report.gates.reviewedInput = New-ShortlistGate 'NOT RUN' 'reviewed-pair-input-expired'
+        return $false
+    }
     try {
+        if (-not (Test-CurrentExactPairInput)) { return $report }
         $peer = & $readPeer
-        if (-not (Test-SameShortlistPeer $peer (& $readPeer))) { return $report }
+        if (-not (Test-SameShortlistPeer $peer (& $readPeer)) -or -not (Test-CurrentExactPairInput)) { return $report }
         $receipt = & $readReceipt $peer $request
+        if (-not (Test-CurrentExactPairInput)) { return $report }
         if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
             $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'reviewed-core-changed'
             return $report
         }
+        if (-not (Test-CurrentExactPairInput)) { return $report }
         $report.gates.coreRead = New-ShortlistGate 'PASS' 'same-local-core-before-and-after-read'
         $checked = if ($receipt.ContainsKey('invalidEnvelope')) {
             @{ status = 'FAIL'; reason = 'invalid-local-response-envelope' }
@@ -461,6 +523,39 @@ try {
     Assert-PaRuXNativeWindowsAmd64
     $report.gates.nativeRunner = New-ShortlistGate 'PASS' 'native-windows-amd64'
 } catch { $report | ConvertTo-Json -Depth 5; exit 2 }
+$profileIssued = $null
+if ($PSBoundParameters.ContainsKey('ExactReviewedPairInputPath')) {
+    if (-not $ReviewExactExistingPair -or -not $BootstrapPath -or -not $CoreExecutable -or
+        $ReviewExistingEvidence -or $Trending -or $CheckExistingCandidateFile -or $Expect -or $ExpectFile -or $ExpectedNoWinnerReason) {
+        $report | ConvertTo-Json -Depth 5; exit 2
+    }
+    $manualFields = @('CandidateKey', 'ManagedFileName', 'PublisherSha256', 'PublisherSizeBytes', 'ExpectedReferenceKey',
+        'CandidatePublisherRepository', 'CandidatePublisherRevision', 'CandidatePublisherFile', 'ExpectedReferenceManagedFileName',
+        'ExpectedReferenceRevision', 'ExpectedReferenceSha256', 'ExpectedReferenceSizeBytes')
+    foreach ($field in $manualFields) {
+        if ($PSBoundParameters.ContainsKey($field)) { $report | ConvertTo-Json -Depth 5; exit 2 }
+    }
+    try {
+        $loadedPair = Read-ExactPairInput $ExactReviewedPairInputPath
+        $profileIssued = $loadedPair.issued
+        $profile = $loadedPair.profile
+        $CandidateKey = $profile['candidateKey']
+        $ManagedFileName = $profile['managedFileName']
+        $PublisherSha256 = $profile['publisherSha256']
+        $PublisherSizeBytes = $profile['publisherSizeBytes']
+        $CandidatePublisherRepository = $profile['publisherRepository']
+        $CandidatePublisherRevision = $profile['publisherRevision']
+        $CandidatePublisherFile = $profile['publisherFile']
+        $ExpectedReferenceKey = $profile['referenceCandidateKey']
+        $ExpectedReferenceManagedFileName = $profile['referenceManagedFileName']
+        $ExpectedReferenceRevision = $profile['referenceRevision']
+        $ExpectedReferenceSha256 = $profile['referenceSha256']
+        $ExpectedReferenceSizeBytes = $profile['referenceSizeBytes']
+    } catch {
+        $report.gates.reviewedInput = New-ShortlistGate 'NOT RUN' 'invalid-expired-or-nonlocal-reviewed-pair-input'
+        $report | ConvertTo-Json -Depth 5; exit 2
+    }
+}
 if (-not $BootstrapPath -or -not $CoreExecutable -or
     -not (Test-ShortlistDigest $CandidateKey) -or -not (Test-ShortlistDigest $PublisherSha256) -or
     -not (Test-ShortlistFileName $ManagedFileName) -or $PublisherSizeBytes -le 0 -or $PublisherSizeBytes -gt 16GB) {
@@ -511,7 +606,7 @@ if ($ReviewExactExistingPair) {
     } {
         param($peer, $selection)
         Read-ReviewedShortlistReply $peer $selection $false $true
-    }
+    } -profileIssued $profileIssued
 } elseif ($CheckExistingCandidateFile) {
     $report = Invoke-CandidateFileObservation $report $request $ExpectFile {
         Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable

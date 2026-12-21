@@ -92,6 +92,64 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         return new(new(state!, witness, speed), "review_ready");
     }
 
+    // This is a private validation input, not a result, proof, or consent to change anything.
+    // The operator's acceptance command independently verifies the current Core and both pins.
+    internal string? CreateWindowsValidationInput(Review review, DateTimeOffset now)
+    {
+        if (!ReviewIsFresh(review.Speed.VerifiedUtc, now) || !Ready(review.State)
+            || ModelDiscoverPolicy.VerifiedPairSpeedText(review.Speed, now, false) is null || !ValidWitness(review.Witness)
+            || !new CandidateEvaluationReviewedPublisherPin(File.Revision, File.Sha256, File.LocalFile.SizeBytes).IsValid()
+            || File.LocalFile.SizeBytes is <= 0 or > 16L * 1024 * 1024 * 1024
+            || review.Witness.ReferencePublisherPin.SizeBytes is <= 0 or > 16L * 1024 * 1024 * 1024
+            || !IsPublicPublisherTuple(File)) return null;
+
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1,
+            issuedUtc = review.Speed.VerifiedUtc,
+            candidateKey = File.CandidateKey,
+            managedFileName = File.LocalFile.FileName,
+            publisherRepository = File.RepoId,
+            publisherRevision = File.Revision,
+            publisherFile = File.RepoFilePath,
+            publisherSha256 = File.Sha256,
+            publisherSizeBytes = File.LocalFile.SizeBytes,
+            referenceCandidateKey = review.Witness.ReferenceCandidateKey,
+            referenceManagedFileName = review.Witness.ReferenceManagedFileName,
+            referenceRevision = review.Witness.ReferenceRevision,
+            referenceSha256 = review.Witness.ReferencePublisherPin.Sha256,
+            referenceSizeBytes = review.Witness.ReferencePublisherPin.SizeBytes
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        return bytes.Length <= 4096 ? System.Text.Encoding.UTF8.GetString(bytes) : null;
+    }
+
+    private static bool IsPublicPublisherTuple(DiscoverSpeedTarget file)
+    {
+        if (file.RepoId is not { Length: > 0 and <= 193 } || file.RepoId.Contains("..", StringComparison.Ordinal)
+            || !System.Text.RegularExpressions.Regex.IsMatch(file.RepoId,
+                @"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9])?\z",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+            || file.RepoFilePath is not { Length: > 5 and <= 512 }
+            || !file.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) return false;
+        string[] parts = file.RepoFilePath.Split('/');
+        if (parts.Length > 16 || parts[^1] != file.LocalFile.FileName) return false;
+        foreach (string part in parts)
+        {
+            if (part.Length is < 1 or > 240 || part != part.Trim() || part.EndsWith(".", StringComparison.Ordinal))
+                return false;
+            foreach (char ch in part)
+                if (char.IsControl(ch) || char.IsSurrogate(ch)
+                    || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format
+                    || ch is '\\' or '"' or '<' or '>' or ':' or '|' or '?' or '*' or '#' or '%') return false;
+        }
+
+        // Candidate IDs are deterministic hashes of this public publisher tuple, not session credentials.
+        // Never allow an arbitrary 64-character value from UI state to become a validation input.
+        byte[] key = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            $"huggingface\n{file.RepoId}\n{file.Revision}\n{file.RepoFilePath}"));
+        return Convert.ToHexString(key).ToLowerInvariant() == file.CandidateKey;
+    }
+
     internal async Task<Outcome> ConfirmAsync(Review displayed, bool confirmed, Ports ports,
         Func<bool> stillCurrent, CancellationToken ct)
     {

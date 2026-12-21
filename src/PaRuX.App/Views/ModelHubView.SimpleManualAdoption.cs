@@ -11,6 +11,7 @@ namespace PaRuX.Views;
 public sealed partial class ModelHubView
 {
     private Button? _simpleManualAdoption;
+    private Button? _simplePairValidation;
     private bool _simpleAdoptionUnknown;
 
     private Button BuildSimpleManualAdoptionButton()
@@ -26,17 +27,31 @@ public sealed partial class ModelHubView
         return _simpleManualAdoption = button;
     }
 
+    private Button BuildSimplePairValidationButton()
+    {
+        var button = new Button
+        {
+            Content = T("Review Windows validation inputs…", "Esamina i dati per il collaudo Windows…"),
+            Visibility = Visibility.Collapsed,
+            MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(button, "ModelHub_Start_ReviewWindowsPairValidation");
+        button.Click += async (_, _) => await ReviewSimpleManualAdoptionAsync(button, validationOnly: true);
+        return _simplePairValidation = button;
+    }
+
     private SimpleEvaluationComparison? CurrentSimpleManualAdoption() =>
         _simpleCohort is { } batch ? batch.RecommendationReview
         : !_simpleEvaluationReadOnly && _simpleEvaluationComparison is { } single && single.Receipt == _simpleEvaluationReceipt ? single : null;
 
     private void RenderSimpleManualAdoption()
     {
-        if (_simpleManualAdoption is not null)
-            _simpleManualAdoption.Visibility = CurrentSimpleManualAdoption() is null ? Visibility.Collapsed : Visibility.Visible;
+        Visibility visibility = CurrentSimpleManualAdoption() is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_simpleManualAdoption is not null) _simpleManualAdoption.Visibility = visibility;
+        if (_simplePairValidation is not null) _simplePairValidation.Visibility = visibility;
     }
 
-    private async Task ReviewSimpleManualAdoptionAsync(Button source)
+    private async Task ReviewSimpleManualAdoptionAsync(Button source, bool validationOnly = false)
     {
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
             || _recommendationTransitionInFlight || CurrentSimpleManualAdoption() is not { } completed
@@ -68,6 +83,7 @@ public sealed partial class ModelHubView
             (peer, request, ct) => client.CompareCandidateUtilityAsync(request, peer, ct),
             async (peer, request, ct) =>
             {
+                if (validationOnly) throw new InvalidOperationException("The read-only validation handoff cannot request adoption.");
                 ownsDispatch = true;
                 _recommendationTransitionInFlight = true;
                 _simpleAdoptionUnknown = true; // Set before dispatch, including if the page is retired in flight.
@@ -90,6 +106,33 @@ public sealed partial class ModelHubView
             var target = completed.File.File;
             string? speed = ModelDiscoverPolicy.VerifiedPairSpeedText(review.Speed, DateTimeOffset.UtcNow, StartItalian);
             if (speed is null || !Current()) { result.Text = DescribeSimpleAdoptionGate("review_changed"); return; }
+            if (validationOnly)
+            {
+                string? input = workflow.CreateWindowsValidationInput(review, DateTimeOffset.UtcNow);
+                if (input is null || !Current()) { result.Text = DescribeSimpleAdoptionGate("review_changed"); return; }
+                var instructions = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = T(
+                    "This is private input for the Windows test, not a result. Save it yourself to a local JSON file and run check-reviewed-shortlist.ps1 with -ReviewExactExistingPair and -ExactReviewedPairInputPath. Provide the bootstrap and Core paths separately. Use it within 15 minutes. Nothing was copied, saved, started or changed.",
+                    "Sono dati privati per il collaudo Windows, non un risultato. Salvali in un file JSON locale e usa check-reviewed-shortlist.ps1 con -ReviewExactExistingPair e -ExactReviewedPairInputPath. Indica a parte i percorsi del bootstrap e del Core. Usalo entro 15 minuti. Nessun dato è stato copiato o salvato, nessun modello avviato o modificato.") };
+                var validation = new ContentDialog
+                {
+                    XamlRoot = root, Title = T("Exact Windows validation inputs", "Dati esatti per il collaudo Windows"),
+                    Content = new ScrollViewer
+                    {
+                        MaxHeight = 420, Content = new StackPanel
+                        {
+                            Spacing = 8, Children = { instructions, new TextBlock
+                            { Text = input, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap } }
+                        }
+                    },
+                    CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
+                };
+                AutomationProperties.SetAutomationId(validation, "ModelHub_Start_WindowsPairValidationInputs");
+                if (!Current() || workflow.CreateWindowsValidationInput(review, DateTimeOffset.UtcNow) != input) return;
+                await validation.ShowAsync();
+                if (CanShow()) result.Text = T("No model or recommendation was changed.", "Nessun modello o raccomandazione è stato modificato.");
+                return;
+            }
+
             var models = new TextBlock
             {
                 TextWrapping = TextWrapping.Wrap,

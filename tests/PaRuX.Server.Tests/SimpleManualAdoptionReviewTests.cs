@@ -415,4 +415,90 @@ public sealed class SimpleManualAdoptionReviewTests
         Assert.Equal(1, f.Sends);
     }
 
+    [Fact]
+    public void Windows_validation_dialog_has_no_dispatch_or_file_or_clipboard_side_effect()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleManualAdoption.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = System.IO.File.ReadAllText(Path.Combine(root.FullName, relative));
+        int action = view.IndexOf("            if (validationOnly)\n", StringComparison.Ordinal);
+        int adoption = view.IndexOf("            var models = new TextBlock", StringComparison.Ordinal);
+        Assert.True(action > 0 && adoption > action);
+        string readOnly = view[action..adoption];
+        Assert.Contains("!Current() || workflow.CreateWindowsValidationInput", readOnly);
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", readOnly);
+        Assert.Contains("await validation.ShowAsync", readOnly);
+        Assert.DoesNotContain("PrimaryButtonText", readOnly);
+        Assert.DoesNotContain("ConfirmAsync", readOnly);
+        Assert.DoesNotContain("Clipboard.", readOnly);
+        Assert.DoesNotContain("WriteAll", readOnly);
+        Assert.Contains("if (validationOnly) throw", view);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("expired", false)]
+    [InlineData("future", false)]
+    [InlineData("credential-like-id", false)]
+    [InlineData("publisher-path-rebound", false)]
+    [InlineData("local-path-leaf", false)]
+    [InlineData("incumbent-private-path", false)]
+    [InlineData("no-winner", false)]
+    [InlineData("stale-core", false)]
+    [InlineData("missing-witness", false)]
+    public async Task Windows_validation_input_is_only_exact_public_identity_not_result_or_authority(string scenario, bool allowed)
+    {
+        const string repository = "fixture/candidate";
+        const string publisherFile = "published/candidate.gguf";
+        string canonicalKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"huggingface\n{repository}\n{Revision}\n{publisherFile}"))).ToLowerInvariant();
+        string key = scenario == "credential-like-id" ? Candidate : canonicalKey;
+        var target = File.File with
+        {
+            CandidateKey = key, RepoFilePath = scenario == "publisher-path-rebound" ? "other/candidate.gguf" : publisherFile,
+            LocalFile = File.File.LocalFile with
+            {
+                FilePath = "private-fixture-only/should-never-export.gguf",
+                FileName = scenario == "local-path-leaf" ? "substitute.gguf" : "candidate.gguf"
+            }
+        };
+        var file = File with { File = target };
+        var receipt = Receipt with { CandidateKey = key, ReviewedCandidate = file };
+        var completed = Completed with { Receipt = receipt, File = file };
+        var flow = new SimpleManualAdoptionReview(completed);
+        var f = new Fixture();
+        var witness = scenario == "incumbent-private-path" ? Witness with { ReferenceManagedFileName = "private/incumbent.gguf" } : Witness;
+        var ports = f.Ports with
+        {
+            ReadJob = (_, _, _) => { var status = JobStatus(); status.CandidateKey = key; return Task.FromResult(status); },
+            ReadPair = (_, _, _) =>
+            {
+                if (scenario == "stale-core") f.Observed = Peer with { ProcessId = 99 };
+                var pair = Pair() with { RecommendationProofWitness = scenario == "missing-witness" ? null : witness };
+                return Task.FromResult(scenario == "no-winner" ? pair with { Disposition = "NoWinner" } : pair);
+            }
+        };
+        var prepared = await flow.PrepareAsync(ports, () => f.Owns, default);
+        DateTimeOffset now = scenario switch
+        { "expired" => Clock.AddMinutes(2).AddTicks(1), "future" => Clock.AddTicks(-1), _ => Clock };
+        string? input = prepared.Match is { } exact ? flow.CreateWindowsValidationInput(exact, now) : null;
+        Assert.Equal(0, f.Sends);
+        if (!allowed) { Assert.Null(input); return; }
+        using var json = System.Text.Json.JsonDocument.Parse(input!);
+        Assert.Equal(14, json.RootElement.EnumerateObject().Count());
+        Assert.Equal(1, json.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(canonicalKey, json.RootElement.GetProperty("candidateKey").GetString());
+        Assert.Equal(publisherFile, json.RootElement.GetProperty("publisherFile").GetString());
+        Assert.Equal(Clock, json.RootElement.GetProperty("issuedUtc").GetDateTimeOffset());
+        Assert.Equal(512, json.RootElement.GetProperty("referenceSizeBytes").GetInt64());
+        Assert.DoesNotContain("private-fixture", input);
+        Assert.DoesNotContain(Witness.ProofSha256, input);
+        Assert.DoesNotContain("performance", input);
+        Assert.DoesNotContain("token", input);
+        Assert.DoesNotContain("outcome", input);
+        Assert.DoesNotContain("localhost", input);
+    }
+
 }

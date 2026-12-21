@@ -1,3 +1,9 @@
+## 2026-12-21 — Prepare exact Windows shortlist expectations from an existing review
+
+An existing current positive whole-pair review can expose only a bounded selectable local JSON input for the native checker. It contains the exact expected public model and publisher identity and an expiration, not credentials, host, free-form paths, ranking, outcome or authority. The explicit local-file option rejects mixed manual inputs and requires the unchanged fresh native checks. Replayed 75 linked App and 305 actual PowerShell fixture checks; non-Windows correctly remains NOT RUN. Native Windows, real socket, model, GPU and actual admission: NOT RUN.
+
+Integration parent 741757a5.
+
 ## 2026-12-21 — Create a separate character storyboard from the exact saved text draft
 
 The ordinary Chat handoff shows the exact ordered titles, still prompts and motion in a local Cancel-default review. Explicit consent creates a separate guarded character board using the already-reviewed same-chat pin, with a durable scoped witness for later storyboard commands. The original saved text plan is preserved and has explicit whole-plan and per-scene read commands; unrelated routing is unchanged. Stale or ambiguous draft, reference, visit, previous board or activity refuses. Replayed 126 source-linked production policy and disposable real SQLite fixtures. Windows WinUI, rendered media, live files and inference: NOT RUN.

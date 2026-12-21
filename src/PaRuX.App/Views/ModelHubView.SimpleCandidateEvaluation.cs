@@ -57,6 +57,7 @@ public sealed partial class ModelHubView
         };
         panel.Children.Add(_simpleEvaluationCompare);
         panel.Children.Add(BuildSimpleManualAdoptionButton());
+        panel.Children.Add(BuildSimplePairValidationButton());
         panel.Children.Add(BuildSimpleCohortControls());
         return panel;
     }
