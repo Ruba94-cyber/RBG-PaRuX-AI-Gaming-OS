@@ -199,6 +199,12 @@ public sealed class ManagedModelInfo
     /// family (see VisionProjectorManifest). Null when there is none. A projector is never listed as a
     /// model of its own.</summary>
     public string? ProjectorFileName { get; set; }
+
+    /// <summary>A unique recorded same-origin pair with current ordinary-file observations and a complete model.
+    /// A legacy filename match does not set this option. It is not a launch or byte-integrity proof.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasObservedRecordedProjectorPair { get; set; }
+
 }
 
 /// <summary>Library view of one llama.cpp split set. A set is usable only when Complete is true;

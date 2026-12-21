@@ -620,8 +620,10 @@ namespace PaRuX.Views
                 foreach (FirstModelCandidate candidate in group.TextCandidates)
                 {
                     bool IsReadOnlyVisionCandidate() => group.CapabilityId == ModelCapabilityIds.Vision
-                        && candidate.Model is { SourceKind: "discovered", HasVisionProjector: false };
-                    bool canSelect = candidate.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly";
+                        && candidate.Model is { RequiredBackend: null or "text", HasObservedRecordedProjectorPair: false };
+                    bool canSelect = (candidate.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly")
+                        && (group.CapabilityId != ModelCapabilityIds.Vision
+                            || candidate.Model.RequiredBackend is not (null or "text") || candidate.Rank > 0);
                     bool isStandardGeneralChat = group.CapabilityId == ModelCapabilityIds.GeneralChat
                         && group.ContentProfileId == ModelContentProfileIds.Standard;
                     string routeRole = group.ContentProfileId == ModelContentProfileIds.Uncensored

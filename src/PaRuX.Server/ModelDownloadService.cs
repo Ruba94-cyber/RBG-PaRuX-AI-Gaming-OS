@@ -731,7 +731,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     if (recorded is not null) starterRecordedSplits?.Add(model, recorded);
                 }
                 model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
-                    observations, projectors, group.Complete);
+                    observations, projectors, out bool observedRecordedPair, group.Complete);
+                model.HasObservedRecordedProjectorPair = observedRecordedPair;
                 result.Add(model);
             }
 
@@ -740,7 +741,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             {
                 ManagedModelInfo model = ToInfo(file);
                 model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
-                    [ObserveProjectorIdentity(file)], projectors);
+                    [ObserveProjectorIdentity(file)], projectors, out bool observedRecordedPair);
+                model.HasObservedRecordedProjectorPair = observedRecordedPair;
                 result.Add(model);
             }
             return result.OrderByDescending(m => m.LastWriteTimeUtc).ToList();

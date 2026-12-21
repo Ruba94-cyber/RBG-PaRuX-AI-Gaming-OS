@@ -11,6 +11,13 @@ internal static class ManagedProjectorAdvisory
     internal static string? Choose(VisionProjectorManifest manifest, IReadOnlyList<Observation> modelParts,
         IEnumerable<Observation> projectors, bool complete = true)
     {
+        return Choose(manifest, modelParts, projectors, out _, complete);
+    }
+
+    internal static string? Choose(VisionProjectorManifest manifest, IReadOnlyList<Observation> modelParts,
+        IEnumerable<Observation> projectors, out bool observedRecordedPair, bool complete = true)
+    {
+        observedRecordedPair = false;
         if (modelParts.Count == 0) return null;
         Observation first = modelParts[0];
         // An exact source record that has since lost its size/time match is not
@@ -45,6 +52,7 @@ internal static class ManagedProjectorAdvisory
             if (match is not null) return null;
             match = projector.Name;
         }
+        observedRecordedPair = match is not null;
         return match;
     }
 

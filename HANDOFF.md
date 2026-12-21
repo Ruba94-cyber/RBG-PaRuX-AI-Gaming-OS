@@ -1,3 +1,9 @@
+## 2026-12-21 — Distinguish verified Vision projector evidence from a filename hint
+
+Portable checks passed 13/13 versus 8/13 on the exact prior, plus 12/12 projector xUnit, using actual source-linked manifest association, managed inventory and advice JSON, Core tier and maintenance criteria and App predicates. Existing manual selections remain. No host, file download, runtime, native Windows or GPU was run. BIC-16 stays P0 PARTIAL.
+
+Integration parent 56ced78a.
+
 ## 2026-12-21 — Refit the exact supported same-chat phone stand width
 
 Portable geometry and ordinary Chat checks passed 40/40. Actual raised and thickness-refitted synthetic stands at 72 to 55 and 72 to 72.1 mm retained exact other recipe parameters, bilateral material and opening evidence, and exact inverse STL bytes. The exact predecessor refused both new intents and the old actual Core responded with thickness-only guidance. The boundary fixture admits a 0.149 mm serialized difference and refuses 0.151 mm; 100 mm in the tested held recipe remains refused. Seven source and isolation checks passed. No native Windows, slicer, printer, physical fit or whole-range guarantee.

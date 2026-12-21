@@ -256,6 +256,8 @@ public static class FirstModelAdvisor
                     InstalledObservationWriteUtc = local.LastWriteTimeUtc.Kind == DateTimeKind.Utc &&
                         local.LastWriteTimeUtc != default ? local.LastWriteTimeUtc : null,
                     HasVisionProjector = !string.IsNullOrWhiteSpace(local.ProjectorFileName),
+                    HasObservedRecordedProjectorPair = local.HasObservedRecordedProjectorPair
+                        && !string.IsNullOrWhiteSpace(local.ProjectorFileName),
                     SizeBasis = "exact_local_file",
                     RequiredBackend = "text"
                 };
@@ -807,11 +809,11 @@ public static class FirstModelAdvisor
                 .ThenByDescending(candidate => candidate.Model.EstimatedSizeBytes)
                 .ToList();
 
-            // The text GGUF discovery feed deliberately excludes projector companions.
-            // Keep its candidates browsable but never count text-only fit as a Vision tier.
+            // A text-only publisher pin or a legacy filename match does not
+            // certify a paired Vision candidate. Keep both manually browsable.
             Func<FirstModelCandidate, bool>? canOfferTaskAlternative = canOfferAlternative;
             if (capabilityId == ModelCapabilityIds.Vision)
-                canOfferTaskAlternative = c => (c.Model.SourceKind != "discovered" || c.Model.HasVisionProjector)
+                canOfferTaskAlternative = c => (c.Model.RequiredBackend is not (null or "text") || c.Model.HasObservedRecordedProjectorPair)
                     && (canOfferAlternative?.Invoke(c) ?? true);
             List<FirstModelTierAlternative> alternatives = BuildAlternatives(
                 groupCandidates, context?.IsStoreEdition ?? false, canOfferTaskAlternative);

@@ -60,6 +60,14 @@ public sealed class MaintenanceCandidateRankerTests
     }
 
     [Fact]
+    public void Exact_current_vision_text_weights_do_not_propose_a_projectorless_vision_upgrade()
+    {
+        var candidate = Candidate("candidate-vision.gguf", ["image-text-to-text"]);
+        candidate.DeclaredPipelineTag = "image-text-to-text";
+        Assert.Empty(Rank(candidate, Installed("already.gguf")));
+    }
+
+    [Fact]
     public void Improved_fit_is_still_proposed_against_an_exact_same_lane_capability()
     {
         ManagedModelInfo larger = Installed("local-coder.gguf");

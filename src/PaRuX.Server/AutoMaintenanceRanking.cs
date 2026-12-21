@@ -114,6 +114,9 @@ internal static class MaintenanceCandidateRanker
             if (!capabilities.Contains(ModelCapabilityIds.GeneralChat)
                 || !GeneralChatPublisherPipeline.AllowsGeneralChat(c.DeclaredPipelineTag)) continue;
             string cap = PrimaryCapability(capabilities);
+            // This catalogue contains one text GGUF, not an observed compatible
+            // companion. Keep manual discovery but do not suggest it as Vision.
+            if (cap == ModelCapabilityIds.Vision) continue;
             // An alternate cannot cover a Standard capability, or vice versa.
             // A display alias is not metadata about an installed model.
             ModelSuitability installedFit = installedFits

@@ -1328,7 +1328,8 @@ public sealed class FirstModelAdvisorTests
             FileName = "local-vision-3b.Q4_K_M.gguf",
             FilePath = Path.Combine("fixture", "local-vision-3b.Q4_K_M.gguf"),
             SizeBytes = Gb,
-            ProjectorFileName = "mmproj-local-vision.gguf"
+            ProjectorFileName = "mmproj-local-vision.gguf",
+            HasObservedRecordedProjectorPair = true
         }] : null;
         FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(file), installed);
         FirstModelCandidate candidate = Assert.Single(advice.Candidates, c => c.Model.SourceKind == "discovered");
@@ -1359,6 +1360,28 @@ public sealed class FirstModelAdvisorTests
         {
             Assert.Empty(vision.Alternatives);
         }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("mmproj-local-vision.gguf")]
+    public void Installed_vision_name_or_legacy_projector_metadata_is_not_a_vision_tier(string? projector)
+    {
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(), [new()
+        {
+            FileName = "local-vision-3b.Q4_K_M.gguf",
+            FilePath = Path.Combine("fixture", "local-vision-3b.Q4_K_M.gguf"),
+            SizeBytes = Gb,
+            ProjectorFileName = projector
+        }]);
+        var groups = advice.CapabilityGroups.Where(group => group.ContentProfileId == ModelContentProfileIds.Standard).ToList();
+        var vision = groups.Single(group => group.CapabilityId == ModelCapabilityIds.Vision);
+        var installed = Assert.Single(vision.TextCandidates);
+        Assert.True(installed.IsInstalled);
+        Assert.Equal(projector is not null, installed.Model.HasVisionProjector);
+        Assert.Empty(vision.Alternatives);
+        Assert.Contains(groups.Single(group => group.CapabilityId == ModelCapabilityIds.GeneralChat).Alternatives,
+            alternative => alternative.CandidateId == installed.Model.Id);
     }
 
     [Fact]

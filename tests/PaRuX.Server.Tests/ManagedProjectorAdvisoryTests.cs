@@ -67,6 +67,20 @@ public sealed class ManagedProjectorAdvisoryTests
         Assert.Null(Match([new(first, null, false), Pin(second)], [Pin(Half)]));
     }
 
+    [Fact]
+    public void Recorded_pair_is_distinct_from_the_same_name_legacy_guess()
+    {
+        Assert.Equal(Quant, ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
+            [Pin(Model)], [Pin(Quant)], out bool observedRecordedPair));
+        Assert.True(observedRecordedPair);
+        Assert.Equal(Quant, ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
+            [new(Model, null, false)], [new(Quant, null, false)], out observedRecordedPair));
+        Assert.False(observedRecordedPair);
+        Assert.Null(ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
+            [Pin(Model)], [Pin(Quant), Pin(Half)], out observedRecordedPair));
+        Assert.False(observedRecordedPair);
+    }
+
     private static string? Match(Observation[] models, Observation[] projectors, bool complete = true) =>
         ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default, models, projectors, complete);
 
