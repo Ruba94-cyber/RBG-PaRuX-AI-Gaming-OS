@@ -217,6 +217,20 @@ def run_observations(receipt, markers, read, emit, inspect_archive=None):
         return
 
 
+def interactive_windows():
+    return os.name == "nt" and sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def same_reviewed_builds(paths, original):
+    # Reopen only the three originally reviewed ordinary local files.
+    # This proves agreement across local byte reads, not what either device ran.
+    try:
+        return all(reviewed_digest(ordinary_local_path(str(path))) == original[field]
+                   for field, path in paths.items())
+    except (OSError, InvalidLocalArgument):
+        return False
+
+
 def main(args=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--windows-client", required=True, help="exact reviewed local Windows client executable")
@@ -226,7 +240,7 @@ def main(args=None):
     parser.add_argument("--inspect-synthetic-archive", help="optional local ZIP path, opened only after separate authorization")
     try:
         options = parser.parse_args(args)
-        if os.name != "nt" or not sys.stdin.isatty() or not sys.stderr.isatty():
+        if not interactive_windows():
             report = assessor.summary("NOT RUN", "An interactive Windows terminal is required for this owner-run workflow.")
             print(json.dumps(report, separators=(",", ":")))
             return 1
@@ -235,8 +249,9 @@ def main(args=None):
             return 1
         receipt_path = ordinary_local_path(options.receipt, must_exist=False)
         builds = {"windowsClientSha256": options.windows_client, "androidApkSha256": options.android_apk, "coreSha256": options.core}
+        reviewed_paths = {field: ordinary_local_path(path) for field, path in builds.items()}
         record = assessor.blank_template()
-        record["builds"] = {field: reviewed_digest(ordinary_local_path(path)) for field, path in builds.items()}
+        record["builds"] = {field: reviewed_digest(path) for field, path in reviewed_paths.items()}
         markers = generate_markers()
 
         def inspect_local(generated):
@@ -246,6 +261,14 @@ def main(args=None):
                          inspect_local if options.inspect_synthetic_archive else None)
         raw = json.dumps(record, separators=(",", ":")).encode("ascii")
         report = assessor.assess_bytes(raw)
+        if not same_reviewed_builds(reviewed_paths, record["builds"]):
+            if report["status"] == "FAIL":
+                unconfirmed = assessor.summary("FAIL",
+                    "A privacy acceptance failure was reported; reviewed local builds were not re-confirmed. No receipt was written.")
+            else:
+                unconfirmed = assessor.summary("NOT RUN", "The three reviewed local builds were not re-confirmed. No receipt was written.")
+            print(json.dumps(unconfirmed, separators=(",", ":")))
+            return 1
         with ordinary_local_path(str(receipt_path), must_exist=False).open("xb") as file:
             file.write(raw + b"\n")
         print(json.dumps(report, separators=(",", ":")))

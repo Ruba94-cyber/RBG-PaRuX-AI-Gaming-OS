@@ -188,6 +188,77 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(runner.InvalidLocalArgument):
                 runner.reviewed_digest(Path(root))
 
+    def test_owner_run_reconfirms_each_same_local_artifact_before_creating_a_receipt(self):
+        for changed in (None, "no-archive", "windows", "android", "core", "missing", "changed-with-failure"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                paths = {
+                    "windows": Path(directory, "desktop.exe"),
+                    "android": Path(directory, "companion.apk"),
+                    "core": Path(directory, "core.exe"),
+                }
+                for name, file in paths.items():
+                    file.write_bytes(name.encode("ascii"))
+                initial = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
+                new_receipt = Path(directory, "receipt.json")
+                local_path, real_os = runner.ordinary_local_path, runner.os
+
+                class SyntheticWindowsTerminal:
+                    name = "nt"
+
+                    def __getattr__(self, field):
+                        return getattr(real_os, field)
+
+                def ordinary(value, must_exist=True):
+                    # Only the OS-sensitive interactive gate is simulated. The actual
+                    # ordinary path and descriptor-based code runs on the fixture files.
+                    with patch.object(runner, "os", real_os):
+                        return local_path(value, must_exist=must_exist)
+
+                observe = runner.run_observations
+
+                def observe_without_devices(receipt, markers, *_):
+                    inspect = None if changed == "no-archive" else (
+                        lambda _: runner.inspector.result((True, True), (False, False)))
+                    answers = {"BOTH phone private markers absent from Windows": "f"} if changed == "changed-with-failure" else None
+                    observe(receipt, markers, ask_all("yes", replacements=answers), lambda _: None, inspect)
+                    if changed == "missing":
+                        paths["android"].unlink()
+                    elif changed in paths or changed == "changed-with-failure":
+                        # Keep length and restored mtime; metadata alone cannot detect this.
+                        target = paths["windows" if changed == "changed-with-failure" else changed]
+                        stamp = target.stat()
+                        target.write_bytes(b"X" * stamp.st_size)
+                        real_os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), patch.object(runner, "os", SyntheticWindowsTerminal()), \
+                        patch.object(runner.sys.stdin, "isatty", return_value=True), \
+                        patch.object(runner.sys.stderr, "isatty", return_value=True), \
+                        patch.object(runner.getpass, "getpass", return_value="yes"), \
+                        patch.object(runner, "ordinary_local_path", side_effect=ordinary), \
+                        patch.object(runner, "run_observations", side_effect=observe_without_devices):
+                    code = runner.main(["--windows-client", str(paths["windows"]), "--android-apk",
+                                        str(paths["android"]), "--core", str(paths["core"]),
+                                        "--receipt", str(new_receipt)])
+                report = json.loads(output.getvalue())
+                self.assertNotIn(directory, output.getvalue())
+                if changed in (None, "no-archive"):
+                    self.assertEqual(code, 1 if changed == "no-archive" else 0)
+                    self.assertEqual(report["status"], "NOT RUN" if changed == "no-archive" else "MANUAL RECORD COMPLETE")
+                    self.assertEqual(json.loads(new_receipt.read_bytes())["builds"], {
+                        "windowsClientSha256": initial["windows"], "androidApkSha256": initial["android"],
+                        "coreSha256": initial["core"],
+                    })
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertEqual(report["status"], "FAIL" if changed == "changed-with-failure" else "NOT RUN")
+                    self.assertFalse(new_receipt.exists())
+                    self.assertNotIn(initial["android"], output.getvalue())
+                    self.assertNotIn("phonePrivateAbsentOnWindows", output.getvalue())
+                    if changed == "changed-with-failure":
+                        self.assertEqual(report["reason"],
+                            "A privacy acceptance failure was reported; reviewed local builds were not re-confirmed. No receipt was written.")
+
     def test_no_terminal_exits_before_artifact_or_archive_io(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), patch.object(runner.sys.stdin, "isatty", return_value=False),                patch.object(runner, "ordinary_local_path", side_effect=AssertionError("Path touched")):

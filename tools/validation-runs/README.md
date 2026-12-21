@@ -206,7 +206,12 @@ that option if you cannot authorize/inspect the portable backup.
 python tools/validation-runs/run-paired-incognito.py --windows-client $clientExe --android-apk $reviewedApk --core $coreExe --receipt $newLocalReceipt --inspect-synthetic-archive $newSyntheticZip
 ```
 
-The runner hashes the reviewed artifacts and guides the observations below.
+The runner hashes the reviewed local artifacts before the observations, then
+rechecks those same three files before writing a new receipt. If a reviewed
+file cannot be re-confirmed, it creates no receipt. The terminal reports
+NOT RUN, or a redacted FAIL when the operator reported a privacy acceptance
+failure. Keep the three files available and unchanged during the trial;
+equal local hashes do not establish what either device installed or ran.
 Use the six initial synthetic markers only in the indicated turns. After both
 clients restart and the same pair is confirmed, use the two separate ordinary
 markers that are then shown, not the earlier ones. The archive inspection still

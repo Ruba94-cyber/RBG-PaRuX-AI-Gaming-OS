@@ -1,3 +1,9 @@
+## 2026-12-21 — Reconfirm exact paired acceptance artifacts before writing a receipt
+
+Reobserve only the exact previously reviewed ordinary APK/Desktop/Core file bytes at the end of the existing local guided test. If their digests changed or observation failed, create no receipt; preserve a redacted reported privacy FAIL, otherwise NOT RUN. No difference to the receipt format, no installed build claims or archive access behavior. Actual portable 18 guided, 14 assessor, 6 synthetic archive cases; exact prior writes stale qualifying receipts, first candidate loses reported FAIL. Native Windows/phone/test observations and actual exports NOT RUN.
+
+Integration parent 66ce72ba.
+
 ## 2026-12-21 — Save the complete exact reviewed storyboard narration as a separate WAV
 
 The new explicit local folder action only copies the exact current ordinary root scene's held canonical WAV with confirmed byte length, digest, frames, rate and channels, reserving current durable history at publish and replacing nothing. No synth, trim, resample, story/history mutation or PaRuX sync. Actual linked PCM/current scope and SQLite 31/31, extracted modal 12/12, semantic Session/source and seven syntax checks green. Wider 90/91 vs 59/60 inherited with the same prior unrelated literal. Windows picker/handles/playback and full suite NOT RUN.
