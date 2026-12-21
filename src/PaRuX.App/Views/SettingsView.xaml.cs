@@ -1635,6 +1635,13 @@ namespace PaRuX.Views
                 ShowBackupStatus("Checking the selected backup…");
                 var (digest, archiveReview) = await zip.ReviewAsync(preflight);
                 if (!OwnsRestore()) throw new BackupRestoreReviewRetiredException();
+                if (digest is null)
+                {
+                    ShowBackupStatus(UiText.IsItalian
+                        ? "Lo ZIP selezionato non contiene il manifesto di un backup PaRuX. Scegli un altro backup. Nessuna modifica."
+                        : "The selected ZIP does not contain a PaRuX backup manifest. Choose another backup. Nothing was changed.");
+                    return;
+                }
                 var confirm = BackupRestoreDecisionPresenter.ConfirmRestoreWithArchiveReview(file.Name, archiveReview, UiText.IsItalian);
                 ContentDialogResult firstReview = await ShowBackupDialogAsync(confirm);
                 if (!IsCurrent()) return;

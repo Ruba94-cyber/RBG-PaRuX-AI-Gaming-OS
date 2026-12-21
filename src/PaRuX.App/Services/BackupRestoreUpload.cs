@@ -41,9 +41,10 @@ internal sealed class BackupRestoreUpload : IDisposable
     internal HttpContent CreateReviewedContent(string digest) => new UploadContent(this, digest);
 
     internal async Task<string> ReadDigestAsync(CancellationToken ct) =>
-        (await ReviewAsync(ct, inspect: false).ConfigureAwait(false)).Digest;
+        (await ReviewAsync(ct, inspect: false).ConfigureAwait(false)).Digest
+        ?? throw new InvalidDataException("The selected backup digest is unavailable.");
 
-    internal async Task<(string Digest, BackupArchiveReview.Summary? Contents)> ReviewAsync(
+    internal async Task<(string? Digest, BackupArchiveReview.Summary? Contents)> ReviewAsync(
         CancellationToken ct, bool inspect = true)
     {
         ct.ThrowIfCancellationRequested();
@@ -54,28 +55,39 @@ internal sealed class BackupRestoreUpload : IDisposable
             if (_file.Length != _length) throw new IOException("The selected backup length changed.");
             // The context-free worker reads only from the same existing file lease.
             // A metadata-only preview is not an excuse to inspect remote locations.
-            BackupArchiveReview.Summary? contents = inspect && OperatingSystem.IsWindows()
-                ? await Task.Run(() => BackupArchiveReview.TryInspectVerifiedWindowsSelection(_file, _file.Name,
+            BackupArchiveReview.Observation observation = inspect && OperatingSystem.IsWindows()
+                ? await Task.Run(() => BackupArchiveReview.InspectVerifiedWindowsSelection(_file, _file.Name,
                     root => new DriveInfo(root).DriveType,
                     parent => CorporatePackagePathObservation.InspectDirectoryChain(parent),
                     path => DocumentFileIntake.VerifyWindowsHandle(_file.SafeFileHandle, path), ct), ct).ConfigureAwait(false)
-                : null;
-            _file.Position = 0;
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[64 * 1024];
-            for (long remaining = _length; remaining > 0;)
-            {
-                int read = await _file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
-                    .ConfigureAwait(false);
-                if (read == 0) throw new EndOfStreamException("The selected backup ended before its recorded length.");
-                hash.AppendData(buffer, 0, read);
-                remaining -= read;
-            }
-            ct.ThrowIfCancellationRequested();
-            if (_file.Length != _length) throw new IOException("The selected backup length changed.");
-            return (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), contents);
+                : default;
+            return await FinishReviewAsync(_file, _length, observation, ct).ConfigureAwait(false);
         }
         finally { Volatile.Write(ref _writing, 0); }
+    }
+
+    // Only the positively observed local missing-manifest result avoids the
+    // existing digest path. Unavailable metadata is not evidence of absence.
+    internal static async Task<(string? Digest, BackupArchiveReview.Summary? Contents)> FinishReviewAsync(
+        Stream held, long length, BackupArchiveReview.Observation observation, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (held.Length != length) throw new IOException("The selected backup length changed.");
+        if (observation.Manifest == BackupArchiveReview.ManifestPresence.Missing) return (null, null);
+        held.Position = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[64 * 1024];
+        for (long remaining = length; remaining > 0;)
+        {
+            int read = await held.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct)
+                .ConfigureAwait(false);
+            if (read == 0) throw new EndOfStreamException("The selected backup ended before its recorded length.");
+            hash.AppendData(buffer, 0, read);
+            remaining -= read;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (held.Length != length) throw new IOException("The selected backup length changed.");
+        return (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), observation.Contents);
     }
 
     public void Dispose() => _file.Dispose();

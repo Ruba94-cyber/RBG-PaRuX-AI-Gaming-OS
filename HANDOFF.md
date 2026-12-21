@@ -1,3 +1,9 @@
+## 2026-12-21 — Refuse a definitely unrelated ZIP before requesting backup restore
+
+Portable verification passed 35/35 using held synthetic ZIP and digest plus extracted EN/IT Settings callbacks. The exact predecessor passed 27/29 and reached restore confirmation for the same unrelated ZIP. Four sources parsed. No restore, extraction, upload, real user file or Windows was run; BIC-15 stays PARTIAL.
+
+Integration parent daed65f8.
+
 ## 2026-12-21 — Review temporary transparent margins on a picked video start PNG
 
 Portable verification passed 23/23 including real decoded synthetic PNG alpha and pixel placement, plus 41/41 linked xUnit versus 40/41 exact old comparator (new wiring absent). Five C# sources parsed. No file save, sync, actual WinUI/WinRT decode, GPU, runtime model or Wan/LTX render ran.

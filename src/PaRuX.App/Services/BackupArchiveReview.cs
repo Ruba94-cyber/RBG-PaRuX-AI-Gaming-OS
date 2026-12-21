@@ -21,6 +21,9 @@ internal static class BackupArchiveReview
 
     internal sealed record Count(Category Category, int Stores);
     internal sealed record Summary(IReadOnlyList<Count> Counts);
+
+    internal enum ManifestPresence { Unavailable, Present, Missing }
+    internal readonly record struct Observation(ManifestPresence Manifest, Summary? Contents = null);
     private sealed record Store(string Flag, string Member, Category Category);
     private static readonly Store[] Stores =
     [
@@ -61,7 +64,7 @@ internal static class BackupArchiveReview
     private const int EndSize = 22;
     private const int EndWithZip64 = EndSize + 56 + 20;
 
-    internal static Summary? TryInspectVerifiedWindowsSelection(Stream held, string selectedPath,
+    internal static Observation InspectVerifiedWindowsSelection(Stream held, string selectedPath,
         Func<string, DriveType> readDrive, Func<string, DirectoryObservation> readParentChain,
         Action<string> verifyHeldFile, CancellationToken ct)
     {
@@ -70,19 +73,19 @@ internal static class BackupArchiveReview
         // Never ask attributes for a UNC, extended path, or alternate stream.
         if (selectedPath.Length > 1024
             || !DocumentFileIntake.MatchesWindowsFinalPath(selectedPath, @"\\?\" + selectedPath))
-            return null;
+            return default;
         string root = selectedPath[..3];
         string parent = selectedPath[..Math.Max(3, selectedPath.LastIndexOf('\\'))];
         try
         {
-            if (!Observe()) return null;
-            var summary = TryInspect(held, ct);
+            if (!Observe()) return default;
+            var observation = Inspect(held, ct);
             ct.ThrowIfCancellationRequested();
-            return summary is not null && Observe() ? summary : null;
+            return observation.Manifest != ManifestPresence.Unavailable && Observe() ? observation : default;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return null;
+            return default;
         }
 
         bool Observe()
@@ -98,11 +101,11 @@ internal static class BackupArchiveReview
         }
     }
 
-    internal static Summary? TryInspect(Stream held, CancellationToken ct)
+    internal static Observation Inspect(Stream held, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!held.CanRead || !held.CanSeek || held.Length is < EndSize or > BackupTransferLimits.MaximumCompressedImportBytes)
-            return null;
+            return default;
         long original = held.Position;
         try
         {
@@ -115,12 +118,12 @@ internal static class BackupArchiveReview
                 || BackupClient.DescribeBackupDirectory(tail.AsSpan(tailSize - EndSize),
                     tail.AsSpan(0, tailSize - EndSize), length - EndSize) is not { } directory
                 || directory.Size > CentralBytes || directory.Count > MaximumEntries)
-                return null; // Only the comment-free framing written by PaRuX can earn a preview.
+                return default; // Only the comment-free framing written by PaRuX can earn a preview.
 
             held.Position = 0;
             using var bounded = new ReviewReadStream(held, ct);
             using var archive = new ZipArchive(bounded, ZipArchiveMode.Read, leaveOpen: true);
-            if ((ulong)archive.Entries.Count != directory.Count) return null;
+            if ((ulong)archive.Entries.Count != directory.Count) return default;
             var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var exactMembers = new HashSet<string>(StringComparer.Ordinal);
             ZipArchiveEntry? manifest = null;
@@ -128,48 +131,59 @@ internal static class BackupArchiveReview
             {
                 ct.ThrowIfCancellationRequested();
                 string name = entry.FullName;
-                if (name.Length is < 1 or > 160 || !members.Add(name)) return null;
+                if (name.Length is < 1 or > 160 || !members.Add(name)) return default;
                 if (name == "manifest.json") manifest = entry;
-                else if (!Stores.Any(store => store.Member == name)) return null;
                 exactMembers.Add(name);
             }
-            if (manifest is null || manifest.Length is <= 0 or > ManifestBytes
-                || manifest.CompressedLength is <= 0 or > ManifestBytes + 1024) return null;
+            // A bounded ordinary roster without the exact root manifest cannot
+            // be restored by Core. Case aliases and unfamiliar path framing
+            // remain unavailable rather than becoming a negative verdict.
+            if (manifest is null)
+                return members.Contains("manifest.json")
+                    || exactMembers.Any(name => string.IsNullOrWhiteSpace(name)
+                        || name.Contains('/') || name.Contains('\\') || name is "." or "..")
+                    || held.Length != length
+                    ? default : new(ManifestPresence.Missing);
+
+            if (exactMembers.Any(name => name != "manifest.json" && !Stores.Any(store => store.Member == name))
+                || manifest.Length is <= 0 or > ManifestBytes
+                || manifest.CompressedLength is <= 0 or > ManifestBytes + 1024) return default;
             using Stream input = manifest.Open();
             var bytes = new byte[(int)manifest.Length];
             input.ReadExactly(bytes);
-            if (input.ReadByte() != -1 || held.Length != length) return null;
+            if (input.ReadByte() != -1 || held.Length != length) return default;
             ct.ThrowIfCancellationRequested();
             using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             if (!TryFields(json.RootElement, out var fields)
                 || !fields.TryGetValue("formatVersion", out var version) || version.ValueKind != JsonValueKind.Number
                 || !version.TryGetInt32(out int format) || format != 1
                 || !fields.TryGetValue("contents", out var contents) || !TryFields(contents, out var flags))
-                return null;
+                return default;
 
             // Unknown included sections or mismatched/missing entries cannot yield a reassuring partial list.
             foreach (var flag in flags)
                 if (flag.Key.EndsWith("Included", StringComparison.OrdinalIgnoreCase) && !Stores.Any(store =>
                     string.Equals(store.Flag, flag.Key, StringComparison.OrdinalIgnoreCase)) && flag.Value.ValueKind != JsonValueKind.False)
-                    return null;
+                    return default;
             var counts = new Dictionary<Category, int>();
             foreach (var store in Stores)
             {
                 bool declared = false;
                 if (flags.TryGetValue(store.Flag, out var flag))
                 {
-                    if (flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
+                    if (flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return default;
                     declared = flag.ValueKind == JsonValueKind.True;
                 }
-                if (declared != exactMembers.Contains(store.Member)) return null;
+                if (declared != exactMembers.Contains(store.Member)) return default;
                 if (declared) counts[store.Category] = counts.GetValueOrDefault(store.Category) + 1;
             }
             ct.ThrowIfCancellationRequested();
-            return new(Array.AsReadOnly(counts.OrderBy(entry => entry.Key).Select(entry => new Count(entry.Key, entry.Value)).ToArray()));
+            return new(ManifestPresence.Present,
+                new(Array.AsReadOnly(counts.OrderBy(entry => entry.Key).Select(entry => new Count(entry.Key, entry.Value)).ToArray())));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or NotSupportedException or ArgumentException)
         {
-            return null;
+            return default;
         }
         finally { held.Position = original; }
     }
