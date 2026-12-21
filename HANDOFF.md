@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep a saved Standard story scene on screen through the end of narration
+
+Portable verification passed 21/21 vs 16/16 exact-base existing cases, plus actual owner/App/route checks 7/7 vs 1/7. Installed Linux FFmpeg decoded exactly eight necessary held frames, retained the late synthetic narration and left the next scene unchanged. Shipped Wan 5B and LTX conditioned graph/job/store source paths produced the positive Standard witness with inert media; excluded lanes refused. Nine sources parsed. Windows, WinUI and GPU inference were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent a1e1081a.
+
 ## 2026-12-21 — Check the layered Corporate Portable Core before desktop dispatch
 
 Portable verification passed 13/13 versus 7/13 with actual extracted startup and inert dispatch, plus 10/10 source-linked package checks. Three C# files parsed. Existing explicit override, running Core, packaged and legacy behavior are unchanged. Windows, AppLocker, EDR, install-free runtime and corporate launch were NOT RUN.

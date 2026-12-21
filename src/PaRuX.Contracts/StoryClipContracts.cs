@@ -48,6 +48,12 @@ public sealed record StoryNarrationClipInput(string RevisionId, string Sha256, b
 /// <summary>Explicit narrated export; the existing story clip request continues to mean silent export.</summary>
 public sealed record StoryNarratedExportRequest(StoryClipCheckRequest Selection, List<StoryNarrationClipInput> Narration)
 {
+    public const string NarrationHoldHeader = "X-PaRuX-Story-Last-Frame";
+    public const string NarrationHoldMode = "last-frame-v1";
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HoldLastFrameForNarration { get; init; }
+
     public const int MaximumNarrationBytes = 4 * 1024 * 1024;
     public const int MaximumJsonBytes = 6 * 1024 * 1024;
 }

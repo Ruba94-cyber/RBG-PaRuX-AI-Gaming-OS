@@ -150,6 +150,8 @@ internal static class StoryClipValidationEndpoints
                 PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
                 UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
             });
+            if (request?.HoldLastFrameForNarration == true && portrait)
+                return Results.BadRequest(new { code = "invalid_story_narration" });
             if (StoryNarrationTrack.Admit(request) is { } track)
                 return await AssembleSelected(context, jobs, request!.Selection, track, portrait);
         }
@@ -166,7 +168,7 @@ internal static class StoryClipValidationEndpoints
             if (output == null) return Results.NotFound(new { code = "missing_clip_receipt" });
             // Backstop for pipelines that fail before invoking the file result; disposal is idempotent.
             context.Response.RegisterForDispose(output);
-            return new CompletedStoryFile(output);
+            return new CompletedStoryFile(output, holdNarration: narration?.HoldLastFrame == true);
         }
         catch (StoryRuntimeUnavailableException)
         {
@@ -202,7 +204,7 @@ internal static class StoryClipValidationEndpoints
         }
     }
 
-    internal sealed class CompletedStoryFile(StoryAssemblyOutput output, TimeSpan? sendLimit = null) : IResult
+    internal sealed class CompletedStoryFile(StoryAssemblyOutput output, TimeSpan? sendLimit = null, bool holdNarration = false) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
@@ -219,6 +221,8 @@ internal static class StoryClipValidationEndpoints
                         context.Response.ContentLength = output.SizeBytes;
                         context.Response.Headers["Cache-Control"] = "no-store";
                         context.Response.Headers["X-PaRuX-Story-SHA256"] = output.Sha256;
+                        if (holdNarration)
+                            context.Response.Headers[StoryNarratedExportRequest.NarrationHoldHeader] = StoryNarratedExportRequest.NarrationHoldMode;
                     }, deadline.Token).ConfigureAwait(false);
                 }
                 catch (InvalidDataException) when (!context.Response.HasStarted)

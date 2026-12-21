@@ -669,7 +669,8 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
-                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.ExportNarratedStoryboardInOrder
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation is
+                    (ChatCharacterReferencePolicy.ExportNarratedStoryboardInOrder or ChatCharacterReferencePolicy.ExportNarratedStoryboardHoldLastFrame)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
                 if (!Conversation.IsIncognito)
@@ -1607,6 +1608,13 @@ namespace PaRuX.Services
                     narrated: command.Operation == ChatCharacterReferencePolicy.ExportNarratedPortraitStoryboard, portrait: true);
                 return;
             }
+            if (command.Operation == ChatCharacterReferencePolicy.ExportNarratedStoryboardHoldLastFrame)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision)
+                    return;
+                await CheckCharacterStoryAsync(assemble: true, narrated: true, holdLastFrameForNarration: true);
+                return;
+            }
             if (command.Operation == "assemble-narrated-range")
             {
                 await CheckCharacterStoryAsync(assemble: true, narrated: true,
@@ -2296,11 +2304,11 @@ namespace PaRuX.Services
 
         private async Task CheckCharacterStoryAsync(bool assemble, bool narrated, int sceneNumber = 0, int omittedNarrationScene = 0,
             ChatCharacterReferencePolicy.StorySceneRange? exportRange = null,
-            ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null, bool portrait = false)
+            ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null, bool portrait = false, bool holdLastFrameForNarration = false)
         {
             Conversation owner = Conversation;
             var reviewedBoard = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-            bool pinBoundExport = portrait || exportOrder is not null;
+            bool pinBoundExport = portrait || exportOrder is not null || holdLastFrameForNarration;
             var reportPin = assemble && !pinBoundExport ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
             string ownerId = owner.Id;
             long ownerVisit = ConversationRevision;
@@ -2310,7 +2318,7 @@ namespace PaRuX.Services
             var reviewedScene = sceneNumber != 0 && reviewedBoard is not null
                 ? ChatCharacterReferencePolicy.NumberedScene(reviewedBoard, sceneNumber) : null;
             var reviewedNarration = assemble && narrated && reviewedBoard is not null
-                ? portrait
+                ? portrait || holdLastFrameForNarration
                     ? ChatCharacterReferencePolicy.CaptureNarrationExport(owner, reviewedBoard, exactCurrent: true)
                     : exportOrder is null
                         ? ChatCharacterReferencePolicy.CaptureNarrationExport(owner, reviewedBoard, exportRange)
@@ -2392,6 +2400,7 @@ namespace PaRuX.Services
                 {
                     if (!assemble || exportRange is not null || sceneNumber != 0 || omittedNarrationScene != 0
                         || reviewedBoard is null || (portrait && exportOrder is not null)
+                        || (holdLastFrameForNarration && (!narrated || portrait || exportOrder is not null))
                         || (exportOrder is not null && !exportOrder.Fits(reviewedBoard.Scenes.Count)))
                         throw new StoryMediaException("invalid_story_scene_order");
                     if (!OwnsOrderedExport() ||
@@ -2414,7 +2423,7 @@ namespace PaRuX.Services
                     bool MatchesClips() => ChatCharacterReferencePolicy.MatchesStoryExportSelection(
                         owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true, exportOrder: exportOrder);
                     bool MatchesNarration() => reviewedNarration is null
-                        || (portrait
+                        || (portrait || holdLastFrameForNarration
                             ? ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exactCurrent: true)
                             : exportOrder is null
                                 ? ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange)
@@ -2437,7 +2446,10 @@ namespace PaRuX.Services
                     CheckExportSelection();
                     var selection = new PaRuX.Contracts.StoryClipCheckRequest(reviewedBoard.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
-                    string text = portrait && narrated
+                    string text = holdLastFrameForNarration
+                            ? T("Exported the storyboard with the saved narration. Longer lines hold the last frame of their scene; source clips and narration were not changed.",
+                                "Storyboard esportato con la narrazione salvata. Per le battute più lunghe resta visibile l’ultimo fotogramma della scena; clip e narrazione originali restano invariate.")
+                            : portrait && narrated
                             ? T("Exported the storyboard as a 720 × 1280 portrait video with the saved narration. Scenes with no attached narration are silent.",
                                 "Storyboard esportato in un video verticale 720 × 1280 con la narrazione salvata. Le scene senza narrazione allegata sono mute.")
                             : portrait
@@ -2463,7 +2475,7 @@ namespace PaRuX.Services
                                 "Storia montata in locale con la narrazione allegata. Le scene senza narrazione sono mute.")
                             : T("Story assembled locally in storyboard order, without audio. No files were uploaded to the internet.",
                                 "Storia montata in locale nell’ordine dello storyboard, senza audio. Nessun file è stato caricato su Internet.");
-                    bool localCheckpoint = owner.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
+                    bool localCheckpoint = holdLastFrameForNarration || owner.Messages.Any(m => m.IsStreaming && m.TextGenerationId != null);
                     ChatMessage? result = null;
                     var pendingSync = new HistoryStore.DeferredConversationSync();
                     ChatAttachment? savedMovie = null;
@@ -2494,7 +2506,7 @@ namespace PaRuX.Services
                     if (narrated)
                     {
                         CheckExportSelection();
-                        var input = portrait
+                        var input = portrait || holdLastFrameForNarration
                             ? await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token,
                                 checkOrderedSelection: CheckExportSelection)
                             : exportOrder is null
@@ -2502,10 +2514,28 @@ namespace PaRuX.Services
                                 : await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, cts.Token,
                                     exportOrder: exportOrder, checkOrderedSelection: CheckExportSelection);
                         CheckExportSelection();
+                        async Task RecheckHeldNarrationSources(CancellationToken token)
+                        {
+                            CheckExportSelection();
+                            var clips = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
+                                AppPaths.GeneratedVideosDir, token, exactLiveHandoff: true, ownsOrderedRead: OwnsOrderedExport);
+                            CheckExportSelection();
+                            if (!manifest.Clips.SequenceEqual(clips.Clips) || !manifest.LocalSelection.SequenceEqual(clips.LocalSelection))
+                                throw new StoryMediaException("story_export_selection_changed");
+                            var audio = await ReadNarratedStoryExportAsync(owner, selection, reviewedNarration!, token,
+                                checkOrderedSelection: CheckExportSelection);
+                            CheckExportSelection();
+                            if (!input.Narration.Select(x => (x.RevisionId, x.Sha256))
+                                .SequenceEqual(audio.Narration.Select(x => (x.RevisionId, x.Sha256))))
+                                throw new StoryMediaException("story_export_narration_changed");
+                        }
                         if (portrait)
                             await StoryMediaClient.AssembleNarratedPortraitAsync(exportPeer, input, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
                         else
-                            await StoryMediaClient.AssembleNarratedAsync(exportPeer, input, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
+                            await StoryMediaClient.AssembleNarratedAsync(exportPeer,
+                                holdLastFrameForNarration ? input with { HoldLastFrameForNarration = true } : input,
+                                OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token,
+                                recheckHoldSources: holdLastFrameForNarration ? RecheckHeldNarrationSources : null);
                     }
                     else
                     {
@@ -2700,6 +2730,9 @@ namespace PaRuX.Services
                         "La selezione delle narrazioni è cambiata. Nessun risultato è stato allegato. Controlla le tracce attuali delle scene prima di esportare di nuovo."),
                     "story_check_core_unavailable" => T("The same running Core is not available. Start Core explicitly and check the existing clip again; it does not need to be rerendered.",
                         "Lo stesso Core in esecuzione non è disponibile. Avvia il Core esplicitamente e controlla di nuovo la clip esistente, senza rigenerarla."),
+                    "missing_clip_receipt" when holdLastFrameForNarration => T(
+                        "This mode requires the current Standard lane and current saved image-to-video clips with confirmed local Standard model routes. The storyboard is unchanged.",
+                        "Questa modalità richiede la corsia Standard e clip attuali da immagine a video con percorso del modello locale Standard confermato. Lo storyboard non è cambiato."),
                     "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
                         "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
                     "gaming_active" when !assemble => T("End Gaming Mode before checking storyboard clips.",
@@ -2713,8 +2746,12 @@ namespace PaRuX.Services
                         "Scegli una scena con narrazione allegata e mantieni almeno un’altra scena narrata. Se non vuoi alcuna narrazione, usa l’esportazione senza audio."),
                     "invalid_story_narration" => T("Attach at least one current scene WAV. The selected narration must verify and fit the 4 MiB story limit.",
                         "Allega almeno un WAV a una scena corrente. La narrazione deve verificarsi e rientrare nel limite di 4 MiB per storia."),
-                    "story_narration_longer_than_scene" => T("A narration is longer than its clip. Shorten the WAV or generate a longer clip; no audio was cut.",
-                        "Una narrazione è più lunga della relativa clip. Accorcia il WAV o genera una clip più lunga; l’audio non è stato tagliato."),
+                    "story_narration_longer_than_scene" when holdLastFrameForNarration => T(
+                        "The scene would exceed 20 seconds even with a last-frame hold. No audio was cut and no movie was saved.",
+                        "La scena supererebbe i 20 secondi anche tenendo l’ultimo fotogramma. Nessun audio tagliato e nessun video salvato."),
+                    "story_narration_longer_than_scene" => T(
+                        "A narration is longer than its clip. No audio was cut. For verified Standard image-to-video clips, try: Export the storyboard with narration, holding the last frame for longer lines.",
+                        "Una narrazione è più lunga della clip. Nessun audio tagliato. Per clip verificate da immagine a video in Standard, prova: Esporta lo storyboard con narrazione, tenendo l’ultimo fotogramma per le battute più lunghe."),
                     "story_assembly_timeout" => T("The montage exceeded its time limit. No file was published.",
                         "Il montaggio ha superato il limite di tempo. Nessun file è stato pubblicato."),
                     _ => T("The montage could not be saved or verified. No movie was published.",

@@ -304,8 +304,9 @@ internal static class StoryMediaClient
             requirePortraitCanvas: true);
 
     internal static Task AssembleNarratedAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
-        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
-        AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct);
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct,
+        Func<CancellationToken, Task>? recheckHoldSources = null) =>
+        AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct, recheckHoldSources: recheckHoldSources);
 
     internal static Task AssembleNarratedPortraitAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
@@ -313,8 +314,12 @@ internal static class StoryMediaClient
             requirePortraitCanvas: true);
 
     private static async Task AssembleCoreAsync<T>(WorkflowQueueIdentity peer, string route, T payload, bool requireNarration,
-        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct, bool requirePortraitCanvas = false)
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct, bool requirePortraitCanvas = false,
+        Func<CancellationToken, Task>? recheckHoldSources = null)
     {
+        bool holdsLastFrame = payload is StoryNarratedExportRequest { HoldLastFrameForNarration: true };
+        if (holdsLastFrame != (recheckHoldSources is not null))
+            throw new StoryMediaException("invalid_story_narration");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(6));
         CancellationToken token = limit.Token;
@@ -343,6 +348,10 @@ internal static class StoryMediaClient
             throw new StoryMediaException(code ?? "story_assembly_failed");
         }
 
+        if (holdsLastFrame
+            && (!response.Headers.TryGetValues(StoryNarratedExportRequest.NarrationHoldHeader, out var modes)
+                || !modes.SequenceEqual(new[] { StoryNarratedExportRequest.NarrationHoldMode }, StringComparer.Ordinal)))
+            throw new StoryMediaException("invalid_story_output");
         if (StoryExportBody.ReadReceipt(response) is not { } receipt) throw new StoryMediaException("invalid_story_output");
         StorageQuotaService.EnsureCapacity(receipt.Length);
         StoryNarrationWav.RequireOrdinaryWindowsStagePath(folder, directory: true);
@@ -361,6 +370,11 @@ internal static class StoryMediaClient
                 if (!await StoryExportBody.TryCopyAsync(input, output, receipt.Length,
                     Convert.FromHexString(receipt.Digest), token, requireNarration, requirePortraitCanvas))
                     throw new StoryMediaException(IsCurrent() ? "invalid_story_output" : "story_export_selection_changed");
+            }
+            if (recheckHoldSources is not null)
+            {
+                if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");
+                await recheckHoldSources(token);
             }
             await Task.Run(() => output.Flush(flushToDisk: true), token);
             if (!IsCurrent()) throw new StoryMediaException("story_export_selection_changed");

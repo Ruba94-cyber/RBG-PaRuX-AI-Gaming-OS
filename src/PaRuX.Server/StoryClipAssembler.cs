@@ -77,6 +77,7 @@ internal sealed class StoryClipAssembler
     {
         if (sources.Count is < 1 or > StoryClipProvenance.MaximumClips)
             throw new InvalidDataException("A story must contain between one and twelve verified clips.");
+        if (portrait && narration?.HoldLastFrame == true) throw new InvalidDataException("This narration mode is landscape-only.");
         if (narration != null && narration.SceneCount != sources.Count)
             throw new InvalidDataException("Story narration does not match the ordered scene count.");
         long total = 0;
@@ -124,7 +125,25 @@ internal sealed class StoryClipAssembler
                     .ConfigureAwait(false);
                 if (normalizedDuration is < 100_000 or > MaxClipDurationUs || length > MaximumStoryOutputBytes - normalizedBytes)
                     throw new InvalidDataException("A story clip exceeded the supported duration or output size.");
-                int nextFrameCount = storyFrameCount + (int)((normalizedDuration * 24 + 500_000) / 1_000_000);
+                int clipFrames = (int)((normalizedDuration * 24 + 500_000) / 1_000_000);
+                int required = narration?.HoldLastFrame == true ? narration.RequiredFramesAt24Fps(i) : 0;
+                if (required > clipFrames)
+                {
+                    if (FrameDurationUs(required) > MaxClipDurationUs) throw new StoryNarrationTooLongException();
+                    string padded = "held-" + ordinal + ".mp4";
+                    long heldDuration = await _run(executable.Path, work, HoldLastFrameArgs(normalized, padded, required - clipFrames),
+                        ProgressMetric.ClipFramesAt24Fps, limit.Token).ConfigureAwait(false);
+                    if (heldDuration != FrameDurationUs(required))
+                        throw new InvalidDataException("The generated last-frame extension has an unexpected length.");
+                    length = await RequireNormalizedMp4Async(Path.Combine(work, padded), MaximumClipOutputBytes, limit.Token, required)
+                        .ConfigureAwait(false);
+                    if (length > MaximumStoryOutputBytes - normalizedBytes)
+                        throw new InvalidDataException("The extended story exceeded the output size limit.");
+                    File.Delete(Path.Combine(work, normalized));
+                    normalized = padded;
+                    clipFrames = required;
+                }
+                int nextFrameCount = storyFrameCount + clipFrames;
                 if (narration != null && track != null)
                 {
                     long sceneStart = FrameDurationUs(storyFrameCount);
@@ -133,7 +152,7 @@ internal sealed class StoryClipAssembler
                         {
                             _ = await _run(executable.Path, work, ResampleNarrationArgs(audio, pcm, frames), ProgressMetric.OutTime, token)
                                 .ConfigureAwait(false);
-                        }, limit.Token).ConfigureAwait(false);
+                        }, limit.Token, narration.HoldLastFrame ? clipFrames : null).ConfigureAwait(false);
                 }
                 storyFrameCount = nextFrameCount;
                 normalizedBytes += length;
@@ -155,7 +174,8 @@ internal sealed class StoryClipAssembler
             File.Delete(Path.Combine(work, "clips.ffconcat"));
             if (narration != null) File.Delete(narrationPath);
             StoryAssemblyOutput output = await StoryAssemblyOutput.BindAsync(work, MaximumStoryOutputBytes,
-                finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait, narrated: narration is not null).ConfigureAwait(false);
+                finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait, narrated: narration is not null,
+                holdNarration: narration?.HoldLastFrame == true).ConfigureAwait(false);
             retain = true;
             return output;
         }
@@ -240,22 +260,22 @@ internal sealed class StoryClipAssembler
         }
     }
 
-    private static async Task<long> RequireNormalizedMp4Async(string path, long cap, CancellationToken ct)
+    private static async Task<long> RequireNormalizedMp4Async(string path, long cap, CancellationToken ct, int? expectedFrames = null)
     {
         if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             throw new InvalidDataException("The generated story output is not an ordinary file.");
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 1, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        return await RequireBoundedMp4Async(input, cap, ct).ConfigureAwait(false);
+        return await RequireBoundedMp4Async(input, cap, ct, expectedFrames).ConfigureAwait(false);
     }
 
-    internal static async Task<long> RequireBoundedMp4Async(FileStream input, long cap, CancellationToken ct)
+    internal static async Task<long> RequireBoundedMp4Async(FileStream input, long cap, CancellationToken ct, int? expectedFrames = null)
     {
         ct.ThrowIfCancellationRequested();
         long size = input.Length;
         if (size < 12 || size >= cap * 95 / 100)
             throw new InvalidDataException("The generated story output is missing or exceeded its file limit.");
-        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(input, ct).ConfigureAwait(false);
+        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(input, ct, expectedFrames).ConfigureAwait(false);
         if (input.Length != size) throw new InvalidDataException("The generated story output changed size.");
         return size;
     }
@@ -276,6 +296,14 @@ internal sealed class StoryClipAssembler
                 : "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)':in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
             "-t", "21", "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709",
             "-crf", "23", "-maxrate", "4M", "-bufsize", "8M", "-fs", "16777216", "-f", "mp4", output];
+
+    private static IReadOnlyList<string> HoldLastFrameArgs(string input, string output, int frames) =>
+        [.. CommonArgs, "-max_pixels", "2073600", "-threads", "2", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
+            "-i", input, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-filter_threads", "1", "-vf", "tpad=stop_mode=clone:stop=" + frames.ToString(CultureInfo.InvariantCulture),
+            "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-color_range", "tv", "-colorspace", "bt709", "-crf", "23", "-maxrate", "4M", "-bufsize", "8M",
+            "-fs", "16777216", "-f", "mp4", output];
 
     private static IReadOnlyList<string> ConcatArgs(string output) =>
         [.. CommonArgs, "-f", "concat", "-safe", "1", "-i", "clips.ffconcat", "-map", "0:v:0",
@@ -474,7 +502,8 @@ internal sealed class StoryAssemblyOutput : IDisposable
     internal string Sha256 => Convert.ToHexString(_digest);
 
     internal static async Task<StoryAssemblyOutput> BindAsync(string workspace, long cap, long durationMicroseconds,
-        Action<string?>? release, CancellationToken ct, bool portrait = false, bool narrated = false)
+        Action<string?>? release, CancellationToken ct, bool portrait = false, bool narrated = false,
+        bool holdNarration = false)
     {
         StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
         string path = Path.Combine(workspace, "story.mp4");
@@ -488,7 +517,9 @@ internal sealed class StoryAssemblyOutput : IDisposable
             // Require complete framing on the same retained handle used for
             // the digest and delivery. Encoder progress alone is not proof.
             long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct).ConfigureAwait(false);
-            if (portrait) await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requireNarration: narrated, requirePortraitCanvas: true).ConfigureAwait(false);
+            if (portrait || holdNarration)
+                await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requireNarration: narrated, requirePortraitCanvas: portrait)
+                    .ConfigureAwait(false);
             byte[] digest = await ReadAndHashAsync(file, size, null, ct).ConfigureAwait(false);
             var output = new StoryAssemblyOutput(workspace, file, size, durationMicroseconds, digest, release);
             retained = true;

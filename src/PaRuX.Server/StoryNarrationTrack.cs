@@ -14,7 +14,19 @@ internal sealed class StoryNarrationTrack
     private readonly Audio?[] _audio;
     private sealed record Audio(byte[] Wave, StoryCanonicalPcm.Witness Pcm);
 
-    private StoryNarrationTrack(Audio?[] audio) { _audio = audio; }
+    private StoryNarrationTrack(Audio?[] audio, bool holdLastFrame)
+    {
+        _audio = audio;
+        HoldLastFrame = holdLastFrame;
+    }
+
+    internal bool HoldLastFrame { get; }
+    internal int RequiredFramesAt24Fps(int index)
+    {
+        if (_audio[index] is not { } audio) return 0;
+        // Exact rational length of the admitted PCM; round only to the next whole visual frame.
+        return checked((int)((audio.Pcm.Frames * 24L + audio.Pcm.Rate - 1) / audio.Pcm.Rate));
+    }
 
     internal int SceneCount => _audio.Length;
 
@@ -39,7 +51,7 @@ internal sealed class StoryNarrationTrack
             selected[index] = new(bytes, pcm);
             total += bytes.Length;
         }
-        return new(selected);
+        return new(selected, request.HoldLastFrameForNarration);
     }
 
     /// <summary>Compute per-scene time boundaries from the cumulative timeline, not independent rounding.</summary>
@@ -52,8 +64,10 @@ internal sealed class StoryNarrationTrack
     }
 
     internal async Task AppendSceneAsync(int ordinal, long priorUs, long durationUs, string work, Stream track,
-        Func<string, string, int, CancellationToken, Task> resample, CancellationToken ct)
+        Func<string, string, int, CancellationToken, Task> resample, CancellationToken ct, int? exactVideoFrames = null)
     {
+        if (HoldLastFrame && exactVideoFrames is not > 0)
+            throw new InvalidDataException("This narration mode requires an exact visual frame count.");
         int frames = SceneFrameCount(priorUs, durationUs);
         int targetBytes = frames * BytesPerFrame;
         ct.ThrowIfCancellationRequested();
@@ -70,7 +84,9 @@ internal sealed class StoryNarrationTrack
         }
 
         // Do not truncate narration (nor shrink the video) to make an invalid pairing appear to work.
-        if (audio.Pcm.Frames * 1_000_000L > durationUs * audio.Pcm.Rate)
+        if (HoldLastFrame && exactVideoFrames is { } visualFrames
+            ? RequiredFramesAt24Fps(ordinal) > visualFrames
+            : audio.Pcm.Frames * 1_000_000L > durationUs * audio.Pcm.Rate)
             throw new StoryNarrationTooLongException();
 
         string number = (ordinal + 1).ToString("00", CultureInfo.InvariantCulture);

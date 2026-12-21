@@ -358,9 +358,10 @@ public sealed class MediaJobService
         _jobs.TryGetValue(id, out Entry? entry) ? MetadataStatus(Snapshot(entry, includePayload: false)) : null;
 
     private List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)>? SelectStoryClipOutputs(
-        StoryClipCheckRequest request, CancellationToken ct)
+        StoryClipCheckRequest request, CancellationToken ct, bool requireStandardRoute = false)
     {
-        if (!StoryClipProvenance.ValidRequest(request) || _store == null) return null;
+        if (!StoryClipProvenance.ValidRequest(request) || _store == null
+            || (requireStandardRoute && MediaContentLaneStore.Get() != MediaContentLanes.Standard)) return null;
         var persisted = new Dictionary<string, MediaJobRecord>(StringComparer.OrdinalIgnoreCase);
         foreach (MediaJobRecord record in _store.Load())
         {
@@ -379,8 +380,12 @@ public sealed class MediaJobService
             if (witness.SizeBytes < 12 || witness.SizeBytes > StoryClipProvenance.MaximumBytes - total || !paths.Add(witness.Path))
                 return null;
             total += witness.SizeBytes;
-            selected.Add((expected, witness, request is { IncludeSubmittedVideoRoute: true, Clips.Count: 1 }
-                ? ReadSubmittedStoryVideoRoute(entry) : null));
+            StorySubmittedVideoRoute? route = requireStandardRoute || request is { IncludeSubmittedVideoRoute: true, Clips.Count: 1 }
+                ? ReadSubmittedStoryVideoRoute(entry) : null;
+            if (requireStandardRoute
+                && (entry.VideoStartImageRoute is not { Lane: MediaContentLanes.Standard, RuntimeBuild: { } build }
+                    || build.Tag == "legacy" || build.Variant == "legacy" || route is null)) return null;
+            selected.Add((expected, witness, route));
         }
         return selected;
     }
@@ -449,9 +454,26 @@ public sealed class MediaJobService
     // An owner-authorized caller must have an exact durable receipt before this backend runs.
     internal Task<StoryAssemblyOutput?> AssembleStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
         StoryNarrationTrack? narration = null, bool portrait = false) =>
+        narration?.HoldLastFrame == true ? AssembleStoryHoldingNarrationAsync(request, narration, ct, portrait) :
         SelectStoryClipOutputs(request, ct) is { } selected
             ? AssembleSelectedStoryAsync(selected, ct, narration, portrait)
             : Task.FromResult<StoryAssemblyOutput?>(null);
+
+    private async Task<StoryAssemblyOutput?> AssembleStoryHoldingNarrationAsync(StoryClipCheckRequest request,
+        StoryNarrationTrack narration, CancellationToken ct, bool portrait)
+    {
+        if (portrait || SelectStoryClipOutputs(request, ct, requireStandardRoute: true) is not { } exact) return null;
+        StoryAssemblyOutput? output = await AssembleSelectedStoryAsync(exact, ct, narration, portrait: false).ConfigureAwait(false);
+        if (output is null) return null;
+        bool current = false;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            current = SelectStoryClipOutputs(request, ct, requireStandardRoute: true) is { } reviewed && reviewed.SequenceEqual(exact);
+            return current ? output : null;
+        }
+        finally { if (!current) output.Dispose(); }
+    }
 
     private static async Task<StoryAssemblyOutput?> AssembleSelectedStoryAsync(
         List<(StoryClipCheckItem Expected, StoryCoreOutput Output, StorySubmittedVideoRoute? Route)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait) =>
