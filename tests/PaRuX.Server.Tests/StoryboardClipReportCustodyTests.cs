@@ -11,12 +11,15 @@ public sealed class StoryboardClipReportCustodyTests
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
-        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative)).Replace("\r\n", "\n");
         Assert.Contains("== ChatCharacterReferencePolicy.CheckStoryboardRange\n                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId))",
             source.Replace("\r\n", "\n"));
         int start = source.IndexOf("if (command.Operation == ChatCharacterReferencePolicy.CheckStoryboardRange)", StringComparison.Ordinal);
         Assert.True(start >= 0);
-        int end = source.IndexOf("if (command.Operation == \"assemble-narrated-range\")", start, StringComparison.Ordinal);
+        // Limit the no-assembly invariant to the clip-report branch, not the
+        // independently dispatched neighboring export commands.
+        int end = source.IndexOf("\n            }", start, StringComparison.Ordinal);
+        Assert.True(end > start);
         string dispatch = source[start..end];
         Assert.Contains("boardVisit != ConversationRevision", dispatch);
         Assert.Contains("CheckCharacterStoryAsync(assemble: false, narrated: false,", dispatch);

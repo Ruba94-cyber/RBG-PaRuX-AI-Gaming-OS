@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the existing read-only clip range source assertion exact
+
+The read-only range-report source assertion now delimits its own method, so the adjacent explicit silent export does not count as an action of the report. The genuine no-assembly and no-Core-receipt assertions remain. The isolated check failed previously and passes against identical production code with the corrected extraction. Native Windows reporting: NOT RUN.
+
+Integration parent 577d3a91.
+
 ## 2026-12-21 — Keep queued pad events on the exact forwarding visit
 
 Each current virtual-pad forwarding visit has its own existing WinRT subscription callbacks with immutable ownership. A queued add or remove from an earlier visit is refused inside the service’s operation gate and cannot redraw a newer UI visit. Current unplug, explicit rearm, neutralization and failed stop handling remain. Replayed 58 actual source-linked service cases and six extracted App host scenarios with inert WinRT/input. Native Windows, real controller, HidHide, ViGEm and Playnite: NOT RUN.
