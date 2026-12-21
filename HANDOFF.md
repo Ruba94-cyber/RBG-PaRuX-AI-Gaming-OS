@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Playnite Locate and display restore reachable at narrow sizes
+
+Use the existing measured action panel for streaming start/stop and let Locate follow its width-constrained path field vertically, preserving existing identities, event handlers, tab order and settings. Actual source-linked layout/card and inert callback tests 42/42 versus 24/42 prior; four contracts and two syntax passes. No launch, streaming or system changes made; Windows/WinUI/DPI and actual Playnite/display remain NOT RUN.
+
+Integration parent 12e95663.
+
 ## 2026-12-21 — Give exact recently updated visual models a bounded inspection opportunity
 
 The existing Hugging Face visual refresh adds bounded same-provider lastModified observations inside current policy, retains established capability reservations and same 40 inspected repositories, and deduplicates common popular/trending/recent candidates. Only positively UTC-dated recent exact supported Standard revision/digest offers from this path can be published; scoped narrower cache cannot certify ordinary browsing. Actual source-linked refresh/parser/graph/cache 181/181 versus exact 174/181. Four C# sources parse. No network download, notebook or native inference tests; live Hugging Face/Windows/GPU NOT RUN.

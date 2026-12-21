@@ -38,6 +38,13 @@ namespace PaRuX.Views
         private int _plSaveRevision;
         private PlayniteReviewedPreferences? _plReviewedPreferences;
 
+        private static Button PlayniteSettingsAction(string label)
+        {
+            var button = new Button { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
+            AutomationProperties.SetName(button, label);
+            return button;
+        }
+
         private StackPanel BuildPlayniteSection()
         {
             var consoleTestOutput = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
@@ -73,12 +80,16 @@ namespace PaRuX.Views
             }
 
             // Locate an existing Playnite (USER_MANAGED): a folder or one of the two official executables.
-            _plPath = new TextBox { PlaceholderText = T(@"Folder of Playnite, e.g. D:\Apps\Playnite", @"Cartella di Playnite, es. D:\Apps\Playnite"), MinWidth = 320 };
+            _plPath = new TextBox
+            {
+                PlaceholderText = T(@"Folder of Playnite, e.g. D:\Apps\Playnite", @"Cartella di Playnite, es. D:\Apps\Playnite")
+            };
             AutomationProperties.SetAutomationId(_plPath, PlayniteIdPrefix + "_LocatePath_TextBox");
-            var locate = new Button { Content = T("Use this Playnite", "Usa questo Playnite") };
+            AutomationProperties.SetName(_plPath, T("Playnite folder or executable", "Cartella o eseguibile Playnite"));
+            var locate = PlayniteSettingsAction(T("Use this Playnite", "Usa questo Playnite"));
             AutomationProperties.SetAutomationId(locate, PlayniteIdPrefix + "_Locate_Button");
             locate.Click += async (_, _) => await LocatePlayniteAsync();
-            var locateRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var locateRow = new StackPanel { Spacing = 8 };
             locateRow.Children.Add(_plPath);
             locateRow.Children.Add(locate);
             card.Children.Insert(card.Children.Count - 1, locateRow);
@@ -133,13 +144,13 @@ namespace PaRuX.Views
             _ = _plTheme.RefreshAsync();
 
             // Pieces that already exist elsewhere: shown here so the whole Console Mode is one page.
-            var streamStart = new Button { Content = T("Start streaming mode (Sunshine already installed)", "Avvia la modalità streaming (Sunshine già installato)") };
+            var streamStart = PlayniteSettingsAction(T("Start streaming mode (Sunshine already installed)", "Avvia la modalità streaming (Sunshine già installato)"));
             AutomationProperties.SetAutomationId(streamStart, PlayniteIdPrefix + "_StreamingStart_Button");
             streamStart.Click += async (_, _) => await StreamingActionAsync(start: true);
-            var streamStop = new Button { Content = T("Stop streaming mode and restore the display", "Ferma la modalità streaming e ripristina lo schermo") };
+            var streamStop = PlayniteSettingsAction(T("Stop streaming mode and restore the display", "Ferma la modalità streaming e ripristina lo schermo"));
             AutomationProperties.SetAutomationId(streamStop, PlayniteIdPrefix + "_StreamingStop_Button");
             streamStop.Click += async (_, _) => await StreamingActionAsync(start: false);
-            var extras = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var extras = new MediaOutputActionPanel();
             extras.Children.Add(streamStart);
             extras.Children.Add(streamStop);
             AddStreamingChoiceControls(card);
