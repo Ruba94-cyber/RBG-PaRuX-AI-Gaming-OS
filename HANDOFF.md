@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the exact saved pinned image before requesting a new video
+
+The existing ordinary reference card offers a read-only active-image input check. It binds the same current pin and persisted exact selected slot (including after a same-chat reopen), verifies the held managed bytes, checks the supported video start-image header/size/dimensions and validates full PNG framing/checksums. Inactive, private, forked or replaced references do not lend approval. No image decoding/routing load, job submission, resume, draft/clipboard or original-file change. The existing localized explicit new-video request is described separately. Real temporary file and saved-data roundtrip checks plus extracted inert App callbacks: 37 passed; 19 inherited on the original. Actual Windows handles/WinUI, RTX and rendering: NOT RUN.
+
+Integration parent 83d12daf.
+
 ## 2026-12-21 — Read recorded repetitions from an exact completed Model Hub evaluation
 
 The active Core seals only the exact existing completed actual-launch General Chat evaluation and independently rejoins its unique saved quality/performance records and current candidate metadata before returning optional historical details. Both execution paths must identify the exact model and runtime scope. The dated view displays actual time-to-first-token and decode ranges, positively observed zero/positive versus unknown cache reuse and capped output notes, never a current speed, fit, comparison win or activation. The opt-in same-Core status read refuses incomplete, ambiguous or stale optional detail without changing default status, persisted job format or scoring. Actual semantic Core/Contracts/Intelligence with genuine Acornima and 97 linked checks including 17 new passed; three App files parsed. Physical Windows, real inference, model recommendation and native UI acceptance: NOT RUN.

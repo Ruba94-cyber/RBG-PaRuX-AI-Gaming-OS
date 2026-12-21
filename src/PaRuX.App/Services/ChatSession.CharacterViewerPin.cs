@@ -100,6 +100,9 @@ public sealed partial class ChatSession
         }
     }
 
+    internal static Conversation? ReadSavedPinForVideoInput(string id) =>
+        HistoryStore.CaptureNamedStoryboardCheckpoint(id, readOnly: true)?.Conversation;
+
     internal async Task<bool> TryPinCharacterImageAsync(Conversation owner, ChatAttachment attachment, Func<bool> ownsView, bool append = false)
     {
         var gaming = GamingManager.Current;

@@ -204,6 +204,175 @@ public sealed class CharacterReferenceFileReviewTests
         Assert.False(result.Matched);
     }
 
+    [Fact]
+    public async Task Reopened_active_video_input_observes_only_its_exact_saved_file_and_keeps_custody()
+    {
+        using var sandbox = new Sandbox();
+        var owner = new Conversation();
+        byte[] valid = VideoPng(64, 80);
+        var first = sandbox.Image("Inactive.png", NeutralPng);
+        var active = sandbox.Image("Active.png", valid);
+        var pin = Pin(owner, [first, active], [Digest(NeutralPng), Digest(valid)], 2);
+        pin.MessageId = Guid.NewGuid().ToString("N");
+        owner.Messages.Add(pin);
+        string stored = JsonSerializer.Serialize(owner);
+        var loaded = JsonSerializer.Deserialize<Conversation>(stored)!;
+        var check = CharacterReferenceFileReview.Capture(loaded, loaded.Messages[0], 1024 * 1024)!;
+        Assert.True(check.CanReviewActiveVideoInput());
+        FileStream? held = null;
+        Assert.Null(await check.CheckActiveVideoInputAsync(sandbox.Attachments, sandbox.Generated,
+            () => false, _ => throw new InvalidOperationException("Retired must not read storage."), default));
+        using var report = await check.CheckActiveVideoInputAsync(sandbox.Attachments, sandbox.Generated, () => true,
+            _ => JsonSerializer.Deserialize<Conversation>(stored), default, path =>
+            {
+                Assert.Equal(active.LocalPath, path);
+                return held = File.OpenRead(path);
+            });
+        Assert.NotNull(report);
+        Assert.True(report.IsCurrent());
+        Assert.Equal(CharacterReferenceFileReview.VideoHeaderStatus.Observed, report.Result.Status);
+        Assert.Equal(("png", 64, 80), (report.Result.Header?.Format, report.Result.Header?.Width, report.Result.Header?.Height));
+        Assert.NotNull(held);
+        Assert.True(held.CanRead);
+        Assert.Equal(stored, JsonSerializer.Serialize(loaded));
+        loaded.Messages[0].CharacterReferenceIndex = 1;
+        Assert.False(report.IsCurrent());
+        report.Dispose();
+        Assert.False(held.CanRead);
+    }
+
+    [Theory]
+    [InlineData("same-size")]
+    [InlineData("truncated")]
+    [InlineData("malformed-structure")]
+    [InlineData("small-frame")]
+    [InlineData("metadata-mime")]
+    [InlineData("durable-pin-replaced")]
+    [InlineData("visit-retired-during-read")]
+    public async Task Video_input_distinguishes_refusal_and_never_uses_a_different_reference(string condition)
+    {
+        using var sandbox = new Sandbox();
+        var owner = new Conversation();
+        byte[] pixels = VideoPng(condition == "small-frame" ? 63 : 64, 80);
+        if (condition == "malformed-structure") pixels[^1] ^= 1;
+        var image = sandbox.Image("Active.png", pixels);
+        if (condition == "metadata-mime") image.MediaType = "image/jpeg";
+        var pin = Pin(owner, [image], [Digest(pixels)], 1);
+        pin.MessageId = Guid.NewGuid().ToString("N");
+        owner.Messages.Add(pin);
+        string stored = JsonSerializer.Serialize(owner);
+        if (condition is "same-size" or "truncated")
+        {
+            pixels[^1] ^= 1;
+            File.WriteAllBytes(image.LocalPath, condition == "truncated" ? pixels[..^1] : pixels);
+        }
+        var frozen = CharacterReferenceFileReview.Capture(owner, pin, 1024 * 1024)!;
+        bool current = true;
+        using var result = await frozen.CheckActiveVideoInputAsync(sandbox.Attachments, sandbox.Generated, () => current,
+            _ =>
+            {
+                var durable = JsonSerializer.Deserialize<Conversation>(stored)!;
+                if (condition == "durable-pin-replaced") durable.Messages[0].MessageId = Guid.NewGuid().ToString("N");
+                return durable;
+            }, default, path =>
+            {
+                if (condition == "durable-pin-replaced") throw new InvalidOperationException("Unproved pin must not open.");
+                if (condition == "visit-retired-during-read") current = false;
+                return File.OpenRead(path);
+            });
+        if (condition == "visit-retired-during-read") Assert.Null(result);
+        else
+        {
+            Assert.NotNull(result);
+            Assert.Null(result.Result.Header);
+            Assert.Equal(condition switch
+            {
+                "durable-pin-replaced" => CharacterReferenceFileReview.VideoHeaderStatus.SavedPinUnavailable,
+                "same-size" or "truncated" => CharacterReferenceFileReview.VideoHeaderStatus.FileUnconfirmed,
+                _ => CharacterReferenceFileReview.VideoHeaderStatus.HeaderUnsupported
+            }, result.Result.Status);
+        }
+    }
+
+    [Fact]
+    public async Task Verified_bytes_cannot_authorize_video_review_outside_the_managed_roots()
+    {
+        using var sandbox = new Sandbox();
+        var owner = new Conversation();
+        byte[] imageBytes = VideoPng(64, 80);
+        var image = sandbox.Image("Outside.png", imageBytes, managed: false);
+        var pin = Pin(owner, [image], [Digest(imageBytes)], 1);
+        pin.MessageId = Guid.NewGuid().ToString("N");
+        owner.Messages.Add(pin);
+        var frozen = CharacterReferenceFileReview.Capture(owner, pin, 1024 * 1024)!;
+        string original = JsonSerializer.Serialize(owner);
+        using var result = await frozen.CheckActiveVideoInputAsync(sandbox.Attachments, sandbox.Generated, () => true,
+            _ => JsonSerializer.Deserialize<Conversation>(original), default,
+            _ => throw new InvalidOperationException("Out-of-scope files must not be opened."));
+        Assert.NotNull(result);
+        Assert.Equal(CharacterReferenceFileReview.VideoHeaderStatus.FileUnconfirmed, result.Result.Status);
+        Assert.Null(result.Result.Header);
+    }
+
+    [Theory]
+    [InlineData("fork")]
+    [InlineData("private")]
+    [InlineData("scene")]
+    [InlineData("duplicate-id")]
+    [InlineData("inactive")]
+    public void Fork_scene_private_or_inactive_pin_is_not_offered_video_input_review(string condition)
+    {
+        using var sandbox = new Sandbox();
+        var owner = new Conversation();
+        var image = sandbox.Image("Active.png", NeutralPng);
+        var pin = Pin(owner, [image], [Digest(NeutralPng)], 1);
+        pin.MessageId = Guid.NewGuid().ToString("N");
+        owner.Messages.Add(pin);
+        switch (condition)
+        {
+            case "fork": owner.ParentConversationId = Guid.NewGuid().ToString("N"); break;
+            case "private": owner.IsIncognito = true; break;
+            case "scene": pin.CharacterStorySceneId = Guid.NewGuid().ToString("N"); break;
+            case "duplicate-id": owner.Messages.Add(new() { MessageId = pin.MessageId }); break;
+            case "inactive": owner.Messages.Add(Pin(owner, [image], [Digest(NeutralPng)], 1)); break;
+        }
+        Assert.NotEqual(true, CharacterReferenceFileReview.Capture(owner, pin, 1024)?.CanReviewActiveVideoInput());
+    }
+
+    private static byte[] VideoPng(int width, int height)
+    {
+        using var file = new MemoryStream();
+        file.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var header = new byte[13];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;
+        Chunk("IHDR"u8, header);
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Fastest, true))
+            zlib.Write(new byte[(width + 1) * height]);
+        Chunk("IDAT"u8, compressed.ToArray());
+        Chunk("IEND"u8, []);
+        return file.ToArray();
+
+        void Chunk(ReadOnlySpan<byte> type, ReadOnlySpan<byte> body)
+        {
+            Span<byte> length = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(length, body.Length);
+            file.Write(length);
+            file.Write(type);
+            file.Write(body);
+            uint crc = ~0u;
+            foreach (byte value in type.ToArray().Concat(body.ToArray()))
+            {
+                crc ^= value;
+                for (int bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0u);
+            }
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(length, ~crc);
+            file.Write(length);
+        }
+    }
+
     private static ChatMessage Pin(Conversation owner, ChatAttachment[] images, string[] digests, int selected) => new()
     {
         Role = "user", CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = "pin",

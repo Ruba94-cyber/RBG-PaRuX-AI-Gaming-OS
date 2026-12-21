@@ -2529,6 +2529,8 @@ namespace PaRuX.Views
                 actions.Children.Add(edit);
             if (BuildCharacterReferenceFileReviewAction(message) is { } checkReferenceFiles)
                 actions.Children.Add(checkReferenceFiles);
+            if (BuildCharacterReferenceFileReviewAction(message, videoInput: true) is { } checkVideoInput)
+                actions.Children.Add(checkVideoInput);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
         }

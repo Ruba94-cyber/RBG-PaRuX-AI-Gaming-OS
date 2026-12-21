@@ -28,7 +28,7 @@ public sealed partial class ChatView
         if (replacing) CharacterReferenceVisualInvalidated?.Invoke(message);
     }
 
-    private Button? BuildCharacterReferenceFileReviewAction(ChatMessage message)
+    private Button? BuildCharacterReferenceFileReviewAction(ChatMessage message, bool videoInput = false)
     {
         var session = ChatSession.Current;
         var owner = session.Conversation;
@@ -36,11 +36,14 @@ public sealed partial class ChatView
         long imageLimit = ChatSession.CharacterImageLimit;
         if (message.CharacterReferenceAction != ChatCharacterReferencePolicy.Pin || !OwnsComposerVisit(owner, visit)
             || !_visuals.TryGetValue(message, out var visuals)
-            || CharacterReferenceFileReview.Capture(owner, message, imageLimit) is not { } frozen)
+            || CharacterReferenceFileReview.Capture(owner, message, imageLimit) is not { } frozen
+            || videoInput && !frozen.CanReviewActiveVideoInput())
             return null;
 
-        var button = BuildActionButton("\uE9D5", T("Check reference files", "Controlla i file dei riferimenti"));
-        AutomationProperties.SetAutomationId(button, "Chat_CheckCharacterReferenceFiles");
+        var button = BuildActionButton("\uE9D5", videoInput
+            ? T("Check pinned video input", "Controlla il riferimento per il video")
+            : T("Check reference files", "Controlla i file dei riferimenti"));
+        AutomationProperties.SetAutomationId(button, videoInput ? "Chat_CheckPinnedVideoInput" : "Chat_CheckCharacterReferenceFiles");
         bool checking = false;
         button.Click += async (_, _) =>
         {
@@ -56,6 +59,7 @@ public sealed partial class ChatView
                 && ReferenceEquals(XamlRoot, root) && OwnsComposerVisit(owner, visit)
                 && session.ConversationRevision == revision && ChatSession.CharacterImageLimit == imageLimit
                 && !owner.IsIncognito && !gaming.IsActive && !session.IsBusy
+                && (!videoInput || button.IsLoaded && ReferenceEquals(button.XamlRoot, root))
                 && _visuals.TryGetValue(message, out var displayed) && ReferenceEquals(displayed, visuals);
             void Retire()
             {
@@ -78,7 +82,8 @@ public sealed partial class ChatView
             }
             void RetireOnReferenceEvent(ChatMessage changed)
             {
-                if (changed.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
+                if (changed.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear
+                    || videoInput && ReferenceEquals(changed, message))
                     Retire();
             }
             void RetireOnVisualInvalidation(ChatMessage? retiredMessage)
@@ -94,6 +99,7 @@ public sealed partial class ChatView
             session.ConversationChanged += Retire;
             CharacterReferenceVisualInvalidated += RetireOnVisualInvalidation;
             session.MessageAdded += RetireOnReferenceEvent;
+            if (videoInput) session.MessageUpdated += RetireOnReferenceEvent;
             Unloaded += RetireOnUnload;
             button.Unloaded += RetireOnUnload;
             gaming.StateChanged += RetireOnGaming;
@@ -103,6 +109,26 @@ public sealed partial class ChatView
                 {
                     if (Visibility != Visibility.Visible) Retire();
                 });
+                if (videoInput)
+                {
+                    using var checkedInput = await frozen.CheckActiveVideoInputAsync(AppPaths.AttachmentsDir,
+                        AppPaths.GeneratedImagesDir, OwnsView,
+                        ChatSession.ReadSavedPinForVideoInput, lifetime.Token);
+                    await Task.Yield();
+                    if (checkedInput is null || !OwnsView() || !checkedInput.IsCurrent()) return;
+                    report = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = PinnedVideoInputText(checkedInput.Result) };
+                    AutomationProperties.SetLiveSetting(report, AutomationLiveSetting.Polite);
+                    dialog = new ContentDialog
+                    {
+                        XamlRoot = root,
+                        Title = T("Pinned start image check", "Controllo immagine iniziale fissata"),
+                        CloseButtonText = T("Close", "Chiudi"),
+                        Content = report,
+                        DefaultButton = ContentDialogButton.Close
+                    };
+                    if (OwnsView() && checkedInput.IsCurrent()) await dialog.ShowAsync();
+                    return;
+                }
                 var results = await frozen.CheckAsync(AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir, OwnsView, lifetime.Token);
                 // Give any queued visibility or row retirement notice a turn before showing verified text.
                 await Task.Yield();
@@ -132,12 +158,34 @@ public sealed partial class ChatView
                 button.Unloaded -= RetireOnUnload;
                 Unloaded -= RetireOnUnload;
                 CharacterReferenceVisualInvalidated -= RetireOnVisualInvalidation;
+                if (videoInput) session.MessageUpdated -= RetireOnReferenceEvent;
                 session.MessageAdded -= RetireOnReferenceEvent;
                 session.ConversationChanged -= Retire;
                 checking = false;
             }
         };
         return button;
+    }
+
+    private static string PinnedVideoInputText(CharacterReferenceFileReview.VideoHeaderResult observed)
+    {
+        if (observed is { Status: CharacterReferenceFileReview.VideoHeaderStatus.Observed, Header: { } image })
+            return T($"The active image matches this chat’s saved reference. The {image.Format.ToUpperInvariant()} header reports {image.Width} × {image.Height} px, within the input size limits.",
+                $"L’immagine attiva corrisponde al riferimento salvato in questa chat. L’intestazione {image.Format.ToUpperInvariant()} indica {image.Width} × {image.Height} px, entro i limiti dell’input.")
+                + "\n\n" + T("This does not check pixel decoding, the selected video model or GPU readiness. No video was started or resumed.",
+                    "Questo non verifica la decodifica dei pixel, il modello video selezionato né la GPU. Nessun video è stato avviato o ripreso.")
+                + "\n\n" + T("To request a new video, type “Animate the pinned character reference: ” followed by the movement, without attachments, in this chat.",
+                    "Per richiedere un nuovo video, scrivi «Anima il riferimento fissato del personaggio: » seguito dal movimento, senza allegati, in questa chat.");
+        return observed.Status switch
+        {
+            CharacterReferenceFileReview.VideoHeaderStatus.SavedPinUnavailable => T("The exact active reference is not confirmed in saved history.",
+                "Il riferimento attivo esatto non è confermato nella cronologia salvata."),
+            CharacterReferenceFileReview.VideoHeaderStatus.SizeUnsupported => T("The saved reference exceeds the video input size limit.",
+                "Il riferimento salvato supera il limite di dimensione dell’input video."),
+            CharacterReferenceFileReview.VideoHeaderStatus.HeaderUnsupported => T("The saved bytes match but the format or dimensions are unsupported or the image is structurally incomplete.",
+                "I byte salvati corrispondono, ma formato o dimensioni non sono supportati oppure l’immagine è strutturalmente incompleta."),
+            _ => T("The saved image file could not be verified.", "Il file dell’immagine salvata non ha potuto essere verificato.")
+        };
     }
 
     private async Task CheckCharacterReferenceFromComposerAsync(Conversation owner, int number)

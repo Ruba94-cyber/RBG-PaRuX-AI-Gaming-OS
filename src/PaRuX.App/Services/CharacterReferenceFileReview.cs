@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using PaRuX.Contracts;
 using System.Threading.Tasks;
@@ -126,6 +127,98 @@ internal sealed class CharacterReferenceFileReview
         }
         return Current() ? result : null;
     }
+    internal enum VideoHeaderStatus { SavedPinUnavailable, FileUnconfirmed, SizeUnsupported, HeaderUnsupported, Observed }
+
+    internal sealed record VideoHeaderResult(VideoHeaderStatus Status, VideoStartImageHeader.ImageInfo? Header = null);
+
+    internal sealed class VideoHeaderReview(VideoHeaderResult result, Func<bool> ownsReview, FileStream? held = null) : IDisposable
+    {
+        private bool _disposed;
+        internal VideoHeaderResult Result { get; } = result;
+        internal bool IsCurrent() => !_disposed && ownsReview();
+        public void Dispose()
+        {
+            _disposed = true;
+            held?.Dispose();
+        }
+    }
+
+    private Source? ActiveVideoSource()
+    {
+        if (_owner.IsIncognito || _owner.ParentConversationId is not null || _owner.ParentMessageId is not null
+            || !LocalStoryboardRenderArchive.IsCanonicalId(_pinId)
+            || _owner.Messages.Count(message => string.Equals(message.MessageId, _pinId, StringComparison.OrdinalIgnoreCase)) != 1
+            || _pin.IsError || _pin.IsStreaming || _pin.CharacterStorySceneId is not null || _pin.CharacterStoryScopeId is not null
+            || _pin.CharacterStoryLifecycleParentId is not null || _pin.ComicStory is not null
+            || !StillMatches())
+            return null;
+        return _sources.SingleOrDefault(source => source.Slot.Active);
+    }
+
+    internal bool CanReviewActiveVideoInput() => ActiveVideoSource() is not null;
+
+    internal async Task<VideoHeaderReview?> CheckActiveVideoInputAsync(string attachments, string generatedImages,
+        Func<bool> ownsView, Func<string, Conversation?> readSaved, CancellationToken ct,
+        Func<string, FileStream>? open = null)
+    {
+        if (!ownsView() || ct.IsCancellationRequested || ActiveVideoSource() is not { } exact) return null;
+        bool Live() => !ct.IsCancellationRequested && ownsView() && exact == ActiveVideoSource();
+        bool Saved()
+        {
+            if (!Live() || readSaved(_ownerId) is not { } saved || saved.Id != _ownerId
+                || CurrentComicPin(saved) is not { } savedPin
+                || Capture(saved, savedPin, _limit) is not { } snapshot || snapshot._pinId != _pinId
+                || snapshot.ActiveVideoSource() is not { } copy) return false;
+            // Do not match object references across serialization. The exact
+            // latest marker, active slot, and immutable admitted fields agree by value.
+            return exact.Slot == copy.Slot && exact.Id == copy.Id && exact.Name == copy.Name
+                && exact.Path == copy.Path && exact.MediaType == copy.MediaType && exact.Size == copy.Size
+                && exact.JobId == copy.JobId
+                && string.Equals(exact.Digest, copy.Digest, StringComparison.OrdinalIgnoreCase) && Live();
+        }
+        if (!Saved()) return Live() ? new(new(VideoHeaderStatus.SavedPinUnavailable), Live) : null;
+
+        var frozen = exact.Copy();
+        FileStream? held = null;
+        try
+        {
+            if (!VideoStartImageUpload.IsAllowedSize(exact.Size))
+                return new(new(VideoHeaderStatus.SizeUnsupported), Saved);
+            if (!IsOrdinaryManagedReference(frozen, attachments, generatedImages) || !Live())
+                return Live() ? new(new(VideoHeaderStatus.FileUnconfirmed), Saved) : null;
+            held = (open ?? StoryNarrationWav.OpenOrdinaryWindowsStageRead)(exact.Path);
+            if (held.Length != exact.Size)
+                return new(new(VideoHeaderStatus.FileUnconfirmed), Saved);
+            var bytes = new byte[(int)exact.Size];
+            await held.ReadExactlyAsync(bytes, ct);
+            if (!Live()) return null;
+            if (await held.ReadAsync(new byte[1], ct) != 0
+                || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(exact.Digest)))
+                return Live() ? new(new(VideoHeaderStatus.FileUnconfirmed), Saved) : null;
+            if (!Saved() || !IsOrdinaryManagedReference(frozen, attachments, generatedImages)) return null;
+
+            VideoStartImageHeader.ImageInfo? observed = VideoStartImageHeader.TryReadInfo(bytes);
+            if (observed is not { } header
+                || header.Width is < VideoStartImageHeader.MinimumSide or > VideoStartImageHeader.MaximumSide
+                || header.Height is < VideoStartImageHeader.MinimumSide or > VideoStartImageHeader.MaximumSide
+                || !string.Equals(exact.MediaType, "image/" + header.Format, StringComparison.OrdinalIgnoreCase)
+                || header.Format == "png" && !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(
+                    bytes, VideoStartImageUpload.MaximumBytes, ct))
+                return Live() ? new(new(VideoHeaderStatus.HeaderUnsupported), Saved) : null;
+            if (!Live()) return null;
+            var review = new VideoHeaderReview(new(VideoHeaderStatus.Observed, header), Saved, held);
+            held = null; // The view holds the same ordinary handle through the result dialog.
+            return review;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException
+            or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return Live() ? new(new(VideoHeaderStatus.FileUnconfirmed), Saved) : null;
+        }
+        finally { held?.Dispose(); }
+    }
+
     internal static bool IsOrdinaryManagedReference(ChatAttachment image, string attachments, string generatedImages)
     {
         if (!Path.IsPathFullyQualified(image.LocalPath) || image.LocalPath.StartsWith(@"\", StringComparison.Ordinal)
