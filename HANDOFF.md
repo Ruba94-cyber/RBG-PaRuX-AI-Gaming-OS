@@ -1,3 +1,9 @@
+## 2026-12-21 — Move an independent selected GLB part in a separately reviewed copy
+
+The explicit selected-part preview uses only XYZ offsets for a unique static scene-root leaf with one primitive. It re-decodes candidate bytes and proves the selected referenced vertices moved within 0.05 mm while unaffected vertices and geometry data remain unchanged. Ambiguous/shared/parented, non-supported animated or extended and rounded-away requests refuse; separate-copy review remains required. Managed geometry and saved-view contracts: 173/173. Exact former source with the new save-scope wiring test: 164 pass and the expected targeted failure. Two whole sources parse; native WinUI, actual save and slicer: NOT RUN.
+
+Integration parent e035950e.
+
 ## 2026-12-21 — Keep Document Search controls readable at narrow widths
 
 The existing measured adaptive action panel reflows the same localized controls vertically when they do not fit. Automation names, mode tags, keyboard dispatch, selected folder and query scope remain unchanged. Actual managed layout and extracted constructor/request replay: 8/8 versus 5/8 on the exact former view; one separately reproduced stale profile contract now verifies the same existing typed pending-ownership guards. Whole changed sources parse. Native WinUI, keyboard, FlaUI and DPI 100/125/150 percent: NOT RUN.

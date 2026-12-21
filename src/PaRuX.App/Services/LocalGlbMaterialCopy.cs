@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -170,6 +171,114 @@ internal static class LocalGlbMaterialCopy
             if (after.PreviewParts[i] != (i == selectedIndex ? expectedPart : before.PreviewParts[i])) throw Invalid();
         ct.ThrowIfCancellationRequested();
         return (copy, PrintableStlViewport.FromGlbMesh(after.Positions, after.TriangleIndices, after.PreviewColorRuns), original);
+    }
+
+    /// <summary>Moves one independently rooted, static part without editing any mesh or material.</summary>
+    internal static (byte[] Bytes, PrintableStlViewport View) ReviewPartMove(
+        byte[] source, GlbPreviewPart selected, LocalGlbOffset offset, CancellationToken ct)
+    {
+        static InvalidDataException Unsupported() => new("This GLB part cannot be moved and verified independently.");
+        ct.ThrowIfCancellationRequested();
+        if (source.Length > LocalGlbOrientation.MaximumSourceBytes || !offset.IsSupported || offset.IsIdentity
+            || selected.NodeIndex is not int node || selected.PrimitiveIndex != 0) throw Unsupported();
+        var before = LocalGlbPreview.ReadMesh(source, readPreviewColors: true, inspectParts: true);
+        (_, int firstTriangle) = RequirePart(before, selected);
+        int oldSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        var json = source.AsSpan(20, oldSize);
+        using var doc = JsonDocument.Parse(source.AsMemory(20, oldSize),
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        var root = doc.RootElement;
+        foreach (var forbidden in new[] { "animations", "skins", "extensionsUsed", "extensionsRequired", "extensions" })
+            if (root.TryGetProperty(forbidden, out _)) throw Unsupported();
+        if (!root.TryGetProperty("scenes", out var scenes) || scenes.ValueKind != JsonValueKind.Array
+            || scenes.GetArrayLength() != 1 || !scenes[0].TryGetProperty("nodes", out var roots)
+            || roots.ValueKind != JsonValueKind.Array) throw Unsupported();
+        int direct = 0;
+        foreach (var index in roots.EnumerateArray())
+            if (index.TryGetInt32(out int value) && value == node) direct++;
+        if (direct != 1) throw Unsupported();
+        var nodes = root.GetProperty("nodes");
+        var entry = nodes[node];
+        if (entry.TryGetProperty("matrix", out _) || entry.TryGetProperty("children", out _)
+            || entry.TryGetProperty("weights", out _) || entry.TryGetProperty("camera", out _)
+            || entry.TryGetProperty("extensions", out _) || entry.TryGetProperty("skin", out _)) throw Unsupported();
+        int meshUses = 0;
+        foreach (var other in nodes.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (other.TryGetProperty("mesh", out var mesh) && mesh.TryGetInt32(out int identity)
+                && identity == selected.MeshIndex) meshUses++;
+            if (other.TryGetProperty("children", out var children))
+            {
+                if (children.ValueKind != JsonValueKind.Array) throw Unsupported();
+                foreach (var child in children.EnumerateArray())
+                    if (child.TryGetInt32(out int identityChild) && identityChild == node) throw Unsupported();
+            }
+        }
+        var primitives = root.GetProperty("meshes")[selected.MeshIndex].GetProperty("primitives");
+        if (meshUses != 1 || primitives.ValueKind != JsonValueKind.Array || primitives.GetArrayLength() != 1)
+            throw Unsupported();
+
+        var translated = new[] { offset.X / 1000d, offset.Y / 1000d, offset.Z / 1000d };
+        bool existing = entry.TryGetProperty("translation", out var previous);
+        if (existing)
+        {
+            if (previous.ValueKind != JsonValueKind.Array || previous.GetArrayLength() != 3) throw Unsupported();
+            for (int i = 0; i < translated.Length; i++)
+            {
+                if (!previous[i].TryGetDouble(out double value) || !double.IsFinite(value)) throw Unsupported();
+                translated[i] += value;
+            }
+        }
+        var reader = new Utf8JsonReader(json);
+        if (!reader.Read()) throw Unsupported();
+        FindProperty(ref reader, "nodes"u8);
+        FindObjectAt(ref reader, node);
+        int start, end;
+        if (existing)
+        {
+            FindProperty(ref reader, "translation"u8);
+            start = (int)reader.TokenStartIndex;
+            reader.Skip();
+            end = (int)reader.BytesConsumed;
+        }
+        else
+        {
+            reader.Skip();
+            start = end = (int)reader.TokenStartIndex; // Exact node's closing brace.
+        }
+        string values = JsonSerializer.Serialize(translated);
+        byte[] copy = Rewrite(source, json, oldSize,
+            [new(start, end, Encoding.UTF8.GetBytes(existing ? values : ",\"translation\":" + values))]);
+        ct.ThrowIfCancellationRequested();
+        var after = LocalGlbPreview.ReadMesh(copy, readPreviewColors: true, inspectParts: true);
+        int newSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(copy.AsSpan(12));
+        if (before.VertexCount != after.VertexCount || !before.Normals.AsSpan().SequenceEqual(after.Normals)
+            || !before.TriangleIndices.AsSpan().SequenceEqual(after.TriangleIndices)
+            || !before.PreviewParts.AsSpan().SequenceEqual(after.PreviewParts)
+            || !before.PreviewColorRuns.AsSpan().SequenceEqual(after.PreviewColorRuns)
+            || !source.AsSpan(20 + oldSize).SequenceEqual(copy.AsSpan(20 + newSize))) throw Unsupported();
+
+        int first = checked(firstTriangle * 3), endIndex = checked(first + selected.TriangleCount * 3);
+        if (first < 0 || first >= endIndex || endIndex > before.TriangleIndices.Length) throw Unsupported();
+        var moving = new bool[before.VertexCount];
+        for (int i = first; i < endIndex; i++) moving[before.TriangleIndices[i]] = true;
+        for (int i = 0; i < before.TriangleIndices.Length; i++)
+            if ((i < first || i >= endIndex) && moving[before.TriangleIndices[i]]) throw Unsupported();
+        for (int i = 0; i < moving.Length; i++)
+        {
+            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+            Vector3 from = before.Positions[i], to = after.Positions[i];
+            if (moving[i]
+                ? !Matches(from.X, to.X, offset.X) || !Matches(from.Y, to.Y, offset.Y) || !Matches(from.Z, to.Z, offset.Z)
+                : from != to) throw Unsupported();
+        }
+        ct.ThrowIfCancellationRequested();
+        return (copy, PrintableStlViewport.FromGlbMesh(after.Positions, after.TriangleIndices, after.PreviewColorRuns));
+
+        // Fail closed rather than report a rounded-away millimetre displacement.
+        static bool Matches(float beforeAxis, float afterAxis, int mm) => mm == 0 ? beforeAxis == afterAxis
+            : Math.Abs(((double)afterAxis - beforeAxis) - mm / 1000d) <= .00005d;
     }
 
     private readonly record struct JsonEdit(int Start, int End, byte[] Replacement);

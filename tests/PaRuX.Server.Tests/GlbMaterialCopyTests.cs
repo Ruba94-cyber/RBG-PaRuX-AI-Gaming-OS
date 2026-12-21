@@ -16,6 +16,84 @@ public sealed class GlbMaterialCopyTests
         "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
         """;
 
+    private const string TwoParts = """
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]},
+                  {"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+        """;
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public void Independently_rooted_GLb_part_moves_only_its_ordered_geometry(bool existing, int index)
+    {
+        const string scene = """ "scenes":[{"nodes":[0,1]}], """;
+        string nodes = existing ? """ "nodes":[{"mesh":0,"translation":[3,1,0]},{"mesh":1,"translation":[0,7,-4]}], """
+            : """ "nodes":[{"mesh":0},{"mesh":1}], """;
+        var source = MakeGlb(scene, nodes, TwoParts);
+        var original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        var translated = LocalGlbMaterialCopy.ReviewPartMove(source, before.PreviewParts[index], new(125, -375, 54), default);
+        var after = LocalGlbPreview.ReadMesh(translated.Bytes, true, true);
+        Assert.Equal(2, translated.View.TriangleCount);
+        Assert.Equal(original, source);
+        Assert.Equal(before.PreviewParts, after.PreviewParts);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        Assert.Equal(before.Normals, after.Normals);
+        for (int i = 0; i < before.TriangleIndices.Length; i++)
+        {
+            int v = before.TriangleIndices[i];
+            var delta = after.Positions[v] - before.Positions[v];
+            if (i / 3 != index) Assert.Equal(default(System.Numerics.Vector3), delta);
+            else
+            {
+                Assert.Equal(.125, delta.X, 5);
+                Assert.Equal(-.375, delta.Y, 5);
+                Assert.Equal(.054, delta.Z, 5);
+            }
+        }
+        int oldSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        int newSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(translated.Bytes.AsSpan(12));
+        Assert.Equal(source.AsSpan(20 + oldSize).ToArray(), translated.Bytes.AsSpan(20 + newSize).ToArray());
+    }
+
+    [Theory]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"children":[1]},{"mesh":0}], """, 125)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0},{"mesh":0}], """, 125)]
+    [InlineData(""" "scenes":[{"nodes":[0]},{"nodes":[0]}], """, """ "nodes":[{"mesh":0}], """, 125)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0,"translation":[100000,0,0]}], """, 1)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0}], """, 0)]
+    public void Part_move_refuses_unproven_custody_and_rounded_away_displacement(string scene, string nodes, int offset)
+    {
+        var source = MakeGlb(scene, nodes, TwoParts);
+        var original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbMaterialCopy.ReviewPartMove(source, before.PreviewParts[0], new(offset, 0, 0), default));
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Part_move_review_owns_selection_and_offsets_until_the_existing_save()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, "src", "PaRuX.App", "Views", "ChatView.Glb.cs"));
+        int begin = view.IndexOf("partMove.Click += async", StringComparison.Ordinal);
+        int end = view.IndexOf("review.Click += async", Math.Max(0, begin), StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string action = view[begin..end];
+        int prepare = action.IndexOf("LocalGlbMaterialCopy.ReviewPartMove(source, selected, offset, editToken)", StringComparison.Ordinal);
+        int gate = action.IndexOf("!InputsMatch() || !session.CanSaveGlbCopy(owner)", StringComparison.Ordinal);
+        int admit = action.IndexOf("matchesReview = InputsMatch;", StringComparison.Ordinal);
+        Assert.True(prepare >= 0 && gate > prepare && admit > gate);
+        Assert.Contains("requested == reviewVersion && SelectedMovePart() == selected", action);
+        Assert.Contains("TryOffset(out var current) && current == offset", action);
+        Assert.Contains("matchesReview?.Invoke() != true", view);
+        Assert.Contains("partChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartMove(); }", view);
+    }
+
     [Fact]
     public void Exact_opaque_factor_round_trips_only_selected_member_and_preserves_bin_and_source()
     {

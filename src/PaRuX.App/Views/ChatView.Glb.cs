@@ -446,6 +446,69 @@ public sealed partial class ChatView
                 scale.Header = ScaleLabel((int)scale.Value);
                 Invalidate();
             };
+            var partMove = new Button { Content = T("Review offsets on selected part only", "Verifica spostamento solo della parte selezionata"),
+                IsEnabled = false };
+            AutomationProperties.SetAutomationId(partMove, "Chat_GLB_ReviewPartMove");
+            AutomationProperties.SetHelpText(partMove, T("Uses only the X, Y and Z offsets, not any other draft edits. Requires an independent part.",
+                "Usa solo gli spostamenti X, Y e Z, non le altre modifiche della bozza. Serve una parte indipendente."));
+            if (partChoice is not null)
+            {
+                content.Children.Insert(content.Children.IndexOf(displacement) + 1, partMove);
+                partChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartMove(); };
+            }
+            foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
+                axis.TextChanged += (_, _) => UpdatePartMove();
+
+            GlbPreviewPart? SelectedMovePart() =>
+                partChoice is not null && (uint)partChoice.SelectedIndex < (uint)parts.Length
+                    && parts[partChoice.SelectedIndex].Descriptor is { NodeIndex: not null, PrimitiveIndex: 0 } selected ? selected : null;
+
+            void UpdatePartMove() => partMove.IsEnabled = !closed && !busy && StillHere() && SelectedMovePart() is not null
+                && TryOffset(out var value) && !value.IsIdentity;
+
+            partMove.Click += async (_, _) =>
+            {
+                if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner) || SelectedMovePart() is not { } selected
+                    || !TryOffset(out var offset) || offset.IsIdentity) return;
+                Invalidate();
+                long requested = reviewVersion;
+                bool InputsMatch() => requested == reviewVersion && SelectedMovePart() == selected
+                    && TryOffset(out var current) && current == offset;
+                busy = true;
+                SetEditControlsEnabled(false);
+                review.IsEnabled = false;
+                try
+                {
+                    var candidate = await Task.Run(() => LocalGlbMaterialCopy.ReviewPartMove(source, selected, offset, editToken), editToken);
+                    if (closed || !StillHere() || !InputsMatch() || !session.CanSaveGlbCopy(owner)) return;
+                    var next = LocalGlbPreviewPanel.CreateInteractive(candidate.View, T, "Chat_GLB_Local",
+                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere);
+                    viewportHolder.Children.Clear();
+                    viewportHolder.Children.Add(next.Panel);
+                    activePreview = next;
+                    revised = candidate.Bytes;
+                    matchesReview = InputsMatch;
+                    dialog.IsPrimaryButtonEnabled = true;
+                    status.Text = T($"Only the selected part moved (X: {offset.X}, Y: {offset.Y}, Z: {offset.Z} mm). No other draft changes are included.",
+                        $"È stata spostata solo la parte selezionata (X: {offset.X}, Y: {offset.Y}, Z: {offset.Z} mm). Nessun’altra modifica della bozza è inclusa.");
+                }
+                catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
+                catch (Exception ex) when (GlbError(ex))
+                {
+                    if (!closed && StillHere() && InputsMatch())
+                        status.Text = T("This part cannot be moved independently at the requested precision. No copy was prepared.",
+                            "Impossibile spostare questa parte in modo indipendente alla precisione richiesta. Nessuna copia preparata.");
+                }
+                finally
+                {
+                    busy = false;
+                    if (!closed && StillHere())
+                    {
+                        SetEditControlsEnabled(true);
+                        review.IsEnabled = HasChanges();
+                    }
+                }
+            };
             review.Click += async (_, _) =>
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
@@ -760,6 +823,7 @@ public sealed partial class ChatView
                 if (partChoice is not null) partChoice.IsEnabled = enabled;
                 colorChoice.IsEnabled = enabled;
                 UpdateColorControls();
+                UpdatePartMove();
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 restoreDraft.IsEnabled = enabled && CanRestoreDraft();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
