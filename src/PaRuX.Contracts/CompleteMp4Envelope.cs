@@ -5,10 +5,12 @@ namespace PaRuX.Contracts;
 /// <summary>Checks bounded MP4 framing on one seekable handle, optionally requiring declared narration tracks without decoding.</summary>
 internal static class CompleteMp4Envelope
 {
+    internal readonly record struct ReviewedStoryShape(int Width, int Height, int EncodedSamples);
+
     internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false,
-        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false) =>
+        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false, ReviewedStoryShape? reviewedStoryShape = null) =>
         _ = await InspectAsync(stream, ct, requireNarration, expectedJoinedSamples, requirePortraitCanvas,
-            inspectShortSilent: false).ConfigureAwait(false);
+            inspectShortSilent: false, reviewedStoryShape).ConfigureAwait(false);
 
     internal static async Task<JoinedMp4VideoSamples.ShortSilentShape> InspectShortSilentAsync(Stream stream, CancellationToken ct) =>
         await InspectAsync(stream, ct, requireNarration: false, expectedJoinedSamples: null,
@@ -16,7 +18,8 @@ internal static class CompleteMp4Envelope
         ?? throw JoinedMp4VideoSamples.InvalidOutput();
 
     private static async Task<JoinedMp4VideoSamples.ShortSilentShape?> InspectAsync(Stream stream, CancellationToken ct,
-        bool requireNarration, int? expectedJoinedSamples, bool requirePortraitCanvas, bool inspectShortSilent)
+        bool requireNarration, int? expectedJoinedSamples, bool requirePortraitCanvas, bool inspectShortSilent,
+        ReviewedStoryShape? reviewedStoryShape = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
@@ -24,7 +27,9 @@ internal static class CompleteMp4Envelope
         const int maxBoxes = 1024;
         bool sawMovie = false, sawMedia = false;
         long movieStart = 0, movieEnd = 0;
-        List<JoinedMp4VideoSamples.MediaExtent>? media = expectedJoinedSamples.HasValue || inspectShortSilent ? [] : null;
+        List<JoinedMp4VideoSamples.MediaExtent>? media =
+            expectedJoinedSamples.HasValue || inspectShortSilent || reviewedStoryShape.HasValue ? [] : null;
+        bool fragmented = false;
         var header = new byte[16];
         long offset = 0;
         for (int box = 0; offset < openedLength; box++)
@@ -60,8 +65,12 @@ internal static class CompleteMp4Envelope
                 movieStart = offset + headerSize;
                 movieEnd = offset + (long)declaredLength;
             }
-            if ((expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent) && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
-                throw JoinedMp4VideoSamples.InvalidOutput();
+            if (type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
+            {
+                fragmented = true;
+                if (expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent)
+                    throw JoinedMp4VideoSamples.InvalidOutput();
+            }
             if (type == mdat)
             {
                 if (payload == 0) throw InvalidOutput();
@@ -73,7 +82,9 @@ internal static class CompleteMp4Envelope
         if (!sawMovie || !sawMedia) throw InvalidOutput();
         if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
         JoinedMp4VideoSamples.ShortSilentShape? result = null;
-        if (expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent)
+        bool observeStory = reviewedStoryShape.HasValue && !fragmented
+            && movieEnd - movieStart <= JoinedMp4VideoSamples.MaximumMovieBytes;
+        if (expectedJoinedSamples.HasValue || requirePortraitCanvas || inspectShortSilent || observeStory)
         {
             long length = movieEnd - movieStart;
             if (length > JoinedMp4VideoSamples.MaximumMovieBytes
@@ -85,10 +96,28 @@ internal static class CompleteMp4Envelope
             if (expectedJoinedSamples is int exact) JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
             if (inspectShortSilent) result = JoinedMp4VideoSamples.InspectShortSilent(movie, media!, ct);
             if (requirePortraitCanvas) JoinedMp4VideoSamples.RequirePortraitCanvas(movie, ct, narrated: requireNarration);
+            if (observeStory)
+                CheckReviewedStoryObservation(movie, media!, reviewedStoryShape!.Value, ct);
         }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();
         return result;
+    }
+
+    // Only positive disagreement from supported, in-file silent AVC sample tables
+    // refuses a new story result. Unsupported layouts keep existing envelope behavior.
+    // The sample count is not playback timing; this check does not decode or attest FPS.
+    private static void CheckReviewedStoryObservation(ReadOnlySpan<byte> movie,
+        IReadOnlyList<JoinedMp4VideoSamples.MediaExtent> media, ReviewedStoryShape expected, CancellationToken ct)
+    {
+        JoinedMp4VideoSamples.ObservedSilentAvc observed;
+        try { observed = JoinedMp4VideoSamples.ObserveSilentAvc(movie, media, ct); }
+        catch (InvalidDataException) { return; }
+        if (observed.Frames != expected.EncodedSamples)
+            throw new InvalidDataException("The generated story video contains a different encoded sample count than the reviewed plan. No story result was published.");
+        if ((observed.DeclaredWidth is int width && width != expected.Width)
+            || (observed.DeclaredHeight is int height && height != expected.Height))
+            throw new InvalidDataException("The generated story video declares a different untransformed canvas than the reviewed plan. No story result was published.");
     }
 
     /// <summary>Inspect only moov/trak/mdia/hdlr; sample data and unknown children are never buffered or scanned.</summary>

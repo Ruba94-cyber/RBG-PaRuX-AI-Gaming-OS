@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep new story output compatible with its exact reviewed plan through recovery
+
+Actual linked candidate passed 130/130; all 114 normal comparable cases passed versus 105/114 exact prior, plus 16 candidate recovery/durable controls. Linked exact normal and recovered paths used small real FFmpeg artifacts, persisted and reopened job receipts, and did not publish definite observed mismatches. Eight sources parsed. Native Windows, WinUI, Comfy rendering, real GPU, playback and full suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 69995963.
+
 ## 2026-12-21 — Cancel only exact still-queued workflow steps after owner review
 
 Actual linked TaskStore, ASP.NET endpoint/delegates and App session/source controls passed 87/87 including 14 new cases; all 73 comparable exact-prior regressions passed. Tested exact durable receipt, concurrent claim, held SQLite writer, transaction rollback, scope/identity failure, unchanged mixed statuses on reopen and no implicit retry. Seven sources parsed. Native sockets, WinUI, a real task or game and full suite were NOT RUN. PRX-AUTO remains PARTIAL.

@@ -254,13 +254,16 @@ public sealed class MediaGenerationService
             };
 
             progress?.Report(("Finalizing media", 92, 10));
+            CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = request.StoryClip == null
+                ? null : StoryClipProvenance.ReviewLiveOutputShape(videoReference?.Route, reviewedFamily, reviewedPlan);
             StoryCoreOutput? streamed = type == "video" && request.StoryClip is not null && request.StoryClipPreferStreaming
-                ? await StoryClipProvenance.CaptureForStreamingAsync(result.Path, _comfy.MediaOutputRoot, maxArtifactBytes, runCt)
+                ? await StoryClipProvenance.CaptureForStreamingAsync(result.Path, _comfy.MediaOutputRoot, maxArtifactBytes, runCt, reviewedStoryShape)
                     .ConfigureAwait(false)
                 : null;
             byte[]? bytes = streamed is null ? await CompletedMediaArtifact.ReadFileAsync(result.Path, maxArtifactBytes,
                 requireMp4: type == "video", runCt,
-                requirePng: type is "image" or "edit" or "img2img" or "inpaint" or "upscale").ConfigureAwait(false) : null;
+                requirePng: type is "image" or "edit" or "img2img" or "inpaint" or "upscale",
+                reviewedStoryShape: reviewedStoryShape).ConfigureAwait(false) : null;
             (int actualWidth, int actualHeight) = bytes is not null ? TryReadPngSize(bytes) ?? (0, 0) : (0, 0);
             var asset = new MediaAsset
             {

@@ -217,7 +217,8 @@ public sealed class VideoConcatFileTests
         finally { temp.Delete(true); }
     }
 
-    internal static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null)
+    internal static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null,
+        (ushort Width, ushort Height)? declaredStoryCanvas = null)
     {
         uint[] values = Enumerable.Repeat(1u, (int)sizeCount).ToArray();
         if (scenario == "zero-sample-size") values[0] = 0;
@@ -238,8 +239,24 @@ public sealed class VideoConcatFileTests
             .. Atom("url ", scenario == "external-data-reference" ? [.. Words(0), (byte)'x', 0] : Words(1))]));
         byte[] avcFields = new byte[78];
         avcFields[7] = scenario == "other-data-reference" ? (byte)2 : (byte)1;
+        byte[] trackHeader = [];
+        if (declaredStoryCanvas is { } canvas)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(avcFields.AsSpan(24), canvas.Width);
+            BinaryPrimitives.WriteUInt16BigEndian(avcFields.AsSpan(26), canvas.Height);
+            byte[] header = new byte[84];
+            uint[] matrix = scenario == "rotated-story-canvas"
+                ? [0, 0x10000, 0, 0xffff0000, 0, 0, 0, 0, 0x40000000]
+                : [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+            Words(matrix).CopyTo(header, 40);
+            uint width = scenario == "conflicting-story-canvas" ? (uint)canvas.Width + 16 : canvas.Width;
+            Words(width << 16, (uint)canvas.Height << 16).CopyTo(header, 76);
+            trackHeader = Atom("tkhd", header);
+        }
         byte[] avc = Atom(scenario == "encrypted-entry" ? "encv" : "avc1",
-            [.. avcFields, .. Atom("avcC", [1]), .. (scenario == "protection-info" ? Atom("sinf", [1]) : [])]);
+            [.. avcFields, .. Atom("avcC", [1]), .. (scenario == "protection-info" ? Atom("sinf", [1]) : []),
+            .. (scenario == "anamorphic-story-canvas" ? Atom("pasp", Words(2, 1)) : []),
+            .. (scenario == "cropped-story-canvas" ? Atom("clap", Words(64, 1, 64, 1, 0, 1, 0, 1)) : [])]);
         byte[] mapping = Atom("stsc", two
             ? Words(0, 2, 1, half, 1, scenario == "duplicate-first-chunk" ? 1u : scenario == "outside-first-chunk" ? 3u : 2u,
                 sizeCount - half, 1)
@@ -264,8 +281,9 @@ public sealed class VideoConcatFileTests
             .. (scenario == "compact-size" ? Atom("stz2", [1]) : []),
             .. (scenario == "nested-truncated" ? new byte[3] : []),
             .. (scenario == "nested-large" ? Words(1, 0x66726565, uint.MaxValue, uint.MaxValue) : [])]);
-        byte[] track = Atom("trak", Atom("mdia", [.. Atom("hdlr", [.. Words(0, 0), .. "vide"u8, .. new byte[12]]),
-            .. Atom("minf", [.. dataRef, .. table])]));
+        byte[] track = Atom("trak", [.. trackHeader,
+            .. Atom("mdia", [.. Atom("hdlr", [.. Words(0, 0), .. "vide"u8, .. new byte[12]]),
+                .. Atom("minf", [.. dataRef, .. table])])]);
         return [.. Box("ftyp", 12), .. Box("free", 0), .. media,
             .. (scenario == "fragmented-file" ? Box("moof", 8) : []),
             .. Atom("moov", [.. track, .. (scenario == "ambiguous-track" ? track : []),

@@ -8,18 +8,18 @@ internal static class CompletedMediaArtifact
     internal const long MaximumInlineBytes = 512L * 1024 * 1024;
 
     internal static async Task<byte[]> ReadFileAsync(string path, long maxArtifactBytes, bool requireMp4, CancellationToken ct,
-        bool requirePng = false)
+        bool requirePng = false, CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = null)
     {
         ct.ThrowIfCancellationRequested();
         if (requirePng && !string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase))
             throw InvalidPng();
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        return await ReadAsync(input, maxArtifactBytes, requireMp4, ct, requirePng).ConfigureAwait(false);
+        return await ReadAsync(input, maxArtifactBytes, requireMp4, ct, requirePng, reviewedStoryShape).ConfigureAwait(false);
     }
 
     internal static async Task<byte[]> ReadAsync(Stream input, long maxArtifactBytes, bool requireMp4, CancellationToken ct,
-        bool requirePng = false)
+        bool requirePng = false, CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!input.CanRead || !input.CanSeek || input.Position != 0)
@@ -41,7 +41,7 @@ internal static class CompletedMediaArtifact
         {
             // Validate the bytes being sent, rather than a second pathname/handle observation.
             using var snapshot = new MemoryStream(bytes, writable: false);
-            await CompleteMp4Envelope.RequireCompleteAsync(snapshot, ct).ConfigureAwait(false);
+            await CompleteMp4Envelope.RequireCompleteAsync(snapshot, ct, reviewedStoryShape: reviewedStoryShape).ConfigureAwait(false);
         }
         if (requirePng && !LocalPngEnvelope.IsComplete(bytes, maxArtifactBytes))
             throw InvalidPng();

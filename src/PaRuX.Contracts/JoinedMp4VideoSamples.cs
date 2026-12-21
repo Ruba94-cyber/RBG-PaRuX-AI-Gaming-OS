@@ -35,8 +35,18 @@ internal static class JoinedMp4VideoSamples
         CancellationToken ct) => Require(movie, mediaExtents, expectedSamples: null, inspectShortSilent: true, ct)
             ?? throw InvalidOutput();
 
+    internal readonly record struct ObservedSilentAvc(int Frames, int? DeclaredWidth, int? DeclaredHeight);
+
+    internal static ObservedSilentAvc ObserveSilentAvc(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents,
+        CancellationToken ct)
+    {
+        ShortSilentShape shape = Require(movie, mediaExtents, expectedSamples: null, inspectShortSilent: false, ct,
+            observeEncodedShape: true) ?? throw InvalidOutput();
+        return new(shape.Frames, shape.Width > 0 ? shape.Width : null, shape.Height > 0 ? shape.Height : null);
+    }
+
     private static ShortSilentShape? Require(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents,
-        int? expectedSamples, bool inspectShortSilent, CancellationToken ct)
+        int? expectedSamples, bool inspectShortSilent, CancellationToken ct, bool observeEncodedShape = false)
     {
         if (expectedSamples is < 1 or > MaximumSamples || movie.Length > MaximumMovieBytes || mediaExtents.Count == 0)
             throw InvalidOutput();
@@ -150,7 +160,47 @@ internal static class JoinedMp4VideoSamples
             RequireSimpleEditTimeline(movie, track, firstPresentation, expected, ref remainingBoxes, ct);
         }
         RequireChunkExtents(chunkMap, chunkOffsets, offsetWidth, sizes, uniform, mediaExtents, expected, ct);
-        return inspectShortSilent ? shape : null;
+        if (observeEncodedShape && !HasConsistentUntransformedCanvas(track, avc, shape, ref remainingBoxes, ct))
+            return new(0, 0, expected);
+        return (inspectShortSilent || observeEncodedShape) ? shape : null;
+    }
+
+    private static bool HasConsistentUntransformedCanvas(ReadOnlySpan<byte> track, ReadOnlySpan<byte> avc,
+        ShortSilentShape sample, ref int budget, CancellationToken ct)
+    {
+        // These are agreeing container declarations, not decoded pixel geometry.
+        // Leave canvas unknown when an edit to its display geometry is possible.
+        if (sample.Width <= 0 || sample.Height <= 0) return false;
+        try
+        {
+            var header = RequireOnly(track, 0x746b6864 /* tkhd */, 0, ref budget, ct);
+            if (header.Length is not (84 or 96) || (header.Length == 84 ? header[0] != 0 : header[0] != 1))
+                return false;
+            int matrix = header[0] == 0 ? 40 : 52;
+            for (int i = 0; i < 9; i++)
+                if (Read32(header[(matrix + 4 * i)..]) != (i == 8 ? 0x40000000u : i is 0 or 4 ? 0x00010000u : 0))
+                    return false;
+            if (Read32(header[(matrix + 36)..]) != (uint)sample.Width << 16
+                || Read32(header[(matrix + 40)..]) != (uint)sample.Height << 16) return false;
+
+            bool sawAspect = false;
+            var fields = avc[78..];
+            while (!fields.IsEmpty)
+            {
+                var field = ReadBox(fields, ref budget, ct);
+                if (field.Type == 0x636c6170 /* clap */) return false;
+                if (field.Type == 0x70617370 /* pasp */)
+                {
+                    ReadOnlySpan<byte> ratio = fields[field.Header..field.Size];
+                    if (sawAspect || ratio.Length != 8 || Read32(ratio) == 0 || Read32(ratio) != Read32(ratio[4..]))
+                        return false;
+                    sawAspect = true;
+                }
+                fields = fields[field.Size..];
+            }
+            return true;
+        }
+        catch (InvalidDataException) { return false; }
     }
 
     private static long RequireSimplePresentationClock(ReadOnlySpan<byte> offsets, int frames, uint step, CancellationToken ct)

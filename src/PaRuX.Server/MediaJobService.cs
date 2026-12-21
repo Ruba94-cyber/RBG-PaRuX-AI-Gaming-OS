@@ -294,7 +294,8 @@ public sealed class MediaJobService
             }
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
-                storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null, request.StoryClipPreferStreaming);
+                storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null, request.StoryClipPreferStreaming,
+                    StoryClipProvenance.OutputShapeReviewVersionFor(videoReference.Route));
         }
 
         // Resolve with the same prompt-aware routing as the generator. Check
@@ -1113,6 +1114,17 @@ public sealed class MediaJobService
         if (entry.Work?.StopRequested == true) return;
         recoveryToken.ThrowIfCancellationRequested();
         string lastStage = StageOf(entry);
+        if (entry.Intent.StoryClip is { OutputShapeReviewVersion: not 0 })
+        {
+            // A new reviewed story must not fall through to legacy path-only recovery
+            // when its original clip plan or recorded route was not durably captured.
+            try { _ = StoryClipProvenance.ReviewPendingOutputShape(entry.Intent); }
+            catch (InvalidDataException ex)
+            {
+                FailInterrupted(entry, lastStage, ex.Message, "media_recovery_output_failed");
+                return;
+            }
+        }
         // An ordinary final receipt, even if its file vanished, closes the
         // older submission lane. Story keeps its separate recovery behavior.
         if (entry.Status.Type == "video" && entry.Intent.VideoFinalPath != null
@@ -1543,9 +1555,10 @@ public sealed class MediaJobService
     private static async Task<MediaAsset> CollectVideoOutputAsync(Entry entry, string outputPath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = StoryClipProvenance.ReviewPendingOutputShape(entry.Intent);
         if (entry.Intent.StoryClip is { PreferStreaming: true }
             && await StoryClipProvenance.CaptureForStreamingAsync(outputPath, LocalAiPaths.ComfyOutputRoot,
-                MaximumRecoveredArtifactBytes, ct).ConfigureAwait(false) is { } witness)
+                MaximumRecoveredArtifactBytes, ct, reviewedStoryShape).ConfigureAwait(false) is { } witness)
         {
             // Path-only is not an attested result and must not escape this lane.
             MediaAsset streamed = OutputReference(outputPath, entry.Intent);
@@ -1559,7 +1572,9 @@ public sealed class MediaJobService
             ? ExpectedRecoveredJoinedSamples(entry.Intent, outputPath) : null;
         await using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct, expectedJoinedSamples).ConfigureAwait(false);
+        byte[]? bytes = await (reviewedStoryShape is { } storyShape
+            ? ReadRecoveredVideoInlineAsync(stream, ct, expectedJoinedSamples, storyShape)
+            : ReadRecoveredVideoInlineAsync(stream, ct, expectedJoinedSamples)).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         // A larger artifact is kept as a path-only reference without collecting its bytes.
         if (bytes is null) return OutputReference(outputPath, entry.Intent);
@@ -1643,7 +1658,7 @@ public sealed class MediaJobService
     }
 
     internal static async Task<byte[]?> ReadRecoveredVideoInlineAsync(Stream stream, CancellationToken ct,
-        int? expectedJoinedSamples = null)
+        int? expectedJoinedSamples = null, CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = null)
     {
         ct.ThrowIfCancellationRequested();
         long length = stream.Length;
@@ -1652,7 +1667,10 @@ public sealed class MediaJobService
         {
             // Inspect headers on the same open file before publishing a
             // path-only receipt; never allocate or read the video payload.
-            await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(stream, ct, expectedJoinedSamples).ConfigureAwait(false);
+            if (reviewedStoryShape is { } shape)
+                await CompleteMp4Envelope.RequireCompleteAsync(stream, ct, expectedJoinedSamples: expectedJoinedSamples,
+                    reviewedStoryShape: shape).ConfigureAwait(false);
+            else await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(stream, ct, expectedJoinedSamples).ConfigureAwait(false);
             if (stream.Length != length)
                 throw new InvalidDataException("The finished video output changed size during recovery.");
             ct.ThrowIfCancellationRequested();
@@ -1671,7 +1689,10 @@ public sealed class MediaJobService
         // Validate the snapshot that is returned, not a second observation
         // of the file. Complete framing does not prove decodability.
         using var snapshot = new MemoryStream(bytes, writable: false);
-        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(snapshot, ct, expectedJoinedSamples).ConfigureAwait(false);
+        if (reviewedStoryShape is { } inlineShape)
+            await CompleteMp4Envelope.RequireCompleteAsync(snapshot, ct, expectedJoinedSamples: expectedJoinedSamples,
+                reviewedStoryShape: inlineShape).ConfigureAwait(false);
+        else await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(snapshot, ct, expectedJoinedSamples).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return bytes;
     }

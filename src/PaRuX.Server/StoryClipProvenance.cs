@@ -9,7 +9,47 @@ internal static class StoryClipProvenance
 {
     internal const int MaximumClips = 12;
     internal const long MaximumBytes = 256L * 1024 * 1024;
+    private const int CurrentOutputShapeReviewVersion = 1;
     private static readonly ConditionalWeakTable<MediaAsset, StoryCoreOutput> Outputs = new();
+
+    internal static int OutputShapeReviewVersionFor(QueuedVideoRouteObservation? route) =>
+        route is { Lane: MediaContentLanes.Standard, Family: "wan2.2-ti2v-5b" or "ltx-video" }
+            ? CurrentOutputShapeReviewVersion : 0;
+
+    internal static CompleteMp4Envelope.ReviewedStoryShape? ReviewLiveOutputShape(QueuedVideoRouteObservation? route,
+        VideoFamilyContract? family, VideoRenderPlan? plan)
+    {
+        if (OutputShapeReviewVersionFor(route) == 0) return null;
+        if (family is null || family.FamilyId != route!.Family || plan == null
+            || plan.Width <= 0 || plan.Height <= 0 || plan.RequestedFrames is < 1 or > JoinedMp4VideoSamples.MaximumSamples
+            || plan.Width != route.Width || plan.Height != route.Height || plan.Fps != route.Fps
+            || plan.RequestedFrames != route.RequestedFrames || string.Join(",", plan.ClipFrameCounts) != route.ClipFrames)
+            throw InvalidShapeReview();
+        return new(plan.Width, plan.Height, plan.RequestedFrames);
+    }
+
+    // Only unfinished jobs carrying this new admission marker re-enter the
+    // review. Existing completed receipts recover by their original bytes.
+    internal static CompleteMp4Envelope.ReviewedStoryShape? ReviewPendingOutputShape(MediaJobRecord intent)
+    {
+        if (intent.StoryClip is not { OutputShapeReviewVersion: not 0 } clip) return null;
+        if (clip.OutputShapeReviewVersion != CurrentOutputShapeReviewVersion || clip.Output is not null
+            || intent.Owner != "desktop" || intent.Type != "video" || !intent.HasSourceImage || !IsId(intent.Id)
+            || !IsId(clip.Binding?.ScopeId) || !IsId(clip.Binding?.RevisionId) || !IsHash(clip.StartImageSha256)
+            || intent.VideoStartImageRoute is not { } route || route.Family != intent.VideoFamilyId
+            || !Guid.TryParseExact(intent.VideoRunId, "N", out _) || string.IsNullOrWhiteSpace(intent.VideoPrompt)
+            || intent.Fps is < 1 or > 60
+            || intent.VideoClips is not { Count: >= 1 and <= MediaJobStore.MaximumVideoClips }
+            || intent.VideoClips.Any(clip => clip.FrameCount < 1))
+            throw InvalidShapeReview();
+        var plan = new VideoRenderPlan(intent.Width, intent.Height, intent.Fps, intent.VideoRequestedFrames,
+            intent.VideoClips.Select(clip => clip.FrameCount).ToArray());
+        return ReviewLiveOutputShape(route, VideoFamilyContracts.ForFamilyId(route.Family), plan)
+            ?? throw InvalidShapeReview();
+    }
+
+    private static InvalidDataException InvalidShapeReview() =>
+        new("The recorded story video output plan could not be verified. No story result was published.");
 
     internal static StoryClipBinding? Admit(MediaJobRequest request, string owner, string type)
     {
@@ -36,7 +76,7 @@ internal static class StoryClipProvenance
     // Only the existing bounded MP4 transfer can consume this receipt. Clips
     // above its cap keep the existing inline policy; never emit a local path.
     internal static async Task<StoryCoreOutput?> CaptureForStreamingAsync(string path, string outputRoot,
-        long budget, CancellationToken ct)
+        long budget, CancellationToken ct, CompleteMp4Envelope.ReviewedStoryShape? reviewedStoryShape = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!TryOwnedOutput(path, outputRoot, "video/mp4", out string? exact))
@@ -47,7 +87,7 @@ internal static class StoryClipProvenance
         if (!CompletedMediaArtifact.FitsArtifactBudget(length, budget) || length < 24)
             throw new InvalidDataException("The storyboard output exceeds its artifact budget or is incomplete.");
         if (length > StoryClipRecoveryRequest.MaximumBytes) return null;
-        await CompleteMp4Envelope.RequireCompleteAsync(file, ct).ConfigureAwait(false);
+        await CompleteMp4Envelope.RequireCompleteAsync(file, ct, reviewedStoryShape: reviewedStoryShape).ConfigureAwait(false);
         file.Position = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[64 * 1024];
@@ -253,5 +293,7 @@ internal static class StoryClipProvenance
 
 internal sealed record StoryCoreClip(StoryClipBinding Binding, string StartImageSha256, StoryCoreOutput? Output,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool PreferStreaming = false);
+    bool PreferStreaming = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int OutputShapeReviewVersion = 0);
 internal sealed record StoryCoreOutput(string Path, string MediaType, long SizeBytes, string Sha256);
