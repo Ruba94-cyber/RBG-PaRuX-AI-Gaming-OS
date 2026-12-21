@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using PaRuX.Services;
 using PaRuX.Contracts;
 using Xunit;
 
@@ -151,6 +152,122 @@ public sealed class ModelSearchSortTests
             row.GgufFiles.Select(f => f.RepositoryPath).OfType<string>());
     }
 
+    private const long GiB = 1024L * 1024 * 1024;
+    private static RuntimeManagerHardwareStatus FitFixture() => new()
+    {
+        GpuDetected = true, VramTotalMib = 16384, RamTotalBytes = 32 * GiB, GpuInventoryAvailable = true,
+        GpuAdapters = [new() { Index = 0, Name = "Synthetic GPU", DedicatedVideoMemoryBytes = 16 * GiB }]
+    };
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Advisory_fit_uses_only_consistent_publisher_footprints(bool conflictSize, bool conflictHash)
+    {
+        string digest = new('a', 64);
+        var handler = new ListingHandler(Listing(new
+        {
+            id = "org/model", sha = new string('b', 40),
+            siblings = new object[]
+            {
+                new { rfilename = "weights/model-Q4_K_M.gguf", size = 4 * GiB,
+                    lfs = new { size = (conflictSize ? 20 : 4) * GiB,
+                        sha256 = digest, oid = conflictHash ? new string('c', 64) : "sha256:" + digest } },
+                new { rfilename = "weights/model-Q3_K_M.gguf", size = 6 * GiB },
+                new { rfilename = "extra/model.safetensors", size = 111, lfs = new { size = 222 } }
+            }
+        }));
+        var service = new ModelDownloadService(new HttpClient(handler));
+        ModelSearchResult row = Assert.Single(await service.SearchAsync("model", 1, CancellationToken.None));
+        Assert.Single(handler.RequestUrls);
+        Assert.Contains("blobs=true", handler.RequestUrls[0]);
+        Assert.Equal(3, row.GgufFiles.Count);
+        Assert.Equal(111, row.GgufFiles.Single(f => f.FileName == "model.safetensors").SizeBytes);
+
+        bool conflicted = conflictSize || conflictHash;
+        ModelQuantChoice preferred = row.QuantChoices.Single(c => c.Quantization == "Q4_K_M");
+        Assert.All(preferred.PartSha256, item => Assert.Null(item));
+        var hardware = FitFixture();
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint(row.QuantChoices,
+            size => ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(size, hardware)));
+        Assert.Equal(conflicted ? "Q3_K_M" : "Q4_K_M", choice?.Quantization);
+        Assert.Equal(DiscoverFit.RunsFast, fit);
+        Assert.Equal(conflicted ? 0 : 4 * GiB, preferred.SizeBytes);
+        Assert.Equal(conflicted ? 0 : 4 * GiB, row.GgufFiles.Single(f => f.FileName == "model-Q4_K_M.gguf").SizeBytes);
+        Assert.Equal("weights/model-Q4_K_M.gguf",
+            row.GgufFiles.Single(f => f.FileName == "model-Q4_K_M.gguf").RepositoryPath);
+    }
+
+    [Theory]
+    [InlineData("weights/model-Q4_K_M.gguf")]
+    [InlineData("WEIGHTS/MODEL-Q4_K_M.gguf")]
+    public async Task Nonunique_GGUF_path_never_enters_hardware_fit_but_remains_browseable(string alias)
+    {
+        var handler = new ListingHandler(Listing(Repo("org/model", 1, 0,
+            ("weights/model-Q4_K_M.gguf", 4 * GiB), (alias, 20 * GiB))));
+        var service = new ModelDownloadService(new HttpClient(handler));
+        ModelSearchResult row = Assert.Single(await service.SearchAsync("model", 1, CancellationToken.None));
+        Assert.Single(handler.RequestUrls);
+        Assert.Equal(2, row.QuantChoices.Count);
+        Assert.Equal(2, row.GgufFiles.Count);
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint(row.QuantChoices, _ => DiscoverFit.RunsFast);
+        Assert.Null(choice);
+        Assert.Equal(DiscoverFit.Unknown, fit);
+        Assert.All(row.GgufFiles, file => Assert.Equal(0, file.SizeBytes));
+    }
+
+    [Fact]
+    public async Task Disputed_shard_keeps_topology_but_its_subtotal_cannot_drive_fit()
+    {
+        var handler = new ListingHandler(Listing(new
+        {
+            id = "org/model",
+            siblings = new object[]
+            {
+                new { rfilename = "Q4_K_M/model-00001-of-00002.gguf", size = 2 * GiB },
+                new { rfilename = "Q4_K_M/model-00002-of-00002.gguf", size = 2 * GiB, lfs = new { size = 20 * GiB } },
+                new { rfilename = "legacy/model-Q3_K_M.gguf", lfs = new { size = 6 * GiB } }
+            }
+        }));
+        var service = new ModelDownloadService(new HttpClient(handler));
+        ModelSearchResult row = Assert.Single(await service.SearchAsync("model", 1, CancellationToken.None));
+        var split = Assert.Single(row.QuantChoices, choice => choice.IsSplit);
+        Assert.True(split.Complete);
+        Assert.Equal(2, split.PartCount);
+        Assert.Equal(2, split.FilePaths.Count);
+        Assert.Equal("Q3_K_M", ModelDiscoverPolicy.ChooseSearchFootprint(row.QuantChoices, _ => DiscoverFit.RunsFast).Choice?.Quantization);
+        Assert.Equal(new long[] { 2 * GiB, 0 }, split.PartSizeBytes);
+        Assert.Single(handler.RequestUrls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Existing_one_detail_hydration_applies_the_same_fit_rule_without_an_extra_request(bool disputed)
+    {
+        const string repo = "org/model";
+        string revision = new('d', 40);
+        var search = Listing(new { id = repo, siblings = new[] { new { rfilename = "model-Q4_K_M.gguf" } } });
+        var detail = JsonSerializer.Serialize(new
+        {
+            id = repo, sha = revision,
+            siblings = new[] { new { rfilename = "model-Q4_K_M.gguf", size = 4 * GiB,
+                lfs = new { size = (disputed ? 20 : 4) * GiB } } }
+        });
+        var handler = new ListingHandler(search, detail);
+        var service = new ModelDownloadService(new HttpClient(handler));
+        ModelSearchResult row = Assert.Single(await service.SearchAsync("model", 1, CancellationToken.None));
+        Assert.Equal(2, handler.RequestUrls.Count);
+        Assert.Contains("/api/models?search=", handler.RequestUrls[0]);
+        Assert.EndsWith("/api/models/org/model?blobs=true", handler.RequestUrls[1]);
+        Assert.Equal(revision, row.RepositoryRevision);
+        var (choice, fit) = ModelDiscoverPolicy.ChooseSearchFootprint(row.QuantChoices, _ => DiscoverFit.RunsFast);
+        Assert.Equal(disputed ? DiscoverFit.Unknown : DiscoverFit.RunsFast, fit);
+        Assert.Equal(disputed ? null : "Q4_K_M", choice?.Quantization);
+        Assert.Single(row.GgufFiles);
+    }
+
     private static string Listing(params object[] repos) => JsonSerializer.Serialize(repos);
 
     private static object Repo(string id, int downloads, int likes, params (string Path, long Size)[] files) => new
@@ -162,16 +279,19 @@ public sealed class ModelSearchSortTests
         siblings = files.Select(f => new { rfilename = f.Path, size = f.Size }).ToArray()
     };
 
-    private sealed class ListingHandler(string json) : HttpMessageHandler
+    private sealed class ListingHandler(string json, string? detail = null) : HttpMessageHandler
     {
         public string? LastUrl { get; private set; }
+        public List<string> RequestUrls { get; } = new();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             LastUrl = request.RequestUri?.ToString();
+            RequestUrls.Add(LastUrl!);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
+                Content = new StringContent(detail is not null && request.RequestUri?.AbsolutePath == "/api/models/org/model"
+                    ? detail : json, Encoding.UTF8, "application/json")
             });
         }
     }

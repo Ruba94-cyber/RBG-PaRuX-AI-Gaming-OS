@@ -553,6 +553,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 .ToList();
             if (weightSiblings.Count == 0) continue;
 
+            List<HfSibling> ggufSiblings = weightSiblings
+                .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var ambiguousGgufPaths = ggufSiblings.GroupBy(s => s.RFilename.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // A browse estimate need not carry a download pin. It must not
+            // claim a positive footprint where the same publisher listing
+            // would reject the size or exact file identity during review.
+            var ggufSizes = ggufSiblings.ToDictionary(s => s, s =>
+                ModelDiscoveryIdentity.IsSafeRepoFilePath(s.RFilename) && !ambiguousGgufPaths.Contains(s.RFilename)
+                    ? ReadPublisherPlanEntry(s).SizeBytes : 0L);
+
             List<ModelFileOption> files = weightSiblings
                 .Select(s => new ModelFileOption
                 {
@@ -560,7 +572,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     // directory is intentionally flat. The source URL retains the repo path while
                     // the destination is always a simple basename validated again on POST.
                     FileName = Path.GetFileName(s.RFilename.Replace('\\', '/')),
-                    SizeBytes = s.Size ?? s.Lfs?.Size ?? 0,
+                    SizeBytes = ggufSizes.TryGetValue(s, out long ggufBytes) ? ggufBytes : s.Size ?? s.Lfs?.Size ?? 0,
                     RepositoryPath = ModelDiscoveryIdentity.IsSafeRepoFilePath(s.RFilename)
                         && CorporateModelDownloadPolicy.IsTextGgufFileName(Path.GetFileName(s.RFilename))
                         && !GgufFileNaming.IsAuxiliaryHead(Path.GetFileName(s.RFilename))
@@ -572,9 +584,6 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 .ToList();
             if (files.Count == 0) continue;
 
-            List<HfSibling> ggufSiblings = weightSiblings
-                .Where(s => s.RFilename.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
-                .ToList();
             IEnumerable<string> classifierTags = (model.Tags ?? Enumerable.Empty<string>())
                 .Concat(string.IsNullOrWhiteSpace(model.PipelineTag) ? Enumerable.Empty<string>() : new[] { model.PipelineTag! });
 
@@ -593,7 +602,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 QuantChoices = ggufSiblings.Count > 0
                     ? ModelDownloadPlanner.BuildQuantChoices(
                         ggufSiblings.Select(s => new GgufSplitSetGrouper.Entry(
-                            s.RFilename.Replace('\\', '/'), s.Size ?? s.Lfs?.Size ?? 0, null)))
+                            s.RFilename.Replace('\\', '/'), ggufSizes[s], null)))
                     : new List<ModelQuantChoice>(),
                 Category = ModelCategoryClassifier.Classify(model.Id, files.Select(f => f.FileName), classifierTags)
             });

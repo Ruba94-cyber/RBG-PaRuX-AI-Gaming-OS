@@ -1,3 +1,9 @@
+## 2026-12-21 — Do not recommend hardware fit from contradictory Hugging Face metadata
+
+Portable verification passed 22/22 versus 16/22 on the exact prior, using extracted SearchAsync with frozen publisher replies, actual split planning and product footprint/fit estimators. Inert calls verified identical listing and existing detail request counts. Two C# files parsed. Live Hugging Face/Windows/native hardware and model execution were NOT RUN; BIC-16 stays P0 PARTIAL.
+
+Integration parent 93d1b59d.
+
 ## 2026-12-21 — Recover verification of an already-created release manifest
 
 Thirteen portable confirmation controls and 21 signed-byte receipt and joining regressions passed, alongside inherited create-only and no-replace checks. The exact predecessor threw destination already exists for the identical verified bytes. No network, signing, extraction, installer, native Windows or update-policy action was run; BIC-07 stays PARTIAL.
