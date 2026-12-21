@@ -149,14 +149,19 @@ public sealed class MediaIdleReleaseStatusTextTests
         Assert.True(engines >= 0 && engines < observation && observation < read);
         Assert.DoesNotContain("MediaIdleReleaseClient", view[engines..observation]);
         Assert.Contains("_ = RefreshMediaIdleStatusAsync();", view);
-        Assert.Contains("budget.CancelAfter(TimeSpan.FromSeconds(2))", Read("Services", "MediaIdleReleaseClient.cs"));
+        Assert.Contains("idle?.ForCurrent(PaRuXServerController.TryReadReviewedCoreIdentity)", view[fence..]);
+        string transport = Read("Services", "MediaIdleObservationRead.cs");
+        Assert.Contains("budget.CancelAfter(TimeSpan.FromSeconds(2))", transport);
+        Assert.Contains("HttpMethod.Get", transport);
+        Assert.Contains("/api/v1/media/idle-release", transport);
+        Assert.Contains("readIdentity() == core", transport);
+        Assert.Contains("response.Headers.CacheControl?.NoStore != true", transport);
+        Assert.DoesNotContain("HttpMethod.Post", transport);
         string client = Read("Services", "MediaIdleReleaseClient.cs");
-        Assert.Contains("GetCurrentBootstrap()", client);
-        Assert.Contains("HttpMethod.Get", client);
-        Assert.Contains("/api/v1/media/idle-release", client);
-        Assert.Contains("LoadIntoBufferAsync(payloadLimit, budget.Token)", client);
-        Assert.Contains("current.ProcessId == core.ProcessId && current.StartedUtc == core.StartedUtc", client);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity", client);
+        Assert.Contains("core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath", client);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", client);
+        Assert.DoesNotContain("GetCurrentBootstrap()", client);
         Assert.DoesNotContain("EnsureRunningAsync", client);
-        Assert.DoesNotContain("HttpMethod.Post", client);
     }
 }

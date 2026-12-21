@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind the passive Model Hub cleanup card to the current exact Core
+
+The cleanup card passively reads one bounded whole response from the same already-running socket-attested Core, with no older/replacement peer fallback or process startup. A changed, cached, partial or retired observation stays unavailable; only an existing later poll can observe a replacement. No change to operation authorization, ten-minute scheduler, adapter observation or VRAM claims. Actual source-linked coverage: 43 checks, plus four extracted inert callback cadence and retirement cases. Native Windows transport, WinUI and physical VRAM recovery: NOT RUN.
+
+Integration parent 43340254.
+
 ## 2026-12-21 — Show an exact read-only file overview in the saved coding diff
 
 File change overview counts actual canonical saved hunk records in the existing picker order, with additions and removals, and does not infer a total from an incomplete, ambiguous or unsupported diff. Selecting a file uses the same exact current picker and receipt; no project file, Git process, clipboard, Apply or patch execution is involved. 131 focused production parser/source and extracted inert UI checks passed, versus 120 inherited on the original. WinUI/FlaUI/native editor acceptance: NOT RUN.

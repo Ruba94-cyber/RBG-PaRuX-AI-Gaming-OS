@@ -277,14 +277,15 @@ namespace PaRuX.Views
             bool OwnsRead() => ReferenceEquals(_mediaIdleRead, read) && !token.IsCancellationRequested && CanPollEngines();
             try
             {
-                MediaIdleReleaseObservation? idle = null;
+                MediaIdleStatusReceipt? idle = null;
                 try { idle = await MediaIdleReleaseClient.ReadAsync(token); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception ex) when (ex is HttpRequestException or System.IO.IOException
                     or OperationCanceledException or System.Text.Json.JsonException or LocalAiException
                     or InvalidOperationException) { }
                 if (!OwnsRead()) return;
-                string status = MediaIdleReleaseStatusText.Present(idle, StartItalian);
+                string status = MediaIdleReleaseStatusText.Present(
+                    idle?.ForCurrent(PaRuXServerController.TryReadReviewedCoreIdentity), StartItalian);
                 if (_mediaIdleStatus.Text != status) _mediaIdleStatus.Text = status;
                 _mediaIdleStatus.Visibility = Visibility.Visible;
             }
