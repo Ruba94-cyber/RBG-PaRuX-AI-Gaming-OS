@@ -76,6 +76,22 @@ public static class TrainingToolsEndpoints
             { return Results.Problem("The local training dataset recipe could not be written."); }
         }).RequireDesktopOwner();
 
+        app.MapPost(TrainingPdfPagesRecipeRequest.Route, async (
+            TrainingPdfPagesRecipeRequest request, LocalRuntimeService runtime, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (CorporateMode.IsActive)
+                return Results.Conflict(new { error = "Training recipes are not available in Corporate Lite." });
+            if (runtime.GamingMode) return Results.Conflict(new { error = "Dataset recipes are disabled during Gaming." });
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.GamingCancellationToken);
+            try { return Results.Ok(await TrainingDocumentRecipe.BuildPdfPagesAsync(request, null, linked.Token)); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Results.StatusCode(499); }
+            catch (OperationCanceledException) { return Results.Conflict(new { error = "Gaming interrupted the data recipe." }); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+            { return Results.Problem("The selected local PDF recipe could not be verified or written."); }
+        }).RequireDesktopOwner();
+
         app.MapGet("/api/v1/ai/openai-compatible/presets", () => Results.Ok(OpenAiCompatibleProviderPresets.All))
             .RequireDesktopOwner();
     }

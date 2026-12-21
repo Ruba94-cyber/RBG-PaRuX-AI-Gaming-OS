@@ -265,6 +265,7 @@ namespace PaRuX.Views
             Id(_documentRecipeButton, "LifecycleLab_DocumentRecipe_Button");
             _documentRecipeButton.Click += async (_, _) => await CreateTrainingRecipeFromDocumentAsync();
             content.Children.Add(_documentRecipeButton);
+            content.Children.Add(BuildPdfPagesRecipeAction());
             content.Children.Add(_recipeSummary);
             content.Children.Add(new TextBlock
             {
@@ -737,7 +738,7 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task<bool> ReviewTrainingRecipeAsync(string summary, IReadOnlyList<string> sample)
+        private async Task<bool> ReviewTrainingRecipeAsync(string summary, IReadOnlyList<string> sample, Func<bool>? ownsReviewedScope = null)
         {
             var confirm = new ContentDialog
             {
@@ -760,7 +761,12 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Close
             };
             AutomationProperties.SetAutomationId(confirm, "TrainingRecipe_Preview_Dialog");
-            if (await confirm.ShowAsync() == ContentDialogResult.Primary) return true;
+            if (ownsReviewedScope?.Invoke() == false) return false;
+            if (ownsReviewedScope is not null)
+                confirm.PrimaryButtonClick += (_, args) => args.Cancel = !ownsReviewedScope();
+            ContentDialogResult decision = await confirm.ShowAsync();
+            if (ownsReviewedScope?.Invoke() == false) return false;
+            if (decision == ContentDialogResult.Primary) return true;
             _recipeSummary.Text = T("Preview closed. No recipe was saved.", "Anteprima chiusa. Nessuna ricetta è stata salvata.");
             return false;
         }

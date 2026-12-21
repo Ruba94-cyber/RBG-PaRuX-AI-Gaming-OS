@@ -206,6 +206,29 @@ public sealed class TrainingDocumentRecipePreview
     public string Note { get; set; } = string.Empty;
 }
 
+/// <summary>Exact physical PDF pages, through a route that cannot be mistaken for a whole-document request.</summary>
+public sealed class TrainingPdfPagesRecipeRequest
+{
+    internal const string Route = "/api/v1/datasets/document-recipe/pdf-pages";
+
+    public string SourcePath { get; set; } = string.Empty;
+    public int FirstPage { get; set; }
+    public int LastPage { get; set; }
+    public bool PreviewOnly { get; set; } = true;
+    public string? ExpectedPreviewSha256 { get; set; }
+    public string? ExpectedSelectionSha256 { get; set; }
+}
+
+public sealed class TrainingPdfPagesRecipePreview
+{
+    public int FirstPage { get; set; }
+    public int LastPage { get; set; }
+    public int DocumentPageCount { get; set; }
+    /// <summary>Selection and preview equality witness. Not a signature or authentication token.</summary>
+    public string SelectionSha256 { get; set; } = string.Empty;
+    public TrainingDocumentRecipePreview? Recipe { get; set; }
+}
+
 /// <summary>Explicit whole-group split settings. This does not change the legacy ungrouped split.</summary>
 public sealed class GroupedDatasetSplitRequest
 {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Review and save a local dataset from selected physical PDF pages
+
+Portable verification passed 18/18 using real PdfPig synthetic PDFs, exact preview and stored JSONL plus actual owner filter and inert Core receipt, versus 5/5 exact prior legacy checks with no selected-page route. Source or range changes, browser and paired clients refuse. Six C# sources parsed. No user file, training, native Windows handles, WinUI or live Core was run.
+
+Integration parent a52cb63c.
+
 ## 2026-12-21 — Distinguish verified Vision projector evidence from a filename hint
 
 Portable checks passed 13/13 versus 8/13 on the exact prior, plus 12/12 projector xUnit, using actual source-linked manifest association, managed inventory and advice JSON, Core tier and maintenance criteria and App predicates. Existing manual selections remain. No host, file download, runtime, native Windows or GPU was run. BIC-16 stays P0 PARTIAL.

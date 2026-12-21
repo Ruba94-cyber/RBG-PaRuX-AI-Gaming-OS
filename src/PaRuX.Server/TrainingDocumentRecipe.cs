@@ -51,6 +51,121 @@ public static class TrainingDocumentRecipe
             return extracted;
         }, ct).ConfigureAwait(false);
 
+        return await WriteReviewedRowsAsync(request, outputRoot, extension, text, truncated, null, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<TrainingPdfPagesRecipePreview> BuildPdfPagesAsync(
+        TrainingPdfPagesRecipeRequest request, string? outputRoot, CancellationToken ct,
+        Func<string, CancellationToken, byte[]>? fixtureRead = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.FirstPage < 1 || request.LastPage < request.FirstPage
+            || (long)request.LastPage - request.FirstPage + 1 > MaxPdfPages)
+            throw new InvalidDataException("Choose a valid inclusive range of up to 400 physical PDF pages.");
+        if (request.PreviewOnly ? request.ExpectedPreviewSha256 is not null || request.ExpectedSelectionSha256 is not null
+            : !VerifiedDownload.IsValidSha256(request.ExpectedPreviewSha256) || !VerifiedDownload.IsValidSha256(request.ExpectedSelectionSha256))
+            throw new InvalidDataException("The selected PDF pages require a new verified preview before saving.");
+        if (request.SourcePath.Length > 1024 || !Path.IsPathFullyQualified(request.SourcePath)
+            || !string.Equals(Path.GetFullPath(request.SourcePath), request.SourcePath, StringComparison.Ordinal)
+            || !string.Equals(Path.GetExtension(request.SourcePath), ".pdf", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose an exact ordinary local PDF.");
+        if (fixtureRead is not null && outputRoot is null)
+            throw new InvalidOperationException("Synthetic PDF recipe fixtures require separate managed storage.");
+
+        int first = request.FirstPage;
+        int last = request.LastPage;
+        string path = request.SourcePath;
+        bool previewOnly = request.PreviewOnly;
+        string? expectedRows = request.ExpectedPreviewSha256;
+        string? expectedScope = request.ExpectedSelectionSha256;
+        _ = new UTF8Encoding(false, true).GetByteCount(path);
+        var (text, pages, sourceDigest) = await Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            byte[] snapshot = fixtureRead is null ? SnapshotLocalPdf(path, ct) : fixtureRead(path, ct);
+            if (snapshot.LongLength is < 1 or > MaxSourceBytes)
+                throw new InvalidDataException("Choose a complete local PDF of at most 64 MiB.");
+            ct.ThrowIfCancellationRequested();
+            string heldDigest = Convert.ToHexString(SHA256.HashData(snapshot)).ToLowerInvariant();
+            return ExtractPdfPages(snapshot, first, last, ct, heldDigest);
+        }, ct).ConfigureAwait(false);
+
+        string? scope = null;
+        var documentRequest = new TrainingDocumentRecipeRequest
+        {
+            PreviewOnly = previewOnly, ExpectedPreviewSha256 = expectedRows
+        };
+        var recipe = await WriteReviewedRowsAsync(documentRequest, outputRoot, ".pdf", text, false, digest =>
+        {
+            // Fixed schema and strict range bind even two different page ranges with identical text.
+            byte[] evidence = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                version = "local-pdf-pages-v1", path, first, last, pages, sourceDigest, rows = digest
+            });
+            scope = Convert.ToHexString(SHA256.HashData(evidence)).ToLowerInvariant();
+            if (!previewOnly && !string.Equals(scope, expectedScope, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The PDF or selected physical pages changed after preview. Review the current selection before saving.");
+        }, ct).ConfigureAwait(false);
+
+        return new TrainingPdfPagesRecipePreview
+        {
+            FirstPage = first, LastPage = last, DocumentPageCount = pages, Recipe = recipe, SelectionSha256 = scope!
+        };
+    }
+
+    private static byte[] SnapshotLocalPdf(string path, CancellationToken ct)
+    {
+        string? parent = Path.GetDirectoryName(path);
+        if (parent is null || !OperatingSystem.IsWindows())
+            throw new InvalidDataException("Exact local PDF selection requires Windows and an ordinary local folder.");
+        return LocalDepthPackStorage.ReadExactOfficeTextDocument(parent, path, (int)MaxSourceBytes, ct, (stream, _) =>
+        {
+            long length = stream.Length;
+            if (length is < 1 or > MaxSourceBytes) return null;
+            byte[] bytes = new byte[(int)length];
+            for (int offset = 0; offset < bytes.Length;)
+            {
+                ct.ThrowIfCancellationRequested();
+                int read = stream.Read(bytes.AsSpan(offset, Math.Min(bytes.Length - offset, 64 * 1024)));
+                if (read == 0) return null;
+                offset += read;
+            }
+            return stream.ReadByte() == -1 ? bytes : null;
+        }) ?? throw new InvalidDataException("The selected PDF is unavailable, changed, or is not an ordinary local file.");
+    }
+
+    private static (string Text, int Pages, string SourceDigest) ExtractPdfPages(byte[] snapshot,
+        int first, int last, CancellationToken ct, string sourceDigest)
+    {
+        using PdfDocument pdf = Read(() => PdfDocument.Open(snapshot));
+        int pages = Read(() => pdf.NumberOfPages);
+        if (last > pages) throw new InvalidDataException("The selected range extends beyond the PDF's physical pages.");
+        var text = new StringBuilder();
+        for (int page = first; ; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            string pageText = Read(() => pdf.GetPage(page).Text);
+            if (pageText.Length > MaxPdfCharacters - text.Length - 2)
+                throw new InvalidDataException("The selected PDF pages exceed the extraction limit. Review a smaller range.");
+            text.Append(pageText).Append("\n\n");
+            if (page == last) break;
+        }
+        return (text.ToString(), pages, sourceDigest);
+
+        static T Read<T>(Func<T> read)
+        {
+            try { return read(); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidDataException("The selected PDF pages could not be read (damaged or encrypted).");
+            }
+        }
+    }
+
+    private static async Task<TrainingDocumentRecipePreview> WriteReviewedRowsAsync(
+        TrainingDocumentRecipeRequest request, string? outputRoot, string extension, string text, bool truncated,
+        Action<string>? verifySelection, CancellationToken ct)
+    {
         text = Normalize(text);
         if (text.Length < MinimumCharacters)
             throw new InvalidDataException(extension == ".pdf"
@@ -64,6 +179,8 @@ public static class TrainingDocumentRecipe
         string digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (request.ExpectedPreviewSha256 is { } approved && !string.Equals(approved, digest, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The prepared document rows changed after preview. Review the current document before saving.");
+        verifySelection?.Invoke(digest);
+        ct.ThrowIfCancellationRequested();
 
         var result = new TrainingDocumentRecipePreview
         {
