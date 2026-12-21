@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the layered Corporate Portable Core before desktop dispatch
+
+Portable verification passed 13/13 versus 7/13 with actual extracted startup and inert dispatch, plus 10/10 source-linked package checks. Three C# files parsed. Existing explicit override, running Core, packaged and legacy behavior are unchanged. Windows, AppLocker, EDR, install-free runtime and corporate launch were NOT RUN.
+
+Integration parent 4997daec.
+
 ## 2026-12-21 — Measure actual successful Ollama handler duration
 
 Portable verification passed 340/340 including 23 new controlled-clock cases and 12 real ASP.NET callbacks with inert upstream. The exact predecessor passed 313/317 and lacked four measured successful terminal fields. Ollama JS 0.6.4 consumed all twelve exact route bodies through inert fetch. Four C# sources parsed. Native Ollama process, Windows and live provider or inference were NOT RUN; BIC-05 remains PARTIAL.

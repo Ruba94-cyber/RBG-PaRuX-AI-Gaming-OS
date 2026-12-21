@@ -316,7 +316,7 @@ namespace PaRuX.Services
 
         private static void StartServerProcess(string startAttempt)
         {
-            string executable = FindServerExecutable();
+            string executable = FindServerExecutable(validateBundledStartup: true);
             var info = new ProcessStartInfo
             {
                 FileName = executable,
@@ -335,7 +335,9 @@ namespace PaRuX.Services
             ChildProcessJob.Assign(process);
         }
 
-        private static string FindServerExecutable()
+        private static string FindServerExecutable() => FindServerExecutable(validateBundledStartup: false);
+
+        private static string FindServerExecutable(bool validateBundledStartup)
         {
             // PARUX_SERVER_PATH is the current branded override; PARUX_CORE_PATH is retained as a
             // compatibility fallback for existing dev machines.
@@ -344,7 +346,17 @@ namespace PaRuX.Services
                 configured = Environment.GetEnvironmentVariable("PARUX_CORE_PATH");
             if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
 
-            string besideApp = Path.Combine(AppContext.BaseDirectory, "PaRuX.Server", "PaRuX.Server.exe");
+            string besideApp = Path.Combine(AppContext.BaseDirectory, CorporatePortableCoreStartup.ChildFolder,
+                CorporatePortableCoreStartup.ChildExecutable);
+            if (validateBundledStartup && !PackageIdentity.IsPackaged)
+            {
+                CorporatePortableCoreFiles files = CorporatePortableCoreStartup.Observe(AppContext.BaseDirectory, besideApp);
+                if (files == CorporatePortableCoreFiles.Present) return besideApp;
+                if (files is CorporatePortableCoreFiles.Incomplete or CorporatePortableCoreFiles.Unconfirmed)
+                    throw new LocalAiException(UiText.IsItalian
+                        ? "Impossibile avviare Core: i file di PaRuX Corporate Portable sono incompleti o non accessibili localmente. Estrai di nuovo lo ZIP approvato in una cartella locale consentita e conserva la tua cartella PaRuXData."
+                        : "Core could not start: the PaRuX Corporate Portable files are incomplete or not available locally. Extract the approved ZIP again to an allowed local folder and keep your PaRuXData folder.");
+            }
             if (File.Exists(besideApp)) return besideApp;
 
             DirectoryInfo? directory = new DirectoryInfo(AppContext.BaseDirectory);
