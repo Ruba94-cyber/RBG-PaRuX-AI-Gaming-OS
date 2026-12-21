@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Performance Engine cancellation reachable in narrow layouts
+
+The two existing Performance Engine control rows use the established measured action panel to keep the same Cancel command and other buttons reachable under constrained width, with wrapped visible labels and stable automation names and callbacks. No performance job or wider UI behavior changed. Exact portable panel/card/callback 10/10; comparable old 2/5, with all three narrow cases failing. Two C# files parse. Native WinUI, FlaUI, DPI and actual job NOT RUN.
+
+Integration parent 21142b6d.
+
 ## 2026-12-21 — Require the exact unpackaged Core companion files for native DPI evidence
 
 The existing scale runner refuses missing, changed or nonordinary adjacent Core DLL/deps/runtimeconfig at preflight or evidence review. It does not scan dependencies, invoke new processes, alter privileges or claim evidence of loaded code. Actual extracted portable admission and result checks 24/24; prior 12/12 inherited, with apphost-only reaching host admission. Native Windows/FlaUI/DPI and full suite NOT RUN.

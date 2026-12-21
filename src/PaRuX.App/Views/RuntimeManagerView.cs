@@ -202,31 +202,31 @@ namespace PaRuX.Views
             _workload.Items.Add(new ComboBoxItem { Content = T("Long context / RAG", "Contesto lungo / RAG"), Tag = "long-context" });
             _workload.SelectedIndex = 0;
 
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            controls.Children.Add(new TextBlock { Text = T("Mode", "Modalità"), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
+            var controls = new MediaOutputActionPanel();
+            controls.Children.Add(new TextBlock { Text = T("Mode", "Modalità"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
             controls.Children.Add(_performanceMode);
-            var applyMode = new Button { Content = T("Apply mode", "Applica la modalità") };
+            var applyMode = PerformanceActionButton(T("Apply mode", "Applica la modalità"));
             AutomationProperties.SetAutomationId(applyMode, "RuntimeManager_ApplyMode_Button");
             applyMode.Click += async (_, _) => await ApplyPerformanceModeAsync();
             controls.Children.Add(applyMode);
-            controls.Children.Add(new TextBlock { Text = T("Workload", "Carico di lavoro"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Opacity = 0.7 });
+            controls.Children.Add(new TextBlock { Text = T("Workload", "Carico di lavoro"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 });
             controls.Children.Add(_workload);
             body.Children.Add(controls);
 
-            var modelActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var choose = new Button { Content = T("Choose GGUF…", "Scegli GGUF…") };
+            var modelActions = new MediaOutputActionPanel();
+            var choose = PerformanceActionButton(T("Choose GGUF…", "Scegli GGUF…"));
             AutomationProperties.SetAutomationId(choose, "RuntimeManager_ChooseModel_Button");
             choose.Click += async (_, _) => await ChoosePerformanceModelAsync();
             modelActions.Children.Add(choose);
-            var optimize = new Button { Content = T("Optimize for this PC", "Ottimizza per questo PC") };
+            var optimize = PerformanceActionButton(T("Optimize for this PC", "Ottimizza per questo PC"));
             AutomationProperties.SetAutomationId(optimize, "RuntimeManager_Optimize_Button");
             optimize.Click += async (_, _) => await OptimizeAsync();
             modelActions.Children.Add(optimize);
-            var race = new Button { Content = T("Race installed runtimes…", "Gara tra i runtime installati…") };
+            var race = PerformanceActionButton(T("Race installed runtimes…", "Gara tra i runtime installati…"));
             AutomationProperties.SetAutomationId(race, "RuntimeManager_Race_Button");
             race.Click += async (_, _) => await RaceRuntimesAsync();
             modelActions.Children.Add(race);
-            var cancel = new Button { Content = T("Cancel performance test", "Annulla il test di prestazioni") };
+            var cancel = PerformanceActionButton(T("Cancel performance test", "Annulla il test di prestazioni"));
             AutomationProperties.SetAutomationId(cancel, "RuntimeManager_CancelPerformance_Button");
             cancel.Click += async (_, _) => await CancelPerformanceAsync();
             modelActions.Children.Add(cancel);
@@ -241,6 +241,17 @@ namespace PaRuX.Views
             });
             body.Children.Add(_advisorSummary);
             return card;
+        }
+
+        private static Button PerformanceActionButton(string text)
+        {
+            var button = new Button
+            {
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                HorizontalContentAlignment = HorizontalAlignment.Left
+            };
+            AutomationProperties.SetName(button, text);
+            return button;
         }
 
         private Task? _refreshInFlight;
