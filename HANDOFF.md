@@ -1,3 +1,9 @@
+## 2026-12-21 — Prepare the draft Windows candidate plan from producer receipts
+
+The local read-only planner requires an explicit reviewed commit and exactly selected MSI and Corporate ZIP. It checks adjacent receipt identity, type, basename, source and current size, then emits only the existing draft plan schema. No payload read or hash, signing, install, new artifact, default report write or release qualification. Real CLI collector fixtures: 77/77; inherited inventory: 29/29. Existing receipt writer and inventory exercised on inert explicit fixtures; same-size payload changes still fail at canonical validation, and an absent Android artifact still blocks the full inventory. Native Windows builds, MSI lifecycle, Corporate launch, signing and publication: NOT RUN.
+
+Integration parent 3af7cab3.
+
 ## 2026-12-21 — Discover exact GGUF sets in larger mixed-format publisher repositories
 
 The existing Hugging Face metadata route now distinguishes the bounded full inventory from the runnable GGUF budget. A rejected or ambiguous repo does not publish a partial set; independently pinned browsing results do not turn contradictory detail into clean current Trending evidence. Existing historical cache, route, license, download consent and AUTO remain unchanged. Actual provider and persisted catalogue replay passed 84/84; the identical matrix on the exact earlier provider passed 78/84 with six targeted failures. Native Windows, live Hugging Face, actual download/model inference and RTX measurement: NOT RUN.

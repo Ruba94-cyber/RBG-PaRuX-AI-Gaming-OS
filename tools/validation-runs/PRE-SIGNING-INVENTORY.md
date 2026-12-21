@@ -89,6 +89,31 @@ These producer receipts bind bytes to the declared clean source checkout;
 they are not authenticated and do not replace clean-Windows lifecycle,
 Corporate acceptance, licenses, signing or post-signing verification.
 
+## Prepare the Windows-only path map from completed build outputs
+
+Use a private plan directory containing the two selected packages (these may be
+in subdirectories). Keep the exact existing `.pre-signing-receipt.json`
+beside each package. Use explicit relative paths to the two outputs; do not
+substitute whichever file is newest. In PowerShell 7 or later:
+
+```powershell
+$draft = python tools/validation-runs/prepare-windows-candidate-plan.py --root $privateDirectory --expected-source-commit $reviewedCommit --msi $relativeMsi --corporate $relativeCorporateZip
+if ($LASTEXITCODE -ne 0) { throw 'The Windows candidate draft was refused.' }
+# Choose an unused file name in the exact directory supplied as --root.
+$draft | Out-File -LiteralPath (Join-Path $privateDirectory 'candidate-windows.json') -Encoding utf8 -NoClobber -Width 4096 -ErrorAction Stop
+```
+
+The command only observes ordinary local path metadata and bounded producer
+receipts; packages are not opened or hashed. It emits the existing schema 1
+draft only if both adjacent receipts bind their selected distribution, exact
+artifact basename, file size and independently reviewed source commit. The
+draft is not a test result. Inputs can change after preparation; run the
+existing inventory or scoped
+[Windows package evidence collector](WINDOWS-PACKAGE-EVIDENCE.md) on this exact
+plan to rehash the artifact bytes. The Android slot is intentionally absent:
+the full three-distribution inventory still cannot pass. This does not start
+a build or native test, install, sign, publish, or verify trust.
+
 ### Actual 4 December checkpoint: Android artifact only
 
 At `05da06c124c464c7b28f26071d945e1490fffc60` the exact unsigned technical

@@ -115,6 +115,126 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual(COMMIT, report["sourceCommit"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
+    def prepare_windows_plan(self, msi="candidate.msi", corporate="candidate.zip", commit=COMMIT, root=None):
+        script = SCRIPT.with_name("prepare-windows-candidate-plan.py")
+        return subprocess.run([sys.executable, str(script), "--root", str(root or self.root),
+                               "--expected-source-commit", commit, "--msi", msi, "--corporate", corporate],
+                              capture_output=True, check=False, text=True, timeout=10)
+
+    def use_adjacent_producer_receipts(self):
+        for kind, name in (("windows-msi", "candidate.msi"), ("corporate-portable", "candidate.zip")):
+            (self.root / (kind + ".json")).rename(self.root / (name + ".pre-signing-receipt.json"))
+
+    def test_prepared_windows_draft_flows_unchanged_into_actual_inventory_and_scoped_collector(self):
+        self.use_adjacent_producer_receipts()
+        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        draft = self.prepare_windows_plan()
+        self.assertEqual(0, draft.returncode, draft.stderr)
+        self.assertEqual("", draft.stderr)
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.root.iterdir()})
+        self.assertEqual({"schemaVersion": 1, "sourceCommit": COMMIT, "artifacts": {
+            "windows-msi": {"path": "candidate.msi", "receipt": "candidate.msi.pre-signing-receipt.json"},
+            "corporate-portable": {"path": "candidate.zip", "receipt": "candidate.zip.pre-signing-receipt.json"},
+        }}, json.loads(draft.stdout))
+        (self.root / "candidate.json").write_text(draft.stdout, encoding="utf-8")
+
+        inventory = subprocess.run([sys.executable, str(SCRIPT.with_name("inventory-pre-signing-candidate.py")),
+                                    str(self.root / "candidate.json"), "--expected-source-commit", COMMIT],
+                                   capture_output=True, check=False, text=True, timeout=10)
+        # Android was intentionally not prepared by this Windows-only mapping.
+        self.assertEqual(1, inventory.returncode)
+        rows = {entry["distribution"]: entry for entry in json.loads(inventory.stdout)["artifacts"]}
+        self.assertEqual(self.current["sha256"], rows["windows-msi"]["sha256"])
+        self.assertEqual(self.corporate["sha256"], rows["corporate-portable"]["sha256"])
+        self.assertIsNone(rows["android-apk"].get("sha256"))
+
+        status, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"],
+                                            expected_source_commit=COMMIT, **{"msi-clean": "clean.json"})
+        self.assertEqual(0, status)
+        self.assertEqual("REQUESTED REPORTS MATCHED", report["requestedExitScope"]["status"])
+        self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+        # Prove the plan did not bless an artifact without measuring its bytes.
+        (self.root / "candidate.msi").write_bytes(b"other MSI")
+        self.assertEqual(0, self.prepare_windows_plan().returncode)
+        status, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"],
+                                            expected_source_commit=COMMIT, **{"msi-clean": "clean.json"})
+        self.assertEqual(1, status)
+        self.assertEqual("BLOCKED", report["lanes"]["msiClean"]["status"])
+
+    def test_windows_draft_refuses_missing_path_redirected_stale_swapped_or_wrong_receipts(self):
+        self.use_adjacent_producer_receipts()
+        path = self.root / "candidate.msi.pre-signing-receipt.json"
+        original = path.read_bytes()
+        record = json.loads(original.decode("utf-8-sig"))
+        wrong_values = {
+            "kind": "corporate-portable", "fileName": "elsewhere.msi", "sizeBytes": 1,
+            "sourceCommit": "fe" * 20, "sha256": "must-not-echo",
+        }
+        cases = [
+            ("missing", None), ("linked", None), ("traversal", original), ("absolute", original),
+            ("wrong reviewed commit", original), ("malformed reviewed commit", original),
+            ("unexpected input reuse", original),
+            *((key, json.dumps(record | {key: value}).encode()) for key, value in wrong_values.items()),
+            ("duplicate field", ('{"kind":"windows-msi",' + json.dumps(record)[1:]).encode()),
+        ]
+        for problem, content in cases:
+            with self.subTest(problem=problem):
+                path.unlink(missing_ok=True)
+                named = {}
+                if content is not None:
+                    path.write_bytes(content)
+                if problem == "linked":
+                    try:
+                        path.symlink_to(self.root / "candidate.zip.pre-signing-receipt.json")
+                    except OSError:
+                        continue
+                if problem == "traversal":
+                    named["msi"] = "../candidate.msi"
+                if problem == "absolute":
+                    named["msi"] = str(self.root / "candidate.msi")
+                if problem in {"wrong reviewed commit", "malformed reviewed commit"}:
+                    named["commit"] = "ee" * 20 if problem == "wrong reviewed commit" else "must-not-echo"
+                if problem == "unexpected input reuse":
+                    path.unlink()
+                    try:
+                        os.link(self.root / "candidate.zip.pre-signing-receipt.json", path)
+                    except OSError:
+                        continue
+                failed = self.prepare_windows_plan(**named)
+                self.assertEqual(2, failed.returncode)
+                self.assertEqual("", failed.stdout)
+                self.assertIn("Draft not emitted", failed.stderr)
+                self.assertNotIn(str(self.root), failed.stderr)
+                self.assertNotIn("must-not-echo", failed.stderr)
+
+    def test_preparer_never_opens_payloads_and_rejects_changed_selected_metadata(self):
+        self.use_adjacent_producer_receipts()
+        module = runpy.run_path(str(SCRIPT.with_name("prepare-windows-candidate-plan.py")))
+        actual_open = Path.open
+        reads = []
+
+        def observed_open(path, *args, **kwargs):
+            reads.append(path.name)
+            self.assertTrue(path.name.endswith(".pre-signing-receipt.json"))
+            return actual_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", observed_open):
+            module["prepare"](self.root, COMMIT, "candidate.msi", "candidate.zip")
+        self.assertEqual(["candidate.msi.pre-signing-receipt.json", "candidate.zip.pre-signing-receipt.json"], reads)
+
+        helper = module["INVENTORY"]
+        measure = helper["measure"]
+
+        def measure_then_drift(path, *args, **kwargs):
+            result = measure(path, *args, **kwargs)
+            if path.name.startswith("candidate.zip"):
+                (self.root / "candidate.msi").write_bytes(b"fixture changed size")
+            return result
+
+        with patch.dict(helper, measure=measure_then_drift), self.assertRaises(module["InvalidInput"]):
+            module["prepare"](self.root, COMMIT, "candidate.msi", "candidate.zip")
+
     def test_scoped_success_cannot_credit_a_different_source_commit(self):
         expected = "bc" * 20
         code, report = self.run_collector(names=False, baseline=False, require_lanes=["msi-clean"],
