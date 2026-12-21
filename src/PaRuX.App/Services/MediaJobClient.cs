@@ -27,7 +27,8 @@ namespace PaRuX.Services
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct,
             Action<CreateVideoJobReview>? acceptedVideo = null, Action? verifyBeforeCreate = null) =>
             RunCoreAsync(request, progress, ct, null, null,
-                verifyBeforeCreate: verifyBeforeCreate, acceptedVideo: acceptedVideo);
+                verifyBeforeCreate: verifyBeforeCreate, acceptedVideo: acceptedVideo,
+                createImageStop: request.Type is "image" or "img2img" or "edit" or "inpaint");
 
         internal static async Task<CreateVideoJobReview.StatusResponse?> ReadReviewedVideoJobAsync(
             WorkflowQueueIdentity core, string id, CancellationToken ct)
@@ -83,6 +84,9 @@ namespace PaRuX.Services
             }
         }
 
+        internal sealed class CreateImageStopUnconfirmedException(CancellationToken cancellationToken)
+            : OperationCanceledException("Stopped waiting; the image job's terminal state is unconfirmed.", cancellationToken);
+
         internal sealed class ReviewedImageVideoStopUnconfirmedException(bool acknowledged) : LocalAiException(
             acknowledged ? "Core acknowledged the stop request; the video's terminal state is unconfirmed."
                 : "Core did not confirm the stop request; the video may still be active.")
@@ -120,7 +124,7 @@ namespace PaRuX.Services
             Action<string>? onJobCreated, string? existingJobId, string? expectedType = null,
             Action? verifyBeforeCreate = null, Action<CreateVideoJobReview>? acceptedVideo = null,
             WorkflowQueueIdentity? retainedPeer = null, HttpClient? retainedClient = null, Action? retainedPostAttempted = null,
-            Action<string>? retainedKnownNegative = null)
+            Action<string>? retainedKnownNegative = null, bool createImageStop = false)
         {
             if (existingJobId is not null && !MediaJobReceiptPolicy.IsJobId(existingJobId))
                 throw new LocalAiException("The saved media job identifier is unreadable.");
@@ -245,6 +249,15 @@ namespace PaRuX.Services
                     }
                     catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or LocalAiException) { }
                     throw new ReviewedImageVideoStopUnconfirmedException(acknowledged);
+                }
+                // Only Create's already accepted, exact image receipt uses this stop policy.
+                // A local cancellation and even a stop response are not a terminal observation.
+                if (createImageStop && MediaJobReceiptPolicy.IsJobId(jobId))
+                {
+                    if (observedCancelled) throw;
+                    await MediaJobCancellation.RequestCancellationAsync(Http, root, token, jobId!,
+                        boundedCreateVideo: true).ConfigureAwait(false);
+                    throw new CreateImageStopUnconfirmedException(ct);
                 }
                 if (!string.IsNullOrWhiteSpace(jobId))
                     await MediaJobCancellation.RequestCancellationAsync(Http, root, token, jobId,

@@ -1273,6 +1273,12 @@ namespace PaRuX.Views
                 FinishOperation(ticket, !IsCurrent() ? null : T("The image changed after review. Choose it again; nothing was sent.",
                     "L’immagine è cambiata dopo il controllo. Sceglila di nuovo: non è stato inviato nulla."));
             }
+            catch (MediaJobClient.CreateImageStopUnconfirmedException)
+            {
+                FinishOperation(ticket, !IsCurrent() ? null : T(
+                    "Stopped waiting for the image. Cancellation is not yet confirmed.",
+                    "Attesa dell’immagine interrotta. L’annullamento non è ancora confermato."));
+            }
             catch (OperationCanceledException)
             {
                 FinishOperation(ticket, continueInpaint?.Invoke() == false ? null

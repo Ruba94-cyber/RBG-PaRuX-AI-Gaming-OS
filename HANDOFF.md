@@ -1,3 +1,9 @@
+## 2026-12-21 — Bound Stop for known Create image jobs without asserting cancellation
+
+Actual linked MediaJobClient and cancellation sender on inert HTTP plus English and Italian view callbacks passed 15/15 versus 8/15 exact prior. A single existing request uses a two-second deadline and headers only, with no request for an already observed terminal cancellation. Full suite, native Core, WinUI and rendering were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 7f77b1f0.
+
 ## 2026-12-21 — Compare a saved storyboard clip with its recorded start image
 
 125/125 linked candidate tests, 112/112 inherited exact-prior controls, and 12/12 source-wiring checks versus 1/12 exact prior. Real synthetic SQLite, held PNGs and a three-frame FFmpeg MP4 exercised the read-only path. Native Windows, WinUI, playback, inference and character continuity were NOT RUN. BIC-13 stays PARTIAL.

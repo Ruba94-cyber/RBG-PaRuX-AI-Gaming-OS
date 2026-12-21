@@ -116,6 +116,26 @@ public sealed class CreateVideoJobReviewTests
     }
 
     [Fact]
+    public void Ordinary_Create_image_only_bounds_stop_after_an_exact_accepted_receipt()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/MediaJobClient.cs"));
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/CreateWorkspaceView.cs"));
+        Assert.Contains("createImageStop: request.Type is \"image\" or \"img2img\" or \"edit\" or \"inpaint\"", client);
+        int check = client.IndexOf("if (!MediaJobReceiptPolicy.Matches(created, created.Id, expectedType))", StringComparison.Ordinal);
+        int admitted = client.IndexOf("jobId = created.Id;", StringComparison.Ordinal);
+        Assert.True(check >= 0 && admitted > check);
+        Assert.Contains("if (createImageStop && MediaJobReceiptPolicy.IsJobId(jobId))", client);
+        Assert.Contains("if (observedCancelled) throw;", client);
+        Assert.Contains("boundedCreateVideo: true).ConfigureAwait(false);", client);
+        Assert.Contains("throw new CreateImageStopUnconfirmedException(ct);", client);
+        Assert.Contains("catch (MediaJobClient.CreateImageStopUnconfirmedException)", view);
+        Assert.Contains("Stopped waiting for the image. Cancellation is not yet confirmed.", view);
+    }
+
+    [Fact]
     public async Task Ordinary_media_cancel_keeps_waiting_for_its_existing_response()
     {
         using var release = new CancellationTokenSource();
