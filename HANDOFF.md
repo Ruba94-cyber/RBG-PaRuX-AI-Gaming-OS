@@ -1,3 +1,9 @@
+## 2026-12-21 — Filter the exact reviewed Corporate owner history by action
+
+The existing owner dialog freezes the exact selected response, retains order, and distinguishes an empty reviewed window from a category with no matches. Reset shows the same captured rows; a retired or replaced view removes only that dialog data. No extra reads/export/grants. Actual extracted dialog/contract controls: 10/10 vs 0/10 prior; whole sources parse. Native WinUI/Windows: NOT RUN.
+
+Integration parent 16614c2f.
+
 ## 2026-12-21 — Verify an exact installed Chat model from Discover
 
 The exact current Standard Discover card reuses the bounded attested Core file check from Advanced, with same reviewed file/inventory/peer and serialized evidence operations. Split, user-managed or unconfirmed items are not offered. 432/432 focused checks including real linked file verification and 10 extracted controls, vs inherited 408/408; four sources parse. No download, model start, selection, benchmark, promotion or native byte-at-child-open claim. WinUI, real HF and hardware: NOT RUN.

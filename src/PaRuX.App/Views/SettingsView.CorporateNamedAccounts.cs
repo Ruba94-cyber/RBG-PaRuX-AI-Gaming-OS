@@ -532,44 +532,121 @@ public sealed partial class SettingsView
                 status.Text = unavailable;
                 return;
             }
-            var entries = new StackPanel();
-            entries.Children.Add(new TextBlock
+            var reviewedRows = new CorporateNamedOwnerEvent[reviewed.Events.Count];
+            for (int i = 0; i < reviewedRows.Length; i++) reviewedRows[i] = reviewed.Events[i];
+            string ActionLabel(string action) => action switch
             {
-                Text = reviewed.Events.Count == 0
-                    ? T("No owner changes for this account in the reviewed window.", "Nessuna modifica del proprietario per questo account nella finestra verificata.")
-                    : T("Recent owner changes for this account only. The reviewed window is limited; this does not list sign-ins or ordinary activity.",
-                        "Modifiche recenti del proprietario solo per questo account. La finestra è limitata e non include accessi o attività ordinarie."),
-                TextWrapping = TextWrapping.Wrap
-            });
-            foreach (var row in reviewed.Events)
+                CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
+                CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
+                CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
+                CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
+                CorporateNamedHumanSecurityEvent.CredentialReset => T("Credential replaced", "Credenziale sostituita"),
+                _ => string.Empty
+            };
+            string filterLabel = T("Filter recorded changes by type", "Filtra le modifiche registrate per tipo");
+            var filter = new ComboBox
             {
-                string label = row.Event.Action switch
+                Header = filterLabel, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0,
+                IsEnabled = reviewedRows.Length > 0
+            };
+            AutomationProperties.SetAutomationId(filter, "Settings_NamedOwnerHistory_ActionFilter");
+            AutomationProperties.SetName(filter, filterLabel);
+            filter.Items.Add(new ComboBoxItem { Content = T("All recorded changes", "Tutte le modifiche registrate") });
+            foreach (string action in new[] { CorporateNamedHumanSecurityEvent.Enrolled, CorporateNamedHumanSecurityEvent.AccessChanged,
+                         CorporateNamedHumanSecurityEvent.SessionsRevoked, CorporateNamedHumanSecurityEvent.Renamed,
+                         CorporateNamedHumanSecurityEvent.CredentialReset })
+            {
+                string label = ActionLabel(action);
+                var option = new ComboBoxItem
                 {
-                    CorporateNamedHumanSecurityEvent.Enrolled => T("Account enrolled", "Account creato"),
-                    CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
-                    CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
-                    CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
-                    _ => T("Credential replaced", "Credenziale sostituita")
+                    Tag = action, Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }
                 };
-                string role = row.SavedRole == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
-                string saved = row.SavedEnabled ? T("Enabled in the store", "Abilitato nell’archivio")
-                    : T("Disabled in the store", "Disabilitato nell’archivio");
-                entries.Children.Add(Line($"{row.Event.EventUtc:u} · {label} · {role} · {saved}"));
+                AutomationProperties.SetName(option, label);
+                filter.Items.Add(option);
             }
+            filter.SelectedIndex = 0;
+            var caption = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(caption, "Settings_NamedOwnerHistory_FilterStatus");
+            AutomationProperties.SetLiveSetting(caption, AutomationLiveSetting.Polite);
+            var entries = new StackPanel { Spacing = 6 };
             var dialog = new ContentDialog
             {
                 XamlRoot = root, Title = T("Recorded owner changes: ", "Modifiche registrate del proprietario: ") + safeName,
-                Content = new ScrollViewer { Content = entries, MaxHeight = 325 },
+                Content = new StackPanel
+                {
+                    Spacing = 8, Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = T("Recent owner changes for this account only. The reviewed window is limited; this does not list sign-ins or ordinary activity.",
+                                "Modifiche recenti del proprietario solo per questo account. La finestra è limitata e non include accessi o attività ordinarie."),
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        filter, caption, new ScrollViewer { Content = entries, MaxHeight = 325 }
+                    }
+                },
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
             };
-            if (!Current()) return;
-            using var retirement = visit.Token.Register(() =>
+            bool showing = false, retired = false;
+
+            void Scrub()
             {
+                if (retired) return;
+                retired = true;
+                reviewedRows = [];
                 entries.Children.Clear();
+                caption.Text = string.Empty;
                 dialog.Title = string.Empty;
-                dialog.Hide();
-            });
-            if (Current()) await dialog.ShowAsync();
+                dialog.Content = null;
+                if (showing)
+                {
+                    try { dialog.Hide(); }
+                    catch (InvalidOperationException) { } // The retiring visual root may have closed it already.
+                }
+            }
+
+            void RenderFilter()
+            {
+                if (retired) return;
+                if (!Current()) { Scrub(); return; }
+                if (filter.SelectedItem is not ComboBoxItem selected || !filter.Items.Contains(selected)
+                    || (selected.Tag is not null && (selected.Tag is not string action || ActionLabel(action).Length == 0))) return;
+                string? chosen = selected.Tag as string;
+                entries.Children.Clear();
+                foreach (CorporateNamedOwnerEvent row in reviewedRows)
+                {
+                    if (chosen is not null && row.Event.Action != chosen) continue;
+                    string label = ActionLabel(row.Event.Action);
+                    string role = row.SavedRole == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
+                    string saved = row.SavedEnabled ? T("Enabled in the store", "Abilitato nell’archivio")
+                        : T("Disabled in the store", "Disabilitato nell’archivio");
+                    entries.Children.Add(Line($"{row.Event.EventUtc:u} · {label} · {role} · {saved}"));
+                }
+                int visible = entries.Children.Count;
+                caption.Text = reviewedRows.Length == 0
+                    ? T("No owner changes for this account in the reviewed window.",
+                        "Nessuna modifica del proprietario per questo account nella finestra verificata.")
+                    : visible == 0
+                        ? T("No changes of this type in the reviewed window.",
+                            "Nessuna modifica di questo tipo nella finestra verificata.")
+                        : T($"Showing {visible} of {reviewedRows.Length} recorded changes in this window.",
+                            $"Mostrate {visible} di {reviewedRows.Length} modifiche registrate in questa finestra.");
+            }
+
+            filter.SelectionChanged += (_, _) => RenderFilter();
+            using var retirement = visit.Token.Register(Scrub);
+            try
+            {
+                RenderFilter();
+                if (retired || !Current()) return;
+                showing = true;
+                await dialog.ShowAsync();
+            }
+            finally
+            {
+                showing = false;
+                Scrub();
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
