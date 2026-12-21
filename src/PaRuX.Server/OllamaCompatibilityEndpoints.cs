@@ -22,7 +22,7 @@ public static class OllamaCompatibilityEndpoints
     private const int MaximumRepeatWindowTokens = 131_072;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
-        new[] { "temperature", "top_p", "top_k", "min_p", "seed", "stop", "num_predict", "frequency_penalty",
+        new[] { "temperature", "top_p", "top_k", "min_p", "typical_p", "seed", "stop", "num_predict", "frequency_penalty",
             "presence_penalty", "repeat_penalty", "repeat_last_n" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
@@ -1204,6 +1204,17 @@ public static class OllamaCompatibilityEndpoints
         CopyNumber(options, request, "temperature", "temperature");
         CopyProbability(options, request, "top_p");
         CopyProbability(options, request, "min_p");
+        // The bundled llama-server stores typical_p as a single-precision
+        // probability. Support the common nonzero probability range, with
+        // one disabling the sampler; no provider defaults are injected.
+        if (options["typical_p"] is JsonNode typicalNode)
+        {
+            if (typicalNode is not JsonValue typicalValue
+                || !typicalValue.TryGetValue(out double typical)
+                || !double.IsFinite(typical) || typical < float.Epsilon || typical > 1)
+                throw new OllamaCompatibilityException("options.typical_p must be a representable probability above 0 and at most 1");
+            request["typical_p"] = typical;
+        }
         // This compatibility route forwards to PaRuX's owned llama-server.
         // Match the existing local chat sampling domain, without coercion.
         if (options["top_k"] is JsonNode topKNode)

@@ -1193,6 +1193,53 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/chat", true, 0.125)]
+    [InlineData("/api/chat", false, 1.0)]
+    [InlineData("/api/generate", true, 1.0)]
+    [InlineData("/api/generate", false, 0.875)]
+    [InlineData("/api/generate", false, null)]
+    public async Task Native_typical_p_reaches_only_the_existing_owned_provider_without_changing_request_mode(
+        string route, bool stream, double? typical)
+    {
+        const string sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        const string json = """{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}""";
+        using var provider = new RecordingProviderHandler(stream ? sse : json, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string options = JsonSerializer.Serialize(new { typical_p = typical, top_p = 0.75, num_predict = 4 });
+        string request = $$"""{"model":"parux-main",{{content}},"stream":{{(stream ? "true" : "false")}},"options":{{options}}}""";
+        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(request));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        string[] lines = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using JsonDocument terminal = JsonDocument.Parse(lines[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.Equal(typical.HasValue, forwarded.RootElement.TryGetProperty("typical_p", out var value));
+        if (typical.HasValue) Assert.Equal(typical.Value, value.GetDouble());
+        Assert.Equal(0.75, forwarded.RootElement.GetProperty("top_p").GetDouble());
+        Assert.Equal(4, forwarded.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(stream, forwarded.RootElement.GetProperty("stream").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("/api/chat", """{"typical_p":0}""")]
+    [InlineData("/api/generate", """{"typical_p":1.1}""")]
+    [InlineData("/api/chat", """{"typical_p":0.5,"typical_p":0.75}""")]
+    public async Task Unsupported_typical_p_returns_a_typed_400_before_provider_dispatch(string route, string options)
+    {
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string request = $$"""{"model":"parux-main",{{content}},"options":{{options}}}""";
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(JsonValueKind.String, reply.RootElement.GetProperty("error").ValueKind);
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
     [InlineData("/api/chat", "-1")]
     [InlineData("/api/generate", "131073")]
     [InlineData("/api/chat", "1.25")]

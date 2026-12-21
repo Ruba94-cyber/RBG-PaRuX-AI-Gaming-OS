@@ -1,3 +1,9 @@
+## 2026-12-21 — Support the owned Ollama typical sampling option
+
+The pinned Ollama and bundled llama-server behavior share a strictly positive single-precision probability through 1, with 1 neutral. Only that representable domain is forwarded; no default or routing change, unsupported options still refuse. Actual managed endpoint, inert owned provider and pinned JavaScript serialization: 153/153 vs 131/153 prior. Added full-factory tests not run. Native Windows, real SDK socket, sampler output and inference: NOT RUN.
+
+Integration parent 5c635dea.
+
 ## 2026-12-21 — Preserve the exact adopted storyboard still through motion-only edits
 
 The existing same-target motion lineage retains only the original direct-source association and rechecks the exact immutable provenance and durable scoped save. Two lawful revisions preserve identical job/path/hash on reopen. SQLite and production source replay: 27/27; forged ancestry, visual change, stale or retired review and pending work refuse without altering saved history. No new job or route; native WinUI, Windows handles and renderer: NOT RUN.

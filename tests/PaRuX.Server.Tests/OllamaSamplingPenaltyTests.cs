@@ -6,6 +6,48 @@ namespace PaRuX.Server.Tests;
 public sealed class OllamaSamplingPenaltyTests
 {
     [Theory]
+    [InlineData(false, 0.125)]
+    [InlineData(true, 0.875)]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 1.0)]
+    public void Typical_p_preserves_an_explicit_probability_without_changing_other_samplers(bool generate, double typical)
+    {
+        string body = Body(JsonSerializer.Serialize(new { typical_p = typical, top_p = 0.75, min_p = 0.125 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(typical, request.RootElement.GetProperty("typical_p").GetDouble());
+        Assert.Equal(0.75, request.RootElement.GetProperty("top_p").GetDouble());
+        Assert.Equal(0.125, request.RootElement.GetProperty("min_p").GetDouble());
+        Assert.False(request.RootElement.TryGetProperty("samplers", out _));
+    }
+
+    [Theory]
+    [InlineData("""{"typical_p":0}""")]
+    [InlineData("""{"typical_p":1e-100}""")]
+    [InlineData("""{"typical_p":-0.01}""")]
+    [InlineData("""{"typical_p":1.01}""")]
+    [InlineData("""{"typical_p":1e400}""")]
+    [InlineData("""{"typical_p":"0.5"}""")]
+    [InlineData("""{"typical_p":false}""")]
+    [InlineData("""{"Typical_p":0.5}""")]
+    [InlineData("""{"typical_p":0.5,"typical_p":0.75}""")]
+    public void Unsupported_typical_p_is_not_translated(string options)
+    {
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(Body(options, false), "local-model", false));
+        Assert.Contains("typical_p", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("""{"typical_p":null}""")]
+    [InlineData("{}")]
+    public void An_unspecified_typical_p_does_not_override_provider_default(string options)
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body(options, true), "local-model", true));
+        Assert.False(request.RootElement.TryGetProperty("typical_p", out _));
+    }
+
+    [Theory]
     [InlineData(false, -2.0, 2.0)]
     [InlineData(true, 2.0, -2.0)]
     [InlineData(false, -0.75, 0.6)]
@@ -56,6 +98,7 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.Contains("presence_penalty", options);
         Assert.Contains("top_k", options);
         Assert.Contains("min_p", options);
+        Assert.Contains("typical_p", options);
         Assert.Contains("repeat_penalty", options);
         Assert.Contains("repeat_last_n", options);
         Assert.DoesNotContain("num_ctx", options);
