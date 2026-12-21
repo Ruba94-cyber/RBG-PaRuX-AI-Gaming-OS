@@ -4983,19 +4983,22 @@ namespace PaRuX.Views
             }
         }
 
+        private long _runtimeManagerStatusRequest;
+        private bool CanReviewManagedRuntimeStatus() => IsLoaded && Visibility == Visibility.Visible
+            && _selectedSettingsCategory == "Models";
+
         private async Task RefreshRuntimeManagerStatusAsync()
         {
-            if (RuntimeManagerStatusText == null) return;
+            if (RuntimeManagerStatusText is not { } target || !CanReviewManagedRuntimeStatus()
+                || XamlRoot is not { } root) return;
+            long visit = ++_runtimeManagerStatusRequest;
+            bool IsCurrent() => visit == _runtimeManagerStatusRequest && CanReviewManagedRuntimeStatus()
+                && ReferenceEquals(XamlRoot, root) && ReferenceEquals(RuntimeManagerStatusText, target);
             try
             {
-                RuntimeManagerStatus status = await ModelRolesClient.Current.GetRuntimeStatusAsync(CancellationToken.None);
-                string gpu = status.GpuDetected ? status.VramTotalMib / 1024 + " GB VRAM detected" : "no capable GPU detected";
-                string active = status.ActiveRole != null
-                    ? "role \"" + status.ActiveRole + "\" loaded (" + (status.ActiveProfile ?? "unknown profile") + ")"
-                    : "no role currently loaded";
-                string text = "Runtime Manager: " + gpu + "; " + active
-                    + (status.GamingActive ? "; Gaming Mode active (loads blocked)" : string.Empty) + ".";
-
+                RuntimeManagerHardwareStatus status = await RuntimeManagerClient.Current.GetStatusAsync(CancellationToken.None);
+                if (!IsCurrent()) return;
+                string text = RuntimeHardwareAdvisorPresenter.BuildManagedLibraryStatus(status, UiText.IsItalian);
                 try
                 {
                     RuntimeDiagnosticsReport diagnostics = await ModelRolesClient.Current.GetRuntimeDiagnosticsAsync(CancellationToken.None);
@@ -5004,12 +5007,13 @@ namespace PaRuX.Views
                 }
                 catch (Exception ex) { Log.Write("GetRuntimeDiagnosticsAsync failed: " + ex.Message); }
 
-                RuntimeManagerStatusText.Text = text;
+                if (IsCurrent()) target.Text = text;
             }
             catch (Exception ex)
             {
                 Log.Write("RefreshRuntimeManagerStatusAsync failed: " + ex.Message);
-                RuntimeManagerStatusText.Text = T("Runtime Manager status unavailable: ", "Stato del Runtime Manager non disponibile: ") + ex.Message;
+                if (IsCurrent())
+                    target.Text = T("Runtime Manager status unavailable: ", "Stato del Runtime Manager non disponibile: ") + ex.Message;
             }
         }
 
@@ -5034,6 +5038,7 @@ namespace PaRuX.Views
         private void RetireRecommendedModelsRefresh()
         {
             _recommendedModelsRequest++;
+            _runtimeManagerStatusRequest++; // Both observations belong to the same visible Models category visit.
             CancellationTokenSource? pending = _recommendedModelsRefresh;
             _recommendedModelsRefresh = null;
             try { pending?.Cancel(); }

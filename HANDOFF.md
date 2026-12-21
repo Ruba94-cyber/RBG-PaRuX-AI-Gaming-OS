@@ -1,3 +1,9 @@
+## 2026-12-21 — Show admitted dedicated VRAM information in Managed Models
+
+The existing read-only Runtime Manager status now carries its strict selected-adapter hardware matches into Settings. Measured whole-adapter use is distinct from capacity, and shared/unknown/conflicting signals do not imply free or dedicated bytes. Old or retired async responses cannot affect a new Models view; existing actions/role/Gaming diagnostics are unchanged. Actual linked presenter/mapper/fit 177/177, eight extracted Settings callbacks vs prior 1/8, three syntax. Native Windows/driver/GPU probes and benchmarks: NOT RUN.
+
+Integration parent 43e4865e.
+
 ## 2026-12-21 — Explain a positively confirmed Guided Text quota refusal
 
 The authoritative existing sample raises only the pre-dispatch shared quota refusal. The exact existing route can return a bounded nonce/revision/current Internet witness; the whole attested response and same live review must agree. Legacy/unknown/stale replies remain unconfirmed, existing physical/per-file policy, permissions and queue behavior stay, and no new scan, download, or assertion about another job. Actual extracted server decision/routes and strict client: 41/41 vs 32/41 exact old. Ten sources parse; full Core suite, live provider, native WinUI and RTX: NOT RUN.

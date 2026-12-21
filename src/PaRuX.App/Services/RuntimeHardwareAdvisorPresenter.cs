@@ -51,6 +51,49 @@ internal static class RuntimeHardwareAdvisorPresenter
         return string.Join("\n", lines);
     }
 
+    // The managed library already reads the same status response as the rest of
+    // Settings. Attribute Windows usage only through the existing exact adapter gate.
+    internal static string BuildManagedLibraryStatus(RuntimeManagerHardwareStatus hardware, bool italian)
+    {
+        string T(string en, string it) => italian ? it : en;
+        var snapshot = new ResourceSnapshot();
+        var inventory = ResourceHardwareSnapshotMapper.CompleteDxgiInventory(hardware);
+        ResourceHardwareSnapshotMapper.Apply(snapshot, hardware);
+        if (inventory?.All(adapter => adapter.IsSoftware) == true
+            && (hardware.VramTotalMib > 0 || hardware.AcceleratorProfile?.GpuPresent == true
+                || hardware.AcceleratorProfile?.Vendor == "nvidia-legacy"))
+            snapshot.GpuInventoryConflict = true;
+        string gpu = ResourceHardwareSnapshotMapper.DescribeGpu(snapshot, italian);
+        if (!snapshot.GpuInventoryConflict
+            && hardware.AcceleratorProfile is { InventorySource: "dxgi", Backend: "text-vulkan", Vendor: "amd" or "intel" } profile)
+        {
+            if (ResourceHardwareSnapshotMapper.MatchSelectedWindowsVulkanAdapter(inventory, profile) is null)
+                gpu = T("Selected Vulkan adapter and its memory are not confirmed by the current inventory",
+                    "L’inventario attuale non conferma l’adattatore Vulkan selezionato e la sua memoria");
+            else if (ResourceHardwareSnapshotMapper.MatchesSelectedDiscreteWindowsAdapter(inventory, profile))
+            {
+                if (ResourceHardwareSnapshotMapper.ReadSelectedWindowsDedicatedUsage(hardware, inventory) is int used)
+                {
+                    string amount = used.ToString("N0", CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US"));
+                    gpu += T($" · {amount} MiB in use across the adapter (last Core sample, not the text model’s allocation)",
+                        $" · {amount} MiB in uso sull’adattatore (ultimo campione Core, non l’allocazione del modello di testo)");
+                }
+                else gpu += T(" · dedicated VRAM use not measured for this status", " · uso della VRAM dedicata non misurato per questo stato");
+            }
+            else if (!profile.SharedMemoryPrimary)
+                gpu = T("An independent dedicated-memory pool is not confirmed for the selected Vulkan adapter",
+                    "Non è confermata una riserva di memoria dedicata indipendente per l’adattatore Vulkan selezionato");
+        }
+
+        string active = hardware.ActiveRole is { Length: > 0 } role
+            ? T($"role “{role}” loaded ({hardware.ActiveProfile ?? "unknown profile"})",
+                $"ruolo «{role}» caricato ({hardware.ActiveProfile ?? "profilo sconosciuto"})")
+            : T("no role currently loaded", "nessun ruolo caricato");
+        return T("Runtime Manager: ", "Gestione runtime: ") + gpu + "; " + active
+            + (hardware.GamingActive ? T("; Gaming Mode active (loads blocked)", "; Modalità gioco attiva (caricamenti bloccati)") : string.Empty)
+            + ".";
+    }
+
     internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark, bool italian)
         => Build(hardware, savedBenchmark, italian, DateTime.UtcNow);
 
