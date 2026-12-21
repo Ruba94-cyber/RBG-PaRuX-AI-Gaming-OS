@@ -1,3 +1,9 @@
+## 2026-12-21 — Change requested roles across a reviewed unsent workflow range
+
+Portable checks passed 153/153, including 136 inherited baseline cases, 15 new typed authoring cases and two exact extracted EN/IT callbacks. Three C# files parsed. Stale or unsupported scope refuses without changes; no workflow save, model dispatch, authorization or native WinUI action ran.
+
+Integration parent ba47170e.
+
 ## 2026-12-21 — Recheck CUDA upgrade advice against the actual observed driver
 
 Portable checks passed 17/17 versus 3/17 on the exact prior. Two permanent source-linked xUnit cases show that revisiting the same cached options selects the earlier compatible offer or none, with exactly one existing catalogue fetch. No extra Blackwell policy, downloads, installation, AWS or native Windows and GPU checks were run. BIC-16 stays P0 PARTIAL.

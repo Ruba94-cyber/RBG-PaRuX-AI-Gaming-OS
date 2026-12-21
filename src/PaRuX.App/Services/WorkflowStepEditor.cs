@@ -111,6 +111,84 @@ internal static class WorkflowStepEditor
         return string.IsNullOrEmpty(title) ? number : number + ": " + title;
     }
 
+    internal static IReadOnlyList<string> EditableDraftRoles { get; } =
+        Array.AsReadOnly(new[] { "planner", "research", "documentation", "review", "coding", "testing" });
+
+    private static bool IsEditableDraftRole(string? role) =>
+        role is null || EditableDraftRoles.Contains(role, StringComparer.Ordinal);
+
+    internal sealed record DraftRoleRow(int Index, string? Before);
+
+    internal static ReviewedDraftRoleRange? ReviewDraftRoleRange(IReadOnlyList<WorkflowStepTemplate> steps,
+        int first, int last, string? role, long epoch)
+    {
+        if (first < 0 || last < first || last >= steps.Count || !IsEditableDraftRole(role)
+            || !HasCanonicalEdges(steps))
+            return null;
+        var selected = Enumerable.Range(first, last - first + 1).Select(index =>
+            new DraftRoleRow(index, steps[index].Role)).ToArray();
+        if (selected.Any(row => !IsEditableDraftRole(row.Before))) return null;
+        var changed = selected.Where(row => row.Before != role).ToArray();
+        return changed.Length == 0 ? null : new(steps, selected, changed, role, epoch);
+    }
+
+    internal sealed class ReviewedDraftRoleRange
+    {
+        private readonly ReconnectDraftEdges _graph;
+        private readonly DraftRoleRow[] _selected;
+        private readonly long _epoch;
+        private bool _applied;
+        internal IReadOnlyList<DraftRoleRow> Changes { get; }
+        internal string? Role { get; }
+
+        internal ReviewedDraftRoleRange(IReadOnlyList<WorkflowStepTemplate> steps, DraftRoleRow[] selected,
+            DraftRoleRow[] changes, string? role, long epoch)
+        {
+            _graph = new(steps);
+            _selected = selected;
+            Changes = Array.AsReadOnly(changes);
+            Role = role;
+            _epoch = epoch;
+        }
+
+        internal DraftRoleUndo? TryApply(IReadOnlyList<WorkflowStepTemplate> steps, bool ownsEditor, long epoch)
+        {
+            if (_applied || !ownsEditor || _epoch != epoch || !_graph.Matches(steps)
+                || _selected.Any(row => steps[row.Index].Role != row.Before)) return null;
+            foreach (var row in Changes) steps[row.Index].Role = Role;
+            _applied = true;
+            return new(steps, Changes, Role);
+        }
+    }
+
+    internal sealed class DraftRoleUndo
+    {
+        private readonly WorkflowStepTemplate[] _cards;
+        private readonly IReadOnlyList<DraftRoleRow> _rows;
+        private readonly string? _appliedRole;
+        private bool _restored;
+        internal int FirstChanged => _rows[0].Index;
+
+        internal DraftRoleUndo(IReadOnlyList<WorkflowStepTemplate> steps, IReadOnlyList<DraftRoleRow> rows, string? appliedRole)
+        {
+            _cards = steps.ToArray();
+            _rows = rows;
+            _appliedRole = appliedRole;
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) => !_restored
+            && steps.SequenceEqual(_cards, ReferenceEqualityComparer.Instance)
+            && _rows.All(row => steps[row.Index].Role == _appliedRole);
+
+        internal bool TryUndo(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            foreach (var row in _rows) steps[row.Index].Role = row.Before;
+            _restored = true;
+            return true;
+        }
+    }
+
     // A role is the draft's request, not a resolved provider or model.
     internal static string? ReviewDraftRoles(IReadOnlyList<WorkflowStepTemplate> steps, bool italian)
     {

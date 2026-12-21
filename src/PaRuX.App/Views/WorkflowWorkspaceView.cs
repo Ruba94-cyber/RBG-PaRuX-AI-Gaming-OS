@@ -2308,6 +2308,19 @@ namespace PaRuX.Views
                 undoJoinedInputs.Visibility = lastJoinedInputChange is null ? Visibility.Collapsed : Visibility.Visible;
             }
             var rangeActions = new StackPanel();
+            WorkflowStepEditor.DraftRoleUndo? lastRangeRole = null;
+            var undoRangeRole = new Button
+            {
+                Content = new TextBlock { Text = T("Undo requested role changes", "Annulla modifiche ai ruoli richiesti"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoRangeRole, "Workflows_RangeRole_Undo");
+            void UpdateRangeRoleUndo()
+            {
+                if (lastRangeRole is { } ticket && !ticket.CanUndo(steps)) lastRangeRole = null;
+                undoRangeRole.IsEnabled = lastRangeRole is not null;
+                undoRangeRole.Visibility = lastRangeRole is null ? Visibility.Collapsed : Visibility.Visible;
+            }
             var finderQuery = new TextBox
             {
                 Header = T("Step title or #number", "Titolo o #numero del passaggio"),
@@ -2501,6 +2514,18 @@ namespace PaRuX.Views
                 finderStatus.Text = string.Empty;
                 draftTargets.Clear();
                 rangeActions.Children.Clear();
+                UpdateRangeRoleUndo();
+                Action? invalidateRangeRoleReview = null;
+                if (!rangeVisitRetired && steps.Count >= 2)
+                    rangeActions.Children.Add(BuildDraftRoleRangeEditor(steps,
+                        () => RangeVisitCurrent() && rendered == editorRender, () => reconnectDraftEpoch,
+                        ticket =>
+                        {
+                            lastRangeRole = ticket;
+                            error.Text = T("Requested roles changed in this draft. Nothing was saved or run.",
+                                "Ruoli richiesti modificati nella bozza. Nulla è stato salvato o eseguito.");
+                            RenderSteps(ticket.FirstChanged, focusGoal: true);
+                        }, out invalidateRangeRoleReview));
                 lastJoinedInputChange = null;
                 UpdateJoinedInputsUndo();
                 lastRangeCopy = null;
@@ -2808,7 +2833,9 @@ namespace PaRuX.Views
                 {
                     reconnectDraftEpoch++;
                     invalidateReviewedJoin?.Invoke();
+                    invalidateRangeRoleReview?.Invoke();
                     UpdateJoinedInputsUndo();
+                    UpdateRangeRoleUndo();
                 }
                 if (!rangeVisitRetired && (steps.Count >= 3 || (steps.Count >= 2 && remaining >= 1)))
                 {
@@ -3140,7 +3167,7 @@ namespace PaRuX.Views
                     var defaultRole = new ComboBoxItem { Content = T("Default role", "Ruolo predefinito") };
                     role.Items.Add(defaultRole);
                     ComboBoxItem selectedRole = defaultRole;
-                    foreach (string value in new[] { "planner", "research", "documentation", "review", "coding", "testing" })
+                    foreach (string value in WorkflowStepEditor.EditableDraftRoles)
                     {
                         var option = new ComboBoxItem { Content = value, Tag = value };
                         role.Items.Add(option);
@@ -4186,6 +4213,21 @@ namespace PaRuX.Views
                     "L’intervallo rimosso è stato ripristinato nella bozza.");
                 RenderSteps(removed.OriginalPosition, focusGoal: true);
             };
+            undoRangeRole.Click += (_, _) =>
+            {
+                if (!RangeVisitCurrent() || !undoRangeRole.IsLoaded || lastRangeRole is not { } ticket) return;
+                lastRangeRole = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateRangeRoleUndo();
+                    error.Text = T("The draft roles or cards changed. No roles were restored.",
+                        "I ruoli o i passaggi della bozza sono cambiati. Nessun ruolo è stato ripristinato.");
+                    return;
+                }
+                error.Text = T("Previous requested roles restored in this draft.",
+                    "Ruoli richiesti precedenti ripristinati nella bozza.");
+                RenderSteps(ticket.FirstChanged, focusGoal: true);
+            };
             undoRangeMove.Click += (_, _) =>
             {
                 if (!RangeVisitCurrent() || lastRangeMove is not { } ticket) return;
@@ -4301,6 +4343,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoBlank);
             panel.Children.Add(rangeActions);
             panel.Children.Add(undoRangeCopy);
+            panel.Children.Add(undoRangeRole);
             panel.Children.Add(undoRangeMove);
             panel.Children.Add(undoRangeRemove);
             RenderSteps();
@@ -5099,6 +5142,100 @@ namespace PaRuX.Views
                 await RefreshAsync();
             }
             catch (Exception ex) { _status.Text = T("Workflow delete failed: ", "Eliminazione del workflow non riuscita: ") + ex.Message; }
+        }
+
+        private static Expander BuildDraftRoleRangeEditor(List<WorkflowStepTemplate> steps, Func<bool> ownsVisit,
+            Func<long> editEpoch, Action<WorkflowStepEditor.DraftRoleUndo> accept, out Action invalidate)
+        {
+            var first = new ComboBox { Header = T("First step", "Primo passaggio") };
+            var last = new ComboBox { Header = T("Last step", "Ultimo passaggio") };
+            var role = new ComboBox { Header = T("Requested agent role", "Ruolo agente richiesto") };
+            var review = new Button { Content = T("Review role changes", "Rivedi modifiche ai ruoli") };
+            var apply = new Button { Content = T("Apply reviewed roles", "Applica i ruoli verificati"), IsEnabled = false };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var preview = new TextBox
+            {
+                Header = T("Changed steps (current role → requested role)", "Passaggi modificati (ruolo attuale → ruolo richiesto)"),
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 155,
+                Visibility = Visibility.Collapsed
+            };
+            var editor = new Expander
+            {
+                Header = T("Change requested role for a draft range", "Cambia il ruolo richiesto per un intervallo della bozza"),
+                Content = new StackPanel { Spacing = 6, Children = { first, last, role, review, status, preview, apply } }
+            };
+            AutomationProperties.SetAutomationId(first, "Workflows_RangeRole_First");
+            AutomationProperties.SetAutomationId(last, "Workflows_RangeRole_Last");
+            AutomationProperties.SetAutomationId(role, "Workflows_RangeRole_Role");
+            AutomationProperties.SetAutomationId(review, "Workflows_RangeRole_Review");
+            AutomationProperties.SetAutomationId(preview, "Workflows_RangeRole_Preview");
+            AutomationProperties.SetAutomationId(apply, "Workflows_RangeRole_Apply");
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            string RoleLabel(string? value) => value ?? T("Default role", "Ruolo predefinito");
+            role.Items.Add(new ComboBoxItem { Content = RoleLabel(null) });
+            foreach (string value in WorkflowStepEditor.EditableDraftRoles)
+                role.Items.Add(new ComboBoxItem { Content = value, Tag = value });
+            for (int i = 1; i <= steps.Count; i++) first.Items.Add(i);
+
+            (int First, int Last, ComboBoxItem Option, WorkflowStepEditor.ReviewedDraftRoleRange Value)? pending = null;
+            bool detached = false;
+            bool Owns() => !detached && ownsVisit() && editor.IsExpanded;
+            void Clear()
+            {
+                pending = null;
+                preview.Text = string.Empty;
+                preview.Visibility = Visibility.Collapsed;
+                status.Text = string.Empty;
+                apply.IsEnabled = false;
+            }
+            invalidate = Clear;
+            first.SelectionChanged += (_, _) =>
+            {
+                Clear();
+                last.SelectedIndex = -1;
+                last.Items.Clear();
+                if (Owns() && first.SelectedItem is int from)
+                    for (int end = from; end <= steps.Count; end++) last.Items.Add(end);
+            };
+            last.SelectionChanged += (_, _) => Clear();
+            role.SelectionChanged += (_, _) => Clear();
+            editor.Collapsed += (_, _) => Clear();
+            editor.Unloaded += (_, _) => { detached = true; Clear(); };
+            review.Click += (_, _) =>
+            {
+                if (!Owns()) return;
+                Clear();
+                if (first.SelectedItem is not int from || last.SelectedItem is not int to
+                    || role.SelectedItem is not ComboBoxItem option || !role.Items.Contains(option)) return;
+                if (WorkflowStepEditor.ReviewDraftRoleRange(steps, from - 1, to - 1, option.Tag as string, editEpoch()) is not { } exact)
+                {
+                    status.Text = T("There are no reviewed role changes. Check the range, dependencies and existing roles.",
+                        "Nessuna modifica ai ruoli da verificare. Controlla l’intervallo, le dipendenze e i ruoli esistenti.");
+                    return;
+                }
+                pending = (from, to, option, exact);
+                preview.Text = string.Join("\n", exact.Changes.Select(row =>
+                    T("Step ", "Passaggio ") + (row.Index + 1) + ": " + RoleLabel(row.Before) + " → " + RoleLabel(exact.Role)));
+                preview.Visibility = Visibility.Visible;
+                status.Text = T("Requested roles only. No model will be selected and nothing will be saved or run.",
+                    "Solo ruoli richiesti. Non verrà scelto alcun modello, né salvato o eseguito alcunché.");
+                apply.IsEnabled = true;
+            };
+            apply.Click += (_, _) =>
+            {
+                if (!Owns() || !apply.IsEnabled || pending is not { } exact
+                    || !Equals(first.SelectedItem, exact.First) || !Equals(last.SelectedItem, exact.Last)
+                    || !ReferenceEquals(role.SelectedItem, exact.Option)) return;
+                Clear();
+                if (exact.Value.TryApply(steps, Owns(), editEpoch()) is not { } ticket)
+                {
+                    status.Text = T("The draft changed. Review the range again; no roles were changed.",
+                        "La bozza è cambiata. Rivedi l’intervallo: nessun ruolo è stato modificato.");
+                    return;
+                }
+                accept(ticket);
+            };
+            return editor;
         }
 
         private static Expander BuildRangeCopyEditor(List<WorkflowStepTemplate> steps, int remaining,
