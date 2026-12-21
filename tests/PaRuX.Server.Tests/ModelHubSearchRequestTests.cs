@@ -204,7 +204,14 @@ public sealed class ModelHubSearchRequestTests
         Assert.Contains("ReferenceEquals(_mediaSearchResultPanel, panel)", render);
         Assert.Contains("ReferenceEquals(_mediaSearchResults, search)", render);
         Assert.Contains("null, IsCurrent", render);
-        Assert.Contains("DownloadMediaCheckpointAsync(download, get, isSearchCurrent)", media);
+        string owns = Between(media, "bool OwnsListing() =>", "panel.Children.Add(new TextBlock");
+        Assert.Contains("isSearchCurrent?.Invoke() != false", owns);
+        string click = Between(media, "get.Click += async", "buttons.Children.Add(get);");
+        Assert.Contains("if (!OwnsListing()) return;", click);
+        Assert.Contains("long reviewedEpoch = _mediaSelectionEpoch;", click);
+        Assert.Contains("int reviewedGeneration = _refreshGeneration;", click);
+        Assert.Contains("DownloadMediaCheckpointAsync(download, get, () => OwnsListing()", click);
+        Assert.Contains("_mediaSelectionEpoch == reviewedEpoch && _refreshGeneration == reviewedGeneration", click);
         string dispatch = Between(hub, "private async Task DownloadMediaCheckpointAsync", "private async Task ActivateMediaCheckpointAsync");
         int callback = dispatch.IndexOf("async Task StartPinnedDownload", StringComparison.Ordinal);
         int start = dispatch.IndexOf("await ModelDownloadClient.Current.StartDownloadAsync", StringComparison.Ordinal);
@@ -274,13 +281,17 @@ public sealed class ModelHubSearchRequestTests
         Assert.DoesNotContain("SearchAsync(", edit);
         Assert.Contains("_discoverOnline.VisibleResults(_discoverSearch.Text", discover);
         Assert.Contains("SearchAsync(lease.Query, 24, ct)", discover);
-        Assert.Contains("if (!internetOn || !OwnsQuery())", discover);
+        string query = Between(discover, "bool? internetOn = await ReadDiscoverInternetAsync(ct);", "result =>");
+        int exactGuard = query.IndexOf("if (internetOn != true || !OwnsQuery()) return", StringComparison.Ordinal);
+        Assert.True(exactGuard >= 0);
+        Assert.True(query.IndexOf("SearchAsync(lease.Query, 24, ct)", StringComparison.Ordinal) > exactGuard);
         Assert.Contains("RetireDiscoverOnlineSearch(endVisit: true);", tabs);
         Assert.Contains("RetireDiscoverOnlineSearch(endVisit: true);", Between(hub, "public void OnHidden", "public async void OnShown"));
         Assert.Contains("if (entry.Online && entry.Id.StartsWith(\"hf:\", StringComparison.Ordinal))", discover);
         Assert.Contains("ChooseRecommendedFileAsync(model, stillOwnsSource)", discover);
         Assert.Contains("stillOwnsSource?.Invoke() != false", hub);
-        Assert.Contains("ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent)", hub);
+        string review = Between(hub, "private async Task ChooseRecommendedFileAsync", "private async Task ChooseFileAsync");
+        Assert.Matches(@"await ChooseQuantChoiceAsync\((?<set>[a-zA-Z]+)\.RepoId, \k<set>\.Choice, recommendation, RecommendationIsCurrent\)", review);
     }
 
     private static string Between(string text, string first, string after)

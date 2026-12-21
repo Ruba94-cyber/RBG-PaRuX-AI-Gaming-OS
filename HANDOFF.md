@@ -1,3 +1,9 @@
+## 2026-12-21 — Align stale Model Hub search contracts with existing ownership checks
+
+Test-only change. The two stale assertions fail on both exact previously published and proposed production sources; the independently adapted suite is 15/15 against each, asserting actual current nullable-online/same-query, selected Media generation/lifetime and unchanged selector/consent guards. No product behavior changed; native test: NOT RUN.
+
+Integration parent bad4ab8d.
+
 ## 2026-12-21 — Reuse one exact saved storyboard still in another scene
 
 The exact numbered command only opens a default-cancel image review. Confirmation persists one attachment-free source association with the same original pin/board/lifecycle and direct completed source plus unused target revision, no chain or generic pin fallback. SQLite refuses stale/replaced/different pins, competing work and newer target; later explicit Animate alone can revalidate exact PNG and initiate the existing path. Portable actual-source replay: 145/145, including eight actual SQLite controls. Native WinUI, Windows file handles, image/video inference and rendering: NOT RUN.
