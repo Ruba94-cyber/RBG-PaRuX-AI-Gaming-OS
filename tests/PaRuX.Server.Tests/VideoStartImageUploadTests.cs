@@ -71,8 +71,8 @@ public sealed class VideoStartImageUploadTests
         int panelEnd = view.IndexOf("private async Task SetVideoStartImageAsync(", StringComparison.Ordinal);
         Assert.True(panelStart >= 0 && panelEnd > panelStart);
         string panel = view[panelStart..panelEnd];
-        Assert.Contains("_videoWidth.ValueChanged += (_, _) => RenderVideoStartImageAspect();", panel, StringComparison.Ordinal);
-        Assert.Contains("_videoHeight.ValueChanged += (_, _) => RenderVideoStartImageAspect();", panel, StringComparison.Ordinal);
+        Assert.Contains("_videoWidth.ValueChanged += (_, _) => { ++_videoDraftRevision; RenderVideoStartImageAspect(); }", panel, StringComparison.Ordinal);
+        Assert.Contains("_videoHeight.ValueChanged += (_, _) => { ++_videoDraftRevision; RenderVideoStartImageAspect(); }", panel, StringComparison.Ordinal);
 
         int clickStart = panel.IndexOf("chooseStart.Click += async", StringComparison.Ordinal);
         int clearStart = panel.IndexOf("var clearStart", StringComparison.Ordinal);

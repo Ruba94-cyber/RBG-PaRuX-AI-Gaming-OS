@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair the inherited Create dimension callback contract
+
+The test now covers the already existing exact callbacks, including their draft revision advance. Both old assertions failed on unmodified source at 6484ce7 and both pass with the corrected assertions. No production code change; native tests: NOT RUN.
+
+Integration parent 4b511a07.
+
 ## 2026-12-21 — Require the exact reviewed MSI pair in opted-in lifecycle acceptance
 
 The new explicit PinLifecycleInputs switch compares held observations with independent reviewed pins before upgrade metadata or lifecycle state, then carries the exact expected bytes into the existing install, downgrade, repair, uninstall and final input rechecks. Existing inspect-only behavior, guarded native entrypoints and evidence schema are unchanged. Focused source/CLI/PSI: 35 checks; inherited evidence, repair and 18 pair checks passed; payload: 66/66. No production installer, WinUI, elevated/native lifecycle, signing or publishing was run.
