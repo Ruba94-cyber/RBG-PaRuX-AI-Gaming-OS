@@ -6,6 +6,7 @@ param(
     [switch]$VerifyRepair,
     [switch]$InspectUpgradePair,
     [switch]$PinsOnly,
+    [switch]$PinLifecycleInputs,
     [string]$ExpectedCurrentSha256,
     [string]$ExpectedCurrentSizeBytes,
     [string]$ExpectedPreviousSha256,
@@ -54,8 +55,9 @@ function Get-MsiHeldInputEvidence([IO.Stream]$Stream) {
     }
 }
 
-function Get-MsiInputEvidence([string]$Path) {
-    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+function Get-MsiInputEvidence([string]$Path, [switch]$RequireExactLocal) {
+    $file = if ($RequireExactLocal) { Get-PlainMsiInspectionFile $Path ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) }
+        else { Get-Item -LiteralPath $Path -ErrorAction Stop }
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Use an ordinary local MSI file, not a linked installer.'
     }
@@ -63,11 +65,15 @@ function Get-MsiInputEvidence([string]$Path) {
     try { Get-MsiHeldInputEvidence $stream } finally { $stream.Dispose() }
 }
 
-function Assert-MsiInputEvidence([string]$Path, $Expected) {
-    $actual = Get-MsiInputEvidence $Path
-    if ($actual.sizeBytes -ne $Expected.sizeBytes -or $actual.sha256 -cne $Expected.sha256) {
-        throw 'An MSI input changed during acceptance. Do not use this run as candidate evidence.'
+function Assert-MsiMeasuredInput($Actual, $Expected) {
+    if ($Actual.sizeBytes -ne $Expected.sizeBytes -or $Actual.sha256 -cne $Expected.sha256) {
+        throw 'An MSI input changed or did not match the reviewed pin during acceptance. Do not use this run as candidate evidence.'
     }
+}
+
+function Assert-MsiInputEvidence([string]$Path, $Expected) {
+    $exactLocal = $Expected -is [Collections.IDictionary] -and $Expected.Contains('requireExactLocal')
+    Assert-MsiMeasuredInput (Get-MsiInputEvidence $Path -RequireExactLocal:$exactLocal) $Expected
 }
 
 function ConvertTo-MsiProductVersion([string]$Value) {
@@ -121,6 +127,34 @@ function Read-MsiInspectionPin([string]$Sha256, [string]$SizeBytes) {
     [long]$length = $SizeBytes
     if ($length -gt 32GB) { return $null }
     return @{ sizeBytes = $length; sha256 = $Sha256 }
+}
+
+function Resolve-MsiLifecyclePins([bool]$Enabled, [bool]$HasPrevious, [bool]$PinsOnly, $Parameters) {
+    $pinNames = @('ExpectedCurrentSha256', 'ExpectedCurrentSizeBytes', 'ExpectedPreviousSha256', 'ExpectedPreviousSizeBytes')
+    if ($PinsOnly -or $Parameters.ContainsKey('PinsOnly')) {
+        throw 'MSI PinsOnly requires the explicit read-only mode.'
+    }
+    if (-not $Enabled) {
+        if (@($pinNames | Where-Object { $Parameters.ContainsKey($_) }).Count -ne 0) {
+            throw 'Lifecycle pins require explicit PinLifecycleInputs.'
+        }
+        return $null
+    }
+
+    $candidate = Read-MsiInspectionPin $Parameters['ExpectedCurrentSha256'] $Parameters['ExpectedCurrentSizeBytes']
+    if ($null -eq $candidate) { throw 'A reviewed current MSI SHA-256 and length are required.' }
+    $previous = $null
+    if ($HasPrevious) {
+        $previous = Read-MsiInspectionPin $Parameters['ExpectedPreviousSha256'] $Parameters['ExpectedPreviousSizeBytes']
+        if ($null -eq $previous -or $previous.sha256 -ceq $candidate.sha256) {
+            throw 'A distinct reviewed previous MSI SHA-256 and length are required for upgrade.'
+        }
+        $previous.requireExactLocal = $true
+    } elseif ($Parameters.ContainsKey('ExpectedPreviousSha256') -or $Parameters.ContainsKey('ExpectedPreviousSizeBytes')) {
+        throw 'A clean lifecycle run cannot consume previous MSI pins.'
+    }
+    $candidate.requireExactLocal = $true
+    return @{ current = $candidate; previous = $previous }
 }
 
 function Get-PlainMsiInspectionFile([string]$Path, [bool]$Windows) {
@@ -234,10 +268,9 @@ if ($InspectUpgradePair) {
     if ($report.pinValidation -cne 'PASS' -or (!$PinsOnly -and $report.upgradePairValidation -cne 'PASS')) { exit 1 }
     return
 }
-if (@($PSBoundParameters.Keys | Where-Object { $_ -in $inspectionParameters }).Count -ne 0) {
-    throw 'MSI pin and inspection controls require the explicit read-only mode.'
-}
 if ([string]::IsNullOrWhiteSpace($CurrentMsi)) { throw 'An explicit current MSI is required.' }
+$hasPrevious = -not [string]::IsNullOrWhiteSpace($PreviousMsi)
+$lifecyclePins = Resolve-MsiLifecyclePins ([bool]$PinLifecycleInputs) $hasPrevious ([bool]$PinsOnly) $PSBoundParameters
 
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs/require-native-windows-amd64.ps1')
 Assert-PaRuXNativeWindowsAmd64
@@ -249,21 +282,35 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "Run this acceptance harness from an elevated PowerShell. The PaRuX MSI is per-machine."
 }
 
-$CurrentMsi = [IO.Path]::GetFullPath($CurrentMsi)
-if (-not (Test-Path -LiteralPath $CurrentMsi -PathType Leaf)) { throw "Current MSI not found: $CurrentMsi" }
-if ([IO.Path]::GetExtension($CurrentMsi) -ne ".msi") { throw "CurrentMsi must be an .msi file." }
+$repoRoot = Split-Path -Parent $PSScriptRoot
+if ($PinLifecycleInputs) {
+    . (Join-Path $repoRoot 'tools/validation-runs/corporate-local-package-path.ps1')
+    $CurrentMsi = (Get-PlainMsiInspectionFile $CurrentMsi $true).FullName
+    if ($hasPrevious) {
+        $PreviousMsi = (Get-PlainMsiInspectionFile $PreviousMsi $true).FullName
+        if ([string]::Equals($CurrentMsi, $PreviousMsi, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The candidate and baseline must be distinct files.'
+        }
+    }
+} else {
+    $CurrentMsi = [IO.Path]::GetFullPath($CurrentMsi)
+    if (-not (Test-Path -LiteralPath $CurrentMsi -PathType Leaf)) { throw "Current MSI not found: $CurrentMsi" }
+    if ([IO.Path]::GetExtension($CurrentMsi) -ne ".msi") { throw "CurrentMsi must be an .msi file." }
 
-if (-not [string]::IsNullOrWhiteSpace($PreviousMsi)) {
-    $PreviousMsi = [IO.Path]::GetFullPath($PreviousMsi)
-    if (-not (Test-Path -LiteralPath $PreviousMsi -PathType Leaf)) { throw "Previous MSI not found: $PreviousMsi" }
-    if ([IO.Path]::GetExtension($PreviousMsi) -ne ".msi") { throw "PreviousMsi must be an .msi file." }
+    if ($hasPrevious) {
+        $PreviousMsi = [IO.Path]::GetFullPath($PreviousMsi)
+        if (-not (Test-Path -LiteralPath $PreviousMsi -PathType Leaf)) { throw "Previous MSI not found: $PreviousMsi" }
+        if ([IO.Path]::GetExtension($PreviousMsi) -ne ".msi") { throw "PreviousMsi must be an .msi file." }
+    }
 }
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$hasPrevious = -not [string]::IsNullOrWhiteSpace($PreviousMsi)
 $upgradePair = $null
-$currentInput = Get-MsiInputEvidence $CurrentMsi
-$previousInput = if ($hasPrevious) { Get-MsiInputEvidence $PreviousMsi } else { $null }
+$currentInput = Get-MsiInputEvidence $CurrentMsi -RequireExactLocal:$PinLifecycleInputs
+if ($PinLifecycleInputs) { Assert-MsiMeasuredInput $currentInput $lifecyclePins.current }
+$previousInput = if ($hasPrevious) { Get-MsiInputEvidence $PreviousMsi -RequireExactLocal:$PinLifecycleInputs } else { $null }
+if ($PinLifecycleInputs -and $hasPrevious) { Assert-MsiMeasuredInput $previousInput $lifecyclePins.previous }
+$currentBound = if ($PinLifecycleInputs) { $lifecyclePins.current } else { $currentInput }
+$previousBound = if ($PinLifecycleInputs) { $lifecyclePins.previous } else { $previousInput }
 if ($hasPrevious) {
     if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
         Add-Type -Path (Join-Path $repoRoot 'tools/validation-runs/msi-readonly-properties.cs')
@@ -505,20 +552,20 @@ try {
     if ($hasPrevious) {
         $msiResult.previousInstall = 'FAIL'
         Write-Host "=== Install previous MSI ==="
-        Invoke-CheckedMsi $PreviousMsi $msiResult.previousInput /i "01-install-previous" | Out-Null
+        Invoke-CheckedMsi $PreviousMsi $previousBound /i "01-install-previous" | Out-Null
         # Older accepted MSI baselines may predate the protected Update Helper.
         Assert-Installed $false
         $msiResult.previousInstall = 'PASS'
 
         $msiResult.upgrade = 'FAIL'
         Write-Host "=== Major upgrade to current MSI ==="
-        Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /i "02-major-upgrade" | Out-Null
+        Invoke-CheckedMsi $CurrentMsi $currentBound /i "02-major-upgrade" | Out-Null
         Assert-Installed
 
         $msiResult.upgrade = 'PASS'
         $msiResult.downgradeGuard = 'FAIL'
         Write-Host "=== Prove downgrade is blocked ==="
-        $downgradeCode = Invoke-CheckedMsi $PreviousMsi $msiResult.previousInput /i "03-downgrade-must-fail" $false
+        $downgradeCode = Invoke-CheckedMsi $PreviousMsi $previousBound /i "03-downgrade-must-fail" $false
         if (-not (Test-MsiDowngradeEvidence $downgradeCode (Join-Path $logRoot '03-downgrade-must-fail.log'))) {
             throw 'The downgrade command failed without evidence that PaRuX rejected the older version.'
         }
@@ -528,14 +575,14 @@ try {
     } else {
         $msiResult.cleanInstall = 'FAIL'
         Write-Host "=== Clean install current MSI ==="
-        Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /i "01-clean-install" | Out-Null
+        Invoke-CheckedMsi $CurrentMsi $currentBound /i "01-clean-install" | Out-Null
         Assert-Installed
         $msiResult.cleanInstall = 'PASS'
     }
 
     if ($VerifyRepair) {
         Write-Host "=== Repair missing installed CLI using the current MSI ==="
-        $repair = Invoke-MsiMissingCliRepair $CurrentMsi $msiResult.currentInput $cliExe
+        $repair = Invoke-MsiMissingCliRepair $CurrentMsi $currentBound $cliExe
         # Bind the exact pre-probe identity in the lifecycle bytes, separately
         # from the restored-file identity that will appear in the sidecar.
         $msiResult.repairBeforeFile = $repair.Before
@@ -544,16 +591,16 @@ try {
 
     $msiResult.uninstall = 'FAIL'
     Write-Host "=== Uninstall current MSI ==="
-    Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /x "04-uninstall" | Out-Null
+    Invoke-CheckedMsi $CurrentMsi $currentBound /x "04-uninstall" | Out-Null
     Assert-Uninstalled
 
     Write-Host ""
     $msiResult.uninstall = 'PASS'
     $msiResult.statePreservation = 'PASS'
     $msiResult.inputRecheck = 'FAIL'
-    Assert-MsiInputEvidence $CurrentMsi $msiResult.currentInput
+    Assert-MsiInputEvidence $CurrentMsi $currentBound
     if ($hasPrevious) {
-        Assert-MsiInputEvidence $PreviousMsi $msiResult.previousInput
+        Assert-MsiInputEvidence $PreviousMsi $previousBound
     }
     $msiResult.inputRecheck = 'PASS'
     $msiResult.rebootCheck = 'PASS'

@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiHeldInputEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents', 'Invoke-MsiMissingCliRepair', 'New-MsiRepairObservation', 'Read-MsiInspectionPin', 'Get-PlainMsiInspectionFile', 'Assert-MsiInspectionInputsUnchanged', 'Invoke-MsiPinnedPairInspection')) {
+foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiHeldInputEvidence', 'Get-MsiInputEvidence', 'Assert-MsiMeasuredInput', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Test-MsiAvailablePayloadMetadata', 'Assert-OrdinaryMsiPayloadParents', 'Invoke-MsiMissingCliRepair', 'New-MsiRepairObservation', 'Read-MsiInspectionPin', 'Get-PlainMsiInspectionFile', 'Assert-MsiInspectionInputsUnchanged', 'Invoke-MsiPinnedPairInspection')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name

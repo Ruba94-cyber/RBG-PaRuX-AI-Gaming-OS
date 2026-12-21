@@ -1,3 +1,9 @@
+## 2026-12-21 — Require the exact reviewed MSI pair in opted-in lifecycle acceptance
+
+The new explicit PinLifecycleInputs switch compares held observations with independent reviewed pins before upgrade metadata or lifecycle state, then carries the exact expected bytes into the existing install, downgrade, repair, uninstall and final input rechecks. Existing inspect-only behavior, guarded native entrypoints and evidence schema are unchanged. Focused source/CLI/PSI: 35 checks; inherited evidence, repair and 18 pair checks passed; payload: 66/66. No production installer, WinUI, elevated/native lifecycle, signing or publishing was run.
+
+Integration parent 7aa2511d.
+
 ## 2026-12-21 — Prepare the draft Windows candidate plan from producer receipts
 
 The local read-only planner requires an explicit reviewed commit and exactly selected MSI and Corporate ZIP. It checks adjacent receipt identity, type, basename, source and current size, then emits only the existing draft plan schema. No payload read or hash, signing, install, new artifact, default report write or release qualification. Real CLI collector fixtures: 77/77; inherited inventory: 29/29. Existing receipt writer and inventory exercised on inert explicit fixtures; same-size payload changes still fail at canonical validation, and an absent Android artifact still blocks the full inventory. Native Windows builds, MSI lifecycle, Corporate launch, signing and publication: NOT RUN.

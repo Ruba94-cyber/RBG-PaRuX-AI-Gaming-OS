@@ -143,6 +143,29 @@ not call the Windows Installer database reader and marks pair validation
 Windows metadata check `BLOCKED`. Use stable, ordinary local files; a
 point-in-time comparison does not lease the files for a later installer run.
 
+### Carry the reviewed MSI input pins into the separately authorized run
+
+A successful read-only inspection does not freeze package files for a later
+installer run. On the already-authorized disposable Windows host, opt into
+`-PinLifecycleInputs` together with the existing required `-DisposableHost`.
+Provide the independently reviewed SHA-256 and exact byte length for the
+absolute, materialized candidate path using `-ExpectedCurrentSha256` and
+`-ExpectedCurrentSizeBytes`. For an upgrade run also provide the distinct
+previous MSI path, SHA-256 and size using `-PreviousMsi`,
+`-ExpectedPreviousSha256` and `-ExpectedPreviousSizeBytes`. A clean run must
+not have previous MSI pins. Do not mix this mode with `-InspectUpgradePair`
+or `-PinsOnly`.
+
+Reviewed lengths and hashes should come from the already reviewed inventory
+and prior accepted installer identity, not from measuring an unchecked file
+immediately before testing. Both inputs must match before reading upgrade
+properties, preparing test state or dispatching an installer command. Every
+install, downgrade, repair and uninstall still rechecks the exact expected
+bytes and ordinary local path. These checks are point-in-time, not a held
+lease while Windows Installer runs. This mode does not bypass host,
+elevation, installer, signing or native acceptance requirements. The summary
+format and its offline checks do not change.
+
 ### Optional missing-CLI repair observation
 
 On an already authorized disposable Windows run, the optional
