@@ -49,6 +49,9 @@ param(
     # When set, a single release-candidate manifest binding commit, version and every verified asset
     # hash is written here after all checks passed. Local file only; nothing is uploaded.
     [string]$ManifestOutput = "",
+    # Opt in to checking an already-written exact manifest, after all normal
+    # verification. Requires -ManifestOutput; never creates or replaces it.
+    [switch]$ConfirmExistingManifest,
     # Directory holding <file>.partNNN + <file>.parts.sha256.txt. Defaults to -InstallerDirectory.
     [string]$SplitAssetDirectory = ""
 )
@@ -56,6 +59,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if ($ConfirmExistingManifest -and [string]::IsNullOrWhiteSpace($ManifestOutput)) {
+    throw 'ConfirmExistingManifest requires the exact existing ManifestOutput path.'
+}
 # An extraction performed through an emulated host is not native package proof.
 . (Join-Path $root 'tools/validation-runs/require-native-windows-amd64.ps1')
 Assert-PaRuXNativeWindowsAmd64
@@ -208,6 +214,61 @@ function Assert-UniqueReleaseAssetNames($Assets) {
     }
 }
 
+function ConvertTo-ReleaseCandidateManifestBytes($Manifest) {
+    $json = $Manifest | ConvertTo-Json -Depth 6
+    return ,([Text.UTF8Encoding]::new($false).GetBytes($json))
+}
+
+function Read-HeldReleaseCandidateManifest([IO.Stream]$Held, [int]$Length) {
+    if ($Held.Length -ne $Length) { throw 'Existing candidate manifest size differs.' }
+    $bytes = [byte[]]::new($Length)
+    $offset = 0
+    while ($offset -lt $Length) {
+        $read = $Held.Read($bytes, $offset, $Length - $offset)
+        if ($read -le 0) { throw 'Existing candidate manifest read ended early.' }
+        $offset += $read
+    }
+    if ($Held.ReadByte() -ne -1 -or $Held.Length -ne $Length) { throw 'Existing candidate manifest length changed.' }
+    return ,$bytes
+}
+
+function Confirm-ExistingReleaseCandidateManifest([string]$Destination, $Manifest) {
+    $refusal = 'The selected existing candidate manifest could not be confirmed as the exact newly verified bytes. No file was written.'
+    try {
+        $path = [IO.Path]::GetFullPath($Destination)
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
+            ($path -cnotmatch '^[A-Za-z]:[\\/]' -or
+                [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path)).DriveType -ne [IO.DriveType]::Fixed)) { throw $refusal }
+        $expected = ConvertTo-ReleaseCandidateManifestBytes $Manifest
+        if ($expected.Length -le 0 -or $expected.Length -gt 1MB) { throw $refusal }
+        $before = Get-PaRuXResidentCandidateFile -ArtifactPath $path -Extension '.json'
+        if ($before.FullName -cne $path -or $before.Length -ne $expected.Length) { throw $refusal }
+        $write = $before.LastWriteTimeUtc
+        $creation = $before.CreationTimeUtc
+        $attributes = $before.Attributes
+        $expectedBytes = [Convert]::ToBase64String($expected)
+        function Read-CurrentManifestObservation {
+            $file = Get-PaRuXResidentCandidateFile -ArtifactPath $path -Extension '.json'
+            if ($file.FullName -cne $path -or $file.Length -ne $expected.Length -or
+                $file.LastWriteTimeUtc -ne $write -or $file.CreationTimeUtc -ne $creation -or $file.Attributes -ne $attributes) {
+                throw $refusal
+            }
+        }
+        $held = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            if ([Convert]::ToBase64String((Read-HeldReleaseCandidateManifest $held $expected.Length)) -cne $expectedBytes) { throw $refusal }
+            Read-CurrentManifestObservation
+            # Reopen only the same ordinary path, never a link or fallback.
+            # The first stream remains held. This is not a filesystem lease.
+            $current = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try {
+                if ([Convert]::ToBase64String((Read-HeldReleaseCandidateManifest $current $expected.Length)) -cne $expectedBytes) { throw $refusal }
+                Read-CurrentManifestObservation
+            } finally { $current.Dispose() }
+        } finally { $held.Dispose() }
+    } catch { throw $refusal }
+}
+
 function Write-ReleaseCandidateManifest([string]$Destination, $Manifest) {
     $manifestPath = [IO.Path]::GetFullPath($Destination)
     if (Test-Path -LiteralPath $manifestPath) {
@@ -218,8 +279,7 @@ function Write-ReleaseCandidateManifest([string]$Destination, $Manifest) {
     $temporary = [IO.Path]::Combine($parent, '.parux-manifest-' + [Guid]::NewGuid().ToString('N') + '.tmp')
     $created = $false
     try {
-        $json = $Manifest | ConvertTo-Json -Depth 6
-        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+        $bytes = ConvertTo-ReleaseCandidateManifestBytes $Manifest
         $stream = [IO.File]::Open($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         $created = $true
         try {
@@ -604,12 +664,14 @@ $splitEntries = @(Get-ChildItem -LiteralPath $SplitAssetDirectory -Force -ErrorA
 $checksumLists = @($splitEntries | Where-Object { $_.Name -like "*.parts.sha256.txt" })
 $numberedParts = @($splitEntries | Where-Object { $_.Name -match '^.+\.part[0-9]+$' })
 $checksumNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$checksumFiles = [Collections.Generic.Dictionary[string, IO.FileInfo]]::new([StringComparer]::Ordinal)
 foreach ($list in $checksumLists) {
     if ($list -isnot [IO.FileInfo] -or ($list.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $list.Length -le 0 -or $list.Length -gt 512KB -or -not $list.Name.EndsWith('.parts.sha256.txt', [StringComparison]::Ordinal)) {
         throw "$($list.Name): invalid or oversized split-asset checksum list."
     }
     [void]$checksumNames.Add($list.Name)
+    $checksumFiles.Add($list.Name, $list)
 }
 foreach ($part in $numberedParts) {
     if ($part -isnot [IO.FileInfo] -or ($part.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -620,7 +682,12 @@ foreach ($part in $numberedParts) {
         throw "$($part.Name): no matching checksum list."
     }
 }
-foreach ($list in $checksumLists) {
+# Directory enumeration is not a manifest ordering contract. Keep each
+# verified list's exact numbered-part order, with stable ordinal list order.
+[string[]]$orderedChecksumNames = @($checksumNames)
+[Array]::Sort($orderedChecksumNames, [StringComparer]::Ordinal)
+foreach ($checksumName in $orderedChecksumNames) {
+    $list = $checksumFiles[$checksumName]
     $joinedName = $list.Name.Substring(0, $list.Name.Length - ".parts.sha256.txt".Length)
     $entries = [ordered]@{}
     foreach ($line in [IO.File]::ReadAllLines($list.FullName)) {
@@ -842,8 +909,13 @@ if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
         embeddedCommitBinaries = $embeddedCommitReport
         assets = $manifestAssets
     }
-    $manifestPath = Write-ReleaseCandidateManifest -Destination $ManifestOutput -Manifest $manifest
-    Write-Host "[release verify] candidate manifest written: $manifestPath"
+    if ($ConfirmExistingManifest) {
+        Confirm-ExistingReleaseCandidateManifest -Destination $ManifestOutput -Manifest $manifest
+        Write-Host '[release verify] existing candidate manifest matches the newly verified bytes; nothing was written.'
+    } else {
+        $manifestPath = Write-ReleaseCandidateManifest -Destination $ManifestOutput -Manifest $manifest
+        Write-Host "[release verify] candidate manifest written: $manifestPath"
+    }
 }
 
 Write-Host "[release verify] PASS - release assets are internally consistent for $Version @ $SourceCommit"

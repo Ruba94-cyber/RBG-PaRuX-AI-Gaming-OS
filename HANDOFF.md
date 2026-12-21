@@ -1,3 +1,9 @@
+## 2026-12-21 — Recover verification of an already-created release manifest
+
+Thirteen portable confirmation controls and 21 signed-byte receipt and joining regressions passed, alongside inherited create-only and no-replace checks. The exact predecessor threw destination already exists for the identical verified bytes. No network, signing, extraction, installer, native Windows or update-policy action was run; BIC-07 stays PARTIAL.
+
+Integration parent 0ca86785.
+
 ## 2026-12-21 — Batch exact semantic SQLite result loading without changing rank
 
 Actual local SQLite verification passed 7/7 vs 6/7 on the exact prior. The exact predecessor returned the same 131 rows but executed 131 hydration SELECTs against three on the candidate. Tests preserve ranking ties, citations, named roots, file revision, bounded cancellation and provider freshness. Two C# files parsed. Native and real corpus were NOT RUN; BIC-08 stays PARTIAL.
