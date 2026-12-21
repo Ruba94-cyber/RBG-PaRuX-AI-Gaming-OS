@@ -485,6 +485,32 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 requireMissingConversation: checkpoint is null, retainSupersededPath: ownsExactWrite is null,
                 confirmExactWrite: ownsExactWrite);
 
+        internal sealed record TextCharacterStoryboardCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
+
+        internal static TextCharacterStoryboardCommit? SaveTextCharacterStoryboard(
+            Conversation owner, NamedStoryboardCheckpoint checkpoint, TextStoryboardCharacterHandoff.Review review,
+            string scope, IReadOnlyList<string> sceneIds, string notice, long imageLimit, long visit, Func<bool> ownsWrite)
+        {
+            if (!ownsWrite() || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || !TextStoryboardCharacterHandoff.OnlyExactOutlineNotices(owner, visit, checkpoint.Conversation.Messages.Count, review)
+                || !TextStoryboardCharacterHandoff.MatchesPredecessor(owner, review, imageLimit)
+                || CloneConversation(owner) is not { } staged) return null;
+            var exactIds = sceneIds.ToArray();
+            if (TextStoryboardCharacterHandoff.CreateRows(staged, review, scope, exactIds, notice) is not { } rows) return null;
+            int prefixCount = staged.Messages.Count; // The existing history guard permits only exact trailing local review notices.
+            staged.Messages.AddRange(rows);
+            bool saved = SaveCore(staged, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ownsWrite() && (durable.Branches?.Count ?? 0) <= MaxRetainedBranches
+                && TextStoryboardCharacterHandoff.MatchesPredecessor(durable, review, imageLimit)
+                && candidate.Messages.Count == prefixCount + rows.Length
+                && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: rows.Length)
+                && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages.TakeLast(rows.Length), JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(rows, JsonOpts))
+                && TextStoryboardCharacterHandoff.IsReviewedSuccessor(candidate, review, scope, exactIds, imageLimit),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: ownsWrite);
+            return saved ? new(Array.AsReadOnly(rows), staged.UpdatedUtc) : null;
+        }
+
         internal sealed record TextComicStoryboardBatchCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
 
         // Own the exact staged suffix here instead of allowing the UI to submit

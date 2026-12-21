@@ -4271,6 +4271,19 @@ namespace PaRuX.Views
                 _ = CheckCharacterReferenceFromComposerAsync(owner, referenceNumber);
                 return;
             }
+            if (TextStoryboardCharacterHandoff.Parse(slash.stripped) is
+                TextStoryboardCharacterHandoff.Intent.Create or TextStoryboardCharacterHandoff.Intent.Invalid)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Review in the original saved chat without new attachments or a one-time skill.",
+                        "Rivedi il piano nella chat originale salvata, senza nuovi allegati o skill per questo invio."));
+                else if (TextStoryboardCharacterHandoff.Parse(slash.stripped) == TextStoryboardCharacterHandoff.Intent.Create)
+                    _ = ReviewTextCharacterHandoffAsync(owner, text);
+                else
+                    ShowTransientStatus(T("Use the exact storyboard command without additional instructions.",
+                        "Usa il comando esatto dello storyboard, senza istruzioni aggiuntive."));
+                return;
+            }
             if (ComicStoryboardBridge.AppendPanelsFromComposer(slash.stripped) is { } batch)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)

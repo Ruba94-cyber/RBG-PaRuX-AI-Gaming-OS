@@ -6,6 +6,10 @@ namespace PaRuX.Models
 {
     public sealed record StoryStillReuseReceipt(string AttachmentId, string MediaJobId, string Sha256, string PathSha256);
 
+    internal sealed record LocalTextStoryboardReviewNotice(string OwnerId, long Visit, string ScopeId, string ActivationId, string DraftSha256, string Content);
+
+    public sealed record StoryTextHandoffReceipt(string TextScopeId, string TextActivationId, string PinMessageId, string PinSha256, string DraftSha256);
+
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
     public sealed record PinnedVideoGenerationRequest(int Version, string ChatId, string PinId, string RequestId,
         string ReplyId, string SourceId, string SourceSha256, string PromptSha256,
@@ -87,6 +91,14 @@ namespace PaRuX.Models
 
         /// <summary>Opaque Core storyboard scope for desktop-owned scene video jobs.</summary>
         public string? CharacterStoryScopeId { get; set; }
+
+        // A live read-only outline notice, not serialized or transferable across visits.
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal LocalTextStoryboardReviewNotice? TextStoryboardReviewOrigin { get; set; }
+
+        /// <summary>Exact local-origin link between the two separate saved storyboard scopes.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public StoryTextHandoffReceipt? CharacterStoryTextHandoff { get; set; }
 
         /// <summary>The exact activation closed by this marker, or the exact close consumed by a reopen.</summary>
         public string? CharacterStoryLifecycleParentId { get; set; }

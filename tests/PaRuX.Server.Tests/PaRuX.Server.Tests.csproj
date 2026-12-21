@@ -161,6 +161,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CreateMediaModelRefresh.cs" Link="Media\CreateMediaModelRefresh.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaIdleReleaseStatusText.cs" Link="Media\MediaIdleReleaseStatusText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaIdleObservationRead.cs" Link="Media\MediaIdleObservationRead.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\TextStoryboardCharacterHandoff.cs" Link="Linked\TextStoryboardCharacterHandoff.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\TextStoryboardPlanning.cs" Link="Linked\TextStoryboardPlanning.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatCharacterReferencePolicy.cs" Link="Chat\ChatCharacterReferencePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CharacterReferenceFileReview.cs" Link="Chat\CharacterReferenceFileReview.cs" />

@@ -310,7 +310,8 @@ internal static class TextStoryboardPlanning
     private static bool IsExactSavedTextBoard(Conversation owner, Conversation persisted, Storyboard reviewed)
         => !owner.IsIncognito && !persisted.IsIncognito && owner.Id == persisted.Id
             && LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
-            && ReadStoryboard(owner) is null && ReadStoryboard(persisted) is null
+            && ((ReadStoryboard(owner) is null && ReadStoryboard(persisted) is null)
+                || TextStoryboardCharacterHandoff.MatchesActiveConversion(owner, persisted, MaximumBytes))
             && Same(reviewed, ReadTextStoryboard(owner).Active)
             && Same(reviewed, ReadTextStoryboard(persisted).Active);
 

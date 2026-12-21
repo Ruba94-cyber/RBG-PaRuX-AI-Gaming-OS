@@ -1,3 +1,9 @@
+## 2026-12-21 — Create a separate character storyboard from the exact saved text draft
+
+The ordinary Chat handoff shows the exact ordered titles, still prompts and motion in a local Cancel-default review. Explicit consent creates a separate guarded character board using the already-reviewed same-chat pin, with a durable scoped witness for later storyboard commands. The original saved text plan is preserved and has explicit whole-plan and per-scene read commands; unrelated routing is unchanged. Stale or ambiguous draft, reference, visit, previous board or activity refuses. Replayed 126 source-linked production policy and disposable real SQLite fixtures. Windows WinUI, rendered media, live files and inference: NOT RUN.
+
+Integration parent ae1405d3.
+
 ## 2026-12-21 — Keep the Gaming marker until the existing process closure is confirmed
 
 The currently owned Gaming hard-off marker remains through the existing targeted StopAll attempt and is only released after confirmed stop and matching point-in-time marker evidence. A new in-process entry can retire a late leave; an unavailable marker does not pretend success. It does not establish a held native cross-process guarantee or change stop targets. Replayed eleven linked lifecycle fixtures and two extracted actual GameStart and GameStop switch cases with inert process operations. Native Windows, real process control, Playnite and hardware: NOT RUN.

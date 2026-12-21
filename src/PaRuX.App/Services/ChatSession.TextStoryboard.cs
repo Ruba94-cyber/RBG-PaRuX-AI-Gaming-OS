@@ -13,6 +13,21 @@ public sealed partial class ChatSession
         Conversation owner = Conversation;
         long visit = ConversationRevision;
         var (plan, _) = ReadTextStoryboard(owner);
+        if (!IsTextStoryboardPrompt(prompt) && TextStoryboardCharacterHandoff.IsHandoffBoard(owner))
+        {
+            // Only a new, exact, locally saved conversion changes precedence.
+            // If its receipt or saved state is stale, never pick another board.
+            var exact = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (ReferenceEquals(owner, Conversation) && ConversationRevision == visit && exact is not null
+                && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exact)
+                && TextStoryboardCharacterHandoff.MatchesActiveConversion(owner, exact.Conversation, CharacterImageLimit))
+                return false;
+            if (ReferenceEquals(owner, Conversation) && ConversationRevision == visit)
+                RecordStoryNotice(T("The saved character storyboard handoff could not be confirmed. No command was applied.",
+                    "Non è stato possibile confermare il passaggio allo storyboard del personaggio. Nessun comando applicato."),
+                    error: true, persist: false);
+            return true;
+        }
         if (plan is null && !IsTextStoryboardPrompt(prompt)) return false;
         // Consume this operation even when unavailable. It is never a model or media instruction.
         if (owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive) return true;
@@ -207,6 +222,82 @@ public sealed partial class ChatSession
         }
     }
 
+    internal sealed record TextCharacterHandoffContext(Conversation Owner, long Visit,
+        HistoryStore.NamedStoryboardCheckpoint Checkpoint, TextStoryboardCharacterHandoff.Review Review, long ImageLimit);
+
+    internal TextCharacterHandoffContext? PrepareTextCharacterHandoff(Conversation owner)
+    {
+        long visit = ConversationRevision;
+        long limit = CharacterImageLimit;
+        lock (_persistGate)
+        {
+            if (!OwnsTextComicBatchVisit(owner, visit)
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || TextStoryboardCharacterHandoff.Capture(checkpoint.Conversation, limit) is not { } review
+                || !TextStoryboardCharacterHandoff.OnlyExactOutlineNotices(owner, visit, checkpoint.Conversation.Messages.Count, review)
+                || !TextStoryboardCharacterHandoff.MatchesPredecessor(owner, review, limit)
+                || !HasOrdinaryHandoffReference(owner, limit) || !OwnsTextComicBatchVisit(owner, visit)) return null;
+            return new(owner, visit, checkpoint, review, limit);
+        }
+    }
+
+    private static bool HasOrdinaryHandoffReference(Conversation owner, long limit)
+    {
+        try
+        {
+            var (image, _) = ChooseEditSource(owner, null, limit);
+            return image is not null && CharacterReferenceFileReview.IsOrdinaryManagedReference(image,
+                AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    internal bool SaveTextCharacterHandoff(TextCharacterHandoffContext context, Func<bool> stillCurrent)
+    {
+        var owner = context.Owner;
+        bool Current() => stillCurrent() && OwnsTextComicBatchVisit(owner, context.Visit)
+            && context.ImageLimit == CharacterImageLimit;
+        HistoryStore.TextCharacterStoryboardCommit? saved;
+        lock (_persistGate)
+        {
+            bool Owns() => Current() && HasOrdinaryHandoffReference(owner, context.ImageLimit)
+                && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, context.Checkpoint)
+                && TextStoryboardCharacterHandoff.OnlyExactOutlineNotices(owner, context.Visit, context.Checkpoint.Conversation.Messages.Count, context.Review)
+                && TextStoryboardCharacterHandoff.MatchesPredecessor(owner, context.Review, context.ImageLimit);
+            if (!Owns()) return false;
+            string scope = Guid.NewGuid().ToString("N");
+            string[] ids = context.Review.Draft.Scenes.Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+            string notice = T("Character storyboard created from the saved text. The original draft is unchanged. No media was generated.",
+                "Storyboard del personaggio creato dal testo salvato. La bozza originale è invariata. Nessun contenuto generato.");
+            saved = HistoryStore.SaveTextCharacterStoryboard(owner, context.Checkpoint, context.Review, scope, ids, notice,
+                context.ImageLimit, context.Visit, Owns);
+            if (saved is null) return false;
+            owner.Messages.AddRange(saved.Rows);
+            owner.UpdatedUtc = saved.UpdatedUtc;
+        }
+        ChatMessage? previous = null;
+        foreach (ChatMessage row in saved.Rows)
+        {
+            if (!Current()) break;
+            PublishWholeSceneEditRow(new(owner, owner.Id, context.Visit, row, previous));
+            previous = row;
+        }
+        return true;
+    }
+
+    private void ReadExactTextCharacterDraft(int? scene)
+    {
+        Conversation owner = Conversation;
+        long visit = ConversationRevision;
+        if (!OwnsTextComicBatchVisit(owner, visit) || ReadTextStoryboard(owner).Active is not { } text) return;
+        ShowSavedTextStoryboardOutline(owner, visit, text, scene is { } exact ? new("show-scene", string.Empty, exact) : new("show", string.Empty));
+    }
+
     private void ShowSavedTextStoryboardOutline(Conversation owner, long visit, Storyboard board, StoryCommand command)
     {
         bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
@@ -236,18 +327,22 @@ public sealed partial class ChatSession
 
             if (command.Operation == "show-scene" && review.Scenes is [var scene])
             {
-                RecordStoryNotice(T($"Scene {review.First}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nSaved text only. No media was opened.",
-                    $"Scena {review.First}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo salvato. Nessun media è stato aperto."),
-                    persist: false);
+                RecordOutline(T($"Scene {review.First}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nSaved text only. No media was opened.",
+                    $"Scena {review.First}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo salvato. Nessun media è stato aperto."));
                 return;
             }
 
             var outline = review.Scenes.Select((item, i) => $"{review.First + i}. {item.Title}");
-            RecordStoryNotice(T($"Saved text storyboard: {board.Title}", $"Storyboard testuale salvato: {board.Title}") + "\n"
+            RecordOutline(T($"Saved text storyboard: {board.Title}", $"Storyboard testuale salvato: {board.Title}") + "\n"
                 + (review.Scenes.Length == 0 ? T("No scenes yet.", "Nessuna scena per ora.") : string.Join("\n", outline))
-                + "\n" + T("Use Show storyboard scene N for its full text. No render or reference is bound to this draft.",
-                    "Scrivi Mostra la scena N dello storyboard per leggere tutto il testo. Nessun rendering o riferimento è associato a questa bozza."),
-                persist: false);
+                + "\n" + T("Say Show scene N from the saved text storyboard to read its full text. No render or reference is bound to this draft.",
+                    "Scrivi Mostra la scena N dello storyboard testuale salvato per leggerne il testo. Nessun rendering o riferimento è associato a questa bozza."));
+        }
+
+        void RecordOutline(string text)
+        {
+            var notice = AddCharacterMessage("assistant", StorySummary, text);
+            TextStoryboardCharacterHandoff.MarkReadOnlyOutlineNotice(owner, visit, board, notice);
         }
     }
 

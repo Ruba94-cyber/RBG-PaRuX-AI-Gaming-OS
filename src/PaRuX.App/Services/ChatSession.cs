@@ -480,6 +480,16 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
+            var handoff = TextStoryboardCharacterHandoff.Parse(text);
+            if (handoff is not TextStoryboardCharacterHandoff.Intent.None)
+            {
+                if (!Conversation.IsIncognito && !hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
+                    && handoff is TextStoryboardCharacterHandoff.Intent.ReadDraft or TextStoryboardCharacterHandoff.Intent.ReadDraftScene)
+                    ReadExactTextCharacterDraft(TextStoryboardCharacterHandoff.ReadDraftSceneNumber(text));
+                // Only the visible exact composer confirmation can create the new board.
+                return Task.CompletedTask;
+            }
+
             if (TextStoryboardDiscussionContext.Parse(text) is { } storyboardDiscussion)
                 return DiscussTextStoryboardSceneAsync(storyboardDiscussion, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
 
