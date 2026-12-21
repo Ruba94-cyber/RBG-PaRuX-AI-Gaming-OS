@@ -136,11 +136,11 @@ public sealed class DesktopIntegrationTools
         ct.ThrowIfCancellationRequested();
 
         return Task.FromResult(toolName == SearchToolName
-            ? Search(String(args, "query"), String(args, "kind"))
-            : ReadOne(String(args, "location")));
+            ? Search(String(args, "query"), String(args, "kind"), ct)
+            : ReadOne(String(args, "location"), ct));
     }
 
-    private string Search(string query, string? kind)
+    private string Search(string query, string? kind, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(query)) return "Desktop tool failed: a query is required.";
         if (!HasReadableSources()) return "No selected local sources are enabled for reading.";
@@ -152,7 +152,7 @@ public sealed class DesktopIntegrationTools
             .ToArray();
         if (terms.Length == 0) terms = new[] { query.Trim() };
 
-        List<DesktopItem> items = _integrations.ReadAllConnected(kind);
+        List<DesktopItem> items = _integrations.ReadAllConnectedForRequest(kind, ct);
         var scored = items
             .Select(item => (Item: item, Score: Score(item, terms)))
             .Where(x => x.Score > 0)
@@ -180,13 +180,13 @@ public sealed class DesktopIntegrationTools
         return output.ToString();
     }
 
-    private string ReadOne(string location)
+    private string ReadOne(string location, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(location)) return "Desktop tool failed: a location is required.";
 
         // Matched against what a connected source actually returned rather than opened directly:
         // that is what keeps this tool from becoming a way to read an arbitrary file by asking.
-        DesktopItem? item = _integrations.ReadAllConnected()
+        DesktopItem? item = _integrations.ReadAllConnectedForRequest(null, ct)
             .FirstOrDefault(i => string.Equals(i.Location, location, StringComparison.Ordinal)
                               || string.Equals(i.Id, location, StringComparison.Ordinal));
 

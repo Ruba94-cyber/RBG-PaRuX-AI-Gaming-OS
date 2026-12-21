@@ -1,3 +1,9 @@
+## 2026-12-21 — Read supported PDF and RTF text in reviewed local Office folders
+
+The advertised offline connector reads PDF text layers and complete RTF framing through its existing scope, from one ordinary fixed local held ancestor chain and exact checked single-link leaf. Partial PDF page samples are labeled, classic documents and RAG behavior are not broadened, and pause/reselect/cancellation withhold stale results. Actual portable parser, connector, owner route, model tool and custody 52/52, one separate native-wiring source check, exact no-feature prior 18/20. Eight C# sources parse. Native Windows same-handle/external Office/user data or provider tests NOT RUN.
+
+Integration parent 9056f419.
+
 ## 2026-12-21 — Require the canonical workload for saved benchmark comparisons
 
 The offline reviewer recomputes expected synthetic prompt identity from the same existing bounded deterministic workload as the producer. Self-consistent receipts for a different workload now refuse; legitimate prior v17 receipts keep their prompt bytes, schema and metrics. Producer/reviewer focused 29/29; exact prior accepts the noncanonical fixture; 16 historical fingerprints unchanged; inherited cell, schedule and inert transport replays passed. No provider, hardware, real timing or Windows run was performed.

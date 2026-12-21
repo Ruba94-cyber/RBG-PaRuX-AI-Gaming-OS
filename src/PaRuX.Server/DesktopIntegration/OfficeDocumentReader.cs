@@ -1,12 +1,14 @@
+using PaRuX.Contracts;
+using PaRuX.Server.Knowledge;
+
 namespace PaRuX.Server.DesktopIntegration;
 
 /// <summary>
 /// Reads Word, Excel and PowerPoint documents out of a folder the user chose, so PaRuX can answer
 /// from the reports, spreadsheets and decks they already have.
 ///
-/// It reuses <see cref="DocumentTextExtractor"/> rather than opening the packages again: that code
-/// already handles the OpenXML formats, the legacy binary ones, and the character cap, and a second
-/// implementation would only differ from it over time.
+/// Office packages use the existing standalone text extractor. The advertised PDF text layer and
+/// RTF use their existing managed projections on the same held local file, without OCR or fallback.
 ///
 /// Temporary and lock files are skipped by name. Word and Excel leave "~$report.docx" beside an open
 /// document - a tiny owner-metadata file, not a document - and reading it back to the user as an
@@ -17,29 +19,40 @@ internal static class OfficeDocumentReader
     private static readonly string[] Extensions =
         { ".docx", ".xlsx", ".xls", ".xlsb", ".pptx", ".pdf", ".rtf" };
 
-    internal static IEnumerable<DesktopItem> Read(
-        string sourceId, string root, DesktopReadLimits limits, CancellationToken ct = default)
+    private const int MaximumPdfTextPages = 128;
+    internal delegate DesktopItem? HeldOfficeRead(string root, string path, int maximumBytes, CancellationToken ct,
+        Func<Stream, DateTimeOffset, DesktopItem?> projection);
+
+    internal static IEnumerable<DesktopItem> Read(string sourceId, string root, DesktopReadLimits limits,
+        CancellationToken ct = default, HeldOfficeRead? heldRead = null)
     {
         var items = new List<DesktopItem>();
         if (!Directory.Exists(root)) return items;
 
         int scanned = 0;
-        foreach (string path in EnumerateDocuments(root))
+        foreach (var (path, eligible) in EnumerateDocuments(root, ct))
         {
             if (++scanned > limits.MaxFilesScanned) break;
             if (items.Count >= limits.MaxItems) break;
             ct.ThrowIfCancellationRequested();
+            // Count the same legacy candidates even when they cannot be opened
+            // as held documents; denied aliases must not sidestep the scan cap.
+            if (!eligible) continue;
 
-            DesktopItem? item = ReadFile(sourceId, path, limits, ct);
+            DesktopItem? item = ReadFile(sourceId, root, path, limits, ct, heldRead);
             if (item != null) items.Add(item);
         }
         return items;
     }
 
-    internal static DesktopItem? ReadFile(
-        string sourceId, string path, DesktopReadLimits limits, CancellationToken ct = default)
+    private static DesktopItem? ReadFile(string sourceId, string root, string path, DesktopReadLimits limits,
+        CancellationToken ct, HeldOfficeRead? heldRead)
     {
         if (IsTemporary(path)) return null;
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is ".pdf" or ".rtf")
+            return ReadHeldProjection(sourceId, root, path, extension, limits, ct,
+                heldRead ?? LocalDepthPackStorage.ReadExactOfficeTextDocument<DesktopItem>);
 
         try
         {
@@ -69,6 +82,58 @@ internal static class OfficeDocumentReader
         catch (Exception ex) when (ex is FormatException or NotSupportedException) { return null; }
     }
 
+    private static DesktopItem? ReadHeldProjection(string sourceId, string root, string path, string extension,
+        DesktopReadLimits limits, CancellationToken ct, HeldOfficeRead hold)
+    {
+        if (limits.MaxFileBytes <= 0 || limits.MaxBodyCharacters <= 0) return null;
+        int maximumBytes = Math.Min(limits.MaxFileBytes, DesktopReadLimits.Default.MaxFileBytes);
+        int maximumBody = Math.Min(limits.MaxBodyCharacters, DesktopReadLimits.Default.MaxBodyCharacters);
+        var extraction = new ExtractionLimits(MaxCharacters: maximumBody + 1, MaxStructuredFileBytes: maximumBytes);
+        try
+        {
+            return hold(root, path, maximumBytes, ct, (stream, lastWrite) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!stream.CanRead || !stream.CanSeek || stream.Position != 0 || stream.Length <= 0
+                    || stream.Length > maximumBytes) return null;
+                ExtractedDocument document;
+                bool pdfPageLimitReached = false;
+                if (extension == ".pdf")
+                    document = new PdfExtractor().ReadHeldTextLayer(stream, path, extraction, MaximumPdfTextPages, ct,
+                        out pdfPageLimitReached);
+                else
+                {
+                    var sink = new ExtractionSink(extraction, ct);
+                    RtfExtractor.ReadHeldConnector(stream, sink);
+                    document = sink.Build(path, RtfExtractor.CurrentName);
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (document.Tier != DocumentTier.Structured) return null;
+                string body = document.FullText.Trim();
+                bool truncated = document.Truncated || body.Length > maximumBody;
+                if (body.Length > maximumBody)
+                    body = body[..maximumBody].TrimEnd();
+                if (truncated && body.Length > 0 && char.IsHighSurrogate(body[^1]))
+                    body = body[..^1].TrimEnd();
+                if (string.IsNullOrWhiteSpace(body)) return null;
+                if (truncated) body += "…";
+                string kind = pdfPageLimitReached
+                    ? $"PDF (text excerpt; up to {MaximumPdfTextPages} pages)"
+                    : DescribeKind(path);
+                return new DesktopItem(sourceId, DesktopItem.KindDocument, path, Path.GetFileNameWithoutExtension(path),
+                    kind, lastWrite, body, path);
+            });
+        }
+        // Managed readers can throw format-specific errors. One unconfirmed
+        // document never replaces the other results and no parser text is logged.
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
     /// <summary>Word and Excel's "~$" owner files, and anything hidden, are bookkeeping rather than
     /// documents.</summary>
     internal static bool IsTemporary(string path)
@@ -89,14 +154,18 @@ internal static class OfficeDocumentReader
         _ => "Document"
     };
 
-    private static IEnumerable<string> EnumerateDocuments(string root)
+    private static IEnumerable<(string Path, bool Eligible)> EnumerateDocuments(string root, CancellationToken ct)
     {
-        var pending = new Stack<string>();
-        pending.Push(root);
+        // Preserve the established classic reader's enumeration. The new
+        // held formats are never yielded through an observed redirected or
+        // deferred ancestor, even when that legacy walk sees such an alias.
+        var pending = new Stack<(string Directory, bool OrdinaryForHeldRead)>();
+        pending.Push((root, IsOrdinaryEntry(root, directory: true)));
 
         while (pending.Count > 0)
         {
-            string directory = pending.Pop();
+            ct.ThrowIfCancellationRequested();
+            var (directory, ordinaryForHeldRead) = pending.Pop();
 
             string[] subdirectories;
             try { subdirectories = Directory.GetDirectories(directory); }
@@ -107,7 +176,7 @@ internal static class OfficeDocumentReader
             {
                 string name = Path.GetFileName(subdirectory);
                 if (name.StartsWith('.')) continue;
-                pending.Push(subdirectory);
+                pending.Push((subdirectory, ordinaryForHeldRead && IsOrdinaryEntry(subdirectory, directory: true)));
             }
 
             string[] files;
@@ -117,9 +186,18 @@ internal static class OfficeDocumentReader
 
             foreach (string file in files)
             {
-                if (Extensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
-                    yield return file;
+                string extension = Path.GetExtension(file);
+                if (!Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase)) continue;
+                bool heldFormat = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".rtf", StringComparison.OrdinalIgnoreCase);
+                yield return (file, !heldFormat || ordinaryForHeldRead && IsOrdinaryEntry(file, directory: false));
             }
         }
+    }
+    private static bool IsOrdinaryEntry(string path, bool directory)
+    {
+        try { return LocalDepthPackStorage.IsOrdinaryOfficeEnumerationEntry(File.GetAttributes(path), directory); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return false; }
     }
 }

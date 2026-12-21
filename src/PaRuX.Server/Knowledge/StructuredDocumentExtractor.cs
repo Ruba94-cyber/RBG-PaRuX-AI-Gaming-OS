@@ -187,19 +187,69 @@ internal sealed class PdfExtractor : IDocumentExtractor
 
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
     {
+        using PdfDocument document = PdfDocument.Open(path);
+        return ReadPages(path, limits, ct, document, maximumPages: null);
+    }
+
+    internal ExtractedDocument ReadHeldTextLayer(Stream stream, string path, ExtractionLimits limits,
+        int maximumPages, CancellationToken ct, out bool pageLimitReached)
+    {
+        ct.ThrowIfCancellationRequested();
+        Span<byte> header = stackalloc byte[5];
+        stream.ReadExactly(header);
+        if (!header.SequenceEqual("%PDF-"u8)) throw new InvalidDataException("Not a PDF document.");
+        stream.Position = 0;
+        using PdfDocument document = PdfDocument.Open(new BorrowedPdfStream(stream, ct));
+        pageLimitReached = document.NumberOfPages > maximumPages;
+        // No OCR (including no OCR discovery) can be supplied on the held Office path.
+        return ReadPages(path, limits with { Ocr = null }, ct, document, maximumPages);
+    }
+
+    // PdfPig owns its view, not the connector's file lease. Keep cancellation
+    // observable while PdfPig reads or seeks, including before the first page.
+    private sealed class BorrowedPdfStream(Stream source, CancellationToken ct) : Stream
+    {
+        public override bool CanRead => source.CanRead;
+        public override bool CanSeek => source.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => source.Length;
+        public override long Position
+        {
+            get => source.Position;
+            set { ct.ThrowIfCancellationRequested(); source.Position = value; }
+        }
+        public override int Read(byte[] buffer, int offset, int count)
+        { ct.ThrowIfCancellationRequested(); return source.Read(buffer, offset, count); }
+        public override int Read(Span<byte> buffer)
+        { ct.ThrowIfCancellationRequested(); return source.Read(buffer); }
+        public override int ReadByte()
+        { ct.ThrowIfCancellationRequested(); return source.ReadByte(); }
+        public override long Seek(long offset, SeekOrigin origin)
+        { ct.ThrowIfCancellationRequested(); return source.Seek(offset, origin); }
+        public override void Flush() => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private ExtractedDocument ReadPages(string path, ExtractionLimits limits, CancellationToken ct,
+        PdfDocument document, int? maximumPages)
+    {
         var segments = new List<DocumentSegment>();
         long total = 0, offset = 0;
         bool truncated = false;
         int emptyPages = 0, pages = 0;
         var emptyPageNumbers = new List<int>();
-        using PdfDocument document = PdfDocument.Open(path);
-        foreach (var page in document.GetPages())
+        bool pageLimitReached = maximumPages is int bound && document.NumberOfPages > bound;
+        var willingPages = pageLimitReached
+            ? Enumerable.Range(1, maximumPages!.Value).Select(number => document.GetPage(number))
+            : document.GetPages();
+        foreach (var page in willingPages)
         {
             ct.ThrowIfCancellationRequested();
             pages++;
             string text;
             try { text = ContentOrderTextExtractor.GetText(page); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { text = page.Text; }
+            catch (Exception ex) when (maximumPages is null && ex is not OperationCanceledException) { text = page.Text; }
             text = text.Trim();
             if (text.Length == 0) { emptyPages++; emptyPageNumbers.Add(page.Number); continue; }
             if (total + text.Length > limits.MaxCharacters) { text = text[..(int)Math.Max(0, limits.MaxCharacters - total)]; truncated = true; }
@@ -240,7 +290,7 @@ internal sealed class PdfExtractor : IDocumentExtractor
             }
         }
         DocumentTier tier = segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured;
-        return new ExtractedDocument(path, tier, segments, truncated, note, Name);
+        return new ExtractedDocument(path, tier, segments, truncated || pageLimitReached, note, Name);
     }
 }
 

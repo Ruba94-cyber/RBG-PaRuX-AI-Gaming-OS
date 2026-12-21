@@ -669,6 +669,66 @@ public static class LocalDepthPackStorage
                 && stem[3] is >= '1' and <= '9' or '¹' or '²' or '³');
     }
 
+    // The local connector may use a retained read only for these two advertised
+    // formats, under the exact selected folder. Never reopen the leaf by name in a parser.
+    internal static bool IsExactOfficeTextDocumentPath(string root, string path)
+    {
+        if (!IsOrdinaryDosPath(root) || root.Length <= 3 || !IsOrdinaryDosPath(path)
+            || path.Length <= root.Length + 1 || path[root.Length] != '\\'
+            || !path.StartsWith(root, StringComparison.Ordinal)
+            || !(path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return !path[3..].Split('\\').Any(IsReservedDatasetPathSegment);
+    }
+
+    internal static T? ReadExactOfficeTextDocument<T>(string selectedFolder, string path, int maximumBytes,
+        CancellationToken ct, Func<Stream, DateTimeOffset, T?> read) where T : class
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!OperatingSystem.IsWindows() || maximumBytes <= 0) return null;
+        string folder = selectedFolder.TrimEnd('\\');
+        if (!IsExactOfficeTextDocumentPath(folder, path)
+            || !string.Equals(Path.GetFullPath(folder), folder, StringComparison.Ordinal)
+            || !string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal)
+            || Path.GetDirectoryName(path) is not { } parent) return null;
+
+        using var directory = FolderLease.Open(parent, createMissing: false, ct);
+        using var handle = OpenExact(path, GenericRead, ShareRead, OpenExisting, directory: false);
+        using var stream = new FileStream(handle, FileAccess.Read, BufferSize, isAsync: false);
+        return ReadHeldOfficeTextStream(stream, maximumBytes, ct, Observe, read);
+
+        HeldOfficeFileState? Observe()
+        {
+            // The path can be exact even when the file is a hardlink to
+            // another selection. Check the same held leaf, not its name.
+            if (!HasExactlyOneOrdinaryLink(handle)
+                || !GetBasicInfo(handle, FileBasicInfo, out BasicInfo state, (uint)Marshal.SizeOf<BasicInfo>())
+                || (state.Attributes & BlockedAttributes) != 0)
+                return null;
+            return new(state.CreationTime, state.WriteTime, state.ChangeTime, state.Attributes);
+        }
+    }
+
+    internal static bool IsOrdinaryOfficeEnumerationEntry(FileAttributes attributes, bool directory) =>
+        ((uint)attributes & BlockedAttributes) == 0
+            && ((attributes & FileAttributes.Directory) != 0) == directory;
+
+    internal readonly record struct HeldOfficeFileState(long CreationTime, long WriteTime, long ChangeTime, uint Attributes);
+
+    internal static T? ReadHeldOfficeTextStream<T>(Stream stream, int maximumBytes, CancellationToken ct,
+        Func<HeldOfficeFileState?> observe, Func<Stream, DateTimeOffset, T?> read) where T : class
+    {
+        ct.ThrowIfCancellationRequested();
+        long length = stream.Length;
+        if (length <= 0 || length > maximumBytes || observe() is not { } before) return null;
+        ct.ThrowIfCancellationRequested();
+        T? result = read(stream, new DateTimeOffset(DateTime.FromFileTimeUtc(before.WriteTime)));
+        ct.ThrowIfCancellationRequested();
+        // Keep the entire ancestor chain and exact leaf held across both
+        // single-link and no-recall metadata observations and parsing.
+        return result is not null && stream.Length == length && observe() == before ? result : null;
+    }
+
     internal static byte[] ReadExactJsonLinesDataset(string path, int maximumBytes, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows())

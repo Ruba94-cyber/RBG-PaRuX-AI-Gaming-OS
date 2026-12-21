@@ -30,6 +30,7 @@ public sealed class DesktopIntegrationService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly string _stateDirectory;
+    private readonly OfficeDocumentReader.HeldOfficeRead? _officeDocumentRead;
     private readonly object _gate = new();
     private Dictionary<string, ConnectedSource>? _cache;
     private readonly Dictionary<string, Guid> _absentRevisions = new(StringComparer.Ordinal);
@@ -37,7 +38,13 @@ public sealed class DesktopIntegrationService
 
     public DesktopIntegrationService() : this(ServerState.StateDirectory) { }
 
-    public DesktopIntegrationService(string stateDirectory) => _stateDirectory = stateDirectory;
+    public DesktopIntegrationService(string stateDirectory) : this(stateDirectory, null) { }
+
+    internal DesktopIntegrationService(string stateDirectory, OfficeDocumentReader.HeldOfficeRead? officeDocumentRead)
+    {
+        _stateDirectory = stateDirectory;
+        _officeDocumentRead = officeDocumentRead;
+    }
 
     private string StorePath => Path.Combine(_stateDirectory, "desktop-integrations.json");
 
@@ -288,11 +295,14 @@ public sealed class DesktopIntegrationService
     public List<DesktopItem> Read(string id, DesktopReadLimits? limits = null)
         => ReadCore(id, limits, expectedRevision: null);
 
-    internal List<DesktopItem> ReadReviewedSelection(string id, Guid expectedRevision, DesktopReadLimits limits)
-        => ReadCore(id, limits, expectedRevision);
+    internal List<DesktopItem> ReadReviewedSelection(string id, Guid expectedRevision, DesktopReadLimits limits,
+        CancellationToken ct = default)
+        => ReadCore(id, limits, expectedRevision, ct);
 
-    private List<DesktopItem> ReadCore(string id, DesktopReadLimits? limits, Guid? expectedRevision)
+    private List<DesktopItem> ReadCore(string id, DesktopReadLimits? limits, Guid? expectedRevision,
+        CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         limits ??= DesktopReadLimits.Default;
         DesktopSourceDefinition definition = DesktopIntegrationCatalog.Find(id)
             ?? throw new InvalidDataException("Unknown desktop integration \"" + id + "\".");
@@ -309,12 +319,13 @@ public sealed class DesktopIntegrationService
             state = found;
         }
 
-        return ReadSelected(definition, state, limits, ReadFrom);
+        return ReadSelected(definition, state, limits, (current, path, budget) => ReadFrom(current, path, budget, ct), ct);
     }
 
     private List<DesktopItem> ReadSelected(DesktopSourceDefinition definition, ConnectedSource state,
-        DesktopReadLimits limits, Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read)
+        DesktopReadLimits limits, Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         List<DesktopItem> items;
         try
         {
@@ -327,6 +338,7 @@ public sealed class DesktopIntegrationService
             throw;
         }
 
+        ct.ThrowIfCancellationRequested();
         if (!TryRecord(definition.Id, state, items.Count, null))
             throw new InvalidOperationException("The local source selection changed during this read. Try again.");
         return items;
@@ -334,11 +346,16 @@ public sealed class DesktopIntegrationService
 
     /// <summary>Everything connected, in one list. Used by the model-facing search tool.</summary>
     public List<DesktopItem> ReadAllConnected(string? kind = null, DesktopReadLimits? limits = null) =>
-        ReadAllConnected(kind, limits ?? DesktopReadLimits.Default, ReadFrom);
+        ReadAllConnectedForRequest(kind, default, limits);
+
+    internal List<DesktopItem> ReadAllConnectedForRequest(string? kind, CancellationToken ct, DesktopReadLimits? limits = null) =>
+        ReadAllConnected(kind, limits ?? DesktopReadLimits.Default,
+            (definition, path, budget) => ReadFrom(definition, path, budget, ct), ct);
 
     internal List<DesktopItem> ReadAllConnected(string? kind, DesktopReadLimits limits,
-        Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read)
+        Func<DesktopSourceDefinition, string, DesktopReadLimits, List<DesktopItem>> read, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var admitted = new List<(DesktopSourceDefinition Definition, ConnectedSource State)>();
         lock (_gate)
         {
@@ -356,6 +373,7 @@ public sealed class DesktopIntegrationService
         var completed = new List<(DesktopSourceDefinition Definition, ConnectedSource State, List<DesktopItem> Items)>();
         foreach (var (definition, state) in admitted)
         {
+            ct.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 if (!SelectionIsCurrent(LoadUnsafe(), definition.Id, state)) continue;
@@ -363,7 +381,7 @@ public sealed class DesktopIntegrationService
 
             try
             {
-                var items = ReadSelected(definition, state, limits, read);
+                var items = ReadSelected(definition, state, limits, read, ct);
                 completed.Add((definition, state, items));
                 collected += items.Count;
             }
@@ -374,6 +392,7 @@ public sealed class DesktopIntegrationService
             if (collected >= limits.MaxItems) break;
         }
 
+        ct.ThrowIfCancellationRequested();
         // A later read can outlive an earlier source's consent. Publish only items
         // still backed by that exact admitted selection, not one with the same path.
         lock (_gate)
@@ -387,8 +406,8 @@ public sealed class DesktopIntegrationService
     private static bool SelectionIsCurrent(Dictionary<string, ConnectedSource> connected, string id, ConnectedSource state) =>
         ReferenceEquals(GetSelection(connected, id, out bool paused), state) && !paused;
 
-    private static List<DesktopItem> ReadFrom(
-        DesktopSourceDefinition definition, string path, DesktopReadLimits limits)
+    private List<DesktopItem> ReadFrom(
+        DesktopSourceDefinition definition, string path, DesktopReadLimits limits, CancellationToken ct)
     {
         switch (definition.Reader)
         {
@@ -396,7 +415,7 @@ public sealed class DesktopIntegrationService
                 return MarkdownNoteReader.Read(definition.Id, path, limits).ToList();
 
             case DesktopSourceReader.OfficeDocuments:
-                return OfficeDocumentReader.Read(definition.Id, path, limits).ToList();
+                return OfficeDocumentReader.Read(definition.Id, path, limits, ct, _officeDocumentRead).ToList();
 
             case DesktopSourceReader.ChromiumBookmarks:
                 return BrowserBookmarkReader.Read(definition.Id, path, limits).ToList();

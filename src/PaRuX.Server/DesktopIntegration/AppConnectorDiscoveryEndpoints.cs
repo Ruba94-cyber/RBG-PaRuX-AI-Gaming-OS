@@ -25,7 +25,7 @@ internal static class AppConnectorDiscoveryEndpoints
         try
         {
             int take = Math.Clamp(limit ?? 20, 1, 100);
-            var items = sources.ReadReviewedSelection(id, expected, new DesktopReadLimits(MaxItems: take))
+            var items = sources.ReadReviewedSelection(id, expected, new DesktopReadLimits(MaxItems: take), context.RequestAborted)
                 .Select(item => new DesktopIntegrationItem
                 {
                     SourceId = item.SourceId,
@@ -37,7 +37,12 @@ internal static class AppConnectorDiscoveryEndpoints
                     Excerpt = item.Body.Length <= 400 ? item.Body : item.Body[..400] + "…",
                     Location = item.Location
                 }).ToList();
+            context.RequestAborted.ThrowIfCancellationRequested();
             return Results.Ok(new LocalSourcePreviewReceipt(id, expected, items));
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         catch (InvalidDataException) { return Results.BadRequest(new { error = "Unknown local source." }); }
         catch (InvalidOperationException)

@@ -512,19 +512,30 @@ internal sealed class RtfExtractor : StreamExtractor
     public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
 
-    public override void Read(Stream stream, string fileName, ExtractionSink sink)
+    public override void Read(Stream stream, string fileName, ExtractionSink sink) =>
+        ReadProjection(stream, sink, completeFrame: false);
+
+    internal static void ReadHeldConnector(Stream stream, ExtractionSink sink) =>
+        ReadProjection(stream, sink, completeFrame: true);
+
+    private static void ReadProjection(Stream stream, ExtractionSink sink, bool completeFrame)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Encoding ansi = Encoding.GetEncoding(1252);
         stream.Position = 0;
         var head = new byte[5];
         if (stream.Read(head, 0, 5) < 5 || Encoding.ASCII.GetString(head) != "{\\rtf") { sink.Note = "Not an RTF document."; return; }
+        if (completeFrame)
+        {
+            int version = stream.ReadByte();
+            if (version is < '0' or > '9') throw new InvalidDataException("Invalid RTF version.");
+        }
         stream.Position = 0;
         using var reader = new StreamReader(stream, ansi, false, 64 * 1024, leaveOpen: true);
 
         var cur = new StringBuilder();
         var groups = new Stack<(bool Skipping, int UnicodeFallbackCount)>();
-        bool skipping = false, first = false;
+        bool skipping = false, first = false, rootClosed = false;
         int skipChars = 0, uc = 1, c, counter = 0;
 
         void Emit()
@@ -537,6 +548,13 @@ internal sealed class RtfExtractor : StreamExtractor
         while ((c = reader.Read()) >= 0 && !sink.Exhausted)
         {
             if ((++counter & 0x1FFF) == 0) sink.Ct.ThrowIfCancellationRequested();
+            if (completeFrame && rootClosed)
+            {
+                if (c is not (' ' or '\t' or '\r' or '\n'))
+                    throw new InvalidDataException("Unexpected content after the RTF document.");
+                continue;
+            }
+
             switch (c)
             {
                 // RTF Unicode fallback never crosses a real group delimiter.
@@ -546,7 +564,11 @@ internal sealed class RtfExtractor : StreamExtractor
                     first = true;
                     continue;
                 case '}':
-                    if (groups.TryPop(out var parent)) (skipping, uc) = parent;
+                    if (groups.TryPop(out var parent))
+                    {
+                        (skipping, uc) = parent;
+                        if (groups.Count == 0) rootClosed = true;
+                    }
                     skipChars = 0;
                     first = false;
                     continue;
@@ -656,6 +678,8 @@ internal sealed class RtfExtractor : StreamExtractor
                     break;
             }
         }
+        if (completeFrame && !rootClosed && !sink.Exhausted)
+            throw new InvalidDataException("Incomplete RTF document.");
         Emit();
     }
 }
