@@ -7,6 +7,15 @@ using PaRuX.Server.Orchestration.Gaming.Providers.VirtualPad;
 
 namespace PaRuX.Services;
 
+// One launcher/input surface as observed before dispatching an existing pad sample.
+internal readonly record struct RawPadInteractionScope(object Launcher, int PageVisit, object WindowRoot,
+    object FocusRoot, object? Popup)
+{
+    internal bool IsSame(RawPadInteractionScope other) => ReferenceEquals(Launcher, other.Launcher)
+        && PageVisit == other.PageVisit && ReferenceEquals(WindowRoot, other.WindowRoot)
+        && ReferenceEquals(FocusRoot, other.FocusRoot) && ReferenceEquals(Popup, other.Popup);
+}
+
 /// <summary>
 /// Driverless navigation of Console/TV mode with a raw HID pad (for example a Stadia controller) that WinUI does not turn into
 /// gamepad key events. Polls ONE connected non-XInput pad at about 60 Hz through <see cref="WindowsRawGamepadSource"/>, maps it
@@ -133,6 +142,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     /// <summary>Foreground ownership is supplied by the exact launcher window.</summary>
     public Func<bool>? LauncherIsForeground { private get; set; }
+    internal Func<RawPadInteractionScope?>? LauncherInteractionScope { private get; set; }
 
     private bool OwnsForeground()
     {
@@ -423,14 +433,47 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private bool DispatchOwned(PollVisit visit, IReadOnlyList<RawPadNavigationEvent> events)
     {
         if (events.Count == 0) return true;
-        // An event can synchronously close/reopen the launcher or hand input to
-        // WinUI/Gaming. Its remaining edges belong to the old input owner.
+        // A single sample is scoped to the interaction surface as well as
+        // the launcher window. A can open another page or overlay before the
+        // same sample's trailing B/direction is dispatched.
+        var readScope = LauncherInteractionScope;
+        RawPadInteractionScope? before = ReadScope();
+        if (readScope is not null && before is null) return RetireBatch();
         foreach (RawPadNavigationEvent @event in events)
         {
             if (!OwnsPoll(visit)) return false;
+            if (!OwnsSurface()) return RetireBatch();
             Dispatch(@event);
+            if (!OwnsSurface()) return RetireBatch();
         }
         return OwnsPoll(visit);
+
+        RawPadInteractionScope? ReadScope()
+        {
+            try { return readScope?.Invoke(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+        }
+
+        bool OwnsSurface()
+        {
+            if (!IsCurrentVisit(visit) || !ReferenceEquals(readScope, LauncherInteractionScope)) return false;
+            if (readScope is null) return true;
+            return before is { } held && ReadScope() is { } current && held.IsSame(current)
+                && IsCurrentVisit(visit) && ReferenceEquals(readScope, LauncherInteractionScope);
+        }
+
+        bool RetireBatch()
+        {
+            // An obsolete poll must not touch the state of a successor.
+            // Keep the observed devices and their existing polling cadence,
+            // but prime the next sample so held buttons cannot act again.
+            if (IsCurrentVisit(visit))
+            {
+                _translator.Reset();
+                foreach (var translator in _xinputTranslators) translator.Reset();
+            }
+            return false;
+        }
     }
 
     // A user-triggered diagnostic samples only native return codes; it does not

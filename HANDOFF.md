@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep a controller sample on its exact Playnite interaction surface
+
+Existing Raw and XInput dispatch binds one sample to the exact launcher, page visit, XamlRoot and foremost control root/popup. Once that surface changes, remaining same-sample events are discarded, not retargeted. Re-prime only under the current visit, without extra polling or new native actions. Source-linked dispatch and real translator focused 62/62 versus 50/62 baseline, four files parse. WinUI, physical controller, game and Playnite NOT RUN.
+
+Integration parent d14a251c.
+
 ## 2026-12-21 — Dismiss only one exact reviewed managed model update offer
 
 The separate default-cancel owner dialog applies only to its reviewed available single-GGUF managed update, same attested Core, exact revision/file/SHA and internal durable generation. Independent UTC contradiction and monotonic timeout checks also run at the durable metadata compare-and-set. Unknown receipts, changed or repeated offers, other ownership and split sets refuse; no file, provider, install or routing action. Final linked 112/112; exact UTC-only intermediate fails three elapsed cases; inherited prior 47/47. Native WinUI, live HTTP owner authorization and model use NOT RUN.

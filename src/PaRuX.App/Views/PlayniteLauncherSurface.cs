@@ -75,6 +75,7 @@ namespace PaRuX.Views
         private readonly CancellationTokenSource _lifetime = new();
 
         public FrameworkElement Root => _root;
+        internal int InputPageVisit => _focusEpoch;
         public bool IsOnSubPage => _page == Page.Shortcuts || (_page == Page.Settings && !_settingsOnly);
 
         public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack, Action openControllerSettings,

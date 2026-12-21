@@ -101,6 +101,7 @@ public sealed partial class MainWindow
             }
             _consoleRawPad.OverlayOpen = () => ConsoleOverlayOpen;
             _consoleRawPad.LauncherIsForeground = IsConsoleLauncherForeground;
+            _consoleRawPad.LauncherInteractionScope = CaptureConsolePadInteractionScope;
             Activated -= OnConsoleLauncherActivationChanged;
             Activated += OnConsoleLauncherActivationChanged;
             _consoleRawPad.Start(DispatcherQueue, () => GameLibraryBusy);
@@ -109,6 +110,17 @@ public sealed partial class MainWindow
         {
             Log.Write("Console raw-pad navigation could not start: " + ex.GetType().Name + ": " + ex.Message);
         }
+    }
+
+    private RawPadInteractionScope? CaptureConsolePadInteractionScope()
+    {
+        if (_plSurface is not { } surface || _plDialog is not { IsLoaded: true } dialog
+            || dialog.XamlRoot is not { } windowRoot || !ReferenceEquals(surface.Root.XamlRoot, windowRoot)) return null;
+        int pageVisit = surface.InputPageVisit;
+        var (focusRoot, popup) = ConsoleFocusScope();
+        if (focusRoot is null || !ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)
+            || !ReferenceEquals(dialog.XamlRoot, windowRoot) || surface.InputPageVisit != pageVisit) return null;
+        return new RawPadInteractionScope(surface, pageVisit, windowRoot, focusRoot, popup);
     }
 
     private bool IsConsoleLauncherForeground()
