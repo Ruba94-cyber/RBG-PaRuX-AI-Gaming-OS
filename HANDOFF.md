@@ -1,3 +1,9 @@
+## 2026-12-21 — Batch exact semantic SQLite result loading without changing rank
+
+Actual local SQLite verification passed 7/7 vs 6/7 on the exact prior. The exact predecessor returned the same 131 rows but executed 131 hydration SELECTs against three on the candidate. Tests preserve ranking ties, citations, named roots, file revision, bounded cancellation and provider freshness. Two C# files parsed. Native and real corpus were NOT RUN; BIC-08 stays PARTIAL.
+
+Integration parent 5cc65d27.
+
 ## 2026-12-21 — Keep a saved Standard story scene on screen through the end of narration
 
 Portable verification passed 21/21 vs 16/16 exact-base existing cases, plus actual owner/App/route checks 7/7 vs 1/7. Installed Linux FFmpeg decoded exactly eight necessary held frames, retained the late synthetic narration and left the next scene unchanged. Shipped Wan 5B and LTX conditioned graph/job/store source paths produced the positive Standard witness with inert media; excluded lanes refused. Nine sources parsed. Windows, WinUI and GPU inference were NOT RUN. BIC-13 stays PARTIAL.

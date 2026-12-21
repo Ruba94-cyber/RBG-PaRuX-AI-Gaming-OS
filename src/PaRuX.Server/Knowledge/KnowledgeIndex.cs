@@ -2621,11 +2621,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
                 return Array.Empty<KnowledgeHit>();
             BeforeExactSemanticHydrationForTests?.Invoke();
             var hits = new Dictionary<long, KnowledgeHit>();
-            foreach (var hit in best)
-            {
-                ct.ThrowIfCancellationRequested();
-                Hydrate(c, hit.Id, hit.Score, "semantic", sources, hits, ct, namedFile);
-            }
+            HydrateExactSemanticBatch(c, best, sources, hits, ct, namedFile);
             // Ranking and hydration use separate SQLite statements. A different index connection
             // can commit vector/membership changes between them even while this _gate is held.
             ct.ThrowIfCancellationRequested();
@@ -2643,6 +2639,57 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         {
             // An unverifiable vector view cannot supply semantic hits; hybrid retains lexical results.
             return null;
+        }
+    }
+
+    private const int ExactSemanticHydrationBatchSize = 64;
+
+    private static void HydrateExactSemanticBatch(SqliteConnection connection,
+        IReadOnlyList<(long Id, double Score)> ranked, IReadOnlyCollection<string>? sources,
+        Dictionary<long, KnowledgeHit> hits, CancellationToken ct, NamedFileSelection? namedFile)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (ranked.Count == 0) return;
+
+        using SqliteCommand command = connection.CreateCommand();
+        // Keep the small, ranked ID slice as the outer loop. Only the same
+        // indexed chunks and searchable file versions as per-ID hydration are read.
+        command.CommandText = "SELECT " + HydrationColumns + ",requested.key "
+            + "FROM json_each($ranked) requested CROSS JOIN kn_chunks k ON k.id=requested.value "
+            + "CROSS JOIN kn_searchable_files f ON f.id=k.file_id WHERE 1=1"
+            + AppendNamedFileRestriction(command, namedFile, "f") + ";";
+        var idsParameter = command.Parameters.Add("$ranked", SqliteType.Text);
+        for (int first = 0; first < ranked.Count;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int length = Math.Min(ExactSemanticHydrationBatchSize, ranked.Count - first);
+            var ids = new long[length];
+            for (int i = 0; i < length; i++) ids[i] = ranked[first + i].Id;
+            idsParameter.Value = System.Text.Json.JsonSerializer.Serialize(ids);
+            var hydrated = new KnowledgeHit?[length];
+            using (SqliteDataReader reader = command.ExecuteReader())
+            {
+                Func<bool> next = reader.Read;
+                while (DocumentSearchReadFence.ReadCurrent(next, ct))
+                {
+                    int offset = reader.GetInt32(16);
+                    var hit = ranked[first + offset];
+                    if (sources is null || sources.Contains(reader.GetString(9)))
+                        hydrated[offset] = ReadHydratedHit(reader, hit.Id, hit.Score, "semantic");
+                }
+            }
+
+            // Observe ranked order without requiring SQLite to sort or
+            // materialize the text projection before returning its first row.
+            foreach (KnowledgeHit? hit in hydrated)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (hit is null) continue;
+                if (hits.TryGetValue(hit.ChunkId, out KnowledgeHit? known))
+                    hits[hit.ChunkId] = known with { Score = known.Score + hit.Score };
+                else hits.Add(hit.ChunkId, hit);
+            }
+            first += length;
         }
     }
 
@@ -2736,11 +2783,14 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             + ".source_id IN (SELECT value FROM json_each($allowedSourceIds))";
     }
 
+    private const string HydrationColumns = "k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash,k.ord,f.tier";
+
     private static SqliteCommand CreateHydrationCommand(SqliteConnection connection, NamedFileSelection? namedFile)
     {
         SqliteCommand command = connection.CreateCommand();
-        command.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,f.path,f.name,f.source_id,k.archive_member_path,f.previous_indexed_version,f.id,f.hash,k.ord,f.tier
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + AppendNamedFileRestriction(command, namedFile, "f") + ";";
+        command.CommandText = "SELECT " + HydrationColumns
+            + " FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i"
+            + AppendNamedFileRestriction(command, namedFile, "f") + ";";
         command.Parameters.Add("$i", SqliteType.Integer);
         return command;
     }
@@ -2758,12 +2808,17 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE k.id=$i" + A
         using SqliteDataReader r = cmd.ExecuteReader();
         if (!DocumentSearchReadFence.ReadCurrent(r.Read, ct)) return;
         if (sources != null && !sources.Contains(r.GetString(9))) return;
+        hits[chunkId] = ReadHydratedHit(r, chunkId, score, label);
+    }
+
+    private static KnowledgeHit ReadHydratedHit(SqliteDataReader r, long chunkId, double score, string label)
+    {
         var pos = new DocumentPosition(r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
             r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6))
         {
             ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(10) ? null : r.GetString(10))
         };
-        hits[chunkId] = new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label)
+        return new KnowledgeHit(chunkId, r.GetString(7), r.GetString(8), r.GetString(0), pos, score, label)
         {
             IsPreviousIndexedVersion = r.GetInt64(11) != 0,
             IndexedSourceId = r.GetString(9),
