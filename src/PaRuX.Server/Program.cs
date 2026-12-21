@@ -1411,6 +1411,8 @@ app.MapPost("/api/v1/media/story-clips/assemble", StoryClipValidationEndpoints.A
     .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/assemble-portrait", StoryClipValidationEndpoints.AssemblePortrait)
     .RequireDesktopOwner();
+app.MapPost("/api/v1/media/story-clips/assemble-narrated-portrait", StoryClipValidationEndpoints.AssembleNarratedPortrait)
+    .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/assemble-narrated", StoryClipValidationEndpoints.AssembleNarrated)
     .RequireDesktopOwner();
 

@@ -107,14 +107,52 @@ internal static class JoinedMp4VideoSamples
 
     // Exact shape for the dedicated silent owned AVC portrait export only.
     // Read the visual sample description; a track header or HTTP label is not sufficient.
-    internal static void RequirePortraitCanvas(ReadOnlySpan<byte> movie, CancellationToken ct)
+    internal static void RequirePortraitCanvas(ReadOnlySpan<byte> movie, CancellationToken ct, bool narrated = false)
     {
         int budget = 4096;
-        var track = RequireOnly(movie, Trak, 0x6d766578 /* mvex */, ref budget, ct);
-        var media = RequireOnly(track, Mdia, 0, ref budget, ct);
+        if (!narrated)
+        {
+            var track = RequireOnly(movie, Trak, 0x6d766578 /* mvex */, ref budget, ct);
+            if (ReadStoryHandler(track, ref budget, ct, out var media) != 0x76696465 /* vide */) throw InvalidOutput();
+            RequirePortraitVisual(media, ref budget, ct);
+            return;
+        }
+
+        bool video = false, audio = false;
+        while (!movie.IsEmpty)
+        {
+            var box = ReadBox(movie, ref budget, ct);
+            var track = movie[box.Header..box.Size];
+            movie = movie[box.Size..];
+            if (box.Type == 0x6d766578 /* mvex */) throw InvalidOutput();
+            if (box.Type != Trak) continue;
+            uint kind = ReadStoryHandler(track, ref budget, ct, out var media);
+            if (kind == 0x76696465 && !video)
+            {
+                RequirePortraitVisual(media, ref budget, ct);
+                video = true;
+            }
+            else if (kind == 0x736f756e && !audio)
+            {
+                RequireOwnedAacNarration(media, ref budget, ct);
+                audio = true;
+            }
+            else throw InvalidOutput();
+        }
+        if (!video || !audio) throw InvalidOutput();
+    }
+
+    private static uint ReadStoryHandler(ReadOnlySpan<byte> track, ref int budget, CancellationToken ct,
+        out ReadOnlySpan<byte> media)
+    {
+        media = RequireOnly(track, Mdia, 0, ref budget, ct);
         var handler = RequireOnly(media, Hdlr, 0, ref budget, ct);
-        if (handler.Length < 24 || Read32(handler) != 0 || Read32(handler[4..]) != 0
-            || Read32(handler[8..]) != 0x76696465 /* vide */) throw InvalidOutput();
+        if (handler.Length < 24 || Read32(handler) != 0 || Read32(handler[4..]) != 0) throw InvalidOutput();
+        return Read32(handler[8..]);
+    }
+
+    private static void RequirePortraitVisual(ReadOnlySpan<byte> media, ref int budget, CancellationToken ct)
+    {
         var table = RequireOnly(RequireOnly(media, Minf, 0, ref budget, ct), Stbl, 0, ref budget, ct);
         var description = RequireOnly(table, Stsd, 0, ref budget, ct);
         if (description.Length < 8 || Read32(description) != 0 || Read32(description[4..]) != 1)
@@ -127,6 +165,47 @@ internal static class JoinedMp4VideoSamples
             || BinaryPrimitives.ReadUInt16BigEndian(visual[24..]) != 720
             || BinaryPrimitives.ReadUInt16BigEndian(visual[26..]) != 1280) throw InvalidOutput();
         _ = RequireOnly(visual[78..], 0x61766343 /* avcC */, 0x73696e66 /* sinf */, ref budget, ct);
+    }
+
+    // The pinned producer encodes one AAC-LC track. A generic mp4a label is
+    // insufficient: MPEG audio can also use that sample-entry FourCC.
+    private static void RequireOwnedAacNarration(ReadOnlySpan<byte> media, ref int budget, CancellationToken ct)
+    {
+        var table = RequireOnly(RequireOnly(media, Minf, 0, ref budget, ct), Stbl, 0, ref budget, ct);
+        var description = RequireOnly(table, Stsd, 0, ref budget, ct);
+        if (description.Length < 8 || Read32(description) != 0 || Read32(description[4..]) != 1) throw InvalidOutput();
+        description = description[8..];
+        var entry = ReadBox(description, ref budget, ct);
+        var audio = description[entry.Header..entry.Size];
+        if (description.Length != entry.Size || entry.Type != 0x6d703461 /* mp4a */ || audio.Length < 28
+            || BinaryPrimitives.ReadUInt16BigEndian(audio[6..]) != 1
+            || BinaryPrimitives.ReadUInt16BigEndian(audio[8..]) != 0) throw InvalidOutput();
+        var esds = RequireOnly(audio[28..], 0x65736473 /* esds */, 0x73696e66 /* sinf */, ref budget, ct);
+        if (esds.Length < 4 || esds.Length > 256 || Read32(esds) != 0) throw InvalidOutput();
+        var stream = ReadExpectedDescriptor(esds[4..], 3, out int streamSize);
+        if (streamSize != esds.Length - 4 || stream.Length < 3 || stream[2] != 0) throw InvalidOutput();
+        var decoder = ReadExpectedDescriptor(stream[3..], 4, out int decoderSize);
+        if (decoder.Length < 13 || decoder[0] != 0x40 || decoder[1] != 0x15) throw InvalidOutput();
+        var specific = ReadExpectedDescriptor(decoder[13..], 5, out int configSize);
+        if (configSize != decoder.Length - 13 || specific.Length is < 2 or > 16 || (specific[0] >> 3) != 2)
+            throw InvalidOutput();
+        var sl = ReadExpectedDescriptor(stream[(3 + decoderSize)..], 6, out int slSize);
+        if (slSize != stream.Length - 3 - decoderSize || sl.Length != 1 || sl[0] != 2) throw InvalidOutput();
+    }
+
+    private static ReadOnlySpan<byte> ReadExpectedDescriptor(ReadOnlySpan<byte> bytes, byte tag, out int used)
+    {
+        if (bytes.Length < 2 || bytes[0] != tag) throw InvalidOutput();
+        int length = 0;
+        for (int i = 1; i < bytes.Length && i <= 4; i++)
+        {
+            length = (length << 7) | (bytes[i] & 127);
+            if ((bytes[i] & 128) != 0) continue;
+            if (length > bytes.Length - i - 1) throw InvalidOutput();
+            used = i + 1 + length;
+            return bytes[(i + 1)..used];
+        }
+        throw InvalidOutput();
     }
 
     private static void RequireChunkExtents(ReadOnlySpan<byte> map, ReadOnlySpan<byte> offsets, int offsetWidth,

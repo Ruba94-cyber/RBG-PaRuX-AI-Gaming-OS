@@ -119,7 +119,13 @@ internal static class StoryClipValidationEndpoints
         return await AssembleSelected(context, jobs, request!, narration: null, portrait: true);
     }
 
-    internal static async Task<IResult> AssembleNarrated(HttpContext context, MediaJobService jobs)
+    internal static Task<IResult> AssembleNarrated(HttpContext context, MediaJobService jobs) =>
+        AssembleNarratedCore(context, jobs, portrait: false);
+
+    internal static Task<IResult> AssembleNarratedPortrait(HttpContext context, MediaJobService jobs) =>
+        AssembleNarratedCore(context, jobs, portrait: true);
+
+    private static async Task<IResult> AssembleNarratedCore(HttpContext context, MediaJobService jobs, bool portrait)
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
         if (!context.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
@@ -144,7 +150,7 @@ internal static class StoryClipValidationEndpoints
                 UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
             });
             if (StoryNarrationTrack.Admit(request) is { } track)
-                return await AssembleSelected(context, jobs, request!.Selection, track);
+                return await AssembleSelected(context, jobs, request!.Selection, track, portrait);
         }
         catch (JsonException) { }
         return Results.BadRequest(new { code = "invalid_story_narration" });

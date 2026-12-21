@@ -72,7 +72,7 @@ internal static class CompleteMp4Envelope
             stream.Position = movieStart;
             await ReadHeaderAsync(stream, movie, ct).ConfigureAwait(false);
             if (expectedJoinedSamples is int exact) JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
-            if (requirePortraitCanvas) JoinedMp4VideoSamples.RequirePortraitCanvas(movie, ct);
+            if (requirePortraitCanvas) JoinedMp4VideoSamples.RequirePortraitCanvas(movie, ct, narrated: requireNarration);
         }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();

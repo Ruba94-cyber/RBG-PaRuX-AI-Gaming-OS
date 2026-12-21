@@ -219,6 +219,11 @@ internal static class StoryMediaClient
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
         AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct);
 
+    internal static Task AssembleNarratedPortraitAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
+        AssembleCoreAsync(peer, "assemble-narrated-portrait", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct,
+            requirePortraitCanvas: true);
+
     private static async Task AssembleCoreAsync<T>(WorkflowQueueIdentity peer, string route, T payload, bool requireNarration,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct, bool requirePortraitCanvas = false)
     {

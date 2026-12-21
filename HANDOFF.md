@@ -1,3 +1,9 @@
+## 2026-12-21 — Export a saved whole storyboard as a narrated portrait video
+
+The explicit narrated portrait command uses a distinct current desktop-owner route and cannot fall back to silent or landscape. It binds the same exact saved board and scoped already attached narration, with at least one positively confirmed voice. The output validation keeps the fixed 720 by 1280 single AVC video and exact expected AAC audio framed together. Linux FFmpeg decoded three ordered scene colors and 660 Hz, true vacancy, then 440 Hz, with no crop or rewritten originals. Complete Core owner/decoder 33/33 and App routing/narration 23/23, whole portable build 0 errors/12 existing warnings; eight sources parse. Native WinUI, Windows encoder, recording, models/GPU and release: NOT RUN.
+
+Integration parent 9d799a2a.
+
 ## 2026-12-21 — Preserve exact prompt-only usage from selected external Chat
 
 Only the existing fully framed, same exact compatible terminal reply can publish a positive provider-measured prompt count and independently valid cache subset, with absent/null aggregate and completion or details, without estimating missing metrics or cost. Strict full Responses and prior text/routing retain their behavior. Actual selected reply and scoped owned loopback SSE: 235/235; same seven exact old controls 5/7, both new positives absent. Existing buffered regressions 49/49 and four syntax-clean. Real provider/credentials/inference/native Windows: NOT RUN.

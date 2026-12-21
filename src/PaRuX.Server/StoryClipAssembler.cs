@@ -43,7 +43,6 @@ internal sealed class StoryClipAssembler
     internal async Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
         string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null, bool portrait = false)
     {
-        if (portrait && narration != null) throw new InvalidDataException("Portrait story export is silent.");
         if (!await SingleAssembly.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local story assembly is running.");
         bool transferred = false;
@@ -156,7 +155,7 @@ internal sealed class StoryClipAssembler
             File.Delete(Path.Combine(work, "clips.ffconcat"));
             if (narration != null) File.Delete(narrationPath);
             StoryAssemblyOutput output = await StoryAssemblyOutput.BindAsync(work, MaximumStoryOutputBytes,
-                finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait).ConfigureAwait(false);
+                finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait, narrated: narration is not null).ConfigureAwait(false);
             retain = true;
             return output;
         }
@@ -475,7 +474,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
     internal string Sha256 => Convert.ToHexString(_digest);
 
     internal static async Task<StoryAssemblyOutput> BindAsync(string workspace, long cap, long durationMicroseconds,
-        Action<string?>? release, CancellationToken ct, bool portrait = false)
+        Action<string?>? release, CancellationToken ct, bool portrait = false, bool narrated = false)
     {
         StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
         string path = Path.Combine(workspace, "story.mp4");
@@ -489,7 +488,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
             // Require complete framing on the same retained handle used for
             // the digest and delivery. Encoder progress alone is not proof.
             long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct).ConfigureAwait(false);
-            if (portrait) await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requirePortraitCanvas: true).ConfigureAwait(false);
+            if (portrait) await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requireNarration: narrated, requirePortraitCanvas: true).ConfigureAwait(false);
             byte[] digest = await ReadAndHashAsync(file, size, null, ct).ConfigureAwait(false);
             var output = new StoryAssemblyOutput(workspace, file, size, durationMicroseconds, digest, release);
             retained = true;

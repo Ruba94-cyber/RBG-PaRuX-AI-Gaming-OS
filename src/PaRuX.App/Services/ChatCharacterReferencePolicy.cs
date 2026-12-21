@@ -446,6 +446,7 @@ internal static class ChatCharacterReferencePolicy
         TrySceneNumber(value, out number)
         && value == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    internal const string ExportNarratedPortraitStoryboard = "assemble-narrated-portrait";
     internal const string ExportPortraitStoryboard = "assemble-portrait";
     internal const string ExportStoryboardInOrder = "assemble-ordered";
     internal const string ExportNarratedStoryboardInOrder = "assemble-narrated-ordered";
@@ -524,6 +525,7 @@ internal static class ChatCharacterReferencePolicy
             "resume the storyboard render" or "riprendi la generazione dello storyboard" => ResumeStoryboard,
             "discard the saved storyboard render" or "scarta la generazione salvata dello storyboard" => DiscardStoryboardResume,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
+            "export the storyboard in portrait with narration" or "esporta lo storyboard in verticale con narrazione" => ExportNarratedPortraitStoryboard,
             "export the storyboard in portrait without narration" or "esporta lo storyboard in verticale senza narrazione" => ExportPortraitStoryboard,
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
@@ -2264,7 +2266,7 @@ internal static class ChatCharacterReferencePolicy
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
         if (command is ShowStoryboardProgress or ReviewTextStoryboardReorder)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
-        if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or ExportPortraitStoryboard or "runtime"
+        if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or ExportPortraitStoryboard or ExportNarratedPortraitStoryboard or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start" or TextStoryStartCommand) && IsBoundedLine(value, 96)
@@ -3050,13 +3052,13 @@ internal static class ChatCharacterReferencePolicy
         StoryNarrationReceipt? Receipt);
 
     internal static IReadOnlyList<NarrationExportEntry>? CaptureNarrationExport(Conversation chat, Storyboard board,
-        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null)
+        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null, bool exactCurrent = false)
     {
         if (chat.IsIncognito || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count == 0
             || (exportRange is { } interval && !interval.Fits(board.Scenes.Count))
-            || (exportOrder is not null && (exportRange is not null || !exportOrder.Fits(board.Scenes.Count)
-                || chat.ParentConversationId is not null || chat.ParentMessageId is not null
-                || chat.Messages.Count > 10_000))) return null;
+            || (exportOrder is not null && (exportRange is not null || !exportOrder.Fits(board.Scenes.Count)))
+            || ((exportOrder is not null || exactCurrent) && (chat.ParentConversationId is not null
+                || chat.ParentMessageId is not null || chat.Messages.Count > 10_000))) return null;
         int first = exportRange?.First ?? 1;
         int last = exportRange?.Last ?? board.Scenes.Count;
         IReadOnlyList<int> ordinals = exportOrder?.Ordinals ?? Enumerable.Range(first, last - first + 1).ToArray();
@@ -3066,7 +3068,11 @@ internal static class ChatCharacterReferencePolicy
             Scene scene = board.Scenes[ordinal - 1];
             var target = new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
             var marker = LatestNarrationMarker(chat, target);
-            if (exportOrder is not null && !HasExactOrderedNarrationEvidence(chat, target, marker))
+            if ((exportOrder is not null || exactCurrent) && !HasExactOrderedNarrationEvidence(chat, target, marker))
+                return null;
+            if (exactCurrent && chat.Messages.Any(row => string.Equals(row.CharacterStorySceneId, target.RevisionId, StringComparison.OrdinalIgnoreCase)
+                && row.CharacterStoryScopeId != target.ScopeId
+                && (row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear)))
                 return null;
             var action = marker?.CharacterReferenceAction;
             var receipt = marker?.CharacterStoryNarration;
@@ -3122,9 +3128,9 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen,
-        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null)
+        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null, bool exactCurrent = false)
     {
-        if (CaptureNarrationExport(chat, board, exportRange, exportOrder) is not { } current || current.Count != frozen.Count) return false;
+        if (CaptureNarrationExport(chat, board, exportRange, exportOrder, exactCurrent) is not { } current || current.Count != frozen.Count) return false;
         for (int i = 0; i < current.Count; i++)
             if (current[i].Target != frozen[i].Target || current[i].Action != frozen[i].Action
                 || !ReferenceEquals(current[i].Marker, frozen[i].Marker)

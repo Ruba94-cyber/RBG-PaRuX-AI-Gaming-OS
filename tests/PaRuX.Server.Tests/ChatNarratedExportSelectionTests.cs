@@ -43,6 +43,45 @@ public sealed class ChatNarratedExportSelectionTests
         Add(chat, action, "Fixture narration", board.ScopeId, board.Scenes[i].RevisionId, receipt);
 
     [Theory]
+    [InlineData("Export the storyboard in portrait with narration.")]
+    [InlineData("Esporta lo storyboard in verticale con narrazione")]
+    [InlineData("/character story assemble-narrated-portrait")]
+    public void Whole_board_narrated_portrait_has_a_distinct_exact_local_command(string input)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal(ChatCharacterReferencePolicy.ExportNarratedPortraitStoryboard, ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Strict_portrait_narration_preserves_real_vacancy_but_refuses_stale_or_ambiguous_audio()
+    {
+        var (chat, board) = Story();
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, exactCurrent: true));
+        Set(chat, board, 0, Receipt());
+        var frozen = ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, exactCurrent: true)!;
+        Assert.NotNull(frozen);
+        Assert.Null(frozen[1].Receipt);
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen, exactCurrent: true));
+
+        var orphan = Set(chat, board, 1, Receipt());
+        orphan.CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen, exactCurrent: true));
+        orphan.CharacterStoryScopeId = board.ScopeId;
+        orphan.CharacterReferenceOwnerId = Guid.NewGuid().ToString("N");
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, frozen, exactCurrent: true));
+        orphan.CharacterReferenceOwnerId = chat.Id;
+        Assert.NotNull(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, exactCurrent: true));
+
+        Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Second | West | Walk", board.ScopeId)
+            .CharacterStorySceneId = board.Scenes[1].Id;
+        var revised = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        Assert.NotEqual(board.Scenes[1].RevisionId, revised.Scenes[1].RevisionId);
+        Assert.NotNull(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, revised));
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationExport(chat, revised, exactCurrent: true));
+    }
+
+    [Theory]
     [InlineData("Export storyboard scenes 2 to 4 with narration.")]
     [InlineData("Esporta le scene dalla 2 alla 4 dello storyboard con narrazione")]
     [InlineData("/character story assemble-narrated-range 2 4")]
