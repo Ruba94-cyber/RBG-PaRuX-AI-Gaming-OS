@@ -296,9 +296,42 @@ public static partial class PrintableHoleRevision
             && TryNumber(match.Groups["y"].Value, out y) && Math.Abs(x) <= 90 && Math.Abs(y) <= 90;
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"^(?:(?<en>move and resize the last added through[- ]hole to)|sposta e ridimensiona l['’]ultimo foro a) x=(?<x>[+-]?[0-9]{1,2}(?:[.,][0-9])?) y=(?<y>[+-]?[0-9]{1,2}(?:[.,][0-9])?) mm, (?(en)diameter|diametro) (?<mm>[0-9]{1,2}(?:[.,][0-9])?) mm$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex MoveResizeLatestInstruction();
+
+    public const int MaximumCombinedBoreInstructionLength = 96;
+
+    public static bool IsLatestBoreMoveResizeIntent(string? instruction)
+    {
+        if (instruction is not { Length: > 0 and <= 4000 }) return false;
+        string text = instruction.Trim().TrimEnd('.', '!').Trim();
+        return HasPrefix("move and resize the last added through hole")
+            || HasPrefix("move and resize the last added through-hole")
+            || HasPrefix("sposta e ridimensiona l’ultimo foro")
+            || HasPrefix("sposta e ridimensiona l'ultimo foro");
+
+        bool HasPrefix(string prefix) => text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && (text.Length == prefix.Length || !char.IsLetterOrDigit(text[prefix.Length]));
+    }
+
+    public static bool TryMoveResizeLatestBore(string? instruction, out PrintableHolePlacement placement)
+    {
+        placement = default;
+        if (instruction is not { Length: > 0 and <= MaximumCombinedBoreInstructionLength } || instruction.Any(char.IsControl)
+            || !IsLatestBoreMoveResizeIntent(instruction)) return false;
+        var match = MoveResizeLatestInstruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        if (!match.Success || !TryNumber(match.Groups["mm"].Value, out double diameter)
+            || diameter is < 4 or > 20 || !TryNumber(match.Groups["x"].Value, out double x)
+            || !TryNumber(match.Groups["y"].Value, out double y) || Math.Abs(x) > 90 || Math.Abs(y) > 90) return false;
+        placement = new(diameter, x, y);
+        return true;
+    }
+
     public static bool IsSupportedRevision(string? instruction) =>
         PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryResizeLatestBore(instruction, out _)
-            || TryMoveLatestBore(instruction, out _, out _) || TryParse(instruction, out _)
+            || TryMoveLatestBore(instruction, out _, out _) || TryMoveResizeLatestBore(instruction, out _) || TryParse(instruction, out _)
             || PrintableReferencePhrasing.TryClipRefit(instruction, out _);
 }
 

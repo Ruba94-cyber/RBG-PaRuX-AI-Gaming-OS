@@ -55,6 +55,8 @@ public sealed class PrintableDesignService
             return Fail("revision_target_required", "Select the existing reference STL whose last added through hole should be removed.");
         if (PrintableHoleRevision.IsLatestBoreResizeIntent(text))
             return Fail("revision_target_required", "Select the existing reference STL whose last added through hole should be resized.");
+        if (PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text))
+            return Fail("revision_target_required", "Select the existing reference phone stand before moving and resizing its last added through hole.");
         if (PrintableHoleRevision.IsLatestBoreMoveIntent(text))
             return Fail("revision_target_required", "Select the existing reference STL whose last added through hole should be moved.");
         if (PrintableHeightRevision.IsOriginalHeightRestore(text))
@@ -130,8 +132,20 @@ public sealed class PrintableDesignService
             return RemoveLatestBoreAsync(previousRecipeJson, previousStlSha256, ct);
         if (PrintableHoleRevision.IsLatestBoreResizeIntent(instruction))
             return ResizeLatestBoreAsync(instruction, previousRecipeJson, previousStlSha256, ct);
+        if (PrintableHoleRevision.IsLatestBoreMoveResizeIntent(instruction))
+        {
+            ct.ThrowIfCancellationRequested();
+            return PrintableHoleRevision.TryMoveResizeLatestBore(instruction, out PrintableHolePlacement combined)
+                ? MoveLatestBoreAsync(combined.XOffsetMm, combined.YOffsetMm, combined.DiameterMm, previousRecipeJson, previousStlSha256, ct)
+                : Task.FromResult(Fail("hole_move_resize_invalid", "Use both X and Y in mm from the bounding box center, and a 4–20 mm diameter."));
+        }
         if (PrintableHoleRevision.IsLatestBoreMoveIntent(instruction))
-            return MoveLatestBoreAsync(instruction, previousRecipeJson, previousStlSha256, ct);
+        {
+            ct.ThrowIfCancellationRequested();
+            return PrintableHoleRevision.TryMoveLatestBore(instruction, out double x, out double y)
+                ? MoveLatestBoreAsync(x, y, null, previousRecipeJson, previousStlSha256, ct)
+                : Task.FromResult(Fail("hole_move_invalid_position", "Use both X and Y in mm from the STL bounding box center."));
+        }
         return PrintableHoleRevision.TryParse(instruction, out PrintableHolePlacement placement)
             ? ReviseHoleAsync(previousRecipeJson, placement, ct, previousStlSha256)
             : ReviseHeightAsync(instruction, previousRecipeJson, ct, previousStlSha256);
@@ -171,12 +185,9 @@ public sealed class PrintableDesignService
         }, ct).ConfigureAwait(false);
     }
 
-    private async Task<PrintableModelResponse> MoveLatestBoreAsync(string instruction, string previousRecipeJson,
-        string? previousStlSha256, CancellationToken ct)
+    private async Task<PrintableModelResponse> MoveLatestBoreAsync(double x, double y, double? requestedDiameter,
+        string previousRecipeJson, string? previousStlSha256, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        if (!PrintableHoleRevision.TryMoveLatestBore(instruction, out double x, out double y))
-            return Fail("hole_move_invalid_position", "Use both X and Y in mm from the STL bounding box center.");
         if (!IsStlReceipt(previousStlSha256))
             return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
@@ -184,12 +195,19 @@ public sealed class PrintableDesignService
 
         return await Task.Run(() =>
         {
-            if (recipe.Parts.Length <= ReferencePartCount || !IsReferenceWithPlannedBores(recipe, ct))
-                return Fail("hole_move_unavailable", "No last added through hole could be confirmed on this reference STL.");
+            if (recipe.Parts.Length <= ReferencePartCount
+                || (requestedDiameter.HasValue && recipe.Parts[1].Shape != "box")
+                || !IsReferenceWithPlannedBores(recipe, ct))
+                return requestedDiameter.HasValue
+                    ? Fail("hole_move_resize_unavailable", "No last added through hole could be confirmed on a reference phone stand.")
+                    : Fail("hole_move_unavailable", "No last added through hole could be confirmed on this reference STL.");
             var (before, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
             if (before is null || !ReproducesStl(before, previousStlSha256!)) return ChangedSource();
 
             PrintablePart previous = recipe.Parts[^1];
+            double diameter = requestedDiameter ?? previous.Width;
+            if (requestedDiameter.HasValue && diameter == previous.Width)
+                return Fail("hole_move_resize_unchanged", "Choose a new diameter and a new position, or use the existing move-only command.");
             var oldCenter = new Vector2((float)previous.X, (float)previous.Y);
             Vector2 newCenter = before.WorldCenter + new Vector2((float)x, (float)y);
             double separation = Vector2.Distance(oldCenter, newCenter);
@@ -197,13 +215,15 @@ public sealed class PrintableDesignService
                 return Fail("hole_move_unchanged", "The last through hole already has that position. No copy was created.");
             // Disjoint reported bores plus a measurement margin are required so the
             // old opening can independently be observed as filled in the new mesh.
-            if (separation < previous.Width + 2.0)
+            if (separation < (previous.Width + diameter) * 0.5 + 2.0)
                 return Fail("hole_move_overlap", "The new opening is too close to the previous position to verify a move. No copy was created.");
 
             PrintablePart[] unchanged = recipe.Parts[..^1];
-            PrintablePart? cutter = PrintableStlBuilder.PlanThroughHole(unchanged, newCenter, previous.Width);
+            PrintablePart? cutter = PrintableStlBuilder.PlanThroughHole(unchanged, newCenter, diameter);
             if (cutter is null || cutter.Height != previous.Height)
-                return Fail("hole_move_clearance", "The same hole could not be verified in stock at the new position. No copy was created.");
+                return requestedDiameter.HasValue
+                    ? Fail("hole_move_resize_clearance", "The requested diameter and stock thickness could not be verified at the new position. No copy was created.")
+                    : Fail("hole_move_clearance", "The same hole could not be verified in stock at the new position. No copy was created.");
 
             var (closed, _) = PrintableStlBuilder.Build(unchanged, ct, recipe.HeightScale);
             PrintableRecipe revised = recipe with { Parts = [.. unchanged, cutter] };
@@ -212,8 +232,10 @@ public sealed class PrintableDesignService
             if (closed is null || after is null
                 || !PrintableBoreEvidence.PreservesExteriorBounds(before, after, ct)
                 || !PrintableBoreEvidence.Confirms(closed, before, oldCenter, previous.Width, stockThickness, ct)
-                || !PrintableBoreEvidence.Confirms(closed, after, newCenter, previous.Width, stockThickness, ct)
-                || !PrintableBoreEvidence.ObservesMaterialAtFormerOpening(after, oldCenter, previous.Width, ct))
+                || !PrintableBoreEvidence.Confirms(closed, after, newCenter, diameter, stockThickness, ct)
+                || !PrintableBoreEvidence.ObservesMaterialAtFormerOpening(after, oldCenter, previous.Width, ct)
+                || (requestedDiameter.HasValue && !PrintableBoreEvidence.PreservesEarlierBores(before, after,
+                    unchanged.AsSpan(ReferencePartCount), ct)))
                 return Fail("hole_move_unverified", "The moved hole and restored material could not be verified. No copy was created.");
 
             ct.ThrowIfCancellationRequested();

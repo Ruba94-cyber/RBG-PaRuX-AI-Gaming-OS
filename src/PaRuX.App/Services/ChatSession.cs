@@ -502,7 +502,8 @@ namespace PaRuX.Services
             }
 
             bool clipRefit = PrintableReferencePhrasing.IsClipRefitIntent(text);
-            if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId) || clipRefit
+            bool moveResizeBore = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text);
+            if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId) || clipRefit || moveResizeBore
                 || RouterService.Classify(text) is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)))
             {
                 AddIncognitoTextOnlyNotice();
@@ -519,7 +520,7 @@ namespace PaRuX.Services
                 return discussion;
 
             bool incompatiblePrintable = hasAttachments || !string.IsNullOrEmpty(oneShotSkillId);
-            if (!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit)
+            if (!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit || moveResizeBore)
                 && TrySendPrintableFollowUp(text, incompatiblePrintable) is { } printableFollowUp)
                 return printableFollowUp;
 

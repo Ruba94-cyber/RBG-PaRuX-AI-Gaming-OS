@@ -1,3 +1,9 @@
+## 2026-12-21 — Move and resize the last verified phone-stand through hole in a single STL copy
+
+Normal Chat accepts an explicit English or Italian combined request, and the existing selected-hole review can apply the same bound operation to the exact supported saved phone stand. Current chat/source receipt and identical stock and height pass before generating a new separate STL. Exact geometry bounds and sampled old/new/earlier openings are rechecked with disjoint clearance and verified restored material, preserving earlier bores and the old source. Refusal cannot fall through to a different revision or model. Actual linked parser/policy/entry guards: 8 passed (4/8 original); exact synthetic Core geometry and refusal scenarios: three passed; three inherited standalone move/resize checks passed. Native WinUI, Windows, slicer, printer and physical fit: NOT RUN.
+
+Integration parent 82853215.
+
 ## 2026-12-21 — Read only the exact current receipt identity during signature review
 
 The existing defensive signature-review action now requests a bounded six-field, owner-only no-store terminal receipt observation instead of retrieving the general task. The Core selects only the needed exact retained receipt state; the fixed-domain digest compares transport equality with the same frozen local displayed result and is not a signature or proof of effects. Before and after checks require the exact same already-attested Core and receipt; older, incomplete and replaced observations refuse without fallback. Signing, producer, verifier, export and action behavior are unchanged. Actual Core/Contracts/Intelligence compiled; 153 linked TestServer/SQLite and existing synthetic verification regressions and seven extracted inert Settings/runtime callbacks passed. Native Windows CNG/TCP/WinUI and any real action effects: NOT RUN.

@@ -71,6 +71,7 @@ public sealed partial class ChatSession
                 || PrintableHoleRevision.IsRemoveLatestBore(text)
                 || PrintableHoleRevision.IsLatestBoreResizeIntent(text)
                 || PrintableHoleRevision.IsLatestBoreMoveIntent(text)
+                || PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)
                 || PrintableReferencePhrasing.IsClipRefitIntent(text)
                 || ChatPrintableRevisionPolicy.InspectFollowUp(owner, text).Target is not null) return false;
 

@@ -26,6 +26,21 @@ internal static class PrintableBoreEvidence
         double removed = before.VolumeMm3 - after.VolumeMm3;
         if (!double.IsFinite(removed) || removed < expected * 0.75 || removed > expected * 1.25) return false;
 
+        Vector2[] rays = VerticalOpeningRays(radius);
+        Vector2 relative = boreCenter - before.WorldCenter;
+        for (int i = 0; i < rays.Length; i++) rays[i] += relative;
+        bool[] original = Hits(before.Stl, rays, ct);
+        // Keep ray positions fixed in the world: each final mesh normalizes XY to its own bounding center.
+        Vector2 delta = before.WorldCenter - after.WorldCenter;
+        for (int i = 0; i < rays.Length; i++) rays[i] += delta;
+        bool[] revised = Hits(after.Stl, rays, ct);
+        return original.All(hit => hit) && !revised.Take(OpeningRayCount).Any(hit => hit) && revised.Skip(OpeningRayCount).All(hit => hit);
+    }
+
+    private const int OpeningRayCount = 9;
+
+    private static Vector2[] VerticalOpeningRays(double radius)
+    {
         // A 0.35 mm radial band at eight angles checks more than removed volume.
         // In particular, an oblique elliptical opening can match every cardinal ray.
         // The further-out cardinal ring still checks the surrounding material.
@@ -33,8 +48,7 @@ internal static class PrintableBoreEvidence
         const float diagonal = 0.70710678118f;
         float innerDiagonal = inside * diagonal, outerDiagonal = outside * diagonal;
         Vector2 jitter = new(0.027f, -0.019f);
-        const int openingRayCount = 9;
-        Vector2[] rays =
+        return
         [
             new(0.113f, 0.071f), new(inside, 0.043f), new(-inside, 0.071f),
             new(0.071f, inside), new(0.043f, -inside),
@@ -45,14 +59,30 @@ internal static class PrintableBoreEvidence
             new Vector2(outerDiagonal, -outerDiagonal) + jitter, new Vector2(-outerDiagonal, -outerDiagonal) + jitter,
             new(wall, 0.113f), new(-wall, 0.113f), new(0.113f, wall), new(0.113f, -wall)
         ];
-        Vector2 relative = boreCenter - before.WorldCenter;
-        for (int i = 0; i < rays.Length; i++) rays[i] += relative;
-        bool[] original = Hits(before.Stl, rays, ct);
-        // Keep ray positions fixed in the world: each final mesh normalizes XY to its own bounding center.
-        Vector2 delta = before.WorldCenter - after.WorldCenter;
-        for (int i = 0; i < rays.Length; i++) rays[i] += delta;
-        bool[] revised = Hits(after.Stl, rays, ct);
-        return original.All(hit => hit) && !revised.Take(openingRayCount).Any(hit => hit) && revised.Skip(openingRayCount).All(hit => hit);
+    }
+
+    /// <summary>Rechecks samples around every unchanged earlier bore on each serialized mesh.
+    /// The caller has already validated each cutter and the common exterior frame.</summary>
+    internal static bool PreservesEarlierBores(PrintableMesh before, PrintableMesh after,
+        ReadOnlySpan<PrintablePart> earlier, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (before.WorldCenter != after.WorldCenter) return false;
+        foreach (var part in earlier)
+        {
+            ct.ThrowIfCancellationRequested();
+            Vector2[] rays = VerticalOpeningRays(part.Width * 0.5);
+            Vector2 center = new Vector2((float)part.X, (float)part.Y) - before.WorldCenter;
+            for (int i = 0; i < rays.Length; i++) rays[i] += center;
+            if (!HasOpening(before, rays) || !HasOpening(after, rays)) return false;
+        }
+        return true;
+
+        bool HasOpening(PrintableMesh mesh, Vector2[] rays)
+        {
+            bool[] hit = Hits(mesh.Stl, rays, ct);
+            return !hit.Take(OpeningRayCount).Any(found => found) && hit.Skip(OpeningRayCount).All(found => found);
+        }
     }
 
     // Peer-reviewed clip recipes have one box, one Y-axis channel and one

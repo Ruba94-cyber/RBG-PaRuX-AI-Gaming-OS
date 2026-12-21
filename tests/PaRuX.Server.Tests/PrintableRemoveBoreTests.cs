@@ -273,6 +273,162 @@ public sealed class PrintableRemoveBoreTests
         Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(owner, command).Target);
     }
 
+    [Theory]
+    [InlineData("Move and resize the last added through hole to X=6 Y=-25 mm, diameter 6 mm", 6)]
+    [InlineData("Sposta e ridimensiona l’ultimo foro a X=6 Y=-25 mm, diametro 4,5 mm.", 4.5)]
+    public async Task Combined_edit_emits_one_exact_new_stl_and_preserves_every_earlier_part(string command, double diameter)
+    {
+        var service = Local();
+        var originalRecipe = Reference(Stand) with { HeightScale = 1.10 };
+        var first = await service.ReviseAsync("Add a 5 mm through hole at X=-16 Y=-25 mm", originalRecipe.Serialize(), default);
+        Assert.True(first.ErrorCode == "", first.Error);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", first.RecipeJson!, default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        byte[] before = Convert.FromBase64String(source.StlBase64);
+        string digest = Digest(source);
+        var expected = await service.ReviseAsync(FormattableString.Invariant(
+            $"Add a {diameter:0.#} mm through hole at X=6 Y=-25 mm"), first.RecipeJson!, default);
+        Assert.True(expected.ErrorCode == "", expected.Error);
+
+        var changed = await service.ReviseBoundAsync(command, source.RecipeJson!, digest, default);
+        Assert.True(changed.ErrorCode == "", changed.Error);
+        Assert.Equal("deterministic_revision", changed.GenerationKind);
+        Assert.Equal(expected.StlBase64, changed.StlBase64);
+        Assert.Equal(expected.RecipeJson, changed.RecipeJson);
+        Assert.NotEqual(source.StlBase64, changed.StlBase64);
+        Assert.Equal(before, Convert.FromBase64String(source.StlBase64));
+        Assert.Equal(digest, Digest(source));
+        Assert.Equal(0f, GroundZ(changed.StlBase64));
+        Assert.Equal((source.WidthMm, source.DepthMm, source.HeightMm), (changed.WidthMm, changed.DepthMm, changed.HeightMm));
+        var oldRecipe = PrintableRecipe.Read(source.RecipeJson!)!;
+        var newRecipe = PrintableRecipe.Read(changed.RecipeJson!)!;
+        Assert.Equal(oldRecipe.Parts[..^1], newRecipe.Parts[..^1]);
+        Assert.Equal(diameter, newRecipe.Parts[^1].Width);
+        Assert.Equal(oldRecipe.HeightScale, newRecipe.HeightScale);
+        var restored = await service.ReviseBoundAsync(Remove, changed.RecipeJson!, Digest(changed), default);
+        Assert.True(restored.ErrorCode == "", restored.Error);
+        Assert.Equal(first.StlBase64, restored.StlBase64);
+    }
+
+    [Fact]
+    public async Task Combined_edit_requires_existing_phone_stand_explicit_change_and_exact_receipt_before_one_output()
+    {
+        const string combined = "Move and resize the last added through hole to X=6 Y=-25 mm, diameter 6 mm";
+        var service = Local();
+        var stand = await service.DesignAsync(Stand, default);
+        var clip = await service.DesignAsync(Clip, default);
+        var source = await service.ReviseAsync("Add a 5 mm through hole at X=16 Y=-25 mm", stand.RecipeJson!, default);
+        Assert.True(source.ErrorCode == "", source.Error);
+        string exact = Digest(source);
+        Assert.Equal("revision_target_required", (await service.DesignAsync(combined, default)).ErrorCode);
+        Assert.Equal("revision_target_required", (await service.DesignAsync(combined + " plus an edit", default)).ErrorCode);
+        foreach (var (instruction, recipe, receipt, error) in new[]
+        {
+            (combined, source.RecipeJson!, (string?)null, "revision_receipt_required"),
+            (combined, source.RecipeJson!, Digest(stand), "revision_receipt_changed"),
+            (combined, stand.RecipeJson!, Digest(stand), "hole_move_resize_unavailable"),
+            (combined, clip.RecipeJson!, Digest(clip), "hole_move_resize_unavailable"),
+            (combined.Replace("diameter 6", "diameter 30"), source.RecipeJson!, exact, "hole_move_resize_invalid"),
+            (combined.Replace("diameter 6", "diameter 5"), source.RecipeJson!, exact, "hole_move_resize_unchanged"),
+            (combined.Replace("X=6", "X=16"), source.RecipeJson!, exact, "hole_move_unchanged"),
+            (combined.Replace("X=6", "X=9"), source.RecipeJson!, exact, "hole_move_overlap"),
+            (combined.Replace("X=6", "X=-90"), source.RecipeJson!, exact, "hole_move_resize_clearance")
+        })
+        {
+            var refusal = await service.ReviseBoundAsync(instruction, recipe, receipt, default);
+            Assert.Equal(error, refusal.ErrorCode);
+            Assert.Empty(refusal.StlBase64);
+            Assert.Empty(refusal.PreviewPngBase64);
+            Assert.Null(refusal.RecipeJson);
+        }
+        Assert.Equal(exact, Digest(source));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ReviseBoundAsync(combined, source.RecipeJson!, exact, new CancellationToken(true)));
+    }
+
+    [Theory]
+    [InlineData("Move and resize the last added through hole to X=6 Y=-25 mm, diameter 6 mm", true)]
+    [InlineData("Move and resize the last added through hole to X=-90.0 Y=-90.0 mm, diameter 20.0 mm", true)]
+    [InlineData("Sposta e ridimensiona l'ultimo foro a X=6,5 Y=-25 mm, diametro 4,5 mm.", true)]
+    [InlineData("Move and resize the last added through hole to X=6 Y=-25 mm, diametro 6 mm", false)]
+    [InlineData("Move and resize the last added through hole to X=6 Y=-25 mm, diameter 6.25 mm", false)]
+    [InlineData("Move and resize the last added through hole to X=6 Y=-25 mm, diameter 6 mm then add a second hole", false)]
+    [InlineData("Sposta e ridimensiona l'ultimo foro a X=6 Y=-25 mm, diametro 6 mm\n", false)]
+    public void Combined_intent_never_substitutes_a_different_chat_or_a_different_operation(string instruction, bool supported)
+    {
+        var owner = new Conversation();
+        var target = new ChatMessage
+        {
+            Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
+            PrintableRecipeOwnerId = owner.Id, PrintableRecipeJson = "synthetic recipe",
+            PrintableStlSha256 = new('a', 64),
+            Attachments = [new ChatAttachment { MediaType = "model/stl", LocalPath = "synthetic.stl" }]
+        };
+        owner.Messages.Add(target);
+        Assert.True(PrintableHoleRevision.IsLatestBoreMoveResizeIntent(instruction));
+        Assert.Equal(supported, PrintableHoleRevision.IsSupportedRevision(instruction));
+        Assert.False(PrintableHoleRevision.TryParse(instruction, out _));
+        Assert.False(PrintableHoleRevision.TryMoveLatestBore(instruction, out _, out _));
+        Assert.False(PrintableHoleRevision.TryResizeLatestBore(instruction, out _));
+        if (!supported)
+        {
+            Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(owner, instruction).Target);
+            return;
+        }
+        Assert.Same(target, ChatPrintableRevisionPolicy.InspectFollowUp(owner, instruction).Target);
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(new Conversation { Messages = [target] }, instruction).Target);
+        var request = new ChatMessage { Role = "user", Content = instruction,
+            PrintableRecipeOwnerId = owner.Id, PrintableRevisionTargetId = target.MessageId };
+        var reply = new ChatMessage { Role = "assistant" };
+        owner.Messages.AddRange([request, reply]);
+        var receipt = ChatPrintableRevisionPolicy.CaptureRevisionSource(owner, 2, request, reply);
+        Assert.NotNull(receipt);
+        Assert.True(receipt.Matches(owner, 2));
+        Assert.False(receipt.Matches(owner, 3));
+        owner.IsIncognito = true;
+        Assert.False(receipt.Matches(owner, 2));
+        owner.Messages.RemoveRange(1, 2);
+        Assert.Null(ChatPrintableRevisionPolicy.InspectFollowUp(owner, instruction).Target);
+        owner.Messages.AddRange([request, reply]);
+        owner.IsIncognito = false;
+        owner.Messages.Insert(0, new ChatMessage { Role = "assistant", MessageId = target.MessageId });
+        Assert.False(receipt.Matches(owner, 2));
+        Assert.Null(ChatPrintableRevisionPolicy.CaptureRevisionSource(owner, 2, request, reply));
+        string notice = ChatPrintableRevisionPolicy.DescribeCompletedRevision(instruction, (en, _) => en);
+        Assert.Contains("moved to X=", notice);
+        Assert.Contains("and now measures", notice);
+    }
+
+    [Fact]
+    public void Combined_intent_reaches_only_the_explicit_bound_revision_entry_points()
+    {
+        const string app = "src/PaRuX.App/";
+        string session = Read(app + "Services/ChatSession.cs");
+        string dictation = Read(app + "Services/ChatSession.DictationAdmission.cs");
+        string edit = Read(app + "Services/ChatSession.PrintableRevision.cs");
+        string review = Read(app + "Views/ChatView.PrintableRevision.cs");
+        Assert.Contains("|| clipRefit || moveResizeBore", session);
+        Assert.Contains("!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit || moveResizeBore)", session);
+        Assert.Contains("TrySendPrintableFollowUp(text, incompatiblePrintable)", session);
+        Assert.Contains("|| PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)", dictation);
+        Assert.Contains("moveResize && (incompatibleInput || !PrintableHoleRevision.TryMoveResizeLatestBore(text, out _))", edit);
+        Assert.Contains("!combined || !owner.IsIncognito", edit);
+        Assert.Contains("TryMoveResizeLatestBore(text, out _)", review);
+        int click = review.IndexOf("dialog.PrimaryButtonClick +=", StringComparison.Ordinal);
+        int dispatch = review.IndexOf("scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent)", StringComparison.Ordinal);
+        Assert.True(click >= 0 && dispatch > click);
+        Assert.Contains("!scope.IsCurrent() || !Supported(proposed)", review[click..dispatch]);
+        Assert.Contains("instruction is null || !scope.IsCurrent()", review[click..dispatch]);
+
+        static string Read(string path)
+        {
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, path))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, path));
+        }
+    }
+
     private static float GroundZ(string stlBase64)
     {
         byte[] stl = Convert.FromBase64String(stlBase64);

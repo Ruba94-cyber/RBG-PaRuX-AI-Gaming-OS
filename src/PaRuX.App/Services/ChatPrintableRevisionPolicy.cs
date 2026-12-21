@@ -25,7 +25,9 @@ internal static class ChatPrintableRevisionPolicy
     internal static (ChatMessage? Target, bool NeedsPosition, string? ResolvedInstruction) InspectFollowUp(
         Conversation owner, string? text)
     {
-        if (text is null || text.Length > 80) return default;
+        if (text is null || text.Length > PrintableHoleRevision.MaximumCombinedBoreInstructionLength
+            || (text.Length > 80 && !PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text))) return default;
+        if (owner.IsIncognito && PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)) return default;
         string answer = Normalize(text);
         ChatMessage? last = owner.Messages.LastOrDefault();
         if (last is { Role: "assistant", IsStreaming: false, IsError: true, TextInterruption: null,
@@ -157,6 +159,9 @@ internal static class ChatPrintableRevisionPolicy
         if (PrintableReferencePhrasing.TryClipRefit(instruction, out double cable))
             return translate($"The channel and opening in this copy were checked for a nominal {cable:g} mm cable. Previous height scaling was kept; check physical fit before use.",
                 $"Ho verificato il canale e l’apertura di questa copia per un cavo da {cable:g} mm nominali. La scala in altezza è invariata; controlla la vestibilità reale prima dell’uso.");
+        if (PrintableHoleRevision.TryMoveResizeLatestBore(instruction, out PrintableHolePlacement moved))
+            return translate($"The last added through hole in this copy moved to X={moved.XOffsetMm:g} Y={moved.YOffsetMm:g} mm from the bounding box center and now measures {moved.DiameterMm:g} mm.",
+                $"L’ultimo foro passante aggiunto in questa copia è stato spostato a X={moved.XOffsetMm:g} Y={moved.YOffsetMm:g} mm dal centro dell’ingombro e ora misura {moved.DiameterMm:g} mm.");
         if (PrintableHoleRevision.TryMoveLatestBore(instruction, out double x, out double y))
             return translate($"The last added through hole moved to X={x:g} Y={y:g} mm from the bounding box center in this copy. Its diameter is unchanged.",
                 $"L’ultimo foro passante aggiunto è stato spostato a X={x:g} Y={y:g} mm dal centro dell’ingombro in questa copia. Il diametro non è cambiato.");
