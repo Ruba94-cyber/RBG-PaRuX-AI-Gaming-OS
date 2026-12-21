@@ -51,6 +51,63 @@ internal sealed class ComfyRuntimeStore
         return ReadMarker(_activeRoot) ?? new ComfyBuildIdentity("legacy", "legacy");
     }
 
+    internal sealed record ActiveMediaOfferPackage(string Root, bool HasManagedMarker, ComfyBuildIdentity? Identity);
+
+    // A marked but unreadable/ambiguous path is not a legacy or bootstrap install.
+    // This bounded observation neither launches ComfyUI nor attests its binaries.
+    internal ActiveMediaOfferPackage ObserveActiveMediaOfferPackage()
+    {
+        ActiveMediaOfferPackage unverified = new(_activeRoot, true, null);
+        string marker = Path.Combine(_activeRoot, MarkerName);
+        bool observedMarker = false;
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(marker);
+            observedMarker = true;
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                (File.GetAttributes(_activeRoot) & FileAttributes.ReparsePoint) != 0 ||
+                !IsPortableRoot(_activeRoot))
+                return unverified;
+
+            using var stream = File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is < 2 or > 4096) return unverified;
+            var bytes = new byte[4097];
+            int count = 0;
+            while (count < bytes.Length)
+            {
+                int read = stream.Read(bytes, count, bytes.Length - count);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count is < 2 or > 4096) return unverified;
+            using var doc = JsonDocument.Parse(bytes.AsMemory(0, count));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return unverified;
+            string? tag = null, variant = null;
+            foreach (var field in doc.RootElement.EnumerateObject())
+            {
+                if (field.Value.ValueKind != JsonValueKind.String) return unverified;
+                if (field.NameEquals("Tag") && tag is null) tag = field.Value.GetString();
+                else if (field.NameEquals("Variant") && variant is null) variant = field.Value.GetString();
+                else return unverified;
+            }
+
+            return tag is { Length: > 0 and <= 160 } && tag is not "legacy" && tag == tag.Trim()
+                && !tag.Any(char.IsControl) && variant is not null && ComfyBuildCatalog.NormalizeVariant(variant) == variant
+                ? unverified with { Identity = new ComfyBuildIdentity(tag, variant) }
+                : unverified;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // If initial marker lookup succeeded then open lost an installed observation.
+            // A positively unmarked owner/legacy root keeps its existing policy.
+            return observedMarker ? unverified : new(_activeRoot, false, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            return unverified;
+        }
+    }
+
     public IReadOnlyList<ComfyBuildIdentity> ListInstalled()
     {
         var result = new List<ComfyBuildIdentity>();

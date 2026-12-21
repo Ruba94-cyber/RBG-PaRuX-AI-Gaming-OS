@@ -25,7 +25,7 @@ internal static class MediaCatalogueView
         MediaCatalogue catalogue, MediaHardware hw, string hardwareSummary, string lane,
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
         bool discoveredUsable = true, DateTime? batchObservedUtc = null,
-        Func<bool>? ggufLoaderVerified = null)
+        Func<bool>? ggufLoaderVerified = null, MediaHardware? managedComfyCapacity = null)
     {
         var response = new MediaCatalogueResponse { CatalogueVersion = catalogue.Version, HardwareSummary = hardwareSummary };
         bool CurrentOffer(MediaCatalogueVariant variant) =>
@@ -41,7 +41,22 @@ internal static class MediaCatalogueView
                 CapabilityId = cap.Id, Label = cap.Label,
                 AutomaticExplanation = sel.Explanation, AutomaticFile = sel.Automatic?.Variant.FileName
             };
-            var eligibleOffers = sel.Ranked.Where(v => CurrentOffer(v.Variant)).ToArray();
+            bool UsesManagedOfferCapacity(MediaCatalogueVariant variant) =>
+                managedComfyCapacity is not null && variant.IsDiscovered && variant.Lane == "standard"
+                && (cap.Id is "image.generate" or "image.edit" or "video.generate" or "audio.music");
+            var scopedOffers = new Dictionary<MediaCatalogueVariant, MediaFitResult>(ReferenceEqualityComparer.Instance);
+            foreach (MediaEvaluatedVariant v in sel.Ranked)
+                if (UsesManagedOfferCapacity(v.Variant))
+                {
+                    bool exactOffer = v.Variant is { ListingVerified: true, SizeBasis: "exact_listing", SizeBytes: > 0 }
+                        && v.Variant.DownloadUrl is not null && VerifiedDownload.IsValidSha256(v.Variant.Sha256);
+                    scopedOffers[v.Variant] = exactOffer && managedComfyCapacity!.VramBytes is > 0
+                        ? MediaSelectionEngine.EstimateFit(catalogue, v.Family, v.Variant, managedComfyCapacity)
+                        : new MediaFitResult(MediaFitClass.Unknown, 0, v.Fit.WeightBytes,
+                            "A managed ComfyUI package capacity estimate is unavailable for this listing.");
+                }
+            var eligibleOffers = sel.Ranked.Where(v => CurrentOffer(v.Variant)).Select(v =>
+                scopedOffers.TryGetValue(v.Variant, out var fit) ? v with { Fit = fit } : v).ToArray();
             var bestProposed = new Dictionary<string, MediaEvaluatedVariant?>
             {
                 ["standard"] = MediaDiscoveryRanking.BestProposed(eligibleOffers, "standard"),
@@ -49,15 +64,21 @@ internal static class MediaCatalogueView
             };
             foreach (MediaEvaluatedVariant v in sel.Ranked)
             {
-                bool recommended = ReferenceEquals(v, sel.Recommended);
+                bool managedEstimate = scopedOffers.TryGetValue(v.Variant, out var managedFit);
+                MediaFitResult shownFit = managedFit ?? v.Fit;
                 bool unsupportedGguf = v.GgufLoaderUnavailable;
                 bool offerCurrent = CurrentOffer(v.Variant);
                 string? downloadUrl = v.Family.IsSupported && !unsupportedGguf && v.Variant.ListingVerified && !v.Variant.Bundled
                     && (!v.Variant.IsDiscovered || offerCurrent) ? v.Variant.DownloadUrl : null;
                 bool downloadable = downloadUrl is not null;
+                bool isBestProposed = offerCurrent && ReferenceEquals(v.Variant, bestProposed.GetValueOrDefault(v.Variant.Lane)?.Variant);
+                bool recommended = managedEstimate ? isBestProposed : ReferenceEquals(v, sel.Recommended);
+                // Renderer/driver compatibility and free memory have not been observed. Never reuse
+                // the legacy app-wide fit wording for this package-bound estimate.
+                string fitReason = managedEstimate ? ManagedComfyFitReason(shownFit.Class) : shownFit.Reason;
                 var evidence = new List<string>
                 {
-                    $"fit: {v.Fit.Reason}",
+                    $"fit: {fitReason}",
                     $"size basis: {v.Variant.SizeBasis}",
                     "tier: declared by the catalogue, not measured",
                     $"listing verified: {(v.Variant.ListingVerified ? "yes" : "no")}",
@@ -67,7 +88,6 @@ internal static class MediaCatalogueView
                     evidence.Add("publisher licence needs separate review and is not eligible for a default suggestion");
                 if (v.LastJobSeconds is { } s) evidence.Add($"last measured job on this PC: {s:0.#} s");
                 MediaDiscoveryMeta? disc = v.Variant.Discovery;
-                bool isBestProposed = offerCurrent && ReferenceEquals(v, bestProposed.GetValueOrDefault(v.Variant.Lane));
                 if (disc is not null)
                 {
                     evidence[1] = "size basis: exact_listing (Hugging Face file listing)";
@@ -82,7 +102,8 @@ internal static class MediaCatalogueView
                     Lane = v.Variant.Lane, Precision = v.Variant.Precision, Repository = v.Variant.Repository ?? string.Empty,
                     FileName = v.Variant.FileName, DownloadUrl = downloadUrl ?? string.Empty,
                     SizeBytes = v.Variant.SizeBytes ?? v.Fit.WeightBytes, SizeBasis = v.Variant.SizeBasis, License = v.Variant.License,
-                    DeclaredTier = disc is null ? v.Variant.Tier : 0, FitClass = v.Fit.Code, FitReason = v.Fit.Reason, EstimatedVramBytes = v.Fit.RequiredVramBytes,
+                    DeclaredTier = disc is null ? v.Variant.Tier : 0, FitClass = shownFit.Code, FitReason = fitReason,
+                    EstimatedVramBytes = shownFit.RequiredVramBytes, ManagedComfyCapacityFit = managedEstimate ? shownFit.Code : null,
                     Support = unsupportedGguf ? "unsupported" : v.Family.Support,
                     SupportReason = unsupportedGguf ? MediaCheckpointResolution.GgufUnavailableMessage : v.Family.Reason ?? string.Empty,
                     BundledVideoGraphAcceptsStartImage = BundledVideoGraphAcceptsStartImage(cap.Id, v.Family.RegistryFamily,
@@ -91,7 +112,8 @@ internal static class MediaCatalogueView
                     Installed = v.Installed, Downloadable = downloadable,
                     IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),
-                    Reason = MediaSelectionEngine.ReasonFor(v, recommended, unsupportedGguf), Evidence = evidence,
+                    Reason = managedEstimate ? fitReason : MediaSelectionEngine.ReasonFor(v, recommended, unsupportedGguf),
+                    Evidence = evidence,
                     Discovered = disc is not null, IsBestProposed = isBestProposed,
                     Downloads = disc?.Downloads ?? 0, Likes = disc?.Likes ?? 0, LastModifiedUtc = disc?.LastModifiedUtc,
                     Revision = v.Variant.Revision ?? string.Empty, Sha256 = v.Variant.Sha256 ?? string.Empty,
@@ -102,6 +124,14 @@ internal static class MediaCatalogueView
         }
         return response;
     }
+    private static string ManagedComfyFitReason(MediaFitClass fit) => (fit switch
+    {
+        MediaFitClass.Fits => "Estimated to fit the dedicated adapter capacity associated with the observed managed ComfyUI package.",
+        MediaFitClass.Offload => "Estimated to require offloading with the dedicated adapter capacity associated with the observed managed ComfyUI package.",
+        MediaFitClass.TooLarge => "The estimate exceeds the capacity budget associated with the observed managed ComfyUI package.",
+        _ => "No managed ComfyUI capacity estimate: the package, its single dedicated adapter, or the exact listing could not be confirmed."
+    }) + " This does not verify free memory, runtime compatibility, rendering speed, or quality.";
+
 }
 
 /// <summary>Live inputs for the catalogue view, the Automatic media pick and the maintenance proposals.</summary>
@@ -122,6 +152,26 @@ internal static class MediaCatalogueLive
         string digest = string.Empty;
         try { digest = LocalBenchmarkIdentity.HardwareDigest(gpu, ram, LocalBenchmarkIdentity.CpuLabel()); } catch (Exception) { }
         return (hw, summary, digest);
+    }
+
+    internal static (MediaHardware Hardware, string Summary, MediaHardware? ManagedComfyCapacity) DetectCatalogueHardware(
+        Func<ComfyRuntimeStore.ActiveMediaOfferPackage>? observePackage = null,
+        Func<(MediaHardware Hardware, string Summary, string Digest)>? detectHardware = null)
+    {
+        static ComfyRuntimeStore.ActiveMediaOfferPackage Observe()
+        {
+            if (!OperatingSystem.IsWindows()) return new(string.Empty, false, null);
+            try { return new ComfyRuntimeStore().ObserveActiveMediaOfferPackage(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            { return new(string.Empty, true, null); }
+        }
+        observePackage ??= Observe;
+        var before = observePackage();
+        var (hardware, summary, _) = (detectHardware ?? DetectHardware)();
+        var after = observePackage();
+        if (!before.HasManagedMarker && !after.HasManagedMarker) return (hardware, summary, null);
+        return (hardware, summary,
+            hardware.ForInstalledComfyPortable(before == after ? before.Identity : null));
     }
 
     // A filename is not a model identity. Runtime calibration history measures a particular launch
@@ -147,7 +197,7 @@ internal static class MediaCatalogueLive
 
     internal static MediaCatalogueResponse BuildResponse(string lane, Func<bool>? internetEnabled = null)
     {
-        var (hw, summary, _) = DetectHardware();
+        var (hw, summary, managedCapacity) = DetectCatalogueHardware();
         HashSet<string> installed = InstalledFiles();
         var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
         MediaCatalogue catalogue = snapshot.Catalogue;
@@ -157,7 +207,7 @@ internal static class MediaCatalogueLive
         bool discoveredUsable = networkAllowed && MediaDiscoveryLive.IsCurrentDiscovery(disc, now);
         var shown = MediaDiscoveryLive.DescribeSnapshot(disc, now, networkAllowed);
         MediaCatalogueResponse response = MediaCatalogueView.Build(
-            catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable, disc.LastSuccess);
+            catalogue, hw, summary, lane, installed, _ => null, null, discoveredUsable, disc.LastSuccess, managedComfyCapacity: managedCapacity);
         response.DiscoveryLastSuccessUtc = shown.LastSuccess;
         response.DiscoveryStatus = shown.Status;
         // Overlay eligibility for each capability locally.
@@ -168,7 +218,7 @@ internal static class MediaCatalogueLive
             var eligLookup = EligibilityFor(capModel.Id);
             MediaCatalogue single = new(catalogue.Version, new[] { capModel }, catalogue.Families.Where(f => f.Capability == capModel.Id).ToList());
             MediaCatalogueResponse built = MediaCatalogueView.Build(single, hw, summary, lane, installed,
-                NoVerifiedJobTiming, eligLookup, discoveredUsable, disc.LastSuccess);
+                NoVerifiedJobTiming, eligLookup, discoveredUsable, disc.LastSuccess, managedComfyCapacity: managedCapacity);
             MediaCatalogueCapabilityDto? updatedCap = built.Capabilities.FirstOrDefault();
             if (updatedCap is not null)
             {

@@ -114,9 +114,10 @@ public static class MediaHubPresenter
             ? "Listed only. " + e.SupportReason
             : e.Installed ? (e.UsedAutomatically ? "Installed. Automatic mode uses this one." : "Installed.") : string.Empty;
         string reason = best && !e.Reason.StartsWith("Best fit", StringComparison.Ordinal) ? "Best fit for this PC: " + e.Reason : e.Reason;
-        bool proposed = e.Discovered && e.IsBestProposed;
+        bool scoped = e.Discovered && e.Lane == Standard && e.ManagedComfyCapacityFit is not null;
+        bool proposed = e.Discovered && e.IsBestProposed && (!scoped || e.ManagedComfyCapacityFit is "fits" or "offload");
         return new MediaHubCard(e.VariantId, e.Title, Subtitle(e), reason, status.Trim(), action, label, best, e.UsedAutomatically, e,
-            proposed, proposed ? BestForThisPcBadge : string.Empty);
+            proposed, proposed ? (scoped ? "Recommended by capacity estimate" : BestForThisPcBadge) : string.Empty);
     }
 
     internal static string? BundledVideoGraphInputLine(MediaCatalogueEntryDto e, bool italian)
@@ -167,6 +168,24 @@ public static class MediaHubPresenter
         return string.Join("\n", lines);
     }
 
+    internal static string? ManagedComfyCapacityLine(MediaCatalogueEntryDto e, bool italian)
+    {
+        if (!e.Discovered || e.Lane != Standard || e.ManagedComfyCapacityFit is null) return null;
+        string capacity = (e.ManagedComfyCapacityFit, italian) switch
+        {
+            ("fits", false) => "Fits the estimated capacity budget for the observed managed ComfyUI package.",
+            ("fits", true) => "Rientra nella capacità stimata per il pacchetto ComfyUI gestito osservato.",
+            ("offload", false) => "Estimated to require offloading with the observed managed ComfyUI package.",
+            ("offload", true) => "Per il pacchetto ComfyUI gestito osservato si stima un trasferimento parziale in RAM.",
+            ("too_large", false) => "Exceeds the estimated capacity budget for the observed managed ComfyUI package.",
+            ("too_large", true) => "Supera la capacità stimata per il pacchetto ComfyUI gestito osservato.",
+            (_, false) => "No capacity estimate: the managed ComfyUI package, its dedicated adapter or the exact listing could not be confirmed.",
+            (_, true) => "Stima non disponibile: pacchetto ComfyUI gestito, scheda dedicata o file esatto non confermati."
+        };
+        return capacity + (italian ? " Non verifica memoria libera, compatibilità, velocità o qualità."
+            : " This does not verify free memory, compatibility, speed or quality.");
+    }
+
     internal static string Subtitle(MediaCatalogueEntryDto e)
     {
         string fit = e.FitClass switch
@@ -178,7 +197,7 @@ public static class MediaHubPresenter
         };
         string size = (e.SizeBasis == "exact_listing" ? string.Empty : "~") + FormatBytes(e.SizeBytes);
         if (e.Discovered)
-            return fit + " · " + size + " · " + e.License + " · " + DiscoveredNote + " · "
+            return (e.Lane == Standard && e.ManagedComfyCapacityFit is not null ? string.Empty : fit + " · ") + size + " · " + e.License + " · " + DiscoveredNote + " · "
                 + e.Downloads.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " downloads, "
                 + e.Likes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " likes"
                 + (e.Lane == Uncensored && e.LaneEvidence.Length > 0 ? " · lane evidence: " + e.LaneEvidence : string.Empty);

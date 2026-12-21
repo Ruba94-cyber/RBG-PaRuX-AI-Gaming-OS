@@ -416,7 +416,7 @@ internal static class MediaDiscoveryEndpoints
     {
         app.MapGet("/api/v1/media/discovery", (string? lane, InternetSettingsService internet) =>
         {
-            var (hw, summary, digest) = MediaCatalogueLive.DetectHardware();
+            var (hw, summary, managedCapacity) = MediaCatalogueLive.DetectCatalogueHardware();
             var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
             var status = snapshot.Status;
             MediaCatalogue effective = snapshot.Catalogue;
@@ -431,7 +431,7 @@ internal static class MediaDiscoveryEndpoints
             string? laneFilter = lane is null ? null : string.Equals(lane, "uncensored", StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
             bool discoveredUsable = networkAllowed && MediaDiscoveryLive.IsCurrentDiscovery(status, now);
             MediaCatalogueResponse full = MediaCatalogueView.Build(effective, hw, summary, laneFilter ?? "standard", MediaCatalogueLive.InstalledFiles(),
-                _ => null, null, discoveredUsable, status.LastSuccess);
+                _ => null, null, discoveredUsable, status.LastSuccess, managedComfyCapacity: managedCapacity);
             foreach (MediaCatalogueCapabilityDto cap in full.Capabilities)
                 foreach (MediaCatalogueEntryDto e in cap.Entries.Where(e => e.Discovered && (laneFilter is null || e.Lane == laneFilter)))
                     response.Candidates.Add(e);

@@ -326,14 +326,20 @@ namespace PaRuX.Views
 
             panel.Children.Add(new TextBlock
             {
-                Text = (card.Badge.Length > 0 ? card.Badge + " · " : card.IsBest ? T("Recommended · ", "Consigliato · ") : string.Empty) + card.Title,
+                Text = (card.IsBestProposed && card.Entry.Lane == "standard" && card.Entry.ManagedComfyCapacityFit is not null
+                    ? T("Recommended by capacity estimate · ", "Consigliato in base alla capacità stimata · ")
+                    : card.Badge.Length > 0 ? card.Badge + " · " : card.IsBest ? T("Recommended · ", "Consigliato · ") : string.Empty) + card.Title,
                 TextWrapping = TextWrapping.Wrap,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
             panel.Children.Add(new TextBlock { Text = card.Subtitle, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
             if (MediaHubPresenter.BundledVideoGraphInputLine(card.Entry, PaRuX.Services.UiText.IsItalian) is { } videoInput)
                 panel.Children.Add(new TextBlock { Text = videoInput, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-            panel.Children.Add(new TextBlock { Text = card.Reason, TextWrapping = TextWrapping.Wrap, Opacity = 0.76 });
+            panel.Children.Add(new TextBlock
+            {
+                Text = MediaHubPresenter.ManagedComfyCapacityLine(card.Entry, PaRuX.Services.UiText.IsItalian) ?? card.Reason,
+                TextWrapping = TextWrapping.Wrap, Opacity = 0.76
+            });
             if (card.Status.Length > 0)
                 panel.Children.Add(new TextBlock { Text = card.Status, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 });
 

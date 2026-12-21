@@ -34,19 +34,25 @@ internal static class MediaSelectionEngine
         ISet<string> installedFiles, Func<string, double?> lastJobSeconds, Func<string, bool>? eligible = null,
         Func<bool>? ggufLoaderVerified = null)
     {
-        MediaCatalogueCapability cap = catalogue.CapabilityOf(family.Capability)!;
-        // A family that caps its own jobs (Wan 2.2 14B: 832x480, 33 frames) is estimated for that job, not the capability default.
-        MediaJobShape job = family.DefaultJob ?? cap.DefaultJob;
-        var input = new MediaFitInput(family.Capability, variant.Precision, family.ParametersBillion, variant.SizeBytes,
-            (long)(family.TextEncoderGb * 1024 * 1024 * 1024), (long)(family.VaeGb * 1024 * 1024 * 1024),
-            job.Megapixels, job.Frames, job.Seconds);
-        MediaFitResult fit = ApplyHardwareFloor(MediaFitEstimator.Estimate(input, hw), family.MinimumHardware, hw);
+        MediaFitResult fit = EstimateFit(catalogue, family, variant, hw);
         bool installed = installedFiles.Contains(variant.FileName);
         bool ok = installed && (eligible?.Invoke(variant.FileName) ?? true);
         double? observed = installed && ok ? lastJobSeconds(variant.FileName) : null;
         return new MediaEvaluatedVariant(family, variant, fit, installed, ok,
             observed is { } seconds && double.IsFinite(seconds) && seconds > 0 ? seconds : null,
             MediaCheckpointResolution.IsGguf(variant.FileName) && !(ggufLoaderVerified ?? ComfyGgufNodeService.VerifiedForGates)());
+    }
+
+    internal static MediaFitResult EstimateFit(MediaCatalogue catalogue, MediaCatalogueFamily family,
+        MediaCatalogueVariant variant, MediaHardware hw)
+    {
+        MediaCatalogueCapability cap = catalogue.CapabilityOf(family.Capability)!;
+        // A family that caps its own jobs (Wan 2.2 14B: 832x480, 33 frames) is estimated for that job, not the capability default.
+        MediaJobShape job = family.DefaultJob ?? cap.DefaultJob;
+        var input = new MediaFitInput(family.Capability, variant.Precision, family.ParametersBillion, variant.SizeBytes,
+            (long)(family.TextEncoderGb * 1024 * 1024 * 1024), (long)(family.VaeGb * 1024 * 1024 * 1024),
+            job.Megapixels, job.Frames, job.Seconds);
+        return ApplyHardwareFloor(MediaFitEstimator.Estimate(input, hw), family.MinimumHardware, hw);
     }
 
     /// <summary>A measured family floor overrides the arithmetic estimate: below it the family is TooLarge, whatever the sum says.

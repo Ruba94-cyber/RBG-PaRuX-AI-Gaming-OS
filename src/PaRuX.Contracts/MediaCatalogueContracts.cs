@@ -47,6 +47,11 @@ public sealed class MediaCatalogueEntryDto
     public string FitClass { get; set; } = "unknown";
     public string FitReason { get; set; } = string.Empty;
     public long EstimatedVramBytes { get; set; }
+    /// <summary>Advisory classification for a discovered Standard offer against one observed managed package's
+    /// dedicated adapter capacity: fits/offload/too_large, or unknown. Null retains the legacy catalogue policy.
+    /// This is not current free VRAM, runtime compatibility, or a measurement.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ManagedComfyCapacityFit { get; set; }
     /// <summary>supported (PaRuX has a validated workflow) or resolver_only.</summary>
     public string Support { get; set; } = "resolver_only";
     public string SupportReason { get; set; } = string.Empty;

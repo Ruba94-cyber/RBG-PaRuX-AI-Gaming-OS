@@ -1,3 +1,9 @@
+## 2026-12-21 — Scope fresh media suggestions to the installed managed ComfyUI package
+
+The existing catalogue and discovery views now bound a recognized managed ComfyUI marker observation around the existing inventory read and use only a single compatible vendor's dedicated capacity estimate for fresh Standard media suggestions. Ambiguous, changed or unverified inputs withhold that claim; a larger unrelated GPU never supplies the estimate. The observer does not attest package binaries, active/free memory, runtime compatibility, speed or rendering quality. Cold-bootstrap, curated/manual and existing transfer and automatic lanes stay unchanged. Actual Core/Contracts/Intelligence and 65 linked Core/App tests including 22 new passed; two App sources parsed. Native WinUI, RTX, ComfyUI, actual media download and rendering: NOT RUN.
+
+Integration parent f4cb6ca9.
+
 ## 2026-12-21 — Bind Document Search controls to the exact current indexed folder and run
 
 The visible Pause, Resume and Stop actions require the same already-running socket-attested Core and owner-only proof of the exact current registration, reset and live job generation. The reviewed command rechecks these under the existing registry-to-job order and refuses stale or legacy-unconfirmed actions without waking or switching peers. A current whole empty 204 no-store reply acknowledges receipt, not terminal completion; the existing polling cadence remains and a pending stop is not presented as completed. Legacy consumers and unrelated operations are unchanged. Actual Core/Contracts/Intelligence compiled. 119 linked SQLite/TestServer/transport and regression checks plus ten exact extracted inert App cases passed. Native Windows transport and WinUI indexing behavior: NOT RUN.
