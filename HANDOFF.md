@@ -1,3 +1,9 @@
+## 2026-12-21 — Retire a measured shortlist request across a Gaming transition
+
+Portable checks passed 9/9 versus 3/9 on the exact prior. The actual extracted HTTP admission, publication and canonical runtime epoch paths use inert results with no listener. Coverage includes brief Gaming pulses, held reads, final marker transition, caller cancellation and legacy busy handling. Two C# files parsed. The 30-second budget wiring was checked but not elapsed live; native Windows, model and GPU were NOT RUN.
+
+Integration parent e08e3656.
+
 ## 2026-12-21 — Keep incomplete owned-video history observations pending
 
 Portable verification passed 52/52: 29 new and 23 inherited using the complete changed runner, output validator and inert HTTP. Exact prior passed 23/23 existing controls; wiring passed 5/5 vs 3/5. Three C# files parsed. Bounded content and deadline are distinguished from caller cancellation. Windows, actual Comfy, rendering, GPU and complete Server suite were NOT RUN. BIC-13 stays PARTIAL.

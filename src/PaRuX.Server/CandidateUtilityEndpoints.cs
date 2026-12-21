@@ -32,8 +32,9 @@ internal static class CandidateUtilityEndpoints
         app.MapPost("/api/v1/models/candidate-utility/measured-shortlist",
             (CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies,
                 ICandidateLaunchFenceSource fence, LocalAiProcessManager process, ModelDiscoveryService discovery,
-                HttpContext context, CancellationToken cancellationToken) => ReadMeasuredShortlistAsync(
-                    context, speedReadGate, evidence, policies, fence, discovery, () => process.GamingActive, cancellationToken));
+                LocalRuntimeService runtime, HttpContext context, CancellationToken cancellationToken) => ReadMeasuredShortlistAsync(
+                    context, speedReadGate, evidence, policies, fence, discovery, () => process.GamingActive,
+                    () => runtime.GamingCancellationToken, cancellationToken));
 
         app.MapGet("/api/v1/models/candidate-utility/policy/context", async (
             CandidateUtilityPolicyCalibrationService calibration,
@@ -270,11 +271,16 @@ internal static class CandidateUtilityEndpoints
 
     private static async Task<IResult> ReadMeasuredShortlistAsync(HttpContext context, SemaphoreSlim gate,
         CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, ICandidateLaunchFenceSource fence,
-        ModelDiscoveryService discovery, Func<bool> isGamingActive, CancellationToken caller)
+        ModelDiscoveryService discovery, Func<bool> isGamingActive, Func<CancellationToken> captureGamingEpoch,
+        CancellationToken caller)
     {
         if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         context.Response.Headers.CacheControl = "no-store";
-        if (isGamingActive()) return GamingConflict();
+        // Retiring the authorized request's exact runtime epoch is permanent.
+        // Marker polling is independent: a quick Gaming on/off must not make
+        // a comparison from before the transition publishable again.
+        CancellationToken gamingEpoch = captureGamingEpoch();
+        if (isGamingActive() || gamingEpoch.IsCancellationRequested) return GamingConflict();
         bool trending = context.Request.QueryString.HasValue;
         if (trending && (context.Request.Query.Count != 1 || !context.Request.Query.TryGetValue("cohort", out var cohort)
                         || cohort.Count != 1 || !string.Equals(cohort[0], "trending", StringComparison.Ordinal)))
@@ -292,7 +298,7 @@ internal static class CandidateUtilityEndpoints
             using var work = CancellationTokenSource.CreateLinkedTokenSource(caller);
             using var stopMonitoring = new CancellationTokenSource();
             using var gaming = new CancellationTokenSource();
-            using var combined = CancellationTokenSource.CreateLinkedTokenSource(work.Token, gaming.Token);
+            using var combined = CancellationTokenSource.CreateLinkedTokenSource(work.Token, gaming.Token, gamingEpoch);
             work.CancelAfter(TimeSpan.FromSeconds(30));
             Task monitor = CancelOnGamingAsync(isGamingActive, gaming, stopMonitoring.Token);
             IResult result;
@@ -309,7 +315,7 @@ internal static class CandidateUtilityEndpoints
                 await monitor.ConfigureAwait(false);
             }
             caller.ThrowIfCancellationRequested();
-            if (gaming.IsCancellationRequested || isGamingActive()) return GamingConflict();
+            if (gaming.IsCancellationRequested || isGamingActive() || gamingEpoch.IsCancellationRequested) return GamingConflict();
             return work.IsCancellationRequested
                 ? Results.Ok(CandidateMeasuredShortlistResult.Refuse("shortlist_time_budget_exceeded")) : result;
         }
