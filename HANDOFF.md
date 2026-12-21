@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the primary Model Hub search usable at narrow widths
+
+Portable checks passed 21/22 versus 16/22 on the same extracted builder, measured panel and Enter fixtures. Five narrow/accessibility/wiring cases turn green. One unrelated pre-existing failure remains unchanged on both: Media_search_reuses_the_measured_layout_without_changing_the_action still expects refreshLine, while the actual media action uses its existing separate receiptLine. Two C# sources parsed. No Windows, DPI, FlaUI or live online search was run; BIC-06 stays PARTIAL.
+
+Integration parent b859929e.
+
 ## 2026-12-21 — Export ordinary Standard storyboards with fixed fade-to-black joins
 
 Portable verification passed 34/34 including actual linked owner endpoint, assembler and jobs, and 17/17 inherited exact-base controls. Wiring 6/6 vs 1/6 and nine parsed sources. Installed Linux FFmpeg decoded the original 36 frames at 24 fps and 1.5 s, the same scene sequence and silence, and exact four-frame-per-side join effects. Source bytes were unchanged and invalid or changed clips were refused. No Windows, model, GPU or actual WinUI run; BIC-13 stays PARTIAL.

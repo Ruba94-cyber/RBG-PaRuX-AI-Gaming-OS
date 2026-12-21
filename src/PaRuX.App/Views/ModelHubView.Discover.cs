@@ -123,15 +123,14 @@ namespace PaRuX.Views
                 RenderDiscover(retainVisibleSpeed: true);
             };
             _discoverSearch.KeyDown += OnDiscoverSearchKeyDown;
-            _discoverSearchButton.Content = T("Search online", "Cerca online");
+            string searchOnline = T("Search online", "Cerca online");
+            _discoverSearchButton.Content = WrappedCardActionLabel(searchOnline);
+            AutomationProperties.SetName(_discoverSearchButton, searchOnline);
             AutomationProperties.SetAutomationId(_discoverSearchButton, "ModelHub_Discover_Search_Button");
             _discoverSearchButton.Click += async (_, _) => await DiscoverSearchOnlineAsync();
-            var searchRow = new Grid { ColumnSpacing = 8 };
-            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(_discoverSearch, 0); searchRow.Children.Add(_discoverSearch);
-            Grid.SetColumn(_discoverSearchButton, 1); searchRow.Children.Add(_discoverSearchButton);
-            panel.Children.Add(searchRow);
+            // The query must remain typeable even when a scaled action would
+            // fill the entire old Auto column. Keep the two original controls.
+            panel.Children.Add(new DiscoverCardPanel(_discoverSearch, _discoverSearchButton));
             AutomationProperties.SetAutomationId(_discoverOnlineNote, "ModelHub_Discover_Online_Note");
             panel.Children.Add(_discoverOnlineNote);
 

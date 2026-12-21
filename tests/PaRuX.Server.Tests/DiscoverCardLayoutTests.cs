@@ -48,6 +48,28 @@ public sealed class DiscoverCardLayoutTests
         Assert.DoesNotContain("RasterizationScale", measure);
     }
     [Fact]
+    public void Discover_search_keeps_the_same_labeled_query_and_dispatch_in_the_measured_adaptive_panel()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("_discoverSearch.PlaceholderText", StringComparison.Ordinal);
+        int end = view.IndexOf("AutomationProperties.SetAutomationId(_discoverOnlineNote", start, StringComparison.Ordinal);
+        string search = view[start..end];
+        Assert.Contains("panel.Children.Add(new DiscoverCardPanel(_discoverSearch, _discoverSearchButton))", search);
+        Assert.Contains("WrappedCardActionLabel(searchOnline)", search);
+        Assert.Contains("AutomationProperties.SetName(_discoverSearchButton, searchOnline)", search);
+        Assert.Contains("ModelHub_Discover_Search_Button", search);
+        Assert.Contains("ModelHub_Discover_Search", search);
+        Assert.Contains("_discoverSearch.KeyDown += OnDiscoverSearchKeyDown", search);
+        Assert.Contains("_discoverSearchButton.Click += async (_, _) => await DiscoverSearchOnlineAsync()", search);
+        Assert.DoesNotContain("GridLength.Auto", search);
+    }
+
+    [Fact]
     public void Speed_action_cancels_only_its_current_card_and_never_renders_a_late_measurement()
     {
         const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
