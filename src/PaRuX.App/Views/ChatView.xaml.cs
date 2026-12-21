@@ -154,7 +154,7 @@ namespace PaRuX.Views
             _gameMarkerTimer.Tick += (s, e) =>
             {
                 bool gameActive = LocalAiController.Current.IsGameActive();
-                ObserveVoiceGaming(gameActive);
+                ObserveVoiceGaming(gameActive || GamingManager.Current.IsActive);
                 if (gameActive != _shownGameActive) _ = RefreshHeaderAsync();
             };
 
@@ -247,7 +247,7 @@ namespace PaRuX.Views
                 RefreshSimpleModeRuntimeHealth();
                 _ = RefreshHeaderAsync();
                 _gameMarkerTimer.Start();
-                ObserveVoiceGaming(GamingManager.Current.IsActive);
+                ObserveVoiceGaming(LocalVoiceEnvironment.IsGamingActive());
                 _ = LoadSkillsAsync();
             });
         }
@@ -3492,8 +3492,16 @@ namespace PaRuX.Views
             catch (Exception ex) { Log.Write("Voice UI cleanup failed: " + ex.Message); }
         }
 
+        private static string VoiceConversationGamingNotice() =>
+            VoiceMessages.GamingMode(T("voice conversation", "conversazione vocale"));
+
+        private static string VoiceConversationGamingRetiredNotice() =>
+            T("Voice conversation stopped because Gaming Mode started. Start Voice mode again when ready.",
+                "La conversazione vocale si è interrotta all’avvio della modalità Gaming. Riavvia la modalità vocale quando vuoi.");
+
         private void ObserveVoiceGaming(bool gaming)
         {
+            if (gaming) Volatile.Read(ref _voiceConversation)?.RetireForGaming(VoiceConversationGamingRetiredNotice());
             _voiceGamingTransition.Observe(gaming);
             if (gaming) StopChatAttachmentAudio();
             // No polling, model admission or microphone capture is started here.
@@ -3510,15 +3518,21 @@ namespace PaRuX.Views
 
         private void OnVoiceGamingStateChanged(object? sender, EventArgs e)
         {
-            bool IsGaming() => GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
-            bool gaming = IsGaming();
-            if (gaming) RetireChatAttachmentAudioForUi();
+            bool gaming = LocalVoiceEnvironment.IsGamingActive();
+            if (gaming)
+            {
+                // Capture and retire this exact conversation before queued
+                // UI reconciliation can miss a Gaming enter/return edge.
+                var voiceAtEntry = Volatile.Read(ref _voiceConversation);
+                voiceAtEntry?.RetireForGaming(VoiceConversationGamingRetiredNotice());
+                RetireChatAttachmentAudioForUi();
+            }
             DictationAttempt? attempt = gaming ? Volatile.Read(ref _dictationAttempt) : null;
             attempt?.Retire();
             _dispatcher.TryEnqueue(() =>
             {
                 if (attempt is not null) _ = CancelDictationAttemptAsync(attempt, showNotice: false);
-                ObserveVoiceGaming(IsGaming());
+                ObserveVoiceGaming(LocalVoiceEnvironment.IsGamingActive());
             });
         }
 
@@ -3533,15 +3547,19 @@ namespace PaRuX.Views
                 return;
             }
             if (_voiceStarting || _dictationAttempt is not null || _voice.Phase != VoiceRecordingPhase.Idle) { ShowTransientStatus(T("Finish the current voice recording first.", "Termina prima la registrazione vocale in corso.")); return; }
-            if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("voice conversation", "conversazione vocale"))); return; }
+            if (LocalVoiceEnvironment.IsGamingActive()) { ShowTransientStatus(VoiceConversationGamingNotice()); return; }
             if (ChatSession.Current.IsBusy) { ShowTransientStatus(T("Wait for the current reply to finish, then turn Voice mode on.", "Attendi la fine della risposta in corso, poi attiva la modalità vocale.")); return; }
 
             StopReadAloud();
             var controller = new VoiceConversationController(
                 new SystemVoiceClock(), new WinRtVoiceMicrophone(), new LocalVoiceTranscriber(),
                 new ChatSessionVoiceChat(), new KokoroVoiceSpeaker(), new LocalVoiceEnvironment());
-            controller.Changed += (state, text) => _dispatcher.TryEnqueue(() => ApplyVoiceModeUi(state, text));
-            _voiceConversation = controller;
+            controller.Changed += (state, text) => _dispatcher.TryEnqueue(() =>
+            {
+                if (IsLoaded && ReferenceEquals(Volatile.Read(ref _voiceConversation), controller))
+                    ApplyVoiceModeUi(state, text);
+            });
+            Volatile.Write(ref _voiceConversation, controller);
             ApplyVoiceModeUi(VoiceConversationState.Starting, "Starting voice conversation…");
             VoiceConversationEnd end;
             try { end = await controller.RunAsync(); }
@@ -3550,7 +3568,7 @@ namespace PaRuX.Views
                 Log.Write("Voice conversation crashed: " + ex);
                 end = new VoiceConversationEnd(VoiceConversationEndReason.Error, VoiceConversationMessages.Unexpected(ex.Message));
             }
-            _voiceConversation = null;
+            if (!ReferenceEquals(Interlocked.CompareExchange(ref _voiceConversation, null, controller), controller)) return;
             ApplyVoiceModeUi(VoiceConversationState.Off, string.Empty);
             Log.Write("Voice conversation ended: " + end.Reason + " - " + end.Message);
             if (end.Reason != VoiceConversationEndReason.UserStopped) ShowPersistentVoiceStatus(end.Message);

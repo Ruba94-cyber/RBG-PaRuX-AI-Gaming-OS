@@ -128,7 +128,9 @@ public sealed class ChatDictationVisitTests
         InOrder(Member(view, "private void OnChatUnloadedStopVoice(", "private VoiceConversationController? _voiceConversation;"),
             "_dictationAttempt)?.Retire();", "StopVoiceUiResources();");
         InOrder(Member(view, "private void OnVoiceGamingStateChanged(", "private async void VoiceMode_Click("),
-            "DictationAttempt? attempt = IsGaming()", "attempt?.Retire();",
+            "bool gaming = LocalVoiceEnvironment.IsGamingActive();",
+            "DictationAttempt? attempt = gaming ? Volatile.Read(ref _dictationAttempt) : null;",
+            "attempt?.Retire();",
             "_dispatcher.TryEnqueue", "CancelDictationAttemptAsync(attempt, showNotice: false);");
         InOrder(Member(view, "private async void VoiceMode_Click(", "private void ApplyVoiceModeUi("),
             "if (_voiceStarting || _dictationAttempt is not null || _voice.Phase != VoiceRecordingPhase.Idle)",

@@ -1,3 +1,9 @@
+## 2026-12-21 — Stop the exact hands-free voice visit when Gaming starts
+
+An observed Gaming entry latches and cancels only the captured controller before delayed UI dispatch; late adapter completions cannot authorize another stage or affect a successor. Focused managed and inert wiring replay: 56/56; the old event fails the interrupted-engine excursion fixture. Native WinUI, microphone, audio, Windows runtime and actual game: NOT RUN.
+
+Integration parent 4fcc23a8.
+
 ## 2026-12-21 — Check the exact stored recommendation without replaying submission
 
 The explicit check binds the same displayed review and attested Core, requires the existing exact committed generation, both publisher identities and complete comparison proof, and reports only the point-in-time stored state. No retry or authority change. Focused managed replay: 138/138, including 103/103 on the exact baseline; three entire changed App files parse. Native WinUI, Windows socket ownership, actual promotion, model load, inference and GPU: NOT RUN.

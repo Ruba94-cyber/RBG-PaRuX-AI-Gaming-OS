@@ -146,8 +146,10 @@ namespace PaRuX.Services
 
     public sealed class LocalVoiceEnvironment : IVoiceEnvironment
     {
-        public string? GamingRefusal() =>
-            GamingManager.Current.IsActive ? VoiceMessages.GamingMode("voice conversation") : null;
+        internal static bool IsGamingActive() =>
+            GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
+
+        public string? GamingRefusal() => IsGamingActive() ? VoiceMessages.GamingMode("voice conversation") : null;
 
         public async Task<string?> CheckEnginesAsync(CancellationToken ct)
         {

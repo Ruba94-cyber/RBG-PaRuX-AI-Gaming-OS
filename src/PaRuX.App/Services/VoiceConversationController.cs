@@ -127,6 +127,7 @@ namespace PaRuX.Services
 
         private readonly object _gate = new object();
         private CancellationTokenSource? _mode;
+        private VoiceConversationEnd? _gamingRetirement;
         private CancellationTokenSource? _speak;
         private TaskCompletionSource<bool>? _resume;
         private bool _bargedIn;
@@ -166,6 +167,7 @@ namespace PaRuX.Services
             lock (_gate)
             {
                 if (_mode != null) throw new InvalidOperationException("Voice conversation is already running.");
+                if (_gamingRetirement is { } retiredBeforeStart) return retiredBeforeStart;
                 mode = _mode = new CancellationTokenSource();
                 _failures = 0;
                 _notice = string.Empty;
@@ -187,6 +189,7 @@ namespace PaRuX.Services
                     lock (_gate) { _speak = null; _resume = null; }
                 }
 
+                lock (_gate) end = _gamingRetirement ?? end;
                 // Keep this run's lease through the terminal notification. Re-entrant
                 // listeners must not admit another run while the old one is publishing Off.
                 Set(VoiceConversationState.Off, end.Message);
@@ -205,6 +208,23 @@ namespace PaRuX.Services
             CancellationTokenSource? m;
             lock (_gate) m = _mode;
             try { m?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        /// <summary>Retires only this voice visit on a positively observed Gaming entry.
+        /// An explicit voice start after Gaming uses a new controller.</summary>
+        internal void RetireForGaming(string message)
+        {
+            CancellationTokenSource? mode;
+            lock (_gate)
+            {
+                if (_gamingRetirement is not null || _mode?.IsCancellationRequested == true) return;
+                _gamingRetirement = new(VoiceConversationEndReason.GamingMode, message);
+                mode = _mode;
+            }
+            // No direct player/device/UI call here. Signal the exact mode,
+            // not the next controller that may be created after Gaming.
+            try { mode?.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
         }
 
         /// <summary>
@@ -356,6 +376,8 @@ namespace PaRuX.Services
         /// <summary>Cancellation is cooperative; a late adapter result never authorizes another stage.</summary>
         private VoiceConversationEnd? CheckAdmission(CancellationToken ct)
         {
+            lock (_gate)
+                if (_gamingRetirement is { } retired) return retired;
             ct.ThrowIfCancellationRequested();
             string? gaming = _env.GamingRefusal();
             return gaming is null ? null : new VoiceConversationEnd(VoiceConversationEndReason.GamingMode, gaming);
@@ -395,6 +417,7 @@ namespace PaRuX.Services
                     {
                         using CancellationTokenSource read = Linked(ct, _o.LevelStallTimeout);
                         level = await cap.ReadLevelAsync(read.Token);
+                        ct.ThrowIfCancellationRequested();
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (OperationCanceledException) { return Lost(); }

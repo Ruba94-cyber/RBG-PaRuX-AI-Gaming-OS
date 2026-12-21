@@ -503,6 +503,118 @@ public class VoiceConversationControllerTests
         Assert.Contains("Couldn't read the reply aloud: tts down", r.Texts[r.States.IndexOf(VoiceConversationState.Speaking) + 1]);
     }
 
+    [Theory]
+    [InlineData("transcribe")]
+    [InlineData("reply")]
+    [InlineData("speak")]
+    public async Task Observed_gaming_entry_retires_the_exact_pending_stage_even_after_return(string phase)
+    {
+        var r = new Rig();
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (phase == "transcribe")
+            r.Stt.Handler = async (_, token) => { entered.SetResult(token); await release.Task; return "late words"; };
+        if (phase == "reply")
+            r.Chat.Handler = async (_, _, token) =>
+            { entered.SetResult(token); await release.Task; return new VoiceReply(VoiceReplyOutcome.Completed, "late reply"); };
+        if (phase == "speak")
+            r.Tts.Handler = async (_, _, token) => { entered.SetResult(token); await release.Task; };
+
+        Task<VoiceConversationEnd> mode = r.Run();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try
+        {
+            CancellationToken currentStage = await entered.Task.WaitAsync(timeout.Token);
+            r.Env.Gaming = "Gaming fixture.";
+            r.C.RetireForGaming(r.Env.Gaming);
+            r.Env.Gaming = null; // Return before the UI dispatcher sees the positive entry.
+            Assert.True(currentStage.IsCancellationRequested);
+            r.C.RetireForGaming("A stale duplicate must not replace the first reason.");
+            release.SetResult();
+            var end = await mode.WaitAsync(timeout.Token);
+            Assert.Equal(VoiceConversationEndReason.GamingMode, end.Reason);
+            Assert.Equal("Gaming fixture.", end.Message);
+            Assert.Equal(1, r.Mic.Opens);
+            Assert.Equal(phase == "transcribe" ? 0 : 1, r.Chat.Sent.Count);
+            Assert.Equal(phase == "speak" ? 1 : 0, r.Tts.Spoken.Count);
+        }
+        finally
+        {
+            release.TrySetResult();
+            r.C.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task A_gaming_retirement_before_Run_does_not_open_the_microphone_or_retire_a_successor()
+    {
+        var retired = new Rig();
+        retired.Mic.OnOpen = _ => retired.C.Stop(); // Ensure a regressed fixture terminates without a real microphone.
+        retired.C.RetireForGaming("Gaming fixture.");
+        var end = await retired.Run();
+        Assert.Equal(VoiceConversationEndReason.GamingMode, end.Reason);
+        Assert.Equal("Gaming fixture.", end.Message);
+        Assert.Empty(retired.States);
+        Assert.Equal(0, retired.Mic.Opens);
+        Assert.Empty(retired.Chat.Sent);
+        Assert.Empty(retired.Tts.Spoken);
+
+        var successor = new Rig();
+        successor.Mic.OnOpen = _ => retired.C.RetireForGaming("Late former visit.");
+        successor.Stt.Handler = (_, _) =>
+        {
+            successor.C.Stop();
+            return Task.FromResult("No late submission.");
+        };
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await successor.Run()).Reason);
+        Assert.Equal(1, successor.Mic.Opens);
+    }
+
+    [Fact]
+    public async Task A_gaming_entry_releases_a_paused_conversation_without_manual_resume()
+    {
+        var r = new Rig();
+        r.Mic.Factory = (_, clock) => new FakeCapture(clock, _ => 0);
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        r.C.Changed += (state, _) =>
+        {
+            if (state == VoiceConversationState.Paused) paused.TrySetResult();
+        };
+        Task<VoiceConversationEnd> mode = r.Run();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try
+        {
+            await paused.Task.WaitAsync(timeout.Token);
+            r.C.RetireForGaming("Gaming fixture.");
+            Assert.Equal(VoiceConversationEndReason.GamingMode, (await mode.WaitAsync(timeout.Token)).Reason);
+            Assert.False(r.C.BargeIn());
+            Assert.Equal(1, r.Mic.Opens);
+        }
+        finally { r.C.Stop(); }
+    }
+
+    [Fact]
+    public void Actual_view_retires_the_exact_voice_before_the_dispatcher_refresh()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int a = view.IndexOf("private void OnVoiceGamingStateChanged(", StringComparison.Ordinal);
+        int b = view.IndexOf("private async void VoiceMode_Click(", a, StringComparison.Ordinal);
+        Assert.True(a >= 0 && b > a);
+        string handoff = view[a..b];
+        int positive = handoff.IndexOf("if (gaming)", StringComparison.Ordinal);
+        int latch = handoff.IndexOf("voiceAtEntry?.RetireForGaming", StringComparison.Ordinal);
+        int dispatcher = handoff.IndexOf("_dispatcher.TryEnqueue", StringComparison.Ordinal);
+        Assert.True(positive >= 0 && latch > positive && dispatcher > latch);
+        Assert.Contains("Volatile.Read(ref _voiceConversation)", handoff[positive..latch]);
+        Assert.Contains("ObserveVoiceGaming(LocalVoiceEnvironment.IsGamingActive());", handoff[dispatcher..]);
+        Assert.Contains("ReferenceEquals(Volatile.Read(ref _voiceConversation), controller)", view[b..]);
+        Assert.Contains("CompareExchange(ref _voiceConversation, null, controller)", view[b..]);
+    }
+
     [Fact]
     public async Task Gaming_mode_hard_off_never_opens_the_microphone()
     {
