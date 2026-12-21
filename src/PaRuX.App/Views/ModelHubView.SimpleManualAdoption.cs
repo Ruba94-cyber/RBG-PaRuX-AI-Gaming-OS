@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using PaRuX.Contracts;
 using PaRuX.Services;
 
 namespace PaRuX.Views;
@@ -13,6 +14,9 @@ public sealed partial class ModelHubView
     private Button? _simpleManualAdoption;
     private Button? _simplePairValidation;
     private bool _simpleAdoptionUnknown;
+    private Button? _simpleStoredAdoptionObservation;
+    private sealed record UnconfirmedSimpleAdoption(WorkflowQueueIdentity Core, ReviewedProofStoredObservationRequest Exact);
+    private UnconfirmedSimpleAdoption? _unconfirmedSimpleAdoption;
 
     private Button BuildSimpleManualAdoptionButton()
     {
@@ -40,6 +44,61 @@ public sealed partial class ModelHubView
         return _simplePairValidation = button;
     }
 
+    private Button BuildStoredAdoptionObservationButton()
+    {
+        var button = new Button
+        {
+            Content = T("Check saved recommendation state…", "Controlla lo stato salvato della raccomandazione…"),
+            Visibility = Visibility.Collapsed, MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(button, "ModelHub_Start_CheckStoredReviewedRecommendation");
+        button.Click += async (_, _) => await CheckStoredAdoptionAsync(button);
+        return _simpleStoredAdoptionObservation = button;
+    }
+
+    private async Task CheckStoredAdoptionAsync(Button source)
+    {
+        if (!_simpleAdoptionUnknown || _unconfirmedSimpleAdoption is not { } captured
+            || _simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
+            || _recommendationTransitionInFlight || XamlRoot is not { } root
+            || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root)) return;
+
+        int view = _refreshGeneration;
+        using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        _simpleEvaluationOperation = operation;
+        bool Owns() => ReferenceEquals(operation, _simpleEvaluationOperation) && ReferenceEquals(captured, _unconfirmedSimpleAdoption)
+            && _simpleAdoptionUnknown && !_refreshBusy && _refreshGeneration == view
+            && !_recommendationTransitionInFlight && OwnsSimpleEvaluation(source, root);
+        string unconfirmed = T("Still unconfirmed. This check made no change and will not retry the earlier request.",
+            "Ancora non confermato. Il controllo non ha apportato modifiche e non riproverà la richiesta precedente.");
+        try
+        {
+            if (!Owns() || PaRuXServerController.TryReadReviewedCoreIdentity() != captured.Core
+                || !captured.Exact.IsFreshAt(DateTimeOffset.UtcNow))
+            {
+                if (Owns()) result.Text = unconfirmed;
+                return;
+            }
+
+            bool stored = await ModelDownloadClient.Current.ReadPreviouslyConfirmedStoredRecommendationAsync(
+                captured.Core, captured.Exact, operation.Token);
+            if (!Owns() || operation.IsCancellationRequested) return;
+            result.Text = stored && PaRuXServerController.TryReadReviewedCoreIdentity() == captured.Core
+                && captured.Exact.IsFreshAt(DateTimeOffset.UtcNow)
+                ? T("Core currently stores the exact reviewed recommendation. This does not confirm the earlier request or a running model. Nothing was changed or retried.",
+                    "Core conserva ora esattamente la raccomandazione esaminata. Questo non conferma l’esito della richiesta precedente né che il modello sia in esecuzione. Nessuna modifica o nuovo tentativo.")
+                : unconfirmed;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Owns()) result.Text = unconfirmed;
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+
     private SimpleEvaluationComparison? CurrentSimpleManualAdoption() =>
         _simpleCohort is { } batch ? batch.RecommendationReview
         : !_simpleEvaluationReadOnly && _simpleEvaluationComparison is { } single && single.Receipt == _simpleEvaluationReceipt ? single : null;
@@ -49,6 +108,9 @@ public sealed partial class ModelHubView
         Visibility visibility = CurrentSimpleManualAdoption() is null ? Visibility.Collapsed : Visibility.Visible;
         if (_simpleManualAdoption is not null) _simpleManualAdoption.Visibility = visibility;
         if (_simplePairValidation is not null) _simplePairValidation.Visibility = visibility;
+        if (_simpleStoredAdoptionObservation is not null)
+            _simpleStoredAdoptionObservation.Visibility = _simpleAdoptionUnknown && _unconfirmedSimpleAdoption is not null
+                ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task ReviewSimpleManualAdoptionAsync(Button source, bool validationOnly = false)
@@ -58,8 +120,8 @@ public sealed partial class ModelHubView
             || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
             return;
 
-        string unknown = T("Outcome not confirmed. Nothing will retry. Check the recommendation in Advanced before taking another action.",
-            "Esito non confermato. Nessun nuovo tentativo automatico. Controlla la raccomandazione in Avanzata prima di procedere.");
+        string unknown = T("Outcome not confirmed. You can check whether Core now stores the exact reviewed recommendation. Nothing will retry.",
+            "Esito non confermato. Puoi controllare se Core conserva ora la raccomandazione esatta esaminata. Nessun nuovo tentativo automatico.");
         if (_simpleAdoptionUnknown) { result.Text = unknown; return; }
 
         using var operation = new CancellationTokenSource();
@@ -87,6 +149,8 @@ public sealed partial class ModelHubView
                 ownsDispatch = true;
                 _recommendationTransitionInFlight = true;
                 _simpleAdoptionUnknown = true; // Set before dispatch, including if the page is retired in flight.
+                _unconfirmedSimpleAdoption = new(peer, new(request.ExpectedGeneration, request.CandidateKey,
+                    request.ManagedFileName, request.Challenger, request.Comparison, DateTimeOffset.UtcNow));
                 try { return await client.PromoteReviewedProofAsync(request, peer, ct); }
                 finally { _recommendationTransitionInFlight = false; }
             }, () => DateTimeOffset.UtcNow);
@@ -168,7 +232,11 @@ public sealed partial class ModelHubView
             result.Text = T("Rechecking the exact comparison before requesting the change…",
                 "Nuova verifica del confronto esatto prima di richiedere la modifica…");
             var outcome = await workflow.ConfirmAsync(review, true, ports, Current, operation.Token);
-            if (outcome.State is "committed" or "refused" or "restored") _simpleAdoptionUnknown = false;
+            if (outcome.State is "committed" or "refused" or "restored")
+            {
+                _simpleAdoptionUnknown = false;
+                _unconfirmedSimpleAdoption = null;
+            }
             if (CanShow()) result.Text = outcome.State switch
             {
                 "committed" => T("The exact model is now recommended for Standard/Balanced Chat.",
@@ -188,6 +256,7 @@ public sealed partial class ModelHubView
         finally
         {
             if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+            RenderSimpleManualAdoption();
         }
     }
 

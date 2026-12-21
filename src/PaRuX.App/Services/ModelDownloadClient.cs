@@ -401,6 +401,27 @@ namespace PaRuX.Services
             ReadReviewedRecommendationAsync<CandidateRecommendationStatusResponse>(reviewedCore, HttpMethod.Get,
                 "/api/v1/models/candidate-recommendation/status", null, ct, TimeSpan.FromSeconds(5), FullPairWireJson);
 
+        internal async Task<bool> ReadPreviouslyConfirmedStoredRecommendationAsync(WorkflowQueueIdentity reviewedCore,
+            ReviewedProofStoredObservationRequest exact, CancellationToken ct)
+        {
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            DateTimeOffset started = DateTimeOffset.UtcNow;
+            if (!exact.IsFreshAt(started)) return false;
+            const int maximumReplyBytes = 512;
+            using HttpClient client = CreateRecommendationPeerClient(reviewedCore, TimeSpan.FromSeconds(5), maximumReplyBytes);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(reviewedCore.Endpoint, ReviewedProofStoredObservationRequest.Route))
+            { Content = JsonContent.Create(exact) };
+            request.Headers.Add("X-PaRuX-Token", reviewedCore.OwnerToken);
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.Headers.CacheControl is not { NoStore: true }) return false;
+            var reply = await CandidateManualChatReview.ReadWholeReviewedReplyAsync<ReviewedProofStoredObservation>(
+                response, maximumReplyBytes, "Core did not confirm the stored recommendation observation.", ct).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            DateTimeOffset finished = DateTimeOffset.UtcNow;
+            return reply.ExactProofCurrentlyStored && reply.ObservedUtc.Offset == TimeSpan.Zero
+                && exact.IsFreshAt(finished) && started <= reply.ObservedUtc && reply.ObservedUtc <= finished;
+        }
+
         private static async Task<T> ReadReviewedRecommendationAsync<T>(WorkflowQueueIdentity reviewedCore,
             HttpMethod method, string route, object? body, CancellationToken ct, TimeSpan timeout,
             JsonSerializerOptions? responseWire = null) where T : class

@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the exact stored recommendation without replaying submission
+
+The explicit check binds the same displayed review and attested Core, requires the existing exact committed generation, both publisher identities and complete comparison proof, and reports only the point-in-time stored state. No retry or authority change. Focused managed replay: 138/138, including 103/103 on the exact baseline; three entire changed App files parse. Native WinUI, Windows socket ownership, actual promotion, model load, inference and GPU: NOT RUN.
+
+Integration parent 087962b5.
+
 ## 2026-12-21 — Restore a positively missing exact saved storyboard clip without rendering
 
 The explicit ordinary scene command binds the original completed same-chat receipt and confirmed missing managed local copy to the same already-attested Core retained-output route. The returned size and digest must equal the recorded clip before opening a destination, and the same new held stage verifies, publishes without replacement or discards only itself. An exact durable row update changes only the original attachment pointer, never the missing path or source history. Replayed 196 linked checks with actual Linux FFmpeg synthetic MP4, retained response framing and disposable SQLite. Native Windows handle operations, WinUI, live Core transport, inference and playback: NOT RUN.
