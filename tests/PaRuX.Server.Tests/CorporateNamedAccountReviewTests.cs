@@ -854,25 +854,72 @@ public sealed partial class CorporateNamedAccountReviewTests
         await ApplyAccessAsync(reopened, revoke);
         Assert.Equal("unavailable", HumanReply(await Human(reopened, SessionCommand(statusAction, recovered))).State);
         Assert.Equal("active", HumanReply(await Human(reopened, SessionCommand(statusAction, siblingAfterRestart))).State);
-        _ = await SignInAsync(reopened, primary, changedSecret, "operator");
+        string activeOperator = await SignInAsync(reopened, primary, changedSecret, "operator");
+        string stablePrimaryId = Assert.Single(sandbox.Open().ReviewAccounts(owner).Accounts!.Accounts.Values,
+            row => row.DisplayName == primary).Id;
+
+        // A live downgrade retires the prior Operator instead of inheriting its
+        // access. A fresh Viewer login must not see the Operator-only history.
+        await ApplyAccessAsync(reopened, AccessProposal(await AccessSelection(reopened),
+            currentRole: "operator", currentEnabled: true, newRole: "viewer"));
+        Assert.Equal("unavailable", HumanReply(await Human(reopened, SessionCommand(statusAction, activeOperator))).State);
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(reopened, OwnCommand(activeOperator))).State);
+        string downgraded = await SignInAsync(reopened, primary, changedSecret, "viewer");
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(reopened, OwnCommand(downgraded))).State);
+        Assert.Equal("active", HumanReply(await Human(reopened, SessionCommand(statusAction, siblingAfterRestart))).State);
+
+        await ApplyAccessAsync(reopened, AccessProposal(await AccessSelection(reopened),
+            currentRole: "viewer", currentEnabled: true, newRole: "viewer", newEnabled: false));
+        Assert.Equal("unavailable", HumanReply(await Human(reopened, SessionCommand(statusAction, downgraded))).State);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(reopened, primary, changedSecret)).State);
+        Assert.Equal("active", HumanReply(await Human(reopened, SessionCommand(statusAction, siblingAfterRestart))).State);
+
+        // Disable is durable, not merely a process-local revocation. Renaming
+        // the disabled row cannot activate it, and re-enabling is a new review.
+        const string renamed = "Renamed Fixture";
+        await using var reopenedDisabled = WebApplication.CreateBuilder().Build();
+        reopenedDisabled.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        Assert.Equal("unavailable", HumanReply(await Human(reopenedDisabled, SessionCommand(statusAction, downgraded))).State);
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(reopenedDisabled, primary, changedSecret)).State);
+        string siblingStillEnabled = await SignInAsync(reopenedDisabled, sibling, siblingSecret, "viewer");
+        await ApplyAccessAsync(reopenedDisabled, RenameProposal(await AccessSelection(reopenedDisabled), primary, renamed));
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(reopenedDisabled, renamed, changedSecret)).State);
+        var renamedDisabled = Assert.Single(sandbox.Open().ReviewAccounts(owner).Accounts!.Accounts.Values,
+            row => row.DisplayName == renamed);
+        Assert.Equal((stablePrimaryId, false, CorporateHumanRole.Viewer, 7L),
+            (renamedDisabled.Id, renamedDisabled.Enabled, renamedDisabled.Role, renamedDisabled.SessionGeneration));
+        await ApplyAccessAsync(reopenedDisabled, AccessProposal(await AccessSelection(reopenedDisabled),
+            name: renamed, newRole: "viewer"));
+        Assert.Equal("unavailable", HumanReply(await SignInFromList(reopenedDisabled, primary, changedSecret)).State);
+        Assert.Equal("unavailable", HumanReply(await Human(reopenedDisabled, SessionCommand(statusAction, activeOperator))).State);
+        Assert.Equal("unavailable", HumanReply(await Human(reopenedDisabled, SessionCommand(statusAction, downgraded))).State);
+        string restoredViewer = await SignInAsync(reopenedDisabled, renamed, changedSecret, "viewer");
+        Assert.Equal("unavailable", HistoryReply(await OwnHistory(reopenedDisabled, OwnCommand(restoredViewer))).State);
+        Assert.Equal("active", HumanReply(await Human(reopenedDisabled, SessionCommand(statusAction, siblingStillEnabled))).State);
 
         var persisted = sandbox.Open().ReviewAccounts(owner).Accounts!;
-        Assert.Equal(6, persisted.Revision);
-        var account = Assert.Single(persisted.Accounts.Values, row => row.DisplayName == primary);
+        Assert.Equal(10, persisted.Revision);
+        var account = Assert.Single(persisted.Accounts.Values, row => row.DisplayName == renamed);
         var other = Assert.Single(persisted.Accounts.Values, row => row.DisplayName == sibling);
-        Assert.Equal((true, CorporateHumanRole.Operator, 4L), (account.Enabled, account.Role, account.SessionGeneration));
+        Assert.Equal((stablePrimaryId, true, CorporateHumanRole.Viewer, 8L),
+            (account.Id, account.Enabled, account.Role, account.SessionGeneration));
         Assert.Equal((true, CorporateHumanRole.Viewer, 2L), (other.Enabled, other.Role, other.SessionGeneration));
         var vault = new CorporateHumanAccountVault(sandbox.Vault, sandbox.InstallationId(), sandbox.Protector, () => true);
         var audit = vault.ReadOwnerAudit(owner, 10)!;
         Assert.Equal(0, audit.EarlierEventsNotRetained);
         Assert.Equal(new[]
         {
-            CorporateHumanAuditAction.RevokeSessions, CorporateHumanAuditAction.ResetCredential,
-            CorporateHumanAuditAction.ChangeAccess, CorporateHumanAuditAction.EnrollDisabled,
-            CorporateHumanAuditAction.ChangeAccess, CorporateHumanAuditAction.EnrollDisabled
-        }, audit.Entries.Select(row => row.Action));
-        Assert.Equal(new[] { account.Id, account.Id, other.Id, other.Id, account.Id, account.Id },
-            audit.Entries.Select(row => row.AccountId));
+            (10L, CorporateHumanAuditAction.ChangeAccess, account.Id, CorporateHumanRole.Viewer, true, 8L),
+            (9L, CorporateHumanAuditAction.RenameAccount, account.Id, CorporateHumanRole.Viewer, false, 7L),
+            (8L, CorporateHumanAuditAction.ChangeAccess, account.Id, CorporateHumanRole.Viewer, false, 6L),
+            (7L, CorporateHumanAuditAction.ChangeAccess, account.Id, CorporateHumanRole.Viewer, true, 5L),
+            (6L, CorporateHumanAuditAction.RevokeSessions, account.Id, CorporateHumanRole.Operator, true, 4L),
+            (5L, CorporateHumanAuditAction.ResetCredential, account.Id, CorporateHumanRole.Operator, true, 3L),
+            (4L, CorporateHumanAuditAction.ChangeAccess, other.Id, CorporateHumanRole.Viewer, true, 2L),
+            (3L, CorporateHumanAuditAction.EnrollDisabled, other.Id, CorporateHumanRole.Viewer, false, 1L),
+            (2L, CorporateHumanAuditAction.ChangeAccess, account.Id, CorporateHumanRole.Operator, true, 2L),
+            (1L, CorporateHumanAuditAction.EnrollDisabled, account.Id, CorporateHumanRole.Viewer, false, 1L)
+        }, audit.Entries.Select(row => (row.Revision, row.Action, row.AccountId, row.Role, row.Enabled, row.SessionGeneration)));
 
         async Task EnrollDisabledAsync(string displayName, string secret)
         {

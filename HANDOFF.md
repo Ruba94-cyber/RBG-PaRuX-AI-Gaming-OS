@@ -1,3 +1,9 @@
+## 2026-12-21 — Expand the reviewed native Corporate account lifecycle scenario
+
+The portable and opt-in native lifecycle scenarios now share coverage for Operator-to-Viewer downgrade, revoked Operator-only access, disable across a fresh Core mapping, stable identity after rename, explicit re-enable and unchanged sibling authority. The isolated fixture checks ten exact confidential-safe audit records. A portable actual ASP.NET and SQLite suite focused on these paths passed 14 cases; its native acceptance runner contract passed ten fixtures. No production authorization changed. Native DPAPI, Windows ACL, WinUI and deployed-account acceptance: NOT RUN.
+
+Integration parent f85c7ebe.
+
 ## 2026-12-21 — Ignored current publisher evidence cannot resurrect a stale recommendation
 
 Current canonical ignored Hugging Face rows now participate only as negative exact-revision or flat-destination evidence. Ignored rows cannot enter the active recommended roster, an older or untrustworthy ignored row does not block distinct fresh choices, and installed-model handling stays unchanged. Replayed 220 of 220 real Core and linked desktop policy tests using disposable catalogue metadata (215 on the exact prior advisor). Native Windows, live Hugging Face, GPU, downloads, inference and AUTO: NOT RUN.
