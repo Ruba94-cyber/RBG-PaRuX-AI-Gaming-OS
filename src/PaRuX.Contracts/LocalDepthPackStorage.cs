@@ -708,14 +708,15 @@ public static class LocalDepthPackStorage
                 && stem[3] is >= '1' and <= '9' or '¹' or '²' or '³');
     }
 
-    // The local connector may use a retained read only for these two advertised
+    // The local connector may use a retained read only for these advertised
     // formats, under the exact selected folder. Never reopen the leaf by name in a parser.
     internal static bool IsExactOfficeTextDocumentPath(string root, string path)
     {
         if (!IsOrdinaryDosPath(root) || root.Length <= 3 || !IsOrdinaryDosPath(path)
             || path.Length <= root.Length + 1 || path[root.Length] != '\\'
             || !path.StartsWith(root, StringComparison.Ordinal)
-            || !(path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase)))
+            || !(path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".pptx", StringComparison.OrdinalIgnoreCase)))
             return false;
         return !path[3..].Split('\\').Any(IsReservedDatasetPathSegment);
     }

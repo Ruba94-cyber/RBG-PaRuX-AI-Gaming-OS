@@ -19,6 +19,25 @@ public sealed record DesktopItem(
     string Body,
     string Location)
 {
+    // Internal only; the owners' existing APIs keep their DTO shape.
+    internal IReadOnlyList<string>? CompletePresentationSlides { get; init; }
+
+    internal string? WholeSlideExcerpt(int limit, IReadOnlyList<string>? query = null)
+    {
+        if (CompletePresentationSlides is null) return null;
+        var excerpt = new System.Text.StringBuilder();
+        foreach (string slide in CompletePresentationSlides)
+        {
+            if (query is not null && !query.Any(term => slide.Contains(term, StringComparison.OrdinalIgnoreCase))) continue;
+            int separator = excerpt.Length == 0 ? 0 : 1;
+            if (slide.Length + separator > limit - excerpt.Length) continue;
+            if (separator != 0) excerpt.Append('\n');
+            excerpt.Append(slide);
+        }
+        return excerpt.Length > 0 ? excerpt.ToString()
+            : "No complete matching slide fits this preview. Read the local presentation for its verified slide text.";
+    }
+
     public const string KindNote = "note";
     public const string KindMail = "mail";
     public const string KindEvent = "event";

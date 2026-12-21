@@ -1,3 +1,9 @@
+## 2026-12-21 — Read complete visible PPTX slides from the existing authorized local Office source
+
+Portable verification passed 55/55 versus 32/33 exact-prior comparable controls using real synthetic held PPTX and the existing owner Settings and local search renderers. The exact predecessor did not admit the held synthetic deck. Eight sources parsed. No user/production contents, native Windows path custody, Office process, WinUI, API account or full suite was run.
+
+Integration parent f61447db.
+
 ## 2026-12-21 — Leave guided setup polling when an exact landed set awaits owner verification
 
 Portable linked state-machine and presenter/view fixtures passed 12/12 versus 8/12 exact prior, plus one permanent xUnit case. Existing job IDs and the exact reviewed reference are kept. No network, runtime start, activation, real downloads, native WinUI or full suite were run.

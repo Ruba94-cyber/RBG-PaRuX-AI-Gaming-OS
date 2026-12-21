@@ -34,7 +34,7 @@ internal static class AppConnectorDiscoveryEndpoints
                     Title = item.Title,
                     Subtitle = item.Subtitle,
                     Timestamp = item.Timestamp,
-                    Excerpt = item.Body.Length <= 400 ? item.Body : item.Body[..400] + "…",
+                    Excerpt = item.WholeSlideExcerpt(400) ?? (item.Body.Length <= 400 ? item.Body : item.Body[..400] + "…"),
                     Location = item.Location
                 }).ToList();
             context.RequestAborted.ThrowIfCancellationRequested();

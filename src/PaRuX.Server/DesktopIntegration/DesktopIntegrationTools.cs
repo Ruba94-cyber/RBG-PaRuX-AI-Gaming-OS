@@ -175,7 +175,7 @@ public sealed class DesktopIntegrationTools
             if (item.Timestamp.HasValue)
                 output.AppendLine("- date: " + item.Timestamp.Value.ToString("u"));
             output.AppendLine("- location: " + item.Location);
-            output.AppendLine(Excerpt(item.Body, terms));
+            output.AppendLine(item.WholeSlideExcerpt(ExcerptCharacters, terms) ?? Excerpt(item.Body, terms));
         }
         return output.ToString();
     }

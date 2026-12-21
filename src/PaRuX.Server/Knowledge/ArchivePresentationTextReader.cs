@@ -15,6 +15,10 @@ internal static class ArchivePresentationTextReader
     private const int MaxXmlDepth = 128;
     private const int MaxXmlNodes = 100_000;
     private const int MaxSlideXmlBytes = 4 * 1024 * 1024;
+    private const int MaxHeldOfficeSlides = 128;
+    private const int MaxHeldOfficeExpandedBytes = 8 * 1024 * 1024;
+    private const string ContentTypeNamespace = "http://schemas.openxmlformats.org/package/2006/content-types";
+    private const string OrdinaryPresentationContentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
     private const string PackageRelations = "http://schemas.openxmlformats.org/package/2006/relationships";
     private const string TransitionalRelations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private const string StrictRelations = "http://purl.oclc.org/ooxml/officeDocument/relationships";
@@ -25,7 +29,15 @@ internal static class ArchivePresentationTextReader
     private const string StrictDrawing = "http://purl.oclc.org/ooxml/drawingml/main";
 
     /// <returns>False if package enumeration or slide XML exceeds the allowed budget.</returns>
-    internal static bool Read(Stream package, ExtractionSink sink, long expandedBytesRemaining)
+    internal static bool Read(Stream package, ExtractionSink sink, long expandedBytesRemaining) =>
+        ReadCore(package, sink, expandedBytesRemaining, heldOffice: false);
+
+    // Separate connected-folder projection. This is intentionally not an archive
+    // citation format: it includes the true ordered deck ordinal for each body.
+    internal static bool ReadHeldOfficePresentation(Stream package, ExtractionSink sink) =>
+        ReadCore(package, sink, MaxHeldOfficeExpandedBytes, heldOffice: true);
+
+    private static bool ReadCore(Stream package, ExtractionSink sink, long expandedBytesRemaining, bool heldOffice)
     {
         sink.Ct.ThrowIfCancellationRequested();
         using var zip = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
@@ -37,12 +49,21 @@ internal static class ArchivePresentationTextReader
             sink.Ct.ThrowIfCancellationRequested();
             if (!parts.TryAdd(entry.FullName, entry)) throw new InvalidDataException("Duplicate presentation package part.");
         }
-        if (!parts.ContainsKey("[Content_Types].xml") ||
+        if (!parts.TryGetValue("[Content_Types].xml", out var contentTypePart) ||
             !parts.TryGetValue("_rels/.rels", out var packageRelations) ||
             !parts.TryGetValue("ppt/presentation.xml", out var presentationPart))
             throw new InvalidDataException("No canonical presentation parts.");
-        var packageXml = ReadMetadata(packageRelations, sink, ref expandedBytesRemaining);
-        var presentationXml = ReadMetadata(presentationPart, sink, ref expandedBytesRemaining);
+        if (heldOffice)
+        {
+            if (contentTypePart.FullName != "[Content_Types].xml" || packageRelations.FullName != "_rels/.rels"
+                || presentationPart.FullName != "ppt/presentation.xml" || parts.Keys.Any(IsMacroPart))
+                throw new InvalidDataException("The selected presentation is not an ordinary PowerPoint deck.");
+            var contentTypes = ReadMetadata(contentTypePart, sink, ref expandedBytesRemaining, exactLength: true);
+            if (contentTypes == null) return false;
+            ValidateOrdinaryPresentation(contentTypes, sink.Ct);
+        }
+        var packageXml = ReadMetadata(packageRelations, sink, ref expandedBytesRemaining, heldOffice);
+        var presentationXml = ReadMetadata(presentationPart, sink, ref expandedBytesRemaining, heldOffice);
         if (packageXml == null || presentationXml == null) return false;
 
         var office = ReadRelationships(packageXml).Values.Where(rel => IsType(rel, "officeDocument")).ToArray();
@@ -57,12 +78,16 @@ internal static class ArchivePresentationTextReader
         if (lists.Length > 1) throw new InvalidDataException("Ambiguous slide list.");
         var slideIds = lists.FirstOrDefault()?.Elements(presentationNs + "sldId").ToArray() ?? [];
         if (slideIds.Length == 0) return true;
-        if (!parts.TryGetValue("ppt/_rels/presentation.xml.rels", out var slideRelations))
+        if (heldOffice && slideIds.Length > MaxHeldOfficeSlides) return false;
+        if (!parts.TryGetValue("ppt/_rels/presentation.xml.rels", out var slideRelations)
+            || (heldOffice && slideRelations.FullName != "ppt/_rels/presentation.xml.rels"))
             throw new InvalidDataException("No presentation slide relationships.");
-        var relationsXml = ReadMetadata(slideRelations, sink, ref expandedBytesRemaining);
+        var relationsXml = ReadMetadata(slideRelations, sink, ref expandedBytesRemaining, heldOffice);
         if (relationsXml == null) return false;
 
         var relationships = ReadRelationships(relationsXml);
+        if (heldOffice && relationships.Values.Any(rel => IsType(rel, "vbaProject") || IsType(rel, "vbaData")))
+            throw new InvalidDataException("The selected presentation is not an ordinary PowerPoint deck.");
         XNamespace relationshipNs = presentationNs.NamespaceName == StrictPresentation ? StrictRelations : TransitionalRelations;
         var usedIds = new HashSet<string>(StringComparer.Ordinal);
         var usedSlideNumbers = new HashSet<uint>();
@@ -86,15 +111,20 @@ internal static class ArchivePresentationTextReader
             string? path = target?.StartsWith("slides/", StringComparison.Ordinal) == true ? "ppt/" + target
                 : target?.StartsWith("/ppt/slides/", StringComparison.Ordinal) == true ? target[1..] : null;
             if (path == null || !TrySlidePartNumber(path, out _) || !usedParts.Add(path) ||
-                !parts.TryGetValue(path, out var entry))
+                !parts.TryGetValue(path, out var entry) || (heldOffice && entry.FullName != path))
                 throw new InvalidDataException("Unsupported or repeated presentation slide target.");
             if (slides.Count < MaxSlideParts) slides.Add(entry);
         }
 
         bool allWithinLimits = slideIds.Length <= MaxSlideParts;
-        foreach (ZipArchiveEntry entry in slides)
+        for (int position = 0; position < slides.Count; position++)
         {
-            if (sink.Exhausted) break;
+            ZipArchiveEntry entry = slides[position];
+            if (sink.Exhausted)
+            {
+                if (heldOffice) return false;
+                break;
+            }
             long xmlBytes = entry.Length;
             if (xmlBytes <= 0) throw new InvalidDataException("Empty slide part.");
             if (xmlBytes > Math.Min(expandedBytesRemaining, MaxSlideXmlBytes))
@@ -107,9 +137,20 @@ internal static class ArchivePresentationTextReader
             expandedBytesRemaining -= xmlBytes;
             sink.ExpandedBytes += xmlBytes;
             using var source = new BoundedReadStream(entry.Open(), xmlBytes);
-            var paragraphs = ReadSlide(source, (int)xmlBytes, sink.Ct);
+            var paragraphs = ReadSlide(source, (int)xmlBytes, sink.Ct, heldOffice);
             if (paragraphs == null) { allWithinLimits = false; continue; }
             if (paragraphs.Count == 0) continue;
+
+            if (heldOffice)
+            {
+                int ordinal = position + 1;
+                string heading = "[Slide " + ordinal.ToString(CultureInfo.InvariantCulture) + "]";
+                long needed = heading.Length + 1L + paragraphs.Sum(paragraph => paragraph.Length + 1L);
+                // No partial/cut character row under a verified slide number.
+                if (!sink.FitsWholeBatch(needed)) return false;
+                sink.Block(heading + "\n" + string.Join("\n", paragraphs), slide: ordinal);
+                continue;
+            }
 
             sink.Section(entry.FullName);
             foreach (string paragraph in paragraphs)
@@ -121,7 +162,48 @@ internal static class ArchivePresentationTextReader
         return allWithinLimits;
     }
 
-    private static XElement? ReadMetadata(ZipArchiveEntry entry, ExtractionSink sink, ref long remaining)
+    private static bool IsMacroPart(string name) =>
+        name.EndsWith("/vbaProject.bin", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("/vbaData.xml", StringComparison.OrdinalIgnoreCase);
+
+    private static void ValidateOrdinaryPresentation(XElement contentTypes, CancellationToken ct)
+    {
+        XNamespace ns = ContentTypeNamespace;
+        if (contentTypes.Name != ns + "Types") throw new InvalidDataException("Invalid presentation package content types.");
+        var overridePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var defaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hasMain = false;
+        foreach (XElement item in contentTypes.Elements())
+        {
+            ct.ThrowIfCancellationRequested();
+            string? type = (string?)item.Attribute("ContentType");
+            if (string.IsNullOrEmpty(type) || type.Contains("macroEnabled", StringComparison.OrdinalIgnoreCase)
+                || type.Contains("vbaProject", StringComparison.OrdinalIgnoreCase)
+                || type.Contains("vbaData", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The selected presentation is not an ordinary PowerPoint deck.");
+
+            if (item.Name == ns + "Override")
+            {
+                string? part = (string?)item.Attribute("PartName");
+                if (string.IsNullOrEmpty(part) || !overridePaths.Add(part))
+                    throw new InvalidDataException("Ambiguous presentation package content type.");
+                if (part != "/ppt/presentation.xml") continue;
+                if (type != OrdinaryPresentationContentType)
+                    throw new InvalidDataException("The selected presentation is not an ordinary PowerPoint deck.");
+                hasMain = true;
+            }
+            else if (item.Name == ns + "Default")
+            {
+                string? extension = (string?)item.Attribute("Extension");
+                if (string.IsNullOrEmpty(extension) || !defaults.Add(extension))
+                    throw new InvalidDataException("Ambiguous presentation package content type.");
+            }
+            else throw new InvalidDataException("Invalid presentation package content types.");
+        }
+        if (!hasMain) throw new InvalidDataException("The selected presentation does not declare an ordinary PowerPoint deck.");
+    }
+
+    private static XElement? ReadMetadata(ZipArchiveEntry entry, ExtractionSink sink, ref long remaining, bool exactLength)
     {
         long size = entry.Length;
         if (size <= 0) throw new InvalidDataException("Empty presentation manifest part.");
@@ -129,10 +211,10 @@ internal static class ArchivePresentationTextReader
         remaining -= size;
         sink.ExpandedBytes += size;
         using var bounded = new BoundedReadStream(entry.Open(), size);
-        return ReadBoundedXml(bounded, (int)size, sink.Ct);
+        return ReadBoundedXml(bounded, (int)size, sink.Ct, exactLength);
     }
 
-    private static XElement? ReadBoundedXml(Stream source, int bytes, CancellationToken ct)
+    private static XElement? ReadBoundedXml(Stream source, int bytes, CancellationToken ct, bool exactLength)
     {
         using var buffer = new MemoryStream(bytes);
         byte[] chunk = new byte[32 * 1024];
@@ -141,6 +223,8 @@ internal static class ArchivePresentationTextReader
             ct.ThrowIfCancellationRequested();
             buffer.Write(chunk, 0, n);
         }
+        if (exactLength && buffer.Length != bytes)
+            throw new InvalidDataException("A presentation package part could not be read completely.");
         var settings = XmlExtractor.SecureSettings();
         settings.IgnoreWhitespace = false;
         settings.MaxCharactersInDocument = MaxSlideXmlBytes;
@@ -198,9 +282,9 @@ internal static class ArchivePresentationTextReader
 
     // Structural evidence only: do not walk unknown owners, alternate choices, extensions,
     // inherited templates or relationships for text. Direct supported shape bodies are allowed.
-    private static List<string>? ReadSlide(Stream source, int bytes, CancellationToken ct)
+    private static List<string>? ReadSlide(Stream source, int bytes, CancellationToken ct, bool heldOffice)
     {
-        XElement? slide = ReadBoundedXml(source, bytes, ct);
+        XElement? slide = ReadBoundedXml(source, bytes, ct, heldOffice);
         if (slide == null) return null;
         XNamespace p = slide.Name.Namespace;
         if (slide.Name.LocalName != "sld" || p.NamespaceName is not (TransitionalPresentation or StrictPresentation))
@@ -209,6 +293,7 @@ internal static class ArchivePresentationTextReader
         XNamespace a = p.NamespaceName == StrictPresentation ? StrictDrawing : TransitionalDrawing;
         XElement common = OnlyChild(slide, p + "cSld") ?? throw new InvalidDataException("Missing or repeated common slide data.");
         XElement? tree = OnlyChild(common, p + "spTree");
+        if (heldOffice && tree is null) throw new InvalidDataException("Missing or repeated slide shape tree.");
         var paragraphs = new List<string>();
         if (tree != null) ReadGroup(tree, p, a, paragraphs, ct);
         return paragraphs;

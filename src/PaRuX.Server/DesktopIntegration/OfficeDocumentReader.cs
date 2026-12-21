@@ -7,8 +7,8 @@ namespace PaRuX.Server.DesktopIntegration;
 /// Reads Word, Excel and PowerPoint documents out of a folder the user chose, so PaRuX can answer
 /// from the reports, spreadsheets and decks they already have.
 ///
-/// Office packages use the existing standalone text extractor. The advertised PDF text layer and
-/// RTF use their existing managed projections on the same held local file, without OCR or fallback.
+/// PPTX, PDF text layers and RTF use bounded managed projections on the held local file, without
+/// Office, OCR or fallback. Other Office formats retain the existing standalone text extractor.
 ///
 /// Temporary and lock files are skipped by name. Word and Excel leave "~$report.docx" beside an open
 /// document - a tiny owner-metadata file, not a document - and reading it back to the user as an
@@ -50,7 +50,7 @@ internal static class OfficeDocumentReader
     {
         if (IsTemporary(path)) return null;
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        if (extension is ".pdf" or ".rtf")
+        if (extension is ".pdf" or ".rtf" or ".pptx")
             return ReadHeldProjection(sourceId, root, path, extension, limits, ct,
                 heldRead ?? LocalDepthPackStorage.ReadExactOfficeTextDocument<DesktopItem>);
 
@@ -104,8 +104,16 @@ internal static class OfficeDocumentReader
                 else
                 {
                     var sink = new ExtractionSink(extraction, ct);
-                    RtfExtractor.ReadHeldConnector(stream, sink);
-                    document = sink.Build(path, RtfExtractor.CurrentName);
+                    if (extension == ".pptx")
+                    {
+                        if (!ArchivePresentationTextReader.ReadHeldOfficePresentation(stream, sink)) return null;
+                        document = sink.Build(path, "desktop-held-pptx-slides-v1");
+                    }
+                    else
+                    {
+                        RtfExtractor.ReadHeldConnector(stream, sink);
+                        document = sink.Build(path, RtfExtractor.CurrentName);
+                    }
                 }
 
                 ct.ThrowIfCancellationRequested();
@@ -122,7 +130,12 @@ internal static class OfficeDocumentReader
                     ? $"PDF (text excerpt; up to {MaximumPdfTextPages} pages)"
                     : DescribeKind(path);
                 return new DesktopItem(sourceId, DesktopItem.KindDocument, path, Path.GetFileNameWithoutExtension(path),
-                    kind, lastWrite, body, path);
+                    kind, lastWrite, body, path)
+                {
+                    CompletePresentationSlides = extension == ".pptx"
+                        ? Array.AsReadOnly(document.Segments.Select(segment => segment.Text).ToArray())
+                        : null
+                };
             });
         }
         // Managed readers can throw format-specific errors. One unconfirmed
@@ -189,7 +202,8 @@ internal static class OfficeDocumentReader
                 string extension = Path.GetExtension(file);
                 if (!Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase)) continue;
                 bool heldFormat = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                    || extension.Equals(".rtf", StringComparison.OrdinalIgnoreCase);
+                    || extension.Equals(".rtf", StringComparison.OrdinalIgnoreCase)
+                    || extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase);
                 yield return (file, !heldFormat || ordinaryForHeldRead && IsOrdinaryEntry(file, directory: false));
             }
         }
