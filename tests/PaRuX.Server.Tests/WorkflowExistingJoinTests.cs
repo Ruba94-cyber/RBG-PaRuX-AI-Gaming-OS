@@ -161,6 +161,71 @@ public sealed class WorkflowExistingJoinTests
         Assert.DoesNotContain("WorkflowClient", handlers);
     }
 
+    [Fact]
+    public void Append_merge_retains_existing_priority_deduplicates_and_undoes_only_the_same_graph()
+    {
+        var previous = Previous();
+        var draft = WorkflowStepEditor.Copy(previous.Steps);
+        draft[4].DependsOnStepIndexes = [3, 0];
+        while (draft.Count < WorkflowStepEditor.MaximumSteps) draft.Add(new());
+        var chosen = new[] { (2, draft[2]), (0, draft[0]), (1, draft[1]) };
+        var review = Assert.IsType<WorkflowStepEditor.ReviewedJoinedInputs>(
+            WorkflowStepEditor.ReviewJoinedInputs(draft, chosen, 4, draft[4], false, appendMissing: true));
+        Assert.True(review.AppendMissing);
+        Assert.Collection(review.Before, first => Assert.Contains("Keep this", first), second => Assert.Contains("Notes", second));
+        Assert.Collection(review.After, first => Assert.Contains("Keep this", first), second => Assert.Contains("Notes", second),
+            third => Assert.Contains("Coverage", third), fourth => Assert.Contains("Evidence", fourth));
+        Assert.Equal(new[] { 3, 0 }, draft[4].DependsOnStepIndexes);
+
+        var change = Assert.IsType<WorkflowStepEditor.JoinedInputChange>(review.TryApply(draft, true, 4, 4));
+        Assert.Equal(new[] { 3, 0, 2, 1 }, draft[4].DependsOnStepIndexes);
+        Assert.Equal(new[] { 1 }, previous.Steps[4].DependsOnStepIndexes);
+        Assert.Equal(new[] { 4, 2 }, draft[5].DependsOnStepIndexes);
+        Assert.Null(WorkflowStepEditor.ReviewJoinedInputs(draft, chosen, 4, draft[4], false, appendMissing: true));
+        Assert.True(change.TryUndo(draft));
+        Assert.Equal(new[] { 3, 0 }, draft[4].DependsOnStepIndexes);
+        Assert.False(change.TryUndo(draft));
+    }
+
+    [Theory]
+    [InlineData("target")]
+    [InlineData("downstream")]
+    [InlineData("previously-retained-source-changed")]
+    [InlineData("malformed-graph")]
+    [InlineData("stale-epoch")]
+    [InlineData("changed-input-list")]
+    public void Append_merge_refuses_unsafe_or_obsolete_reviews(string scenario)
+    {
+        var draft = Previous().Steps;
+        draft[4].DependsOnStepIndexes = [3, 0];
+        int target = scenario == "target" ? 2 : 4;
+        var chosen = new[] { (scenario == "downstream" ? 5 : 2, scenario == "downstream" ? draft[5] : draft[2]), (0, draft[0]) };
+        if (scenario == "malformed-graph") draft[4].DependsOnStepIndexes = [3, 3];
+        var review = WorkflowStepEditor.ReviewJoinedInputs(draft, chosen, target, draft[target], false, appendMissing: true);
+        if (scenario is "target" or "downstream" or "malformed-graph")
+        {
+            Assert.Null(review);
+            return;
+        }
+        Assert.NotNull(review);
+        if (scenario == "previously-retained-source-changed") draft[3].Goal = "A later change to the retained priority input.";
+        if (scenario == "changed-input-list") draft[4].DependsOnStepIndexes = [0, 3];
+        Assert.Null(review.TryApply(draft, true, 4, scenario == "stale-epoch" ? 5 : 4));
+    }
+
+    [Fact]
+    public void Join_editor_mode_is_bound_to_the_exact_same_preview()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        Assert.Contains("keepJoinedInputs.Checked += (_, _) => ClearJoinedInputReview()", view);
+        Assert.Contains("keepJoinedInputs.Unchecked += (_, _) => ClearJoinedInputReview()", view);
+        Assert.Contains("appendMissing: keepJoinedInputs.IsChecked == true", view);
+        Assert.Contains("exact.AppendMissing != (keepJoinedInputs.IsChecked == true)", view);
+    }
+
     private static (int Index, WorkflowStepTemplate Card)[] Sources(IReadOnlyList<WorkflowStepTemplate> draft) =>
         [(2, draft[2]), (0, draft[0])];
 

@@ -1,3 +1,9 @@
+## 2026-12-21 — Append only missing inputs to an existing unsent workflow draft
+
+The existing combine editor can explicitly preview and append missing selected predecessors while keeping existing input priority and order. The default replacement behavior is unchanged; stale selection, option, graph or card cannot apply the old preview. No run, persistence, results access or outbound action was added. Source-linked actual graph 136/136 and callback 13/13; exact prior preserves 128/128 inherited controls and lacks the new mode. Three C# files parse. Native WinUI/actual workflow and full suite NOT RUN.
+
+Integration parent 6a65f0f1.
+
 ## 2026-12-21 — Require uninterrupted idle from the first matched media interval
 
 The exact current matched media/assistant/Gaming cycle reuses existing event-driven drain and atomic interval admission from the beginning, so short foreground work cannot escape two instantaneous observations. Unproved/explicit paths preserve the legacy bounded fallback, and retired or replaced identities still refuse using the original strict admission paths. Source-linked actual coordinator and service 130/130 versus 129/130 exact baseline with reproduced early cache/assistant calls. Native Windows/GPU/recovered VRAM/actual runtimes and games NOT RUN.

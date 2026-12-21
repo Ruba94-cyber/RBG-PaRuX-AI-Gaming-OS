@@ -2827,8 +2827,14 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(removeSelected, "Workflows_JoinOutputs_RemoveSelected");
                     AutomationProperties.SetAutomationId(order, "Workflows_JoinOutputs_Order");
                     AutomationProperties.SetAutomationId(join, "Workflows_JoinOutputs_Apply");
-                    var joinTarget = new ComboBox { Header = T("Later step whose inputs will be replaced",
-                        "Passaggio successivo di cui sostituire gli input"), IsEnabled = false };
+                    var joinTarget = new ComboBox { Header = T("Later step to edit",
+                        "Passaggio successivo da modificare"), IsEnabled = false };
+                    var keepJoinedInputs = new CheckBox
+                    {
+                        Content = T("Keep existing inputs; append only missing selections",
+                            "Mantieni gli input esistenti e aggiungi solo quelli mancanti")
+                    };
+                    AutomationProperties.SetAutomationId(keepJoinedInputs, "Workflows_JoinExisting_KeepInputs");
                     var reviewJoinedInputs = new Button { Content = T("Review input replacement", "Rivedi sostituzione input"), IsEnabled = false };
                     var joinedInputPreview = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
                     var applyJoinedInputs = new Button { Content = T("Replace reviewed inputs in draft", "Sostituisci gli input verificati nella bozza"), IsEnabled = false };
@@ -2864,6 +2870,12 @@ namespace PaRuX.Views
                         applyJoinedInputs.IsEnabled = false;
                         joinedInputPreview.Text = string.Empty;
                         joinedInputPreview.Visibility = Visibility.Collapsed;
+                        bool appendMissing = keepJoinedInputs.IsChecked == true;
+                        reviewJoinedInputs.Content = appendMissing ? T("Review input merge", "Rivedi unione input")
+                            : T("Review input replacement", "Rivedi sostituzione input");
+                        applyJoinedInputs.Content = appendMissing
+                            ? T("Append reviewed missing inputs to draft", "Aggiungi alla bozza gli input mancanti verificati")
+                            : T("Replace reviewed inputs in draft", "Sostituisci gli input verificati nella bozza");
                         reviewJoinedInputs.IsEnabled = CanChangeJoinSelection() && CurrentJoinTarget() is not null;
                     }
 
@@ -2884,11 +2896,14 @@ namespace PaRuX.Views
 
                     invalidateReviewedJoin = ClearJoinedInputReview;
                     joinTarget.SelectionChanged += (_, _) => ClearJoinedInputReview();
+                    keepJoinedInputs.Checked += (_, _) => ClearJoinedInputReview();
+                    keepJoinedInputs.Unchecked += (_, _) => ClearJoinedInputReview();
                     reviewJoinedInputs.Click += (_, _) =>
                     {
                         ClearJoinedInputReview();
                         if (!CanChangeJoinSelection() || CurrentJoinTarget() is not int target) return;
-                        reviewedJoin = WorkflowStepEditor.ReviewJoinedInputs(steps, ordered, target, joinSources[target], UiText.IsItalian);
+                        reviewedJoin = WorkflowStepEditor.ReviewJoinedInputs(steps, ordered, target, joinSources[target], UiText.IsItalian,
+                            appendMissing: keepJoinedInputs.IsChecked == true);
                         reviewedJoinEpoch = reconnectDraftEpoch;
                         joinedInputPreview.Visibility = Visibility.Visible;
                         if (reviewedJoin is not { } exact)
@@ -2901,7 +2916,9 @@ namespace PaRuX.Views
                             : string.Join("\n", labels.Select((label, i) => $"{i + 1}. {label}"));
                         joinedInputPreview.Text = exact.TargetLabel + "\n"
                             + T("Current inputs (in order):", "Input correnti (in ordine):") + "\n" + FormatInputs(exact.Before) + "\n"
-                            + T("Replacement inputs (in order):", "Input sostitutivi (in ordine):") + "\n" + FormatInputs(exact.After)
+                            + (exact.AppendMissing
+                                ? T("Merged inputs (existing first, then new):", "Input uniti (prima quelli esistenti, poi i nuovi):")
+                                : T("Replacement inputs (in order):", "Input sostitutivi (in ordine):")) + "\n" + FormatInputs(exact.After)
                             + "\n" + T("Only this draft step changes. Nothing will be saved or run.",
                                 "Cambia solo questo passaggio della bozza. Nulla verrà salvato o eseguito.");
                         applyJoinedInputs.IsEnabled = true;
@@ -2909,7 +2926,8 @@ namespace PaRuX.Views
                     applyJoinedInputs.Click += (_, _) =>
                     {
                         if (!CanChangeJoinSelection() || reviewedJoin is not { } exact
-                            || CurrentJoinTarget() != exact.Consumer) return;
+                            || CurrentJoinTarget() != exact.Consumer
+                            || exact.AppendMissing != (keepJoinedInputs.IsChecked == true)) return;
                         var applied = exact.TryApply(steps, CanChangeJoinSelection(), reviewedJoinEpoch, reconnectDraftEpoch);
                         ClearJoinedInputReview();
                         if (applied is null)
@@ -2919,8 +2937,11 @@ namespace PaRuX.Views
                             return;
                         }
                         lastJoinedInputChange = applied;
-                        error.Text = T("Replaced only the reviewed draft inputs. Nothing was saved or run.",
-                            "Sono stati sostituiti solo gli input verificati della bozza. Nulla è stato salvato o eseguito.");
+                        error.Text = exact.AppendMissing
+                            ? T("Kept existing inputs and appended only the reviewed missing inputs. Nothing was saved or run.",
+                                "Gli input esistenti sono stati mantenuti e sono stati aggiunti solo quelli mancanti verificati. Nulla è stato salvato o eseguito.")
+                            : T("Replaced only the reviewed draft inputs. Nothing was saved or run.",
+                                "Sono stati sostituiti solo gli input verificati della bozza. Nulla è stato salvato o eseguito.");
                         RenderSteps(applied.Consumer, focusGoal: true);
                     };
 
@@ -3041,14 +3062,14 @@ namespace PaRuX.Views
                             new TextBlock
                             {
                                 Text = remaining >= 1
-                                    ? T("Choose at least two inputs in order. Add a blank step, or review replacing inputs of an existing later step.",
-                                        "Scegli almeno due input in ordine. Aggiungi un passaggio vuoto o rivedi la sostituzione degli input di un passaggio successivo.")
-                                    : T("The draft is full. You can still review replacing the inputs of an existing later step.",
-                                        "La bozza è piena. Puoi ancora rivedere la sostituzione degli input di un passaggio successivo."),
+                                    ? T("Choose at least two inputs in order. Add a blank step, or review merging or replacing inputs of an existing later step.",
+                                        "Scegli almeno due input in ordine. Aggiungi un passaggio vuoto o rivedi l’unione o la sostituzione degli input di un passaggio successivo.")
+                                    : T("The draft is full. You can still review merging or replacing the inputs of an existing later step.",
+                                        "La bozza è piena. Puoi ancora rivedere l’unione o la sostituzione degli input di un passaggio successivo."),
                                 TextWrapping = TextWrapping.Wrap
                             },
                             next, append, order, selectedInput, earlier, later, removeSelected, join, insertJoin,
-                            joinTarget, reviewJoinedInputs, joinedInputPreview, applyJoinedInputs
+                            joinTarget, keepJoinedInputs, reviewJoinedInputs, joinedInputPreview, applyJoinedInputs
                         }
                     };
                     joinEditor.Expanding += (_, _) => refreshJoinLabels?.Invoke();

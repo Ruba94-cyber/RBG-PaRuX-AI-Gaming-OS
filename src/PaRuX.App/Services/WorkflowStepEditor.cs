@@ -1664,13 +1664,22 @@ internal static class WorkflowStepEditor
 
     internal static ReviewedJoinedInputs? ReviewJoinedInputs(IReadOnlyList<WorkflowStepTemplate> steps,
         IReadOnlyList<(int Index, WorkflowStepTemplate Card)> sources, int consumer,
-        WorkflowStepTemplate expectedConsumer, bool italian)
+        WorkflowStepTemplate expectedConsumer, bool italian, bool appendMissing = false)
     {
         if (consumer < 2 || consumer >= steps.Count || !ReferenceEquals(steps[consumer], expectedConsumer)
             || ReadJoinOrder(steps, sources, needsNewCard: false) is not { } ordered
-            || ordered.Any(input => input >= consumer)
-            || ordered.SequenceEqual(expectedConsumer.DependsOnStepIndexes)) return null;
-        return new(steps, consumer, ordered, italian);
+            || ordered.Any(input => input >= consumer)) return null;
+
+        var prior = expectedConsumer.DependsOnStepIndexes;
+        if (appendMissing)
+        {
+            // Keep the entire old priority order. A selected predecessor
+            // already present must neither appear twice nor move.
+            var seen = prior.ToHashSet();
+            ordered = prior.Concat(ordered.Where(seen.Add)).ToList();
+        }
+        if (ordered.SequenceEqual(prior)) return null;
+        return new(steps, consumer, ordered, italian, appendMissing);
     }
 
     internal sealed class ReviewedJoinedInputs
@@ -1679,15 +1688,17 @@ internal static class WorkflowStepEditor
         private readonly int[] _inputs;
         private readonly Dictionary<int, (string Name, string Goal, string? Role)> _texts;
         internal int Consumer { get; }
+        internal bool AppendMissing { get; }
         internal string TargetLabel { get; }
         internal IReadOnlyList<string> Before { get; }
         internal IReadOnlyList<string> After { get; }
 
         internal ReviewedJoinedInputs(IReadOnlyList<WorkflowStepTemplate> steps, int consumer,
-            List<int> inputs, bool italian)
+            List<int> inputs, bool italian, bool appendMissing)
         {
             _before = new(steps);
             Consumer = consumer;
+            AppendMissing = appendMissing;
             _inputs = inputs.ToArray();
             int[] prior = _before.Inputs[consumer];
             _texts = prior.Concat(_inputs).Append(consumer).Distinct()
