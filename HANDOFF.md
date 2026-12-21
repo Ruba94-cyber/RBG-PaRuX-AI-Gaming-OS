@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair the inherited workflow draft invalidation assertion
+
+The former linked test required an obsolete source adjacency between the input notice and its epoch update. It now verifies the production handler's actual ObserveJoinedInputDraftEdit call, exact epoch advance and subsequent review invalidation. The exact original suite reproduced one inherited fixture failure (225/226); the test-only correction kept the same production code and passed 226/226. Native WinUI: NOT RUN.
+
+Integration parent 21f5a9db.
+
 ## 2026-12-21 — Bind the passive Model Hub cleanup card to the current exact Core
 
 The cleanup card passively reads one bounded whole response from the same already-running socket-attested Core, with no older/replacement peer fallback or process startup. A changed, cached, partial or retired observation stays unavailable; only an existing later poll can observe a replacement. No change to operation authorization, ten-minute scheduler, adapter observation or VRAM claims. Actual source-linked coverage: 43 checks, plus four extracted inert callback cadence and retirement cases. Native Windows transport, WinUI and physical VRAM recovery: NOT RUN.

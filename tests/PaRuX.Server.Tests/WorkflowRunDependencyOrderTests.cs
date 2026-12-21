@@ -87,7 +87,11 @@ public sealed class WorkflowRunDependencyOrderTests
         Assert.Contains("draftDependencyReview.IsEnabled = false;\n                ClearDraftDependencyReview();", view);
         Assert.Contains("long rendered = ++editorRender;\n                ClearDraftDependencyReview();", view);
         Assert.Contains("step.DependsOnStepIndexes.Add(dependency);\n                                        ClearDraftDependencyReview();", view);
-        Assert.Contains("lastInputRemoval = removed;\n                                        reconnectDraftEpoch++;\n                                        ClearDraftDependencyReview();", view);
+        Assert.Contains("lastInputRemoval = removed;\n                                        ObserveJoinedInputDraftEdit();\n                                        ClearDraftDependencyReview();", view);
+        int observe = view.IndexOf("void ObserveJoinedInputDraftEdit()", StringComparison.Ordinal);
+        Assert.True(observe >= 0);
+        string epoch = view[observe..view.IndexOf("if (!rangeVisitRetired", observe, StringComparison.Ordinal)];
+        Assert.Contains("reconnectDraftEpoch++;", epoch);
         Assert.Contains("panel.Children.Add(draftDependencyReview);", view);
         Assert.Contains("var deferral = args.GetDeferral();\n                ClearDraftDependencyReview();", view);
     }
