@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair inherited media setup recovery fixture arity
+
+Test-only: the same ten reflection invocations passed eight parameters to an already-existing nine-parameter signature, failing identically old and new. The fixture supplies the existing null optional image receipt; no production logic or coverage is removed. Exact isolated prior suite 166/166 and candidate 210/210 with the fixture change; native NOT RUN.
+
+Integration parent 4eafb954.
+
 ## 2026-12-21 — Index unambiguous exact qualified C++ method definitions
 
 The additive bounded textual index admits only supported conventional explicitly qualified single-line definitions with exact body opener and actual existing lexical observation; previous leaves and special members remain. Ambiguous overloads withhold the alias rather than choosing a row. Changed-file reindex and exact saved lookup were exercised with real SQLite, stable unaffected links and synthetic ordinary code. 90/90 vs 88/90 exact baseline. No migration of old unchanged indexes, compiler/LSP or executed code. Native Windows and 50k test: NOT RUN.

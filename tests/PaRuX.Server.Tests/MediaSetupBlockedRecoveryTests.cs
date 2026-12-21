@@ -204,6 +204,6 @@ public sealed class MediaSetupBlockedRecoveryTests
     {
         // Seed the existing worker result without enqueueing or running a setup step.
         typeof(MediaSetupService).GetMethod("Finish", PrivateInstance)!.Invoke(service,
-            new object?[] { state, "Earlier result.", "Earlier error.", "old-step", false, null, null, (GuidedMediaDiscoveryPin?)null });
+            new object?[] { state, "Earlier result.", "Earlier error.", "old-step", false, null, null, (GuidedMediaDiscoveryPin?)null, null });
     }
 }
