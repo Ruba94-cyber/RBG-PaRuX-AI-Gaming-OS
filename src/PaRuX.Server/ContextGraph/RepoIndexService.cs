@@ -1501,11 +1501,15 @@ public sealed class RepoIndexService
     // The existing JVM recognizer supports one-line explicit imports. Ignore
     // lookalike lines inside block comments or multi-line string literals before
     // giving them a file edge; this is lexical masking, not a JVM parser.
-    private sealed class JvmImportLexicalState(bool kotlin)
+    private sealed class JvmImportLexicalState(bool kotlin, bool trackScriptScope = false)
     {
         private int _commentDepth;
         private bool _tripleQuoted;
+        private Stack<char>? _scriptDelimiters;
+        private bool _scriptScopeUnconfirmed;
         internal bool CanReadImport => _commentDepth == 0 && !_tripleQuoted;
+        internal bool StartsAtScriptTopLevel => CanReadImport && !_scriptScopeUnconfirmed
+            && (_scriptDelimiters?.Count ?? 0) == 0;
 
         internal void Observe(ReadOnlySpan<char> line)
         {
@@ -1530,6 +1534,7 @@ public sealed class RepoIndexService
 
                 if (_tripleQuoted)
                 {
+                    if (trackScriptScope && current == '$' && next == '{') _scriptScopeUnconfirmed = true;
                     // Kotlin raw string quotes are not backslash-escaped; Java text block quotes can be.
                     if (!kotlin && current == '\\') i++;
                     else if (current == '"' && next == '"' && i + 2 < line.Length && line[i + 2] == '"')
@@ -1557,7 +1562,24 @@ public sealed class RepoIndexService
                     for (; i < line.Length; i++)
                     {
                         if (line[i] == quote) break;
+                        if (trackScriptScope && quote == '"' && line[i] == '$' && i + 1 < line.Length && line[i + 1] == '{')
+                            _scriptScopeUnconfirmed = true;
                         if (line[i] == '\\' && quote != '`') i++;
+                    }
+                    if (trackScriptScope && i >= line.Length) _scriptScopeUnconfirmed = true;
+                }
+                else if (trackScriptScope && !_scriptScopeUnconfirmed)
+                {
+                    char expectedEnd = current switch { '{' => '}', '(' => ')', '[' => ']', _ => '\0' };
+                    if (expectedEnd != '\0')
+                    {
+                        if ((_scriptDelimiters?.Count ?? 0) >= 1024) _scriptScopeUnconfirmed = true;
+                        else (_scriptDelimiters ??= new()).Push(expectedEnd);
+                    }
+                    else if (current is '}' or ')' or ']')
+                    {
+                        if (_scriptDelimiters is not { Count: > 0 } || _scriptDelimiters.Pop() != current)
+                            _scriptScopeUnconfirmed = true;
                     }
                 }
             }
@@ -2263,6 +2285,17 @@ public sealed class RepoIndexService
     private static readonly Regex KotlinDeclaration = new(
         @"^\s*(?:(?:public|private|protected|internal|open|final|abstract|sealed|data|enum|annotation|value|expect|actual|suspend|inline|tailrec|operator|infix|external|override)\s+)*(?:(?:class|interface|object)\s+(\w+)|fun\s+(?:<[^>]+>\s*)?(?:[\w<>,.?]+\.)?(\w+)\s*\()",
         RegexOptions.Compiled, SymbolMatchTimeout);
+    // V2 already admits ordinary Kotlin script files. For saved locations,
+    // support only bounded named physical top-level declarations; never run
+    // Kotlin/Gradle or treat script-local names as JVM qualified imports.
+    private const string KotlinScriptParameter = @"[A-Za-z_][A-Za-z0-9_]*[ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*\??";
+    private static readonly Regex KotlinScriptDeclaration = new(
+        @"^[ \t]*(?:(?:private|internal|public)[ \t]+)?"
+        + @"(?:(?<kind>fun)[ \t]+(?<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*\([ \t]*"
+        + "(?:" + KotlinScriptParameter + @"(?:[ \t]*,[ \t]*" + KotlinScriptParameter + @")*)?[ \t]*\)"
+        + @"[ \t]*(?::[ \t]*[A-Za-z_][A-Za-z0-9_]*\??[ \t]*)?[={]"
+        + @"|(?<kind>class|interface|object)[ \t]+(?<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\{|$))",
+        RegexOptions.NonBacktracking, SymbolMatchTimeout);
     private static readonly Regex GoDeclaration = new(
         @"^\s*(?:func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(|type\s+(\w+)\s+(?:struct|interface)\b)",
         RegexOptions.Compiled, SymbolMatchTimeout);
@@ -2348,6 +2381,8 @@ public sealed class RepoIndexService
     {
         if (IsPythonDeclarationExtension(extension))
             return ExtractTextualPythonSymbols(lines, cancellationToken);
+        if (extension == ".kts")
+            return ExtractKotlinScriptLocations(lines, cancellationToken);
 
         Func<string, Match> matcher = extension switch
         {
@@ -2386,6 +2421,32 @@ public sealed class RepoIndexService
         // Preserve the previous declaration order and projection budget.
         if (rustMacros is not null) results.AddRange(rustMacros);
         return results;
+    }
+
+    private static List<(string Name, string Signature, int LineNumber)> ExtractKotlinScriptLocations(
+        string[] lines, CancellationToken ct)
+    {
+        var result = new List<(string Name, string Signature, int LineNumber)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var duplicate = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lexical = new JvmImportLexicalState(kotlin: true, trackScriptScope: true);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            string line = lines[i];
+            bool admitted = lexical.StartsAtScriptTopLevel;
+            lexical.Observe(line);
+            if (!admitted || line.Length > 4096) continue;
+            Match match = SafeMatch(KotlinScriptDeclaration, line);
+            if (!match.Success || match.Groups["name"].Length is < 1 or > 240
+                || (match.ValueSpan[^1] == '=' && match.Length < line.Length && line[match.Length] is '=' or '>'))
+                continue;
+            string name = match.Groups["name"].Value;
+            if (seen.Add(name)) result.Add((name, match.Groups["kind"].Value + " " + name, i + 1));
+            else duplicate.Add(name);
+        }
+        if (duplicate.Count != 0) result.RemoveAll(row => duplicate.Contains(row.Name));
+        return result;
     }
 
     private static void AppendCppQualifiedDefinitions(string[] lines,

@@ -1,3 +1,9 @@
+## 2026-12-21 — Navigate exact declarations in already indexed Kotlin scripts
+
+Focused portable verification: 79/79 across the existing V2 index and real SQLite Saved Symbols, including cold, no-change and changed scans, old-name removal and unaffected-file identities. The exact prior passed 77/79 and failed both new cases. Two source syntax checks passed. Native Windows, 50000 files, AST/LSP and the complete server suite were NOT RUN.
+
+Integration parent 32f05f73.
+
 ## 2026-12-21 — Review a single independent GLB part quarter-turn
 
 Portable checks passed 189/189: 173 inherited geometry cases and 16 new cases, plus 9/9 with the actual extracted command and inert WinUI. The exact prior lacks the new command contract (0/1 versus 1/1). Native WinUI, actual file saving, collision/physical validation and the full Windows suite were NOT RUN.
