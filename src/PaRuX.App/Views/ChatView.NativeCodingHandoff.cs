@@ -1125,11 +1125,17 @@ namespace PaRuX.Views
                         matchingFiles.Visibility = narrow.Visibility = Visibility.Visible;
                     }
                     jumpControls.Visibility = found.Total > 1 ? Visibility.Visible : Visibility.Collapsed;
-                    if (origin is not null && snapshot.LocateWidenedMatch(found, origin, originIndex, originScope) is { } target)
+                    if (origin is not null)
                     {
-                        found = target.Page;
-                        selected = target.Index;
-                        if (showContext) contextView.Visibility = Visibility.Visible;
+                        var rebound = originScope == 0
+                            ? snapshot.LocateNarrowedMatch(found, origin, originIndex, fileScope.SelectedIndex)
+                            : snapshot.LocateWidenedMatch(found, origin, originIndex, originScope);
+                        if (rebound is { } target)
+                        {
+                            found = target.Page;
+                            selected = target.Index;
+                            if (showContext) contextView.Visibility = Visibility.Visible;
+                        }
                     }
                     RenderMatch();
                 }
@@ -1144,12 +1150,15 @@ namespace PaRuX.Views
             narrow.Click += (_, _) =>
             {
                 if (!OwnsPanel() || !panel.IsExpanded || fileScope.SelectedIndex != 0 || !narrow.IsEnabled
-                    || found?.MatchingFileScope(matchingFiles.SelectedIndex, fileScope.SelectedIndex, fileScope.Items.Count)
+                    || found is not { } origin
+                    || origin.MatchingFileScope(matchingFiles.SelectedIndex, fileScope.SelectedIndex, fileScope.Items.Count)
                         is not int exactScope) return;
-                // This only changes the existing saved snapshot picker. Its
-                // handler clears stale results before rerunning the same search.
+                // The picker clears its retired state; rebind only this
+                // snapshot's exact match if it belongs to the chosen file.
+                int originIndex = selected;
+                bool showContext = contextView.Visibility == Visibility.Visible;
                 fileScope.SelectedIndex = exactScope;
-                if (fileScope.SelectedIndex == exactScope) FindMatches();
+                if (fileScope.SelectedIndex == exactScope) FindMatches(origin, originIndex, originScope: 0, showContext);
             };
             widen.Click += (_, _) =>
             {

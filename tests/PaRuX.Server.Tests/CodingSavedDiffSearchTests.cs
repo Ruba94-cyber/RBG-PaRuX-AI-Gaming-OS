@@ -54,6 +54,35 @@ public sealed class CodingSavedDiffSearchTests
     }
 
     [Fact]
+    public void Narrowing_rebases_a_late_exact_match_and_refuses_a_lookalike_or_changed_search()
+    {
+        string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));
+        string diff = File("early.cs", "@@ -1 +1 @@\n-Previous\n+Needle\n")
+            + File("other.cs", "@@ -1 +1,130 @@\n same\n" + many);
+        var snapshot = CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!;
+        var all = snapshot.SearchAllLines("needle", ignoreCase: true)!.GoToMatch("130")!.Value;
+        var scoped = snapshot.SearchAllLines("needle", 2, ignoreCase: true)!;
+        var narrowed = snapshot.LocateNarrowedMatch(scoped, all.Page, all.Index, 2);
+        Assert.NotNull(narrowed);
+        var target = narrowed.Value;
+        Assert.Equal(129, target.Page.FirstOffset + target.Index + 1);
+        Assert.Equal(130, target.Page.Results[target.Index].Line);
+        Assert.Equal(all.Page.Results[all.Index], target.Page.Results[target.Index]);
+        Assert.Equal("+Needle", Assert.Single(snapshot.ReadMatchContext(target.Page.Results[target.Index])!,
+            item => item.IsMatch).EscapedRecord);
+
+        Assert.Null(snapshot.LocateNarrowedMatch(scoped, all.Page, all.Index, 1));
+        Assert.Null(snapshot.LocateNarrowedMatch(scoped, all.Page, all.Index + 1, 2));
+        Assert.Null(snapshot.LocateNarrowedMatch(snapshot.SearchAllLines("Needle", 2, ignoreCase: true)!, all.Page, all.Index, 2));
+        Assert.Null(snapshot.LocateNarrowedMatch(snapshot.SearchAllLines("needle", 2)!, all.Page, all.Index, 2));
+        Assert.Null(snapshot.LocateNarrowedMatch(snapshot.SearchChangedLines("needle", fileScopeIndex: 2, ignoreCase: true)!,
+            all.Page, all.Index, 2));
+        Assert.Null(snapshot.LocateNarrowedMatch(CodingHunkReviewPlanner.ReadSavedDiffSnapshot(diff)!
+            .SearchAllLines("needle", 2, ignoreCase: true)!, all.Page, all.Index, 2));
+        Assert.Null(snapshot.LocateNarrowedMatch(scoped, all.Page with { }, all.Index, 2));
+    }
+
+    [Fact]
     public void Opt_in_case_insensitive_search_preserves_scope_paging_and_exact_rows()
     {
         string many = string.Concat(Enumerable.Repeat("+Needle\n", 129));

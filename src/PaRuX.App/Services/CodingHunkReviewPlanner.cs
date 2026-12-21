@@ -864,6 +864,9 @@ namespace PaRuX.Services
             private readonly string _exact;
             private readonly Dictionary<string, string> _fileLabels;
             private readonly ConditionalWeakTable<SavedDiffChangedLine, MatchLocation> _matchLocations = new();
+            private readonly ConditionalWeakTable<SavedDiffSearchResult, SearchBinding> _searchBindings = new();
+            private sealed record SearchIntent(string Query, SavedDiffSearchSide Side, SavedRecordScope Scope, bool IgnoreCase);
+            private sealed record SearchBinding(int FileScope, SearchIntent Intent);
             internal const int MaximumHunkReviewRows = 8;
             private readonly ConditionalWeakTable<SavedDiffHunkReviewPage, HunkReviewLocation> _hunkReviewLocations = new();
             private sealed record HunkReviewFrame(CodingReviewHunk Hunk, IReadOnlyList<ContextPosition> Rows,
@@ -1256,13 +1259,47 @@ namespace PaRuX.Services
                 if (firstOffset != 0 && results.Count == 0) return null;
                 // Keep only this page's escaped records. An adjacent page is
                 // reconstructed from the same immutable snapshot and search terms.
-                return new(total, results.AsReadOnly())
+                var page = new SavedDiffSearchResult(total, results.AsReadOnly())
                 {
                     MatchingFiles = matchingFiles.AsReadOnly(),
                     FirstOffset = firstOffset,
                     ReadBoundPage = requestedLine is null
                         ? offset => SearchLines(query, side, fileScopeIndex, scope, ignoreCase, offset) : null
                 };
+                if (requestedLine is null)
+                    _searchBindings.Add(page, new(fileScopeIndex, new(query, side, scope, ignoreCase)));
+                return page;
+            }
+
+            // The existing selected result may lie on a later page. Rebase
+            // only between exact searches on this snapshot, then reverify the
+            // raw record offset rather than matching escaped text or line labels.
+            internal (SavedDiffSearchResult Page, int Index)? LocateNarrowedMatch(
+                SavedDiffSearchResult scoped, SavedDiffSearchResult all, int allIndex, int scope)
+            {
+                if (NavigationFiles is not { } files || scope <= 0 || scope > files.Count
+                    || !_searchBindings.TryGetValue(all, out var from) || from.FileScope != 0
+                    || !_searchBindings.TryGetValue(scoped, out var to) || to.FileScope != scope || from.Intent != to.Intent
+                    || allIndex < 0 || allIndex >= all.Results.Count
+                    || !_matchLocations.TryGetValue(all.Results[allIndex], out var original)
+                    || original.Hunk.RelativePath != files[scope - 1].Path) return null;
+
+                int preceding = 0;
+                foreach (var file in all.MatchingFiles)
+                {
+                    if (file.ScopeIndex < scope) preceding += file.Total;
+                    else if (file.ScopeIndex == scope && file.Total == scoped.Total)
+                    {
+                        int ordinal = all.FirstOffset + allIndex + 1 - preceding;
+                        if (scoped.GoToMatch(ordinal.ToString(CultureInfo.InvariantCulture)) is { } target
+                            && _matchLocations.TryGetValue(target.Page.Results[target.Index], out var located)
+                            && ReferenceEquals(located.Hunk, original.Hunk) && located.Offset == original.Offset)
+                            return target;
+                        break;
+                    }
+                    else break;
+                }
+                return null;
             }
 
             // The all-file scan counts earlier files in saved order. Verify the

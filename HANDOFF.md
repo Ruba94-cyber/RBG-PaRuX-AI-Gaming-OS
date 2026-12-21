@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve the exact saved diff match when narrowing its file
+
+The existing Narrow action repositions only the same frozen saved diff/literal search and exact scoped file, verifying the same private hunk and raw record offset at the destination before preserving open context. Different or unverifiable target retains the existing clean first-match view. No source, Git, code execution or apply. Actual source-linked parser and extracted UI callbacks 170/170 including page boundary; exact prior comparable 168/169, with the old first-match behavior reproduced and different-file behavior unchanged. Native WinUI/Windows/full suite NOT RUN.
+
+Integration parent ad0c2441.
+
 ## 2026-12-21 — Refresh exactly watched documents when file metadata is unchanged
 
 The existing debounced monitored refresh carries at most 64 exact eligible path hints for the unchanged selected registration and current burst. The normal scanner handles membership, custody and digest; an unmentioned sibling stays on the metadata fast path. Old hints retire on reset/re-registration, preserving only the existing exact-scoped metadata refresh where admissible. Actual linked watcher, admission and SQLite/index 129/129; exact prior comparable 118/119 with stale unchanged-metadata text. Eight C# sources parse. Native Windows watcher, actual corpus, performance/50k and full suite NOT RUN.
