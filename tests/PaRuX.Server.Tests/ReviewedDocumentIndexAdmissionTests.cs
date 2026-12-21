@@ -245,6 +245,87 @@ public sealed class ReviewedDocumentIndexAdmissionTests : IDisposable
         Assert.Equal(expected, ReviewedDocumentIssue.SafeLabel(path, kind));
     }
 
+    [Theory]
+    [InlineData("desktop", true, true, false)]
+    [InlineData("desktop", true, true, true)]
+    [InlineData("desktop", false, false, false)]
+    [InlineData("paired", true, false, false)]
+    [InlineData("browser", true, false, false)]
+    public async Task Run_control_is_owner_only_current_and_acknowledgement_is_not_a_terminal_state(
+        string principal, bool loopback, bool owner, bool resetRegistration)
+    {
+        using Rig rig = CreateRig();
+        rig.Service.GamingActive = () => true;
+        var started = Assert.IsType<ReviewedDocumentIndexReceipt>(rig.Service.StartReviewedFolderIndex(rig.Source.Id, Review(rig), default));
+        await WaitForStateAsync(rig, "paused");
+        var observed = rig.Service.Status(rig.Source.Id);
+        var proof = Assert.IsType<ReviewedDocumentIndexProof>(rig.Service.ReviewFolderControl(rig.Source.Id, observed, default));
+        var request = new ReviewedDocumentIndexControl(proof, started.Revision, "resume");
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(rig.Service);
+        await using var app = builder.Build();
+        app.Use(async (http, next) =>
+        {
+            http.Items["PaRuXOwner"] = principal;
+            http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1");
+            await next();
+        });
+        KnowledgeReviewedDocumentIndexEndpoints.MapStart(app);
+        app.MapGet("/fixture/status/{id}", KnowledgeReviewedDocumentIndexEndpoints.Status);
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        using var status = await client.GetAsync("/fixture/status/" + rig.Source.Id);
+        using var parsed = JsonDocument.Parse(await status.Content.ReadAsStringAsync());
+        Assert.Equal(owner, parsed.RootElement.TryGetProperty("runControlReview", out _));
+        if (resetRegistration) rig.Registry.ReplaceSources([rig.Source]);
+        string path = "/api/v1/knowledge/sources/" + rig.Source.Id + "/control-reviewed";
+        using var response = await client.PostAsJsonAsync(path, request);
+        Assert.Equal(!owner ? HttpStatusCode.Forbidden : resetRegistration ? HttpStatusCode.Conflict
+            : HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal("paused", rig.Service.Status(rig.Source.Id)?.State);
+        if (!owner || resetRegistration) return;
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        using var wrongRevision = await client.PostAsJsonAsync(path, request with { Revision = Guid.NewGuid(), Action = "stop" });
+        Assert.Equal(HttpStatusCode.Conflict, wrongRevision.StatusCode);
+        using var invalidPause = await client.PostAsJsonAsync(path, request with { Action = "pause" });
+        Assert.Equal(HttpStatusCode.Conflict, invalidPause.StatusCode);
+        using var stop = await client.PostAsJsonAsync(path, request with { Action = "stop" });
+        Assert.Equal(HttpStatusCode.NoContent, stop.StatusCode);
+        await WaitForStateAsync(rig, "cancelled");
+        using var retired = await client.PostAsJsonAsync(path, request with { Action = "stop" });
+        Assert.Equal(HttpStatusCode.Conflict, retired.StatusCode);
+    }
+
+    [Fact]
+    public async Task CurrentRunningJobAcceptsPauseWithoutReplacingTheRun()
+    {
+        using Rig rig = CreateRig();
+        using var release = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Index.InitialHashReadForTests = _ =>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("The fixture did not release its own scan.");
+        };
+        var accepted = Assert.IsType<ReviewedDocumentIndexReceipt>(rig.Service.StartReviewedFolderIndex(rig.Source.Id, Review(rig), default));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var running = rig.Service.Status(rig.Source.Id);
+            Assert.Equal("running", running?.State);
+            var proof = Assert.IsType<ReviewedDocumentIndexProof>(rig.Service.ReviewFolderControl(rig.Source.Id, running, default));
+            var pause = new ReviewedDocumentIndexControl(proof, accepted.Revision, "pause");
+            Assert.True(rig.Service.ControlReviewedFolder(rig.Source.Id, pause, default));
+            Assert.Equal(accepted.Revision, rig.Service.Status(rig.Source.Id)?.ControlRevision);
+            Assert.True(rig.Service.ControlReviewedFolder(rig.Source.Id, pause with { Action = "stop" }, default));
+            Assert.Null(rig.Service.ReviewFolderControl(rig.Source.Id, rig.Service.Status(rig.Source.Id), default));
+        }
+        finally { release.Set(); }
+        await WaitForStateAsync(rig, "cancelled");
+    }
+
     private static ReviewedDocumentIndexProof Review(Rig rig) => Assert.IsType<ReviewedDocumentIndexProof>(
         rig.Service.ReviewFolderIndex(rig.Source.Id, rig.Service.Status(rig.Source.Id), default));
 

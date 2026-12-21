@@ -29,6 +29,7 @@
     <None Include="Fixtures\ltx-video-2b-v0.9.5-header.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\PaRuX.App\Services\ReviewedRunControlTransport.cs" Link="Linked\ReviewedRunControlTransport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PlaynitePreviewSearch.cs" Link="PlaynitePreviewSearch.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PlayniteImportOutcome.cs" Link="PlayniteImportOutcome.cs" />
     <Compile Include="..\PaRuX.UITests\Infrastructure\PrintableStlAcceptance.cs" Link="Linked\PrintableStlAcceptance.cs" />

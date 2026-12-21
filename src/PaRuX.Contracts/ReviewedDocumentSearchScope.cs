@@ -36,3 +36,5 @@ public sealed record ReviewedDocumentSearchRequest(string? SourceId, string? Reg
 
 public sealed record ReviewedDocumentIndexProof(string? Registration, string? StateStamp);
 public sealed record ReviewedDocumentIndexReceipt(string? Registration, Guid Revision);
+
+public sealed record ReviewedDocumentIndexControl(ReviewedDocumentIndexProof? Review, Guid Revision, string? Action);

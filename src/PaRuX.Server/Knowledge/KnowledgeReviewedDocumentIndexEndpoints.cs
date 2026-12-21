@@ -24,6 +24,16 @@ internal static class KnowledgeReviewedDocumentIndexEndpoints
             });
         DesktopOwnerRouteExtensions.RequireDesktopOwner(issues);
         issues.WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
+
+        RouteHandlerBuilder control = app.MapPost("/api/v1/knowledge/sources/{id}/control-reviewed",
+            (string id, ReviewedDocumentIndexControl request, KnowledgeJobService svc, HttpContext http, CancellationToken ct) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return svc.ControlReviewedFolder(id, request, ct)
+                    ? Results.NoContent() : Results.Conflict(new { error = "The reviewed indexing run changed. Refresh before retrying." });
+            });
+        DesktopOwnerRouteExtensions.RequireDesktopOwner(control);
+        control.WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
     }
 
     internal static IResult ReadIssues(KnowledgeJobService svc, string id, ReviewedDocumentIndexProof review, CancellationToken ct) =>
@@ -35,8 +45,10 @@ internal static class KnowledgeReviewedDocumentIndexEndpoints
     {
         http.Response.Headers.CacheControl = "no-store";
         KnowledgeJobStatus? job = svc.Status(id);
-        ReviewedDocumentIndexProof? proof = DesktopOwnerRouteExtensions.IsDesktopOwner(http)
-            ? svc.ReviewFolderIndex(id, job, ct) : null;
-        return KnowledgeSourceStatusResponse.Create(http, id, svc.Index, job, proof);
+        bool owner = DesktopOwnerRouteExtensions.IsDesktopOwner(http);
+        bool hasLiveRun = job?.ControlRevision is not null;
+        ReviewedDocumentIndexProof? proof = owner && !hasLiveRun ? svc.ReviewFolderIndex(id, job, ct) : null;
+        ReviewedDocumentIndexProof? control = owner && hasLiveRun ? svc.ReviewFolderControl(id, job, ct) : null;
+        return KnowledgeSourceStatusResponse.Create(http, id, svc.Index, job, proof, control);
     }
 }

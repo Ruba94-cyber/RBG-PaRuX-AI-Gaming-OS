@@ -59,6 +59,7 @@ namespace PaRuX.Services
     {
         internal DocumentIndexStatusEvidence? IndexEvidence { get; init; }
         internal ReviewedDocumentIndexProof? IndexReview { get; init; }
+        internal ReviewedDocumentIndexProof? RunControlReview { get; init; }
         internal bool CanReviewIndexIssues { get; init; }
     }
 
@@ -231,6 +232,29 @@ namespace PaRuX.Services
         public Task ResumeAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/resume", ct);
         public Task CancelAsync(string id, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/cancel", ct);
 
+        internal async Task ControlReviewedFolderAsync(WorkflowQueueIdentity core, DocumentSearchSourceIdentity source,
+            ReviewedDocumentIndexProof proof, Guid revision, string action, Func<bool> ownsView, CancellationToken ct)
+        {
+            if (source.RegistrationFingerprint is not { } registration || proof.Registration != registration
+                || revision == Guid.Empty || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(proof.StateStamp)
+                || action is not ("pause" or "resume" or "stop"))
+                throw new LocalAiException("The reviewed indexing run is unavailable.");
+
+            var peer = new PaRuX.Server.ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            using var http = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == core.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false))
+                { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1024 };
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(core.Endpoint,
+                "/api/v1/knowledge/sources/" + Uri.EscapeDataString(source.Id) + "/control-reviewed"));
+            request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true };
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            request.Content = System.Net.Http.Json.JsonContent.Create(new ReviewedDocumentIndexControl(proof, revision, action));
+            if (!ownsView()) throw new LocalAiException("The reviewed indexing run changed.");
+            await ReviewedRunControlTransport.SendAsync(http, request,
+                () => PaRuXServerController.TryReadReviewedCoreIdentity() == core, ct).ConfigureAwait(false);
+        }
+
         public Task CancelRunAsync(string id, Guid revision, CancellationToken ct)
         {
             if (revision == Guid.Empty) throw new ArgumentException("An exact indexing run is required.", nameof(revision));
@@ -278,6 +302,7 @@ namespace PaRuX.Services
             return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages, revision)
             {
                 IndexEvidence = DocumentIndexStatusEvidence.Read(e, id), IndexReview = review,
+                RunControlReview = core is not null ? ReviewedRunControlTransport.ReadProof(e) : null,
                 CanReviewIndexIssues = review is not null && e.TryGetProperty("canReviewIndexIssues", out JsonElement issues)
                     && issues.ValueKind == JsonValueKind.True
             };

@@ -74,6 +74,7 @@ public sealed partial class KnowledgeJobService : IDisposable
         public CancellationTokenSource Cts { get; } = new();
         public IndexControl Control { get; } = new(gamingActive);
         public bool IsWatchedRefresh { get; } = isWatchedRefresh;
+        public FolderProblemScope? Registration { get; init; }
         public Task Task { get; set; } = System.Threading.Tasks.Task.CompletedTask;
         public Task? CancellationNotifications { get; private set; }
         public bool Finishing { get; set; }
@@ -436,7 +437,7 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh, FolderProblemScope? problems)
     {
-        var job = new FolderJob(() => GamingActive(), isWatchedRefresh);
+        var job = new FolderJob(() => GamingActive(), isWatchedRefresh) { Registration = problems };
         _jobs[sourceId] = job;
         _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow)
             { ControlRevision = job.Revision, IndexAdmissionRevision = job.Revision };
@@ -657,6 +658,57 @@ public sealed partial class KnowledgeJobService : IDisposable
     public bool Pause(string id) => ControlFolderJob(id, job => job.Control.Pause());
     public bool Resume(string id) => ControlFolderJob(id, job => job.Control.Resume());
     public bool Cancel(string id) => ControlFolderJob(id, job => job.RequestStop());
+    internal ReviewedDocumentIndexProof? ReviewFolderControl(string id, KnowledgeJobStatus? displayed, CancellationToken ct)
+    {
+        if (!IsExplicitSearchSourceId(id) || displayed is not { State: "running" or "paused", ControlRevision: Guid revision })
+            return null;
+        return _sources.WithIndexFolderRegistration<ReviewedDocumentIndexProof>(id, (_, registration, reset) =>
+        {
+            lock (_folderJobGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                return TryGetReviewedControlJob(id, registration, reset, revision) is not null
+                    && Status(id) is { } current && current.ControlRevision == revision
+                    && current.State == displayed.State
+                    ? new(registration, IndexStateStamp(registration, reset, current)) : null;
+            }
+        }, ct);
+    }
+
+    internal bool ControlReviewedFolder(string id, ReviewedDocumentIndexControl request, CancellationToken ct)
+    {
+        if (!IsExplicitSearchSourceId(id) || request.Revision == Guid.Empty
+            || request.Action is not ("pause" or "resume" or "stop") || request.Review is not { } review
+            || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.Registration)
+            || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.StateStamp)) return false;
+        return _sources.WithIndexFolderRegistration<object>(id, (_, registration, reset) =>
+        {
+            lock (_folderJobGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                KnowledgeJobStatus? displayed = Status(id);
+                if (TryGetReviewedControlJob(id, registration, reset, request.Revision) is not { } job
+                    || displayed?.ControlRevision != request.Revision || review.Registration != registration
+                    || review.StateStamp != IndexStateStamp(registration, reset, displayed)
+                    || (request.Action == "pause" && displayed.State != "running")
+                    || (request.Action == "resume" && displayed.State != "paused")
+                    || (request.Action == "stop" && displayed.State is not ("running" or "paused")))
+                    return null;
+                if (request.Action == "pause") job.Control.Pause();
+                else if (request.Action == "resume") job.Control.Resume();
+                else job.RequestStop();
+                return job;
+            }
+        }, ct) is not null;
+    }
+
+    // Caller holds the registry observation and then the folder job gate.
+    private FolderJob? TryGetReviewedControlJob(string id, string registration, long reset, Guid revision) =>
+        !_disposed && !IsDeleting(id) && _jobs.TryGetValue(id, out FolderJob? job) && !job.Finishing
+            && !job.Cts.IsCancellationRequested && job.Revision == revision
+            && job.Registration is { } scope && scope.Registration == registration
+            && scope.ResetGeneration == reset ? job : null;
+
     internal bool CancelRun(string id, Guid revision) => ControlFolderJob(id, job => job.RequestStop(), revision);
 
     internal bool PauseRun(string id, Guid revision) =>

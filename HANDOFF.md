@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind Document Search controls to the exact current indexed folder and run
+
+The visible Pause, Resume and Stop actions require the same already-running socket-attested Core and owner-only proof of the exact current registration, reset and live job generation. The reviewed command rechecks these under the existing registry-to-job order and refuses stale or legacy-unconfirmed actions without waking or switching peers. A current whole empty 204 no-store reply acknowledges receipt, not terminal completion; the existing polling cadence remains and a pending stop is not presented as completed. Legacy consumers and unrelated operations are unchanged. Actual Core/Contracts/Intelligence compiled. 119 linked SQLite/TestServer/transport and regression checks plus ten exact extracted inert App cases passed. Native Windows transport and WinUI indexing behavior: NOT RUN.
+
+Integration parent d5f04142.
+
 ## 2026-12-21 — Compare the exact original photo and pending ordinary Chat edit side by side
 
 The ordinary image editor now optionally shows labeled original and current-edit previews together. The same bounded decoded source and exact latest edited bitmap are reused, without resampling on comparison or touching the original. Existing Show original and undo are preserved; the exact scope and edited preview must still be current for the existing separate-copy save. Storyboard controls are not expanded. Actual linked BGRA/cache/provenance checks and five extracted inert WinUI action cases: 83 passed with the separate fixture repair, versus 78/82 comparable on the repaired original. Native WinUI, screen-reader/keyboard behavior, WIC and actual Windows save: NOT RUN.

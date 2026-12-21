@@ -10,7 +10,8 @@ internal static class KnowledgeSourceStatusResponse
     private static readonly CacheGuidance WordRescanRequired = new("word_rescan_required");
 
     internal static IResult Create(HttpContext context, string sourceId, KnowledgeIndex index, KnowledgeJobStatus? job,
-        PaRuX.Contracts.ReviewedDocumentIndexProof? indexReview = null)
+        PaRuX.Contracts.ReviewedDocumentIndexProof? indexReview = null,
+        PaRuX.Contracts.ReviewedDocumentIndexProof? runControlReview = null)
     {
         var (files, chunks) = index.Stats(sourceId);
         IReadOnlyList<IndexFileProblem> problems = index.Problems(sourceId);
@@ -24,7 +25,7 @@ internal static class KnowledgeSourceStatusResponse
         bool wordRescan = index.HasWithheldWordRows(sourceId);
         bool workbookRescan = index.HasWithheldWorkbookRows(sourceId);
         bool rtfRescan = index.HasWithheldRtfRows(sourceId);
-        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan && !rtfRescan && indexReview is null)
+        if (!archiveRescan && !presentationRescan && !wordRescan && !workbookRescan && !rtfRescan && indexReview is null && runControlReview is null)
             return Results.Ok(new { job, files, chunks, problems });
 
         context.Response.Headers.CacheControl = "no-store";
@@ -34,6 +35,7 @@ internal static class KnowledgeSourceStatusResponse
             response["indexReview"] = indexReview;
             if (job is { State: "done", ProblemReviewEligible: true }) response["canReviewIndexIssues"] = true;
         }
+        if (runControlReview is not null) response["runControlReview"] = runControlReview;
         if (archiveRescan) response["archiveCacheGuidance"] = ArchiveRescanRequired;
         if (presentationRescan) response["presentationCacheGuidance"] = PresentationRescanRequired;
         if (wordRescan) response["wordCacheGuidance"] = WordRescanRequired;
