@@ -1,3 +1,9 @@
+## 2026-12-21 — Inspect the exact Corporate offline package without running it
+
+The existing Corporate measurement harness now has an explicit archive-only mode. It requires a plain local ZIP, independently reviewed expected digest and full commit and reuses the held-archive member and strict offline startup validation. Mixed runtime and report options are refused before opening the artifact. Output is redacted stdout only; no extraction, application launch, install, signature or native package acceptance. Replayed 59 actual command and package-binding checks and 99 wrapper planner and receipt checks with inert fixture archives. Real Windows candidate, signing and native lifecycle: NOT RUN.
+
+Integration parent 76f62b3f.
+
 ## 2026-12-21 — Review two independent saved model preparation observations
 
 The explicit Advanced Text chooser binds two distinct eligible installed Standard files to the existing prepared-evidence read on the same attested Core. No passive byte reads, candidate load, download, evaluation, recommendation or adoption are added. The cancellable joined view preserves separate time-bound historical observations and cannot infer a winner; the approved combined input is bounded to 16 GiB and 32 seconds. Replayed 77 actual-source checks with two durable synthetic records and inert view transport, including 48 exact inherited regressions. Native Windows, real model weights, Core transport, large-file responsiveness and GPU: NOT RUN.

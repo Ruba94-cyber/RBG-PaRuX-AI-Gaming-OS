@@ -5,6 +5,30 @@ PowerShell. A detected ARM/WOW process or an unavailable architecture probe
 blocks before package extraction or report files. This is a validation-runner
 prerequisite, not a change to the installed application's runtime policy.
 
+## Inspect the candidate archive before reserving a disposable PC
+
+From the checkout, use the same bounded archive verification as the Windows
+harness without creating report or workspace folders:
+
+```powershell
+pwsh -NoProfile -File tests/corporate/measure-corporate-lite.ps1 -InspectArchiveOnly `
+  -ZipPath '<absolute materialized local ZIP path>' `
+  -ExpectedZipSha256 '<independently reviewed lowercase SHA-256>' `
+  -ExpectedSourceCommit '<expected lowercase full source commit>'
+```
+
+This works in PowerShell on a workstation without the target runtime. It
+requires the explicit local archive and refuses linked/deferred inputs and any
+runtime, report, or work-directory options. It hashes the held ZIP, matches
+the embedded commit, verifies all declared member sizes and hashes, and
+checks the required offline startup bundle. It does not extract files, run
+binaries, install software, write a report, authenticate provenance/signatures,
+or establish native acceptance. The redacted JSON is stdout only. A passing
+archive may still fail on Windows: keep native acceptance and signing NOT RUN.
+Keep the input on stable local storage without concurrent writers.
+
+## Run the native synthetic package lane
+
 Boot a dedicated disposable Windows x64 snapshot into a non-elevated user
 session. Set up the intended offline test environment before the run. Review the
 existing synthetic Corporate harness, including its hard-kill/restart and

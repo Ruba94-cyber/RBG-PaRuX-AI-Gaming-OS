@@ -29,6 +29,10 @@ try {
     Check-Rejected { Assert-PaRuXCorporateInvocation $true $true $true 'C:\fixture\candidate.zip' $sha '' 'C:\fixture' } 'missing full commit'
     Check-Rejected { Get-PaRuXPlainCorporatePath '\\host\share\file.zip' $false $true } 'UNC refused before lookup'
     Check-Rejected { Get-PaRuXPlainCorporatePath 'C:\fixture\file.zip:other' $false $true } 'alternate stream refused before lookup'
+    foreach ($attribute in @(0x400, 0x40, 0x1000, 0x40000, 0x400000)) {
+        Check (-not (Test-PaRuXCorporateAvailableMetadata ($attribute -bor 0x20))) 'non-materialized metadata refused'
+    }
+    Check (Test-PaRuXCorporateAvailableMetadata 0x20) 'ordinary archive metadata accepted'
     if (-not $windows) {
         $linked = Join-Path $base 'linked'
         $null = New-Item -Path $linked -ItemType SymbolicLink -Target $base

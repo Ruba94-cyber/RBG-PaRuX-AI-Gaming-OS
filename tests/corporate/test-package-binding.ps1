@@ -249,6 +249,8 @@ $ggufPayload = [byte[]]::new(65536)
 [Text.Encoding]::ASCII.GetBytes('GGUF').CopyTo($ggufPayload, 0)
 $strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu)
 $defects = @()
+$inspectionZip = $null
+$invalidInspectionZip = $null
 foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker',
     'missing-cpu', 'short-cpu', 'multiple-cpu', 'missing-marker', 'invalid-utf8-marker',
     'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag')) {
@@ -287,6 +289,8 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
     $zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Paths $paths -Payloads $payloads
     try {
         $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($case -ceq 'valid') { $inspectionZip = $zip.ToArray() }
+        elseif ($case -ceq 'wrong-gguf-header') { $invalidInspectionZip = $zip.ToArray() }
         $diagnostic = @{}
         $null = Read-CorporateBoundManifest $zip $sha $source $diagnostic
         if ($diagnostic.bindingStatus -cne 'PASS') { throw 'Identity-only verification was changed.' }
@@ -307,9 +311,60 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
 }
 if ($defects.Count) { throw ('Strict startup fixture cases were incorrectly accepted: ' + ($defects -join ', ')) }
 
-# The production entry point is not invoked here: it requires the Windows acceptance environment.
+# Exercise the actual command line in its non-executing mode. The inert ZIP
+# contains fixture bytes, not any Windows executable or usable model.
+$inspectionRoot = [IO.Directory]::CreateTempSubdirectory('parux-corporate-inspection-fixture-')
+try {
+    $package = Join-Path $inspectionRoot.FullName 'private fixture.zip'
+    $invalid = Join-Path $inspectionRoot.FullName 'invalid startup.zip'
+    $noResults = Join-Path $inspectionRoot.FullName 'must-not-write'
+    [IO.File]::WriteAllBytes($package, $inspectionZip)
+    [IO.File]::WriteAllBytes($invalid, $invalidInspectionZip)
+    $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+    $badDigest = (Get-FileHash -LiteralPath $invalid -Algorithm SHA256).Hash.ToLowerInvariant()
+    $runner = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
+    $shell = (Get-Process -Id $PID).Path
+    function Assert-Inspection([int]$Exit, [string]$Status, [string]$Label, [string[]]$Arguments) {
+        $raw = (& $shell -NoProfile -File $runner -InspectArchiveOnly @Arguments 2>&1) -join "`n"
+        if ($LASTEXITCODE -ne $Exit) { throw "Archive inspection returned an unexpected exit for $Label." }
+        $result = ConvertFrom-Json -InputObject $raw
+        if ($result.archiveValidation -cne $Status -or $result.nativeAcceptance -cne 'NOT RUN' -or
+            $result.signing -cne 'NOT RUN' -or $result.releaseReadiness -cne 'NOT EVALUATED' -or
+            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write') {
+            throw "Archive inspection reported incorrect or non-redacted evidence for $Label."
+        }
+        if ($Status -ceq 'PASS' -and ($result.sha256 -cne $digest -or $result.expectedSourceCommit -cne $source -or
+            $result.sizeBytes -ne $inspectionZip.Length)) { throw 'Archive inspection did not bind the exact ZIP.' }
+        $script:checked++
+    }
+
+    Assert-Inspection 0 'PASS' 'exact inert package' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'FAIL' 'bad outer digest' @('-ZipPath', $package, '-ExpectedZipSha256', ('f' * 64), '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'FAIL' 'different declared source' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $otherSource)
+    Assert-Inspection 1 'FAIL' 'bound archive missing valid strict startup' @('-ZipPath', $invalid, '-ExpectedZipSha256', $badDigest, '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'BLOCKED' 'missing exact inputs' @('-ZipPath', $package)
+    Assert-Inspection 1 'BLOCKED' 'mixed report path' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-ResultsDir', $noResults)
+    Assert-Inspection 1 'BLOCKED' 'mixed runtime option' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-EnforceAcceptance')
+    Assert-Inspection 1 'BLOCKED' 'relative artifact' @('-ZipPath', 'private fixture.zip', '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'BLOCKED' 'dotted artifact alias' @('-ZipPath', ($inspectionRoot.FullName + '/./private fixture.zip'), '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        $link = Join-Path $inspectionRoot.FullName 'linked.zip'
+        $null = [IO.File]::CreateSymbolicLink($link, $package)
+        try {
+            Assert-Inspection 1 'BLOCKED' 'symbolic alias' @('-ZipPath', $link, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
+        } finally { [IO.File]::Delete($link) }
+    }
+    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 2 -or (Test-Path -LiteralPath $noResults)) {
+        throw 'Archive inspection wrote an unexpected file or directory.'
+    }
+    $checked++
+} finally { $inspectionRoot.Delete($true) }
+
+# The executing lane is not invoked here: it requires the Windows acceptance environment.
 $code = $ast.Extent.Text
-if (-not $code.Contains('-RequireOfflineStartup:$EnforceAcceptance') -or
+if ($code.IndexOf('if ($InspectArchiveOnly)') -lt 0 -or
+    $code.IndexOf('if ($InspectArchiveOnly)') -ge $code.IndexOf('New-Item -ItemType Directory -Force $ResultsDir') -or
+    -not $code.Contains('-RequireOfflineStartup:$EnforceAcceptance') -or
     $code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -lt 0 -or
     $code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -ge
     $code.IndexOf('Expand-CorporateHeldPackage $packageStream $extract') -or

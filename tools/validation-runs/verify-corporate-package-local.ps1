@@ -19,32 +19,7 @@ function Assert-PaRuXCorporateInvocation([bool]$Windows, [bool]$X64, [bool]$Auth
     }
 }
 
-function Get-PaRuXPlainCorporatePath([string]$Path, [bool]$Directory, [bool]$Windows) {
-    if ($Path -match '[\x00-\x1f]' -or ($Windows -and
-        ($Path -notmatch '^[A-Za-z]:[\\/]' -or $Path.Substring(2).Contains(':'))) -or
-        (-not $Windows -and -not $Path.StartsWith('/'))) { throw 'An explicit local absolute path is required.' }
-
-    $full = [IO.Path]::GetFullPath($Path)
-    $rootPath = [IO.Path]::GetPathRoot($full)
-    if ($Windows -and [IO.DriveInfo]::new($rootPath).DriveType -ne [IO.DriveType]::Fixed) {
-        throw 'Only a local fixed volume is admitted for this package run.'
-    }
-    $item = Get-Item -LiteralPath $rootPath -Force -ErrorAction Stop
-    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'A non-plain volume root is not permitted.'
-    }
-    $components = @($full.Substring($rootPath.Length) -split '[\\/]' | Where-Object { $_ })
-    for ($index = 0; $index -lt $components.Count; $index++) {
-        $item = Get-Item -LiteralPath (Join-Path $item.FullName $components[$index]) -Force -ErrorAction Stop
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            (($index -lt $components.Count - 1) -and -not $item.PSIsContainer)) {
-            throw 'Linked or non-plain path components are not permitted.'
-        }
-    }
-    if ([bool]$item.PSIsContainer -ne $Directory -or
-        (-not $Directory -and $item -isnot [IO.FileInfo])) { throw 'The required plain file or directory was not found.' }
-    return $item
-}
+. (Join-Path $PSScriptRoot 'corporate-local-package-path.ps1')
 
 function Test-PaRuXCorporateInvocationId([string]$Value) {
     return $Value -cmatch '\A[0-9a-f]{32}\z' -and $Value -cne ('0' * 32)

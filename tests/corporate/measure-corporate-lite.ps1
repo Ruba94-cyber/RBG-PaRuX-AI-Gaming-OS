@@ -18,6 +18,7 @@ param(
     [ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedZipSha256,
     [ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSourceCommit,
     [string]$ResultsDir = "",
+    [switch]$InspectArchiveOnly,
     [int]$DocCount = 300,
     [ValidateRange(1, 2147483)][int]$StartTimeoutSeconds = 180,
     [int]$IndexTimeoutSeconds = 900,
@@ -452,6 +453,60 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
         stages = $stages
         acceptanceFailureCount = $failureCount
     }
+}
+
+if ($InspectArchiveOnly) {
+    # Reject mixed execution modes before touching the supplied archive. No
+    # fallback discovery, report directory, extraction or runtime is allowed.
+    $allowed = @('InspectArchiveOnly', 'ZipPath', 'ExpectedZipSha256', 'ExpectedSourceCommit')
+    $report = [ordered]@{
+        schemaVersion = 1; scope = 'Corporate archive inspection only'
+        archiveValidation = 'BLOCKED'; reason = $null
+        nativeAcceptance = 'NOT RUN'; signing = 'NOT RUN'; releaseReadiness = 'NOT EVALUATED'
+    }
+    if (@($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed }).Count -ne 0 -or
+        [string]::IsNullOrWhiteSpace($ZipPath) -or $ExpectedZipSha256 -cnotmatch '\A[0-9a-f]{64}\z' -or
+        $ExpectedSourceCommit -cnotmatch '\A[0-9a-f]{40}\z') {
+        $report.reason = 'explicit_archive_hash_and_source_required_without_runtime_options'
+        $report | ConvertTo-Json -Compress
+        exit 1
+    }
+    $held = $null
+    try {
+        $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+        . (Join-Path $repoRoot 'tools/validation-runs/corporate-local-package-path.ps1')
+        $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+        if ($ZipPath -match '(?:^|[\\/])\.{1,2}(?:[\\/]|$)' -or (!$windows -and $ZipPath.Contains([char]92))) {
+            throw 'An exact archive path is required.'
+        }
+        $file = Get-PaRuXPlainCorporatePath $ZipPath $false $windows
+        if ($file.Extension -ine '.zip' -or $file.Length -le 0 -or $file.Length -gt 33GB) {
+            throw 'An explicit bounded materialized ZIP is required.'
+        }
+        $length = $file.Length
+        $modified = $file.LastWriteTimeUtc
+        $created = $file.CreationTimeUtc
+        $held = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $report.archiveValidation = 'FAIL'
+        if ($held.Length -ne $length) { throw 'Archive changed before verification.' }
+        $identity = @{}
+        $null = Read-CorporateBoundManifest $held $ExpectedZipSha256 $ExpectedSourceCommit $identity -RequireOfflineStartup
+        $observed = Get-PaRuXPlainCorporatePath $ZipPath $false $windows
+        if ($observed.FullName -cne $file.FullName -or $observed.Length -ne $length -or $held.Length -ne $length -or
+            $observed.LastWriteTimeUtc -ne $modified -or $observed.CreationTimeUtc -ne $created) {
+            throw 'Archive changed during verification.'
+        }
+        $report.archiveValidation = 'PASS'
+        $report.expectedSourceCommit = $ExpectedSourceCommit
+        $report.sizeBytes = $length
+        $report.sha256 = $identity.sha256
+    } catch {
+        # No machine name, path, archive member or exception text in stdout.
+        $report.reason = if ($report.archiveValidation -ceq 'BLOCKED') { 'materialized_local_archive_unavailable' } else { 'archive_verification_failed' }
+    } finally { if ($null -ne $held) { $held.Dispose() } }
+    $report | ConvertTo-Json -Compress
+    if ($report.archiveValidation -cne 'PASS') { exit 1 }
+    return
 }
 
 $bindingRequested = Test-CorporateBindingRequested ($PSBoundParameters.ContainsKey('ExpectedZipSha256')) `
