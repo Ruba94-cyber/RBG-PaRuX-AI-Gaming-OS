@@ -806,6 +806,146 @@ public sealed class GoReceiverNavigationTests
         Assert.Equal(text, File.ReadAllText(Path.Combine(repo, relative)));
     }
 
+    [Fact]
+    public void Grouped_go_owners_preserve_exact_physical_lines_for_supported_direct_types()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("group.go",
+        [
+            "package fixture",
+            "type (",
+            "    Decoder interface { Parse() int }",
+            "    Record[T any] struct { Value T }",
+            "    Qualified = io.Reader",
+            "    Buffer [8]byte",
+            "    Table map[string][]int",
+            "    Counter uint64",
+            "    _ int",
+            "    // Comment struct {}",
+            ")",
+            "const raw = `type ( Fake int )`",
+            "func local() { type ( Nested int ) }",
+            "type Ordinary struct {}"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Decoder", "grouped type Decoder", 3),
+            ("Record", "grouped type Record", 4),
+            ("Qualified", "grouped type Qualified", 5),
+            ("Buffer", "grouped type Buffer", 6),
+            ("Table", "grouped type Table", 7),
+            ("Counter", "grouped type Counter", 8)
+        }, declarations.Where(row => row.Signature.StartsWith("grouped type ", StringComparison.Ordinal)));
+        Assert.Contains(("Decoder.Parse", "interface method Decoder.Parse", 3), declarations);
+        Assert.Contains(("Record.Value", "struct field Record.Value", 4), declarations);
+        Assert.Contains(declarations, row => row.Name == "Ordinary" && row.LineNumber == 14);
+    }
+
+    [Fact]
+    public void Grouped_go_owners_do_not_promote_ambiguous_malformed_or_nested_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("group.go",
+        [
+            "package fixture",
+            "type Again struct {}",
+            "type (",
+            "    Again int",
+            "    Shared = io.Reader",
+            "    shared string",
+            "    BadPrefix int extra",
+            "    BadAlias == int",
+            "    Bare",
+            "    Unsure",
+            "       struct {}",
+            "    Missing type;",
+            "    Real struct { Field struct { Nested int } }",
+            ")",
+            "type (Unique uint; UniqueAgain []int)"
+        ]);
+        Assert.Equal(new[] { "Real", "Unique", "UniqueAgain" }, declarations
+            .Where(row => row.Signature.StartsWith("grouped type ", StringComparison.Ordinal)).Select(row => row.Name));
+        Assert.DoesNotContain(RepoIndexService.ExtractSymbols("group.go", ["type (", "Broken struct {", "Field int", ")"]),
+            row => row.Signature.StartsWith("grouped type ", StringComparison.Ordinal));
+        Assert.ThrowsAny<OperationCanceledException>(() => RepoIndexService.ExtractSymbols("group.go",
+            ["type ( Found int )"], new CancellationToken(canceled: true)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Saved_go_owner_locations_are_available_cold_and_after_Go_only_append_refresh(bool warm)
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "codec.go";
+        string full = Path.Combine(repo, relative);
+        File.WriteAllText(full, "package fixture\ntype Existing struct {}\ntype (\n    Decoder interface {\n        Parse() int\n    }\n    ReadHandle = io.Reader\n)\n");
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        if (warm) service.Sync(request);
+
+        string Node(string name) => Assert.Single(graph.ListEntities("symbol"), item => item.Name == name).Id;
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string existing = Node("Existing"), member = Node("Decoder.Parse"), other = Node("Retained");
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Reviewed member", Source = "owner" });
+        var link = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = member, RelationType = "USES", Source = "owner" });
+        var containment = Assert.Single(graph.GetNeighborhood(file)!.OutgoingRelations, relation => relation.ToEntityId == member);
+        if (warm)
+        {
+            // Remove only the two new projections to model a pre-epoch database.
+            foreach (var row in graph.ListEntities("symbol").Where(row => row.Name is "Decoder" or "ReadHandle"))
+                Assert.True(graph.DeleteEntity(row.Id));
+            using (var sqlite = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+            {
+                sqlite.Open();
+                using var command = sqlite.CreateCommand();
+                command.CommandText = "UPDATE semantic_go_projection SET epoch=12 WHERE alias='fixture';";
+                Assert.True(command.ExecuteNonQuery() == 1, "The fixture must have a current persisted Go marker before downgrade.");
+            }
+
+            var observed = new List<string>();
+            index.AfterFileProjectedForTest = observed.Add;
+            service = new SemanticIndexV2Service(state, index);
+            var refresh = Assert.Single(service.Sync(request).Repositories);
+            Assert.False(refresh.FullRebuild);
+            Assert.Equal(0, refresh.ChangedFiles);
+            Assert.Equal(new[] { relative }, observed);
+            observed.Clear();
+            service.Sync(request);
+            Assert.Empty(observed);
+        }
+
+        string graphDb = Path.Combine(state, "context-graph.db");
+        var key = SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!;
+        SavedRepoSymbolSearchResult Read(string name) =>
+            SavedRepoSymbolReader.Read(graphDb, key, name, default, relative, filterFile: true);
+        Assert.Contains(new SavedRepoSymbol("Decoder", relative, 4), Read("Decoder").Symbols);
+        Assert.Equal(new SavedRepoSymbol("ReadHandle", relative, 7), Assert.Single(Read("ReadHandle").Symbols));
+        var window = SavedRepoSymbolReader.Read(graphDb, key, "", default, relative, startLine: 4);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(window, key, relative, 4));
+        Assert.Contains(new SavedRepoSymbol("Decoder", relative, 4), window.Symbols);
+        Assert.Equal(file, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
+        Assert.Equal(existing, Node("Existing"));
+        Assert.Equal(member, Node("Decoder.Parse"));
+        Assert.Equal(other, Node("Retained"));
+        Assert.Contains(graph.GetNeighborhood(file)!.OutgoingRelations, item => item.Id == containment.Id);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, item => item.Id == link.Id);
+
+        File.WriteAllText(full, "package fixture\ntype Existing struct {}\ntype (\n    Decoder interface {\n        Parse() int\n    }\n    HandleV2 = io.Reader\n)\n");
+        Assert.True(Assert.Single(service.Sync(request).Repositories).ChangedFiles == 1,
+            "The exact rename must withdraw the prior saved owner.");
+        Assert.Empty(Read("ReadHandle").Symbols);
+        Assert.Equal(new SavedRepoSymbol("HandleV2", relative, 7), Assert.Single(Read("HandleV2").Symbols));
+    }
+
     private sealed class TemporaryStore : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-go-symbol-");

@@ -1,3 +1,9 @@
+## 2026-12-21 — Saved Symbols navigates exact grouped Go type declarations
+
+The bounded Go projector now gives a supported unambiguous grouped type its exact physical declaration line without executing the repository or resolving types. The Go-only append refresh keeps existing links and IDs, while actual subsequent edits can withdraw stale declarations. Replayed 25 of 25 exported Core/SQLite navigation tests; the four new cases failed against the equivalent prior language/index source. Native Windows, LSP and the 50,000-file acceptance benchmark: NOT RUN.
+
+Integration parent 9d940a7e.
+
 ## 2026-12-21 — Android retained media review stays on the displayed visit
 
 Saved-media Previous and Next, metadata receipt polling and dismissal require the exact reviewed visit and peer. Reopening an identical chat or job retires previous preview consent even if Compose skips rendering the intermediate cleared state. Existing polling and explicit preview behavior remain. Replayed 17 Kotlin tests with actual extracted callbacks and inert dependencies (14 of 17 on the exact comparison baseline); all three production Kotlin files passed syntax parsing. Native Compose, physical paired Android and Windows: NOT RUN.

@@ -5,6 +5,7 @@ namespace PaRuX.Server.ContextGraph;
 /// <summary>Bounded syntax-only exact Go declaration locations, not type resolution.</summary>
 internal static class GoReceiverDeclarationIndex
 {
+    internal const string GroupedTypeSignature = "grouped type ";
     private const int MaxCharacters = 256 * 1024;
     private const int MaxTokens = 24 * 1024;
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
@@ -32,6 +33,8 @@ internal static class GoReceiverDeclarationIndex
         var members = new List<(string Name, string Signature, int LineNumber)>();
         var memberCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int groupedTypesAt = -1;
+        var groupedTypeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var groupedTypes = new List<(string Name, string Signature, int LineNumber)>();
         int groupedConstantsAt = -1;
         int groupedVariablesAt = -1;
         bool haveExplicitConstant = false;
@@ -92,6 +95,7 @@ internal static class GoReceiverDeclarationIndex
             }
 
             int typeOwner = -1;
+            bool groupedOwner = false;
             if (brackets.Count == 0 && statementStart && current.Text == "type" && i + 1 < tokens.Count)
             {
                 if (tokens[i + 1].Text == "(") groupedTypesAt = i + 1;
@@ -99,13 +103,28 @@ internal static class GoReceiverDeclarationIndex
             }
             else if (brackets.Count == 1 && groupedTypesAt >= 0 && i > groupedTypesAt
                      && (statementStart || i == groupedTypesAt + 1))
+            {
                 typeOwner = i;
+                groupedOwner = true;
+            }
             if (typeOwner >= 0)
+            {
+                Token owner = tokens[typeOwner];
+                if (IsMemberName(owner))
+                {
+                    // A standalone spelling or a second visible owner with the
+                    // same name makes the new grouped location ambiguous.
+                    groupedTypeCounts[owner.Text] = groupedTypeCounts.GetValueOrDefault(owner.Text) + 1;
+                    if (groupedOwner && owner.Text.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(owner.Text)
+                        && HasCompleteGroupedType(tokens, typeOwner, ct))
+                        groupedTypes.Add((owner.Text, GroupedTypeSignature + owner.Text, owner.Line));
+                }
                 foreach (var item in NamedTypeMembers(tokens, typeOwner, ct))
                 {
                     memberCounts[item.Name] = memberCounts.GetValueOrDefault(item.Name) + 1;
                     members.Add(item);
                 }
+            }
 
             switch (current.Text)
             {
@@ -128,6 +147,7 @@ internal static class GoReceiverDeclarationIndex
         return rows.Where(row => counts[row.Name] == 1)
             .Concat(members.Where(row => memberCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
             .Concat(variables.Where(row => variableCounts[row.Name] == 1))
+            .Concat(groupedTypes.Where(row => groupedTypeCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
             .ToList();
 
         void AddVariables(IReadOnlyList<Token> names)
@@ -306,6 +326,56 @@ internal static class GoReceiverDeclarationIndex
 
     private static bool IsDecimalToken(Token token) => token.Text.Length != 0
         && token.Text.AsSpan().IndexOfAnyExcept("0123456789") < 0;
+
+    // A group owner is a top-level Go TypeSpec, not a field, an embedded
+    // declaration or a type resolved by Go. Accept only complete lexical shapes.
+    private static bool HasCompleteGroupedType(List<Token> tokens, int owner, CancellationToken ct)
+    {
+        int line = tokens[owner].Line;
+        int next = owner + 1;
+        if (next >= tokens.Count || tokens[next].Line != line) return false;
+
+        // A bracket prefix may instead be a written fixed/slice type.
+        // Consume a parameter clause only when its explicit names and shared
+        // supported constraint are present and the clause closes on this line.
+        if (tokens[next].Text == "[")
+        {
+            int afterParameters = next + 1;
+            if (afterParameters < tokens.Count && ReadSpecNames(tokens, ref afterParameters, ct) is not null
+                && ReadWrittenVariableType(tokens, line, ref afterParameters, ct)
+                && TakeWrittenTypeToken(tokens, line, ref afterParameters, "]"))
+            {
+                next = afterParameters;
+            }
+        }
+
+        TakeWrittenTypeToken(tokens, line, ref next, "=");
+        if (next >= tokens.Count || tokens[next].Line != line) return false;
+        int endLine = line;
+        if (tokens[next].Text is "struct" or "interface")
+        {
+            next++;
+            if (!TakeWrittenTypeToken(tokens, line, ref next, "{")) return false;
+            int start = next;
+            int depth = 1;
+            while (next < tokens.Count && depth > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (next - start >= 8 * 1024) return false;
+                Token current = tokens[next++];
+                if (current.Text == "{") depth++;
+                else if (current.Text == "}") depth--;
+                endLine = current.Line;
+            }
+            if (depth != 0) return false;
+        }
+        else if (!ReadWrittenVariableType(tokens, line, ref next, ct)) return false;
+
+        // Require a semicolon, the actual type-group close, or a physical
+        // statement boundary. A valid-looking prefix with trailing syntax is
+        // not an exact saved declaration.
+        return next < tokens.Count && (tokens[next].Text is ";" or ")" || tokens[next].Line > endLine);
+    }
 
     // Read only direct members. Embedded interfaces, constraint
     // unions, nested signature members and aliases do not own these locations.

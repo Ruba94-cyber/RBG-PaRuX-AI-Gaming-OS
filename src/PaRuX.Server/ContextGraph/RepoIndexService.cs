@@ -2312,7 +2312,19 @@ public sealed class RepoIndexService
             return jsDeclarations;
         var textual = ExtractTextualSymbols(extension, lines, cancellationToken);
         if (extension == ".go")
-            textual.AddRange(GoReceiverDeclarationIndex.Read(lines, cancellationToken));
+        {
+            // Do not publish a new grouped location on top of a name the
+            // established line projector already sees in an ambiguous file.
+            var exact = GoReceiverDeclarationIndex.Read(lines, cancellationToken);
+            static bool GroupedType(string signature) =>
+                signature.StartsWith(GoReceiverDeclarationIndex.GroupedTypeSignature, StringComparison.Ordinal);
+            if (exact.Any(row => GroupedType(row.Signature)))
+            {
+                var known = new HashSet<string>(textual.Select(row => row.Name), StringComparer.OrdinalIgnoreCase);
+                textual.AddRange(exact.Where(row => !GroupedType(row.Signature) || !known.Contains(row.Name)));
+            }
+            else textual.AddRange(exact);
+        }
         return textual;
     }
 
