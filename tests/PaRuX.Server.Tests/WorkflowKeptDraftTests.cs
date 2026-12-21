@@ -65,7 +65,7 @@ public sealed class WorkflowKeptDraftTests
     }
 
     [Fact]
-    public void Workspace_preserves_the_untrusted_import_review_without_enabling_saved_copy_or_restore_Keep()
+    public void Workspace_preserves_the_untrusted_import_review_without_enabling_saved_copy_Keep()
     {
         const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -76,8 +76,91 @@ public sealed class WorkflowKeptDraftTests
         Assert.Contains("if (importedTemplate && (previous is not null || copyFrom is not null || restoreStepsFrom is not null)) return;", view);
         Assert.Contains("bool offersStarter = previous is null && copyFrom is null && !importedTemplate;", view);
         Assert.Contains("Title = importedTemplate ? T(\"Review imported template\"", view);
-        Assert.Contains("bool canKeep = copyFrom is null && restoreStepsFrom is null", view);
+        Assert.Contains("bool canKeep = copyFrom is null &&", view);
         Assert.Contains("WorkflowKeptDraft.CaptureImportedTemplate(editorPeer!, name.Text, description.Text, steps)", view);
+    }
+
+    [Fact]
+    public void Restored_Keep_wiring_reopens_the_edit_and_checks_the_same_basis_at_explicit_save()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("resume?.Snapshot.OpenSteps() ?? (restoreStepsFrom is not null", view);
+        Assert.Contains("resume?.Snapshot.Restoration", view);
+        int start = view.IndexOf("bool canKeep =", StringComparison.Ordinal);
+        int keep = view.IndexOf("dialog.SecondaryButtonClick +=", start, StringComparison.Ordinal);
+        int save = view.IndexOf("dialog.PrimaryButtonClick +=", keep, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("WorkflowClient.Current.SaveAuthoringDraftAsync", save, StringComparison.Ordinal);
+        Assert.True(start >= 0 && keep > start && save > keep && dispatch > save);
+        Assert.Contains("WorkflowKeptDraft.CaptureRestored", view[keep..save]);
+        Assert.DoesNotContain("WorkflowClient.", view[keep..save]);
+        Assert.Contains("!RestoreIsCurrent() || !RestorationReviewCurrent() || !ResumeMatchesCurrent()", view[save..dispatch]);
+        Assert.Contains("if (!RestorationReviewCurrent())", view[save..dispatch]);
+        Assert.Contains("kept.Snapshot.TryResolve(editorPeer, _workflowHistory, out _)", view[dispatch..]);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("source-changed", false)]
+    [InlineData("head-changed", false)]
+    [InlineData("source-removed", false)]
+    [InlineData("branch", false)]
+    [InlineData("new-head", false)]
+    [InlineData("core-changed", false)]
+    public void Kept_historical_steps_reopen_only_from_exact_current_lineage_without_overwriting_edits(string change, bool allowed)
+    {
+        const string sourceId = "10000000000000000000000000000001";
+        const string headId = "10000000000000000000000000000002";
+        const string competingId = "10000000000000000000000000000003";
+        var source = Previous();
+        source.Id = sourceId;
+        source.PreviousVersionId = null;
+        source.VersionNumber = 1;
+        var head = Previous();
+        head.Id = headId;
+        head.PreviousVersionId = sourceId;
+        List<WorkflowDto> entries = [source, head];
+        var history = new WorkflowAuthoringSnapshot(Peer, entries);
+        var reviewedSource = history.Rows[0];
+        var reviewedHead = history.Rows[1];
+        // Reflect the new entrypoints so this same baseline comparator can compile
+        // against the pre-feature source without supplying a compatibility implementation.
+        const System.Reflection.BindingFlags internalStatic =
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var reviewType = typeof(WorkflowKeptDraft).GetNestedType("RestorationReview", System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(reviewType);
+        var review = reviewType.GetMethod("Capture", internalStatic)!.Invoke(null, [Peer, history, reviewedHead, reviewedSource]);
+        Assert.NotNull(review);
+        var edited = WorkflowStepEditor.Copy(reviewedSource.Steps);
+        edited[1].Goal = "  new draft text  ";
+        var keepMethod = typeof(WorkflowKeptDraft).GetMethod("CaptureRestored", internalStatic)!;
+        var kept = Assert.IsType<WorkflowKeptDraft>(keepMethod.Invoke(null, [review, Peer, history, reviewedHead, "Edited", "", edited]));
+        edited[1].Goal = "transient editor update";
+        Assert.Equal("draft", reviewedSource.Steps[1].Goal);
+        Assert.Equal("draft", reviewedHead.Steps[1].Goal);
+        Assert.Equal("  new draft text  ", kept.OpenSteps()[1].Goal);
+        Assert.Equal(new[] { 0 }, kept.OpenSteps()[1].DependsOnStepIndexes);
+
+        switch (change)
+        {
+            case "source-changed": source.Steps[0].Goal = "different saved bytes"; break;
+            case "head-changed": head.Steps[0].Goal = "different head"; break;
+            case "source-removed": entries.Remove(source); break;
+            case "branch": entries.Add(new() { Id = competingId, PreviousVersionId = sourceId, VersionNumber = 2 }); break;
+            case "new-head": entries.Add(new() { Id = competingId, PreviousVersionId = headId, VersionNumber = 3 }); break;
+        }
+        var current = change == "core-changed" ? Peer with { BootstrapUtcTicks = 99 } : Peer;
+        var observed = new WorkflowAuthoringSnapshot(current, entries);
+        Assert.Equal(allowed, kept.TryResolve(current, observed, out var exact));
+        Assert.Equal(allowed ? headId : null, exact?.Id);
+        Assert.Equal(allowed, keepMethod.Invoke(null, [review, current, observed, observed.Rows.Single(row => row.Id == headId),
+            "Edited again", "", edited]) is WorkflowKeptDraft);
+        Assert.Null(kept.DetachSuperseded(current, observed, out var successor));
+        Assert.Null(successor);
+        Assert.Equal("  new draft text  ", kept.OpenSteps()[1].Goal);
     }
 
     [Theory]

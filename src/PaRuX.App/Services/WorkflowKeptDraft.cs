@@ -19,6 +19,37 @@ internal sealed class WorkflowKeptDraft
     internal string Name { get; }
     internal string Description { get; }
     internal bool IsImportedTemplate { get; }
+    internal RestorationReview? Restoration { get; }
+
+    /// <summary>The exact reviewed head and source. This carries no save or run authority.</summary>
+    internal sealed class RestorationReview
+    {
+        private readonly WorkflowDto _head;
+        private readonly WorkflowDto _source;
+
+        internal WorkflowQueueIdentity Core { get; }
+
+        private RestorationReview(WorkflowQueueIdentity core, WorkflowDto head, WorkflowDto source)
+        {
+            Core = core;
+            _head = CopyVersion(head);
+            _source = CopyVersion(source);
+        }
+
+        internal static RestorationReview? Capture(WorkflowQueueIdentity? core, WorkflowAuthoringSnapshot? history,
+            WorkflowDto head, WorkflowDto source) =>
+            core is not null && history?.Core == core && history.Owns(head) && history.Owns(source)
+                && WithinBounds(head.Name, head.Description, head.Steps)
+                && WithinBounds(source.Name, source.Description, source.Steps)
+                && WorkflowStepEditor.CanRestorePreviousSteps(history.Rows, head, source)
+                    ? new(core, head, source) : null;
+
+        internal bool Matches(WorkflowQueueIdentity? current, WorkflowAuthoringSnapshot? history, WorkflowDto? head) =>
+            current == Core && history?.Core == Core && head is not null && SameVersion(head, _head)
+            && HasUniqueId(history, head.Id) && HasUniqueId(history, _source.Id)
+            && MatchPrevious(history, _source) is { } source
+            && WorkflowStepEditor.CanRestorePreviousSteps(history.Rows, head, source);
+    }
 
     // The editor borrows a kept snapshot until a deliberate Keep, Discard,
     // or first Save dispatch. Only the exact slot shown to that visit may change.
@@ -26,10 +57,11 @@ internal sealed class WorkflowKeptDraft
         ReferenceEquals(Interlocked.CompareExchange(ref slot, replacement, presented), presented);
 
     private WorkflowKeptDraft(WorkflowQueueIdentity core, WorkflowDto? previous, string name, string description,
-        IReadOnlyList<WorkflowStepTemplate> steps, bool importedTemplate = false)
+        IReadOnlyList<WorkflowStepTemplate> steps, bool importedTemplate = false, RestorationReview? restoration = null)
     {
         Core = core;
         IsImportedTemplate = importedTemplate;
+        Restoration = restoration;
         Name = name;
         Description = description;
         _steps = WorkflowStepEditor.Copy(steps);
@@ -62,6 +94,11 @@ internal sealed class WorkflowKeptDraft
             ? new(core, previous: null, name, description, steps, importedTemplate: true)
             : null;
 
+    internal static WorkflowKeptDraft? CaptureRestored(RestorationReview restoration, WorkflowQueueIdentity? current,
+        WorkflowAuthoringSnapshot? history, WorkflowDto? head, string name, string description, IReadOnlyList<WorkflowStepTemplate> steps) =>
+        head is not null && WithinBounds(name, description, steps) && restoration.Matches(current, history, head)
+            ? new(restoration.Core, head, name, description, steps, restoration: restoration) : null;
+
     private static bool WithinBounds(string name, string? description, IReadOnlyList<WorkflowStepTemplate> steps)
     {
         if (name is null || steps is not { Count: > 0 and <= WorkflowStepEditor.MaximumSteps }) return false;
@@ -90,8 +127,11 @@ internal sealed class WorkflowKeptDraft
         if (history?.Core != Core || !HasUniqueId(history, saved.Id)
             || history.Rows.Any(row => string.Equals(row.PreviousVersionId, saved.Id, StringComparison.OrdinalIgnoreCase)))
             return false;
-        previous = MatchPrevious(history, saved);
-        return previous is not null;
+        var exact = MatchPrevious(history, saved);
+        if (exact is null || Restoration is { } restoration && !restoration.Matches(current, history, exact))
+            return false;
+        previous = exact;
+        return true;
     }
 
     /// <summary>Detach unsent edits only from a proved superseded basis. This
@@ -100,7 +140,7 @@ internal sealed class WorkflowKeptDraft
         out WorkflowDto? exactSuccessor)
     {
         exactSuccessor = null;
-        if (current != Core || history?.Core != Core || _previous is not { } saved
+        if (Restoration is not null || current != Core || history?.Core != Core || _previous is not { } saved
             || !CanonicalId(saved.Id) || saved.VersionNumber is < 1 or int.MaxValue
             || MatchPrevious(history, saved) is null || !HasUniqueId(history, saved.Id))
             return null;

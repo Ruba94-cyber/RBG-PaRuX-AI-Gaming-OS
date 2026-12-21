@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep an exact historical workflow restore edit in memory
+
+Portable checks passed 49/49 vs 40/49 on the exact prior, with the actual graph/history and extracted editor callback plus existing SQLite draft regressions. Three C# files parsed. Wrong source, head, peer and ambiguous history refuse without replacing the prior slot. Native WinUI, actual save and workflow execution were NOT RUN.
+
+Integration parent 6a4ca097.
+
 ## 2026-12-21 — Reorder every existing text storyboard scene in one Chat save
 
 Portable coverage passed 104/104, including nine actual SQLite SaveCore cases, four current Chat publication cases, and nine EN/IT parser and inverse cases. The exact predecessor passed 82/82 existing controls without the new command. Five C# sources parsed. No rendering, private or paired processing, media operations or native Windows run.

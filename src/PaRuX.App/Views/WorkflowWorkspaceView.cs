@@ -2125,6 +2125,11 @@ namespace PaRuX.Views
                 editorPeer = PaRuXServerController.TryReadReviewedCoreIdentity();
             bool SameAuthoringCore() => editorPeer is not null
                 && PaRuXServerController.TryReadReviewedCoreIdentity() == editorPeer;
+            var restoration = resume?.Snapshot.Restoration
+                ?? (previous is not null && restoreStepsFrom is not null
+                    ? WorkflowKeptDraft.RestorationReview.Capture(editorPeer, _workflowHistory, previous, restoreStepsFrom) : null);
+            bool RestorationReviewCurrent() => restoration is null || restoration.Matches(
+                PaRuXServerController.TryReadReviewedCoreIdentity(), _workflowHistory, previous);
             bool RestoreIsCurrent() => restoreStepsFrom is null || (previous is not null && editorRoot is not null
                 && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot)
                 && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, previous, restoreStepsFrom));
@@ -4324,7 +4329,7 @@ namespace PaRuX.Views
             using var saveVisit = new CancellationTokenSource();
             bool resumeAdmitted = resume is null;
             bool OwnsSaveVisit() => resumeAdmitted && !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
-            bool canKeep = copyFrom is null && restoreStepsFrom is null
+            bool canKeep = copyFrom is null && (restoreStepsFrom is null || restoration is not null)
                 && ReferenceEquals(_keptEditorDraft, resume);
             KeptEditorDraft? keepOnReturn = null;
             bool submitted = false;
@@ -4375,7 +4380,9 @@ namespace PaRuX.Views
             {
                 if (!canKeep || saving || submitted || refreshRequired || !ReferenceEquals(_keptEditorDraft, resume)
                     || !OwnsSaveVisit() || !SameAuthoringCore() || !ResumeMatchesCurrent()
-                    || (importedTemplate
+                    || (restoration is not null
+                        ? WorkflowKeptDraft.CaptureRestored(restoration, editorPeer, _workflowHistory, previous, name.Text, description.Text, steps)
+                        : importedTemplate
                         ? WorkflowKeptDraft.CaptureImportedTemplate(editorPeer!, name.Text, description.Text, steps)
                         : WorkflowKeptDraft.Capture(editorPeer!, previous, name.Text, description.Text, steps)) is not { } draft
                     || !draft.TryResolve(editorPeer, _workflowHistory, out _))
@@ -4390,7 +4397,7 @@ namespace PaRuX.Views
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 if (saving || submitted || refreshRequired) { args.Cancel = true; return; }
-                if (!RestoreIsCurrent() || !ResumeMatchesCurrent())
+                if (!RestoreIsCurrent() || !RestorationReviewCurrent() || !ResumeMatchesCurrent())
                 {
                     error.Text = T("The workflow history changed. Close this draft and open it again; nothing was saved.",
                         "La cronologia è cambiata. Chiudi e riapri la bozza; non è stato salvato nulla.");
@@ -4440,6 +4447,13 @@ namespace PaRuX.Views
                     error.Text = T("Saving…", "Salvataggio…");
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(saveVisit.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                    if (!RestorationReviewCurrent())
+                    {
+                        args.Cancel = true;
+                        error.Text = T("The reviewed restoration changed. Nothing was saved.",
+                            "Il ripristino verificato è cambiato. Non è stato salvato nulla.");
+                        return;
+                    }
                     // The first dispatch consumes only the draft this editor borrowed.
                     // An ambiguous result cannot leave the submitted draft reusable.
                     if (resume is not null && !ReplaceKeptEditorDraft(resume, null))
