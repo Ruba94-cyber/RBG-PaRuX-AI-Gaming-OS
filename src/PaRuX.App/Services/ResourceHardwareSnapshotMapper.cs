@@ -285,6 +285,13 @@ namespace PaRuX.Services
             && MatchesSelectedDiscreteWindowsAdapter(completeInventory, profile)
             && used <= profile.DedicatedVideoMemoryBytes / MiB ? used : null;
 
+        internal static bool HasConflictingSelectedWindowsVulkanCapacity(RuntimeManagerHardwareStatus? status) =>
+            status?.AcceleratorProfile is { GpuPresent: true, AcceleratorEligible: true,
+                SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0,
+                InventorySource: "dxgi", Backend: "text-vulkan", Vendor: "amd" or "intel" } profile
+            && CompleteDxgiInventory(status) is { } inventory
+            && !MatchesSelectedDiscreteWindowsAdapter(inventory, profile);
+
         internal static bool MatchesSelectedDiscreteWindowsAdapter(IReadOnlyList<GpuAdapterStatus>? completeInventory,
             RuntimeAcceleratorProfile profile) =>
             !profile.SharedMemoryPrimary

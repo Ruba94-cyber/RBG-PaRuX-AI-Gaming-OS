@@ -181,6 +181,123 @@ public sealed class DiscoverAmdIntelHeadroomTests
         Assert.Contains("AutomationProperties.SetName(card.Root, name)", view, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Complete_conflicting_vulkan_inventory_cannot_explain_away_stale_text_capacity(string vendor, uint vendorId)
+    {
+        var hardware = Hardware(new RuntimeDedicatedVramHeadroom(0, Now));
+        hardware.AcceleratorProfile!.Vendor = vendor;
+        hardware.GpuAdapters = [Adapter(vendorId)];
+        Assert.False(ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware));
+        Assert.Equal(0, ModelDiscoverPolicy.ObserveDedicatedTextFit(GiB, hardware, Now)?.RemainingBudgetBytes);
+        Assert.Equal(DiscoverFit.RunsFast, ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(GiB, hardware)));
+
+        foreach (List<GpuAdapterStatus> inventory in new[]
+        {
+            new List<GpuAdapterStatus>(),
+            new List<GpuAdapterStatus> { Adapter(vendorId == 0x8086 ? 0x1002u : 0x8086u) },
+            new List<GpuAdapterStatus> { new() { Name = "Synthetic adapter", VendorId = vendorId, DedicatedVideoMemoryBytes = 2 * GiB } },
+            new List<GpuAdapterStatus> { Adapter(vendorId), new() { Index = 1, Name = "Synthetic adapter", VendorId = vendorId, DedicatedVideoMemoryBytes = 16 * GiB } }
+        })
+        {
+            hardware.GpuAdapters = inventory;
+            Assert.True(ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware));
+            Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(GiB, hardware, Now));
+        }
+
+        hardware.GpuInventoryAvailable = false;
+        Assert.False(ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware));
+        hardware.GpuInventoryAvailable = true;
+        hardware.AcceleratorProfile.SharedMemoryPrimary = true;
+        Assert.False(ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware));
+        hardware.AcceleratorProfile.SharedMemoryPrimary = false;
+        hardware.AcceleratorProfile.Vendor = "nvidia";
+        Assert.False(ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware));
+    }
+
+    [Fact]
+    public void Conflicting_text_capacity_only_changes_model_guidance_and_preserves_known_manual_entries()
+    {
+        const string modelId = "installed-exact";
+        var installed = Card(modelId, 3 * GiB) with
+        {
+            Installed = true, SourceKind = "installed", LicenseStatus = "permissive",
+            LocalFile = new("fixture.gguf", "synthetic/fixture.gguf", 3 * GiB, Now)
+        };
+        var advice = new FirstModelAdvice
+        {
+            RecommendedId = modelId,
+            Candidates = [new()
+            {
+                Rank = 100, IsInstalled = true, LicenseStatus = "permissive", Suitability = "FitsOnGpu",
+                Model = new() { Id = modelId, SourceKind = "installed", HuggingFaceRepoId = installed.RepoId,
+                    ContentProfileId = ModelContentProfileIds.Standard, EstimatedSizeBytes = installed.SizeBytes,
+                    CapabilityIds = [ModelCapabilityIds.GeneralChat] }
+            }]
+        };
+        Assert.Same(installed, ModelDiscoverPolicy.RecommendForThisPc(advice, [installed], true, Now));
+        var disputed = installed with { SelectedVulkanCapacityUnconfirmed = true, Fit = DiscoverFit.Unknown };
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, [disputed], true, Now));
+        Assert.Contains("does not confirm", ModelDiscoverPolicy.BrowseFitLabel(disputed, false, Now));
+        Assert.Contains("non conferma", ModelDiscoverPolicy.BrowseFitLabel(disputed, true, Now));
+        Assert.Same(disputed.LocalFile, installed.LocalFile);
+        Assert.Equal(ModelDiscoverPolicy.DescribeCard(installed, null, true, null, false).Primary,
+            ModelDiscoverPolicy.DescribeCard(disputed, null, true, null, false).Primary);
+        Assert.True(ModelDiscoverPolicy.UsesOrdinaryTextFit(DiscoverTask.Vision));
+        Assert.True(ModelDiscoverPolicy.UsesOrdinaryTextFit(DiscoverTask.Uncensored));
+        Assert.False(ModelDiscoverPolicy.UsesOrdinaryTextFit(DiscoverTask.Image));
+        Assert.False(ModelDiscoverPolicy.UsesOrdinaryTextFit(DiscoverTask.Video));
+    }
+
+    [Fact]
+    public void Exact_fresh_download_keeps_its_manual_card_but_loses_the_highlight_under_conflicting_inventory()
+    {
+        const string modelId = "disc:one";
+        var listed = Card("rec:" + modelId, 3 * GiB) with { SourceKind = "discovered", LicenseStatus = "permissive" };
+        var advice = new FirstModelAdvice
+        {
+            RecommendedId = modelId, DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = Now,
+            Candidates = [new()
+            {
+                Rank = 100, Suitability = "FitsOnGpu", LicenseStatus = "permissive", DiskStatus = "ok",
+                Model = new()
+                {
+                    Id = modelId, HuggingFaceRepoId = listed.RepoId, EstimatedSizeBytes = listed.SizeBytes,
+                    ContentProfileId = ModelContentProfileIds.Standard, SourceKind = "discovered",
+                    RequiredBackend = "text", SizeBasis = "exact_hf_listing", PublicUngatedVerified = true,
+                    ProviderObservedUtc = Now, CapabilityIds = [ModelCapabilityIds.GeneralChat], ChosenQuant = "Q4_K_M",
+                    QuantVariants = [new() { Label = "Q4_K_M", TotalBytes = listed.SizeBytes }],
+                    ProviderRevision = new string('a', 40),
+                    ProviderFiles = [new() { Path = "fixture-Q4_K_M.gguf", SizeBytes = listed.SizeBytes, Sha256 = new string('b', 64) }]
+                }
+            }]
+        };
+        Assert.Same(listed, ModelDiscoverPolicy.RecommendForThisPc(advice, [listed], true, Now));
+        var disputed = listed with { SelectedVulkanCapacityUnconfirmed = true, Fit = DiscoverFit.Unknown };
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, [disputed], true, Now));
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(disputed, null, true, null, false).Primary);
+    }
+
+    [Fact]
+    public void The_current_Model_Hub_text_card_and_hardware_summary_guard_at_the_point_of_presentation()
+    {
+        string discover = Source("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
+        string hub = Source("src", "PaRuX.App", "Views", "ModelHubView.cs");
+        int begin = discover.IndexOf("private List<DiscoverEntry> BuildDiscoverEntries()", StringComparison.Ordinal);
+        int next = discover.IndexOf("foreach (RecommendedCheckpoint", begin, StringComparison.Ordinal);
+        string text = discover[begin..next];
+        Assert.Contains("ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(_hardware)", text);
+        Assert.Contains("capacityUnconfirmed ? DiscoverFit.Unknown", text);
+        Assert.Contains("SelectedVulkanCapacityUnconfirmed = capacityUnconfirmed", text);
+        Assert.Contains("entries.Add(discoverEntry)", text);
+        Assert.Contains("string gpu = ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(_hardware)", hub);
+        Assert.Contains("? ModelDiscoverPolicy.SelectedVulkanCapacityUnconfirmedLabel(StartItalian)", hub);
+        Assert.Contains("size => capacityUnconfirmed ? DiscoverFit.Unknown : DiscoverFitFor(size)", discover);
+        Assert.Contains("DiscoverFitFor(checkpoint.EstimatedSizeBytes)", discover);
+    }
+
     private static RuntimeManagerHardwareStatus Hardware(RuntimeDedicatedVramHeadroom? free) => new()
     {
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",

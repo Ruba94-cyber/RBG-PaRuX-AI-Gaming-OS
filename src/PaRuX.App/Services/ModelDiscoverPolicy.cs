@@ -60,6 +60,7 @@ public sealed record DiscoverEntry(
     DiscoverLocalFile? LocalFile = null)
 {
     internal DiscoverObservedDedicatedFit? ObservedDedicatedFit { get; init; }
+    internal bool SelectedVulkanCapacityUnconfirmed { get; init; }
 }
 
 internal sealed record DiscoverObservedDedicatedFit(DiscoverFit Fit, long RemainingBudgetBytes, DateTime StatusCheckedUtc);
@@ -365,6 +366,8 @@ public static class ModelDiscoverPolicy
 
     internal static string BrowseFitLabel(DiscoverEntry entry, bool italian, DateTime nowUtc)
     {
+        if (entry.SelectedVulkanCapacityUnconfirmed)
+            return SelectedVulkanCapacityUnconfirmedLabel(italian);
         if (CurrentObservedDedicatedFit(entry, nowUtc) is { } sample)
             return DescribeObservedDedicatedFit(sample, italian);
         if (entry.ObservedDedicatedFit is not null)
@@ -376,6 +379,13 @@ public static class ModelDiscoverPolicy
         // A hardware capacity budget is not a current free-memory status check.
         return (italian ? "Stima di capacità (non in tempo reale): " : "Capacity estimate (not a live check): ") + label;
     }
+
+    internal static string SelectedVulkanCapacityUnconfirmedLabel(bool italian) => italian
+        ? "L’inventario attuale non conferma la capacità dedicata dell’adattatore Vulkan selezionato."
+        : "The current inventory does not confirm the selected Vulkan adapter’s dedicated capacity.";
+
+    internal static bool UsesOrdinaryTextFit(DiscoverTask task) =>
+        task is DiscoverTask.Chat or DiscoverTask.Coding or DiscoverTask.Reasoning or DiscoverTask.Vision or DiscoverTask.Uncensored;
 
     /// <summary>A dated snapshot for the exact download plan, not a live check or admission decision.</summary>
     internal static string? DownloadPlanDedicatedFitLabel(long totalBytes,
@@ -1281,6 +1291,7 @@ public static class ModelDiscoverPolicy
             .Take(2).ToArray();
         if (matches.Length != 1) return null;
         DiscoverEntry match = matches[0];
+        if (match.SelectedVulkanCapacityUnconfirmed) return null;
         // A current, adapter-bound shortfall may rule out the highlighted
         // review even when the installed-capacity estimate is positive. Like
         // the disk gate, this is guidance only; the manual card is unchanged.

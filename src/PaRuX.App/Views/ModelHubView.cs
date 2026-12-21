@@ -5644,7 +5644,9 @@ namespace PaRuX.Views
                 .OrderByDescending(adapter => adapter.DedicatedVideoMemoryBytes)
                 .ToList();
             RuntimeAcceleratorProfile? accelerator = _hardware.AcceleratorProfile;
-            string gpu = accelerator is { AcceleratorEligible: true, SharedMemoryPrimary: true }
+            string gpu = ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(_hardware)
+                ? ModelDiscoverPolicy.SelectedVulkanCapacityUnconfirmedLabel(StartItalian)
+                : accelerator is { AcceleratorEligible: true, SharedMemoryPrimary: true }
                 ? (accelerator.AdapterName ?? T("Integrated GPU", "GPU integrata")) + " · " + FormatBytes(accelerator.SharedSystemMemoryLimitBytes)
                     + T(" shared system-memory limit (", " di memoria di sistema condivisa al massimo (") + accelerator.Backend + T("; not extra VRAM)", "; non è VRAM aggiuntiva)")
                 : accelerator is { AcceleratorEligible: true }

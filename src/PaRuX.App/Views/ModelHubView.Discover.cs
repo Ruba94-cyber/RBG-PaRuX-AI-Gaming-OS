@@ -193,12 +193,15 @@ namespace PaRuX.Views
                 ?? new Dictionary<string, FirstModelCandidate>(StringComparer.Ordinal);
 
             DateTime fitObservedNow = DateTime.UtcNow;
+            bool selectedVulkanCapacityUnconfirmed =
+                ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(_hardware);
             foreach (RecommendedModel model in textCatalog)
             {
                 if (string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && model.SourceKind != "installed") continue;
                 adviceById.TryGetValue(model.Id, out FirstModelCandidate? advised);
                 DiscoverTask task = ModelDiscoverPolicy.Classify(model.Category, model.CapabilityIds, model.ContentProfileId);
-                DiscoverFit fit = DiscoverFitFor(model.EstimatedSizeBytes);
+                bool capacityUnconfirmed = selectedVulkanCapacityUnconfirmed && ModelDiscoverPolicy.UsesOrdinaryTextFit(task);
+                DiscoverFit fit = capacityUnconfirmed ? DiscoverFit.Unknown : DiscoverFitFor(model.EstimatedSizeBytes);
                 DiscoverLocalFile? installed = ModelDiscoverPolicy.BindInstalledFile(model, _managedModels);
                 if (model.SourceKind == "installed" && installed is null) continue;
                 // Legacy model history is path-based and does not prove that the current bytes or
@@ -221,6 +224,7 @@ namespace PaRuX.Views
                     installed is not null && advised?.IsCurrentlyAssigned == true,
                     model.SourceKind, installed)
                 {
+                    SelectedVulkanCapacityUnconfirmed = capacityUnconfirmed,
                     ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(model.EstimatedSizeBytes, _hardware, fitObservedNow)
                 };
                 entries.Add(discoverEntry);
@@ -295,8 +299,10 @@ namespace PaRuX.Views
                 ? _discoverOnline.VisibleResults(_discoverSearch.Text ?? string.Empty) : Array.Empty<ModelSearchResult>())
             {
                 if (string.IsNullOrWhiteSpace(result.RepoId)) continue;
+                DiscoverTask searchTask = ModelDiscoverPolicy.Classify(result.Category, null, null);
+                bool capacityUnconfirmed = selectedVulkanCapacityUnconfirmed && ModelDiscoverPolicy.UsesOrdinaryTextFit(searchTask);
                 (ModelQuantChoice? choice, DiscoverFit fit) = ModelDiscoverPolicy.ChooseSearchFootprint(
-                    result.QuantChoices, DiscoverFitFor);
+                    result.QuantChoices, size => capacityUnconfirmed ? DiscoverFit.Unknown : DiscoverFitFor(size));
                 long size = choice?.SizeBytes ?? 0;
                 string repoName = result.RepoId.Split('/').Last();
                 string description = (string.IsNullOrWhiteSpace(result.Author) ? string.Empty : result.Author + " · ")
@@ -308,10 +314,11 @@ namespace PaRuX.Views
                     Category = result.Category
                 };
                 entries.Add(new DiscoverEntry(id, repoName, description, result.RepoId,
-                    ModelDiscoverPolicy.Classify(result.Category, null, null), false, size, choice?.Quantization ?? string.Empty,
+                    searchTask, false, size, choice?.Quantization ?? string.Empty,
                     string.Empty, 0, fit, null, false, false, true,
                     size > 0 ? "medium" : "low", size > 0 ? "catalog-estimate" : "unknown",
-                    "undeclared", null, "ready", null, false, false, "discovered"));
+                    "undeclared", null, "ready", null, false, false, "discovered")
+                { SelectedVulkanCapacityUnconfirmed = capacityUnconfirmed });
             }
             return entries;
         }

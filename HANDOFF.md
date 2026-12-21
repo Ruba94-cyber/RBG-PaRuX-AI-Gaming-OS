@@ -1,3 +1,9 @@
+## 2026-12-21 — Withhold disputed AMD and Intel Vulkan capacity in Model Hub
+
+Portable verification passed 202/202. The exact predecessor passed 196 inherited controls and failed both extracted UI comparators by presenting RunsFast on an empty complete inventory. Five source syntax checks passed. Native DXGI, WinUI, dedicated budget on hardware and the complete server suite were NOT RUN. BIC-04 remains PARTIAL.
+
+Integration parent 241209f6.
+
 ## 2026-12-21 — Bind Standard single-clip Comfy catalogue validation to its owned runtime
 
 Portable checks passed 28/28 and product wiring 5/5 vs 0/5 on the exact baseline. Full cached managed Contracts, Intelligence and Server compiled offline; the final bounded Server update was recompiled with zero errors and inherited reference and FirstModelAdvisor nullable warnings. No process, endpoint, live inference, GPU, actual Windows or full test suite was run. BIC-13 stays PARTIAL.
