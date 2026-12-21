@@ -79,7 +79,7 @@ namespace PaRuX.Services
                 || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw CommandCenterTaskReceipt.Unavailable();
             var response = await MediaCheckpointsClient.SendReviewedAsync<CommandCenterTaskReceipt>(peer,
-                "/api/v1/orchestrator/tasks/" + id, null, ct, method: HttpMethod.Get,
+                "/api/v1/orchestrator/tasks/" + id + "/receipt-observation", null, ct, method: HttpMethod.Get,
                 maximumResponseBytes: CommandCenterTaskReceipt.MaximumResponseBytes, timeout: TimeSpan.FromSeconds(8),
                 readResponse: (reply, token) => CommandCenterTaskReceipt.ReadAsync(reply, id, token)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();

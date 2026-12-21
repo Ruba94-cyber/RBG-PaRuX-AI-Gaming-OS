@@ -23,7 +23,7 @@ public sealed class CommandCenterTaskReceiptWireTests
         var projected = await CommandCenterTaskReceipt.ReadAsync(response, TaskId, default);
         Assert.Equal(TaskId, projected.Id);
         Assert.Equal(Run, projected.ComputerUseRunId);
-        Assert.Equal(PrivateScope, projected.ResultJson);
+        Assert.Equal(ComputerUseReceiptObservation.Fingerprint(PrivateScope), projected.ResultFingerprint);
         Assert.NotEmpty(projected.ToString());
         Assert.DoesNotContain(PrivateGoal, projected.ToString());
         Assert.DoesNotContain(PrivateScope, projected.ToString());
@@ -33,12 +33,10 @@ public sealed class CommandCenterTaskReceiptWireTests
     }
 
     [Fact]
-    public async Task A_genuine_legacy_omitted_run_is_readable_but_has_no_reviewable_receipt()
+    public async Task A_legacy_full_task_is_never_an_observation_even_if_a_run_was_saved()
     {
-        using var response = Whole(Serialize(PrivateScope, legacy: true));
-        var projected = await CommandCenterTaskReceipt.ReadAsync(response, TaskId, default);
-        Assert.Null(projected.ComputerUseRunId);
-        Assert.Null(projected.ResultJson);
+        using var response = Whole(JsonSerializer.Serialize(FixtureTask(PrivateScope), Wire));
+        await Assert.ThrowsAsync<LocalAiException>(() => CommandCenterTaskReceipt.ReadAsync(response, TaskId, default));
     }
 
     [Theory]
@@ -47,8 +45,10 @@ public sealed class CommandCenterTaskReceiptWireTests
     [InlineData("\"verificationStatus\":\"pass\"", "\"VerificationStatus\":\"pass\"")]
     [InlineData("\"verificationStatus\":\"pass\",", "")]
     [InlineData("\"verificationStatus\":\"pass\"", "\"verificationStatus\":true")]
-    [InlineData("\"resultJson\":\"synthetic-receipt-private\"", "\"ResultJson\":\"synthetic-receipt-private\"")]
-    [InlineData("\"resultJson\":\"synthetic-receipt-private\"", "\"resultJson\":\"old\",\"resultJson\":\"synthetic-receipt-private\"")]
+    [InlineData("\"verificationStatus\":\"pass\"", "\"verificationStatus\":\"invented-verdict\"")]
+    [InlineData("\"resultFingerprint\"", "\"ResultFingerprint\"")]
+    [InlineData("\"resultFingerprint\"", "\"unexpected\":\"private\",\"resultFingerprint\"")]
+    [InlineData("\"resultFingerprint\"", "\"resultFingerprint\":\"old\",\"resultFingerprint\"")]
     [InlineData("\"computerUseRunId\"", "\"ComputerUseRunId\"")]
     [InlineData("42eec96b-821b-49b6-915a-ef2038ac170a", "42eec96b821b49b6915aef2038ac170a")]
     [InlineData("42eec96b-821b-49b6-915a-ef2038ac170a", "42EEC96B-821B-49B6-915A-EF2038AC170A")]
@@ -68,16 +68,20 @@ public sealed class CommandCenterTaskReceiptWireTests
     [InlineData("range")]
     [InlineData("encoding")]
     [InlineData("length")]
-    [InlineData("oversized-projection")]
+    [InlineData("missing-no-store")]
+    [InlineData("invalid-fingerprint")]
     [InlineData("oversized-body")]
     [InlineData("not-json")]
     [InlineData("trailing")]
     public async Task A_valid_looking_selected_receipt_cannot_override_the_whole_response_bound(string edge)
     {
-        string payload = edge == "oversized-projection" ? Serialize(new string('x', 32_769)) : Serialize(PrivateScope);
+        string payload = edge == "invalid-fingerprint"
+            ? Serialize(PrivateScope).Replace(ComputerUseReceiptObservation.Fingerprint(PrivateScope)!, new string('G', 64))
+            : Serialize(PrivateScope);
         if (edge == "oversized-body") payload += new string(' ', CommandCenterTaskReceipt.MaximumResponseBytes);
         if (edge == "trailing") payload += "{}";
         using var response = Whole(payload);
+        if (edge == "missing-no-store") response.Headers.CacheControl = null;
         if (edge == "partial") response.StatusCode = HttpStatusCode.PartialContent;
         if (edge == "range") response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 0-2/5");
         if (edge == "encoding") response.Content.Headers.ContentEncoding.Add("gzip");
@@ -99,7 +103,7 @@ public sealed class CommandCenterTaskReceiptWireTests
             guiRunAttestation = new { schemaVersion = 1, runId = Run.ToString("N"),
                 recordedUnixSeconds = 1, signature = new string('A', 88) }
         }, Wire);
-        var task = JsonSerializer.Deserialize<AgentTaskDto>(Serialize(signedSummary), Wire)!;
+        var task = FixtureTask(signedSummary);
         var review = Assert.IsType<CommandCenterDispatchReview>(CommandCenterDispatchReview.Capture(task));
         int reads = 0, checks = 0;
 
@@ -127,13 +131,23 @@ public sealed class CommandCenterTaskReceiptWireTests
         Assert.Equal(verified, review.BuildVerifiedTaskLine(result) is not null);
     }
 
-    private static HttpResponseMessage Whole(string payload) => new(HttpStatusCode.OK)
-    { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+    private static HttpResponseMessage Whole(string payload)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+        response.Headers.CacheControl = new() { NoStore = true };
+        return response;
+    }
 
-    private static string Serialize(string receipt, bool legacy = false) => JsonSerializer.Serialize(new AgentTaskDto
+    private static string Serialize(string receipt) => JsonSerializer.Serialize(new
+    {
+        id = TaskId, role = "computer-use", status = AgentTaskStatus.Completed, verificationStatus = "pass",
+        computerUseRunId = Run, resultFingerprint = ComputerUseReceiptObservation.Fingerprint(receipt)
+    }, Wire);
+
+    private static AgentTaskDto FixtureTask(string receipt) => new()
     {
         Id = TaskId, Role = "computer-use", Status = AgentTaskStatus.Completed, Goal = PrivateGoal,
-        VerificationStatus = "pass", ResultJson = receipt, ComputerUseRunId = legacy ? null : Run,
+        VerificationStatus = "pass", ResultJson = receipt, ComputerUseRunId = Run,
         CreatedUtc = DateTime.UnixEpoch, UpdatedUtc = DateTime.UnixEpoch, DelegatedContext = PrivateGoal
-    }, Wire);
+    };
 }

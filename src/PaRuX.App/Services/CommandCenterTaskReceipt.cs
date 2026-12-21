@@ -9,19 +9,18 @@ namespace PaRuX.Services;
 
 /// <summary>The bounded task fields used by an explicitly reviewed receipt, never the task's goal or context.</summary>
 internal sealed record CommandCenterTaskReceipt(
-    string Id, string? Role, string Status, string? VerificationStatus, Guid? ComputerUseRunId, string? ResultJson)
+    string Id, string? Role, string Status, string? VerificationStatus, Guid ComputerUseRunId, string ResultFingerprint)
 {
-    internal const int MaximumResponseBytes = 1024 * 1024;
-    internal const int MaximumReceiptCharacters = 32_768;
+    internal const int MaximumResponseBytes = 2048;
     internal const string UnavailableMessage = "The reviewed receipt or its local Core is no longer available.";
-    private static readonly string[] Fields = ["id", "role", "status", "verificationStatus", "computerUseRunId", "resultJson"];
+    private static readonly string[] Fields = ["id", "role", "status", "verificationStatus", "computerUseRunId", "resultFingerprint"];
 
     public override string ToString() => "Private Command Center receipt scope";
 
     internal static async Task<CommandCenterTaskReceipt> ReadAsync(HttpResponseMessage response, string expectedTask,
         CancellationToken ct)
     {
-        if (response.Headers.NonValidated.Contains("Content-Range")
+        if (response.Headers.CacheControl?.NoStore != true || response.Headers.NonValidated.Contains("Content-Range")
             || response.Content.Headers.NonValidated.Contains("Content-Encoding")) throw Unavailable();
         JsonElement row;
         try
@@ -37,6 +36,7 @@ internal sealed record CommandCenterTaskReceipt(
         var values = new JsonElement[Fields.Length];
         foreach (var property in row.EnumerateObject())
         {
+            bool recognized = false;
             for (int i = 0; i < Fields.Length; i++)
             {
                 if (!property.Name.Equals(Fields[i], StringComparison.OrdinalIgnoreCase)) continue;
@@ -44,8 +44,10 @@ internal sealed record CommandCenterTaskReceipt(
                 if (!property.NameEquals(Fields[i]) || (seen & bit) != 0) throw Unavailable();
                 seen |= bit;
                 values[i] = property.Value;
+                recognized = true;
                 break;
             }
+            if (!recognized) throw Unavailable();
         }
 
         string? id = ReadString(values[0], 32);
@@ -53,18 +55,14 @@ internal sealed record CommandCenterTaskReceipt(
         string? status = ReadString(values[2], 32);
         string? verdict = ReadString(values[3], 32);
         string? run = ReadString(values[4], 36);
-        string? receipt = ReadString(values[5], MaximumReceiptCharacters);
-        if (!Guid.TryParseExact(id, "N", out var task) || task == Guid.Empty || task.ToString("N") != id
-            || id != expectedTask || status is null || !AgentTaskStatus.All.Contains(status))
-            throw Unavailable();
-        // An omitted run is the established legacy/missing-attempt form. A
-        // real current receipt has a run, and its other selected fields must
-        // be present even when the current Core explicitly sends null.
-        if (run is null) return new(id!, role, status, verdict, null, null);
+        string? fingerprint = ReadString(values[5], 64);
         const int Complete = (1 << 6) - 1;
-        if (seen != Complete || !Guid.TryParseExact(run, "D", out var attempt) || attempt == Guid.Empty
-            || attempt.ToString("D") != run) throw Unavailable();
-        return new(id!, role, status, verdict, attempt, receipt);
+        if (seen != Complete || !Guid.TryParseExact(id, "N", out var task) || task == Guid.Empty || task.ToString("N") != id
+            || id != expectedTask || role != "computer-use" || !ComputerUseReceiptObservation.IsTerminalStatus(status)
+            || !ComputerUseReceiptObservation.IsVerificationStatus(verdict)
+            || !Guid.TryParseExact(run, "D", out var attempt) || attempt == Guid.Empty || attempt.ToString("D") != run
+            || !ComputerUseReceiptObservation.IsFingerprint(fingerprint)) throw Unavailable();
+        return new(id!, role, status!, verdict, attempt, fingerprint!);
     }
 
     private static string? ReadString(JsonElement value, int bound)

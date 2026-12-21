@@ -23,13 +23,15 @@ namespace PaRuX.Services
         private readonly Guid _runId;
         private readonly string _receipt;
         internal bool RequiresActionSignatures { get; }
-        private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt, bool requiresActions)
+        private readonly string _resultFingerprint;
+        private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt, string resultFingerprint, bool requiresActions)
         {
             _taskId = displayed.Id;
             _status = displayed.Status;
             _verificationStatus = displayed.VerificationStatus;
             _runId = runId;
             _receipt = receipt;
+            _resultFingerprint = resultFingerprint;
             RequiresActionSignatures = requiresActions;
         }
 
@@ -41,7 +43,9 @@ namespace PaRuX.Services
                 || displayed.Status is not (AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
                 || !Guid.TryParseExact(displayed.Id, "N", out Guid task) || task == Guid.Empty || displayed.Id != task.ToString("N")
                 || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
-                || displayed.ResultJson is not { Length: > 0 and <= CommandCenterTaskReceipt.MaximumReceiptCharacters } receipt
+                || displayed.ResultJson is not { } receipt
+                || ComputerUseReceiptObservation.Fingerprint(receipt) is not { } fingerprint
+                || !ComputerUseReceiptObservation.IsVerificationStatus(displayed.VerificationStatus)
                 || ComputerUseGuiReceiptPresenter.BuildTaskLine(displayed) is null)
                 return null;
             try
@@ -63,7 +67,7 @@ namespace PaRuX.Services
 
                 if (!root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
                     || actions.ValueKind == JsonValueKind.Null)
-                    return new(displayed, run, receipt, requiresActions: false);
+                    return new(displayed, run, receipt, fingerprint, requiresActions: false);
 
                 JsonElement summary = root.GetProperty("guiRunReceipt");
                 if (actions.ValueKind != JsonValueKind.Array
@@ -71,7 +75,7 @@ namespace PaRuX.Services
                     || actions.GetArrayLength() != summary.GetProperty("actionsAttempted").GetInt32()
                     || !summary.TryGetProperty("actionDeliveryOrdinalMask", out _))
                     return null;
-                return new(displayed, run, receipt, requiresActions: true);
+                return new(displayed, run, receipt, fingerprint, requiresActions: true);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
 
@@ -82,7 +86,7 @@ namespace PaRuX.Services
             current is not null && string.Equals(current.Id, _taskId, StringComparison.Ordinal)
             && current.Role == "computer-use" && string.Equals(current.Status, _status, StringComparison.Ordinal)
             && string.Equals(current.VerificationStatus, _verificationStatus, StringComparison.Ordinal)
-            && current.ComputerUseRunId == _runId && string.Equals(current.ResultJson, _receipt, StringComparison.Ordinal);
+            && current.ComputerUseRunId == _runId && string.Equals(current.ResultFingerprint, _resultFingerprint, StringComparison.Ordinal);
 
         internal string? BuildVerifiedTaskLine(CommandCenterDispatchReviewResult result) =>
             result.State == CommandCenterDispatchReviewState.Verified && ReferenceEquals(result.VerifiedReview, this)

@@ -1,3 +1,9 @@
+## 2026-12-21 — Read only the exact current receipt identity during signature review
+
+The existing defensive signature-review action now requests a bounded six-field, owner-only no-store terminal receipt observation instead of retrieving the general task. The Core selects only the needed exact retained receipt state; the fixed-domain digest compares transport equality with the same frozen local displayed result and is not a signature or proof of effects. Before and after checks require the exact same already-attested Core and receipt; older, incomplete and replaced observations refuse without fallback. Signing, producer, verifier, export and action behavior are unchanged. Actual Core/Contracts/Intelligence compiled; 153 linked TestServer/SQLite and existing synthetic verification regressions and seven extracted inert Settings/runtime callbacks passed. Native Windows CNG/TCP/WinUI and any real action effects: NOT RUN.
+
+Integration parent 503a0f00.
+
 ## 2026-12-21 — Discard NVIDIA status when the selected DXGI adapter changes
 
 The status-only projection now requires the existing original telemetry time and exact selected compatible NVIDIA DXGI identity across both existing observations, including backend, vendor/device/LUID, dedicated capacity, unique name and optional driver agreement. Replacement or contradiction drops both scoped root and nested measurements; true zero stays zero. The change does not attest a shared CLI/DXGI physical identifier, create a Vulkan budget, alter AMD/Intel production or legacy behavior, or add polling/activation. Actual linked Core checks: 71 passed. The original reproduced a stale 8,192 MiB read on same-name replacement. Two inherited Intel fixture errors were exact-anchor reproduced and repaired with the same-time case plus distinct future-row refusal; no production Intel change. Physical DXGI/RTX/eGPU/driver/Windows: NOT RUN.

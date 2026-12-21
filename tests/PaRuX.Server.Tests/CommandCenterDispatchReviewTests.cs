@@ -309,6 +309,7 @@ public sealed class CommandCenterDispatchReviewTests
         string read = client[beginRead..client.IndexOf("public Task<AgentTaskDto> CreateAsync", beginRead, StringComparison.Ordinal)];
         Assert.Contains("SendReviewedAsync<CommandCenterTaskReceipt>(peer,", read);
         Assert.Contains("method: HttpMethod.Get", read);
+        Assert.Contains("+ id + \"/receipt-observation\"", read);
         Assert.Contains("CommandCenterTaskReceipt.ReadAsync(reply, id, token)", read);
         Assert.DoesNotContain("GetAsync", read);
         Assert.Equal(2, read.Split("TryReadReviewedCoreIdentity() != peer", StringSplitOptions.None).Length - 1);
@@ -326,7 +327,8 @@ public sealed class CommandCenterDispatchReviewTests
 
     private static Task<CommandCenterTaskReceipt?> Observed(AgentTaskDto? task) =>
         Task.FromResult<CommandCenterTaskReceipt?>(task is null ? null : new(
-            task.Id, task.Role, task.Status, task.VerificationStatus, task.ComputerUseRunId, task.ResultJson));
+            task.Id, task.Role, task.Status, task.VerificationStatus, task.ComputerUseRunId.GetValueOrDefault(),
+            ComputerUseReceiptObservation.Fingerprint(task.ResultJson) ?? string.Empty));
 
     private static string EvidenceJson(int attempts, uint mask, bool includeActions, bool explicitNull = false)
     {

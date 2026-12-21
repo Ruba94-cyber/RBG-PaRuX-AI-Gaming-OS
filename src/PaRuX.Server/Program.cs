@@ -2552,6 +2552,8 @@ app.MapPost("/api/v1/orchestrator/tasks", (CreateAgentTaskRequest request, TaskS
 app.MapGet("/api/v1/orchestrator/tasks", (TaskStore tasks) =>
     Results.Ok(new AgentTaskListResponse { Tasks = tasks.List() }));
 
+ReviewedComputerUseReceiptEndpoints.Map(app);
+
 app.MapGet("/api/v1/orchestrator/tasks/{id}", (string id, TaskStore tasks) =>
 {
     AgentTaskDto? task = tasks.Get(id);
