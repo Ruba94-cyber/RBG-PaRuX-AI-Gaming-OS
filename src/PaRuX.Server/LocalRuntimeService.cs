@@ -112,8 +112,11 @@ public sealed class LocalRuntimeService
     /// </summary>
     internal Action InvalidateGpuSamples { get; set; } = CachedGpuPerformanceTelemetrySnapshotProvider.InvalidateShared;
 
-    public void SetGamingState(bool active)
+    public void SetGamingState(bool active) => _ = SetGamingStateAndCaptureEpoch(active);
+
+    internal CancellationToken SetGamingStateAndCaptureEpoch(bool active)
     {
+        CancellationToken epoch;
         lock (_gamingGate)
         {
             if (active)
@@ -125,8 +128,10 @@ public sealed class LocalRuntimeService
                 _gamingCancellation.Dispose();
                 _gamingCancellation = new CancellationTokenSource();
             }
+            epoch = _gamingCancellation.Token;
         }
         InvalidateGpuSamples();
+        return epoch;
     }
 
     /// <summary>
@@ -143,7 +148,8 @@ public sealed class LocalRuntimeService
         InvalidateGpuSamples();
         if (!result.Success)
             System.Diagnostics.Trace.TraceWarning("Leaving Gaming Mode: " + result.Message);
-        else ScheduleEagerRestoreAfterGaming();
+        // The workflow owner schedules any detached recovery only after its
+        // job registry and runtime epoch have both reopened.
         return result.Success;
     }
 
@@ -152,19 +158,19 @@ public sealed class LocalRuntimeService
     /// pre-existing always-on Local AI mode (ON), which asks for a resident model. Bounded by the same six-minute limit as a
     /// request-driven start, and a game that starts meanwhile stops the load inside the process manager.
     /// </summary>
-    private void ScheduleEagerRestoreAfterGaming()
+    internal void ScheduleEagerRestoreAfterGaming(CancellationToken desktopEpoch)
     {
-        if (!GamingRestorePolicy.ShouldEagerRestore(_process.GetMode(), _process.GamingActive,
-                _process.GetRememberedGamingUnload() is not null))
-            return;
+        Func<bool>? stillOwned = GamingRestorePolicy.CaptureEagerRestore(desktopEpoch,
+            _process.GetMode, () => _process.GamingActive, _process.GetRememberedGamingUnload);
+        if (stillOwned is null) return;
         _ = Task.Run(async () =>
         {
-            using var limit = new CancellationTokenSource(EnsureReadyTimeout);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(desktopEpoch);
+            limit.CancelAfter(EnsureReadyTimeout);
             try
             {
-                // Re-read at run time: the owner may have turned Local AI off between scheduling and this point.
-                if (_process.GetMode() == "OFF" || _process.GamingActive) return;
-                RuntimeResult restored = await RunActionAsync("Ensure", limit.Token).ConfigureAwait(false);
+                if (!stillOwned()) return;
+                RuntimeResult restored = await RunActionCoreAsync("Ensure", limit.Token, stillOwned).ConfigureAwait(false);
                 if (!restored.Success) System.Diagnostics.Trace.TraceWarning("Reloading the model after Gaming: " + restored.Message);
             }
             catch (OperationCanceledException) { }
@@ -494,8 +500,14 @@ public sealed class LocalRuntimeService
             cancellationToken);
     }
 
-    public async Task<RuntimeResult> RunActionAsync(string action, CancellationToken cancellationToken)
+    public Task<RuntimeResult> RunActionAsync(string action, CancellationToken cancellationToken) =>
+        RunActionCoreAsync(action, cancellationToken, null);
+
+    private async Task<RuntimeResult> RunActionCoreAsync(string action, CancellationToken cancellationToken,
+        Func<bool>? eagerRestoreStillOwned)
     {
+        RuntimeResult NoEagerRestore() => new(true, LocalAiProcessManager.SkippedEagerGamingRestore().Message);
+        if (eagerRestoreStillOwned?.Invoke() == false) return NoEagerRestore();
         if (!new[] { "Ensure", "Warmup", "Auto", "On", "Off", "Standard", "Uncensored", "MediaStart", "MediaStop", "GameStart", "GameStop" }
                 .Contains(action, StringComparer.OrdinalIgnoreCase))
             return new RuntimeResult(false, "Unsupported runtime action.");
@@ -562,10 +574,12 @@ public sealed class LocalRuntimeService
 
         if (IsTextStartAction(normalized))
         {
+            if (eagerRestoreStillOwned?.Invoke() == false) return NoEagerRestore();
             LocalInferenceEngineCoordinator? coordinator = LocalInferenceEngineSharedServices.TryGetCoordinator();
             if (coordinator != null)
             {
                 await coordinator.WaitForAlternativeEnginesIdleAsync(cancellationToken).ConfigureAwait(false);
+                if (eagerRestoreStillOwned?.Invoke() == false) return NoEagerRestore();
                 await coordinator.StopAlternativeEnginesAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -574,13 +588,18 @@ public sealed class LocalRuntimeService
             await StopAlternativeEnginesAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        LocalAiProcessManager.RuntimeResult result = await _process.RunActionAsync(action, cancellationToken).ConfigureAwait(false);
-        if (result.Success && normalized == "ensure") _process.ScheduleStartupCachePrewarm();
+        if (eagerRestoreStillOwned?.Invoke() == false) return NoEagerRestore();
+        LocalAiProcessManager.RuntimeResult result = eagerRestoreStillOwned is null
+            ? await _process.RunActionAsync(action, cancellationToken).ConfigureAwait(false)
+            : await _process.StartReviewedGamingRestoreAsync(cancellationToken, eagerRestoreStillOwned).ConfigureAwait(false);
+        if (result.Success && normalized == "ensure" &&
+            (eagerRestoreStillOwned is null || result != LocalAiProcessManager.SkippedEagerGamingRestore()))
+            _process.ScheduleStartupCachePrewarm();
         // The marker changed; the request-refusing cancellation must follow it now, not at the guard's next poll,
         // or the first request after GameStop is refused as "Gaming Mode activated" while status says it is off.
-        if (result.Success && normalized == "gamestop") SetGamingState(false);
+        if (result.Success && normalized == "gamestop")
+            ScheduleEagerRestoreAfterGaming(SetGamingStateAndCaptureEpoch(false));
         else if (result.Success && normalized == "gamestart") SetGamingState(true);
-        if (result.Success && normalized == "gamestop") ScheduleEagerRestoreAfterGaming();
         return new RuntimeResult(result.Success, result.Message);
     }
 

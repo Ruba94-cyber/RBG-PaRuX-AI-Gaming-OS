@@ -68,6 +68,22 @@ internal static class GamingRestorePolicy
     internal static bool ShouldEagerRestore(string mode, bool gamingActive, bool hasRememberedModel) =>
         hasRememberedModel && !gamingActive && string.Equals(mode, "ON", StringComparison.OrdinalIgnoreCase);
 
+    // The existing always-on exception is not permission to load another
+    // session's model, or to upgrade an intervening Auto mode to eager.
+    internal static Func<bool>? CaptureEagerRestore(CancellationToken epoch, Func<string> mode,
+        Func<bool> gamingActive, Func<GamingUnloadedText?> remembered)
+    {
+        if (!epoch.CanBeCanceled || epoch.IsCancellationRequested ||
+            !ShouldEagerRestore(mode(), gamingActive(), hasRememberedModel: true) ||
+            remembered() is not { } exact) return null;
+        bool Current() => !epoch.IsCancellationRequested &&
+            ShouldEagerRestore(mode(), gamingActive(), hasRememberedModel: true) &&
+            remembered() == exact &&
+            ShouldEagerRestore(mode(), gamingActive(), hasRememberedModel: true) &&
+            !epoch.IsCancellationRequested;
+        return Current() ? Current : null;
+    }
+
     /// <summary>Honest one-line status for a text runtime that Gaming unloaded and nothing has reloaded yet.</summary>
     internal static string Describe(GamingUnloadedText remembered, bool gamingActive, string mode)
     {

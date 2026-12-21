@@ -1575,29 +1575,44 @@ public sealed class LocalAiProcessManager
     private CancellationTokenSource _offCts = new();
     private const string OffDuringStartMessage = "Local AI was turned off while this start was in progress.";
 
-    public async Task<RuntimeResult> StartTextAsync(CancellationToken ct, string? modelPathOverride = null,
-        TextStartIntent intent = TextStartIntent.Ensure)
+    public Task<RuntimeResult> StartTextAsync(CancellationToken ct, string? modelPathOverride = null,
+        TextStartIntent intent = TextStartIntent.Ensure) =>
+        StartTextScopedAsync(ct, modelPathOverride, intent, eagerRestoreStillOwned: null);
+
+    internal Task<RuntimeResult> StartReviewedGamingRestoreAsync(CancellationToken ct, Func<bool> stillOwned) =>
+        StartTextScopedAsync(ct, null, TextStartIntent.Ensure, stillOwned);
+
+    internal static RuntimeResult SkippedEagerGamingRestore() =>
+        new(true, "Automatic Gaming recovery skipped; the reviewed always-on state is no longer current.");
+
+    private async Task<RuntimeResult> StartTextScopedAsync(CancellationToken ct, string? modelPathOverride,
+        TextStartIntent intent, Func<bool>? eagerRestoreStillOwned)
     {
-        Interlocked.Increment(ref _textLifecycleVersion);
+        if (eagerRestoreStillOwned is null) Interlocked.Increment(ref _textLifecycleVersion);
         CancellationToken off = Volatile.Read(ref _offCts).Token;
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, off);
-        try { return await StartTextCoreAsync(linked.Token, modelPathOverride, intent).ConfigureAwait(false); }
+        try { return await StartTextCoreAsync(linked.Token, modelPathOverride, intent, eagerRestoreStillOwned).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && off.IsCancellationRequested)
         {
             return new RuntimeResult(false, OffDuringStartMessage);
         }
     }
 
-    private async Task<RuntimeResult> StartTextCoreAsync(CancellationToken ct, string? modelPathOverride, TextStartIntent intent)
+    private async Task<RuntimeResult> StartTextCoreAsync(CancellationToken ct, string? modelPathOverride, TextStartIntent intent,
+        Func<bool>? eagerRestoreStillOwned)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
             if (GamingActive) return new RuntimeResult(false, "A game is currently active; local AI start is blocked.");
             // OFF is a guarantee: a start that queued behind another one (or behind Gaming's eager restore) never runs after Off.
             if (intent == TextStartIntent.Ensure && GetMode() == "OFF") return new RuntimeResult(false, "Local AI is in OFF mode.");
             // Lazy recovery after Gaming: an Ensure/Auto/On start with no model named reloads the model Gaming unloaded.
             if (modelPathOverride == null && intent == TextStartIntent.Ensure) modelPathOverride = ResolveGamingReloadOverride();
+            // The remembered choice can disappear or resolve stale at this point.
+            if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
+            if (eagerRestoreStillOwned is not null) Interlocked.Increment(ref _textLifecycleVersion);
             // Corporate Lite stays CPU-only; a locally imported or explicitly downloaded GGUF can replace the starter.
             if (PaRuX.Contracts.CorporateMode.IsActive)
             {
@@ -1624,6 +1639,7 @@ public sealed class LocalAiProcessManager
             // these before attempting to launch a Vulkan-linked executable.
             if (cpuOnly && selfContainedPortable && LocalAiPaths.FindBundledCpuRuntime() != null)
             {
+                if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
                 if (intent == TextStartIntent.ForcedRestart && !StopText())
                     return new RuntimeResult(false, "The previous text runtime did not stop.");
                 string? cpuModel = modelPathOverride ??
@@ -1708,6 +1724,7 @@ public sealed class LocalAiProcessManager
 
             // A resident runtime that will not stop keeps its VRAM. Launching beside it would orphan it, so the start stops here.
             // An explicit profile request defers this until its launch is built, to compare it with the resident first.
+            if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
             if (intent == TextStartIntent.Ensure && ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server"))
             {
                 if (!StopText())
@@ -1864,6 +1881,7 @@ public sealed class LocalAiProcessManager
             {
                 TextLaunchLadder.Rung rung = rungs[index];
                 ct.ThrowIfCancellationRequested();
+                if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
                 if (intent == TextStartIntent.Ensure && GetMode() == "OFF") return new RuntimeResult(false, "Local AI is in OFF mode.");
                 if (index > 0 && !StopText())
                     return new RuntimeResult(false, (firstFailure?.Message ?? string.Empty) + " The text runtime did not stop, so the next launch rung was not started.");
@@ -1915,6 +1933,7 @@ public sealed class LocalAiProcessManager
             // A Portable machine with an unsupported Vulkan ICD can still chat
             // offline: the bundled CPU engine is the final real executable fallback
             // after the normal GPU ladder, never an external installed runtime.
+            if (eagerRestoreStillOwned?.Invoke() == false) return SkippedEagerGamingRestore();
             if (selfContainedPortable && LocalAiPaths.FindBundledCpuRuntime() != null
                 && !ct.IsCancellationRequested && !GamingActive)
             {

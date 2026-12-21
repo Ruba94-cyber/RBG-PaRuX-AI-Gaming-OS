@@ -1017,7 +1017,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 "A PaRuX AI process did not confirm it stopped. Retry Return to AI before resuming paused work.");
         if (!_jobs.TryReopenAfterGaming())
             throw new InvalidOperationException(mediaStillDraining);
-        _runtime.SetGamingState(false);
+        CancellationToken desktopEpoch = _runtime.SetGamingStateAndCaptureEpoch(false);
         _speech.AllowWorkersAfterGaming();
         if (reloadRuntime)
         {
@@ -1026,6 +1026,12 @@ public sealed class WorkloadOrchestrator : BackgroundService
             await _restoreRuntimeToReady(ct).ConfigureAwait(false);
             if (!await _runtimeHealthCheck(ct).ConfigureAwait(false))
                 throw new InvalidOperationException("The AI runtime did not become healthy after leaving Gaming Mode.");
+        }
+        else
+        {
+            // The explicit awaited branch already performs the requested reload.
+            // Detached ON recovery is admitted only after the registry reopens.
+            _runtime.ScheduleEagerRestoreAfterGaming(desktopEpoch);
         }
         lock (_stateGate)
         {

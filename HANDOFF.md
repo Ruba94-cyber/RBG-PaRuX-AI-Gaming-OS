@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep automatic Gaming recovery on the reviewed always-on state
+
+The existing automatic always-on recovery now waits until the exact job registry and runtime epoch reopen, then rechecks the remembered model and current ON mode through the queued process gate. Auto, Off, later Gaming transitions and model replacement cannot inherit that review. The explicit restore is never queued a second time. Replayed 19 actual managed policy and process gate cases and 11 legacy scenarios. Native Windows, games, launch, unloading and measurements: NOT RUN.
+
+Integration parent 390363d4.
+
 ## 2026-12-21 — Restore the intended first-stop refusal in the inherited Gaming fixture
 
 The inherited prior-stop-removed-marker case now actually reports the first required refusal after marker deletion and retains the existing no-repeat provider and confirmed retry assertions. The exact prior and current production replay both pass the same eleven tests after this fixture-only correction. Native no new results.
