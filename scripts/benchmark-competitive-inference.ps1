@@ -1,5 +1,14 @@
 #requires -Version 7.3
 # The existing cancellable StreamReader.ReadLineAsync overload requires .NET 7.
+<#
+.PARAMETER ScheduleOnly
+    Print the planned matrix as JSON and return before compiling transport,
+    contacting providers, prompting for handoff, or creating evidence files.
+    Supply the same target, workload, and order arguments planned for the run;
+    omit credentials in this mode. This output is NOT RUN, not benchmark evidence.
+.EXAMPLE
+    ./scripts/benchmark-competitive-inference.ps1 -PaRuXEndpoint http://127.0.0.1:8080 -CompetitorEndpoint http://127.0.0.1:8081 -ScheduleOnly
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$PaRuXEndpoint,
@@ -19,7 +28,8 @@ param(
     [bool]$PauseBetweenStacks = $true,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts\competitive-inference'),
     [switch]$FailIfPaRuXLosesMandatoryCell,
-    [switch]$CompetitorFirst
+    [switch]$CompetitorFirst,
+    [switch]$ScheduleOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,9 +101,99 @@ function Get-FrozenPromptDigests([int[]]$contexts, [int]$outputLimit) {
     return $digests
 }
 
-# Refuse ambiguous cells before preparing the transport, output or benchmark.
-Assert-CompetitiveWorkloadSchedule $ContextTargets $Concurrency $MaxOutputTokens
-$frozenPromptDigests = Get-FrozenPromptDigests $ContextTargets $MaxOutputTokens
+function Normalize-Endpoint([string]$value) {
+    $trimmed = $value.Trim().TrimEnd('/')
+    if ($trimmed.EndsWith('/v1/chat/completions', [StringComparison]::OrdinalIgnoreCase)) { return $trimmed }
+    return $trimmed + '/v1/chat/completions'
+}
+
+# This is a conservative request-target comparison, never a proof of
+# independent processes, residency or physical hardware.
+function Get-EndpointPairingCode([string]$left, [string]$right) {
+    $identities = [System.Collections.Generic.List[string]]::new()
+    foreach ($endpoint in @($left, $right)) {
+        $uri = $null
+        if (-not [Uri]::TryCreate($endpoint, [UriKind]::Absolute, [ref]$uri) -or
+            $uri.Scheme -notin @('http','https') -or -not $uri.IdnHost -or
+            $uri.UserInfo -or $uri.Query -or $uri.Fragment) { return 'endpoint_identity_unverified' }
+
+        $hostName = $uri.IdnHost.TrimEnd('.').ToLowerInvariant()
+        $ip = $null
+        if ([Net.IPAddress]::TryParse($hostName, [ref]$ip)) {
+            if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+            $hostName = if ([Net.IPAddress]::IsLoopback($ip)) { 'localhost' } else { $ip.ToString() }
+        }
+        # The script already recognizes the fixed chat suffix case-insensitively.
+        # Keep any preceding routing path case-sensitive.
+        $path = $uri.AbsolutePath
+        $suffix = '/v1/chat/completions'
+        if (-not $path.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { return 'endpoint_identity_unverified' }
+        $path = $path.Substring(0, $path.Length - $suffix.Length) + $suffix
+        $identities.Add(($uri.Scheme, $hostName, $uri.Port, $path -join '|'))
+    }
+    if ($identities[0] -ceq $identities[1]) { return 'same_endpoint' }
+    return 'distinct_endpoints_not_runtime_attestation'
+}
+
+# Leave a substantial margin for different tokenizers and a natural stop.
+# The stop/usage/workload gates are the same; a small cap is not a request
+# to keep generating until the server cuts the answer.
+# This schedule is authoritative for both local review and actual dispatch.
+# Materialize only each axis and the shared round list, not the Cartesian slots.
+function New-CompetitiveInvocationSchedule(
+    [int[]]$contexts, [int[]]$parallelism, [int]$outputLimit,
+    [int]$warmupCount, [int]$measurementCount, [bool]$competitorRunsFirst
+) {
+    Assert-CompetitiveWorkloadSchedule $contexts $parallelism $outputLimit
+    $digests = Get-FrozenPromptDigests $contexts $outputLimit
+    $rounds = @(for ($trial = (1 - $warmupCount); $trial -le $measurementCount; $trial++) {
+        if ($trial -le 0) { [pscustomobject]@{phase='warmup'; run=($warmupCount + $trial)} }
+        else { [pscustomobject]@{phase='measurement'; run=$trial} }
+    })
+    $stackOrder = if ($competitorRunsFirst) { @('Competitor', 'PaRuX') } else { @('PaRuX', 'Competitor') }
+    return [pscustomobject]@{
+        stackOrder=$stackOrder; concurrency=@($parallelism); rounds=$rounds; promptDigests=$digests;
+        prompts=@(foreach ($context in $contexts) {
+            [pscustomobject]@{contextTargetTokens=$context;promptContentSha256=$digests[$context]}
+        })
+    }
+}
+
+$invocationSchedule = New-CompetitiveInvocationSchedule $ContextTargets $Concurrency $MaxOutputTokens `
+    $WarmupRuns $RunsPerCell ([bool]$CompetitorFirst)
+$parux = Normalize-Endpoint $PaRuXEndpoint
+$competitor = Normalize-Endpoint $CompetitorEndpoint
+$stackOrder = $invocationSchedule.stackOrder
+$frozenPromptDigests = $invocationSchedule.promptDigests
+
+if ($ScheduleOnly) {
+    $endpointPairingCode = Get-EndpointPairingCode $parux $competitor
+    $requestsPerRoundAndStack = [long]($invocationSchedule.concurrency | Measure-Object -Sum).Sum *
+        $invocationSchedule.prompts.Count
+    $phaseCounts = @(
+        foreach ($phase in @('warmup', 'measurement')) {
+            $count = @($invocationSchedule.rounds | Where-Object { $_.phase -ceq $phase }).Count
+            [pscustomobject]@{
+                phase=$phase; roundsPerCell=$count; requestsPerStack=($requestsPerRoundAndStack * $count);
+                requestsAllStacks=($requestsPerRoundAndStack * $count * $stackOrder.Count)
+            }
+        }
+    )
+    # Only public synthetic workload digests and non-identifying scheduling parameters.
+    # No transport, reported model, endpoint/credential value, prompt or artifact path.
+    [pscustomobject]@{
+        kind='planned_competitive_inference_schedule'; evidenceStatus='NOT RUN';
+        note='Plan only. No requests were made. Distinct endpoint targets do not verify runtime independence, the model loaded, hardware or benchmark results.';
+        endpointPairingCode=$endpointPairingCode; stackOrder=$stackOrder;
+        manualGpuResidencyHandoff=$PauseBetweenStacks;
+        benchmarkTimeoutSeconds=$TimeoutSeconds; maxOutputTokens=$MaxOutputTokens;
+        concurrency=$invocationSchedule.concurrency; approximateContextSchedule=$invocationSchedule.prompts;
+        cellsPerStack=($invocationSchedule.prompts.Count * $invocationSchedule.concurrency.Count);
+        phases=$phaseCounts;
+        totalPlannedRequests=([long]($phaseCounts | Measure-Object -Property requestsAllStacks -Sum).Sum)
+    } | ConvertTo-Json -Depth 6
+    return
+}
 
 # External HTTP benchmark. PaRuX does not load competitor code. The OpenAI-compatible endpoints
 # receive the same prompt and sampling settings with their respective model IDs. A completed HTTP response is not
@@ -818,43 +918,7 @@ public static class PaRuXCompetitiveHttpBench
 '@
 }
 
-function Normalize-Endpoint([string]$value) {
-    $trimmed = $value.Trim().TrimEnd('/')
-    if ($trimmed.EndsWith('/v1/chat/completions', [StringComparison]::OrdinalIgnoreCase)) { return $trimmed }
-    return $trimmed + '/v1/chat/completions'
-}
 
-# This is a conservative request-target comparison, never a proof of
-# independent processes, residency or physical hardware.
-function Get-EndpointPairingCode([string]$left, [string]$right) {
-    $identities = [System.Collections.Generic.List[string]]::new()
-    foreach ($endpoint in @($left, $right)) {
-        $uri = $null
-        if (-not [Uri]::TryCreate($endpoint, [UriKind]::Absolute, [ref]$uri) -or
-            $uri.Scheme -notin @('http','https') -or -not $uri.IdnHost -or
-            $uri.UserInfo -or $uri.Query -or $uri.Fragment) { return 'endpoint_identity_unverified' }
-
-        $hostName = $uri.IdnHost.TrimEnd('.').ToLowerInvariant()
-        $ip = $null
-        if ([Net.IPAddress]::TryParse($hostName, [ref]$ip)) {
-            if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
-            $hostName = if ([Net.IPAddress]::IsLoopback($ip)) { 'localhost' } else { $ip.ToString() }
-        }
-        # The script already recognizes the fixed chat suffix case-insensitively.
-        # Keep any preceding routing path case-sensitive.
-        $path = $uri.AbsolutePath
-        $suffix = '/v1/chat/completions'
-        if (-not $path.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { return 'endpoint_identity_unverified' }
-        $path = $path.Substring(0, $path.Length - $suffix.Length) + $suffix
-        $identities.Add(($uri.Scheme, $hostName, $uri.Port, $path -join '|'))
-    }
-    if ($identities[0] -ceq $identities[1]) { return 'same_endpoint' }
-    return 'distinct_endpoints_not_runtime_attestation'
-}
-
-# Leave a substantial margin for different tokenizers and a natural stop.
-# The stop/usage/workload gates are the same; a small cap is not a request
-# to keep generating until the server cuts the answer.
 function New-RequestBody([string]$model, [string]$prompt) {
     return (@{
         model = $model; stream = $true; stream_options = @{ include_usage = $true };
@@ -915,17 +979,18 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
     $rows = New-Object System.Collections.Generic.List[object]
     $sequenceLength = Get-ReferenceSequenceLength $MaxOutputTokens
     $expectedOutput = Get-ReferenceVisibleOutput $sequenceLength
-    foreach ($context in $ContextTargets) {
+    foreach ($scheduledPrompt in $invocationSchedule.prompts) {
+        $context = $scheduledPrompt.contextTargetTokens
         $prompt = New-ContextPrompt $context $sequenceLength
         $prepared = [PaRuXBenchmarkRequest]::PrepareScheduled(
-            (New-RequestBody $model $prompt), $prompt, $frozenPromptDigests[$context], $model, $MaxOutputTokens)
-        foreach ($c in $Concurrency) {
+            (New-RequestBody $model $prompt), $prompt, $scheduledPrompt.promptContentSha256, $model, $MaxOutputTokens)
+        foreach ($c in $invocationSchedule.concurrency) {
             Write-Host ("{0}: context≈{1:N0}, concurrency={2}" -f $name,$context,$c)
             # Keep warmup requests as evidence, in a separate phase. A
             # requested but unverifiable warmup cannot certify this measured cell.
-            for ($trial=(1 - $WarmupRuns); $trial -le $RunsPerCell; $trial++) {
-                $phase = if ($trial -le 0) { 'warmup' } else { 'measurement' }
-                $run = if ($trial -le 0) { $WarmupRuns + $trial } else { $trial }
+            foreach ($round in $invocationSchedule.rounds) {
+                $phase = $round.phase
+                $run = $round.run
                 $batchWatch=[Diagnostics.Stopwatch]::StartNew()
                 $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$prepared,$c,$TimeoutSeconds,$context,$model,$expectedOutput)
                 $batchWatch.Stop()
@@ -1027,8 +1092,6 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
     return ,$rows.ToArray()
 }
 
-$parux=Normalize-Endpoint $PaRuXEndpoint
-$competitor=Normalize-Endpoint $CompetitorEndpoint
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 Write-Host '== External same-hardware competitive inference benchmark ==' -ForegroundColor Cyan
 Write-Host 'No vendor value is imported. All numbers come from requests executed by this script.'
@@ -1050,7 +1113,6 @@ function Invoke-StackMatrixChecked([string]$name,[string]$endpoint,[string]$auth
 
 # Counterbalance a separate repeat on the same host without interleaving
 # live stacks, changing either stack's workload, or doing the owner's handoff.
-$stackOrder = if ($CompetitorFirst) { @('Competitor', 'PaRuX') } else { @('PaRuX', 'Competitor') }
 Write-Host ("Stack order: {0}, then {1}. Only the first stack should be resident at the start." -f $stackOrder[0], $stackOrder[1])
 foreach ($stack in $stackOrder) {
     if ($stack -ceq 'PaRuX') {

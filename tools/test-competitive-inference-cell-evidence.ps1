@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-ClientBatchOverlapIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency','Get-CompetitiveCellRowIndex')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','New-PairingEvidenceIssue','Get-PairedCellEvidenceIssue','Get-ClientBatchOverlapIssue','Test-FrozenPromptDigest','Test-FirstVisiblePrefix','Get-ReferenceVisibleOutput','Get-FrozenPromptDigests','Get-EndpointPairingCode','Normalize-Endpoint','Test-ComparableCellRow','New-ContextPrompt','Get-ContextPromptShape','Get-ReferenceSequenceLength','Assert-CompetitiveWorkloadSchedule','New-CompetitiveInvocationSchedule','Write-CompetitiveEvidenceFile','Get-AdmittedGateMetrics','Get-PairedTailLatency','Get-CompetitiveCellRowIndex')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -50,10 +50,11 @@ if ((New-ContextPrompt 4096 102) -cne (New-ContextPrompt 4097 102) -or
 }
 $scheduleChecks++
 
-$admission = $text.IndexOf('Assert-CompetitiveWorkloadSchedule $ContextTargets $Concurrency $MaxOutputTokens', [StringComparison]::Ordinal)
+$admission = $text.IndexOf('New-CompetitiveInvocationSchedule $ContextTargets $Concurrency $MaxOutputTokens', [StringComparison]::Ordinal)
+$validation = $text.IndexOf('Assert-CompetitiveWorkloadSchedule $contexts $parallelism $outputLimit', [StringComparison]::Ordinal)
 $transport = $text.IndexOf('if (-not (''PaRuXCompetitiveHttpBench'' -as [type]))', [StringComparison]::Ordinal)
 $createOutput = $text.IndexOf('New-Item -ItemType Directory -Force -Path $OutputDirectory', [StringComparison]::Ordinal)
-if ($admission -lt 0 -or $transport -le $admission -or $createOutput -le $transport) {
+if ($validation -lt 0 -or $admission -le $validation -or $transport -le $admission -or $createOutput -le $transport) {
     throw 'The benchmark must reject an ambiguous schedule before transport preparation or output.'
 }
 $scheduleChecks++
@@ -880,7 +881,7 @@ $passed += 3
 
 # Run only the production orchestration block, with local recorder functions
 # in place of matrix execution and the operator's manual pause.
-$dispatchStart = $text.IndexOf('$stackOrder = if ($CompetitorFirst)', [StringComparison]::Ordinal)
+$dispatchStart = $text.IndexOf('Write-Host ("Stack order:', [StringComparison]::Ordinal)
 $dispatchEnd = $text.IndexOf('# Reserve output names without replacement.', [StringComparison]::Ordinal)
 if ($dispatchStart -lt 0 -or $dispatchEnd -le $dispatchStart) { throw 'Counterbalanced stack scheduling is missing.' }
 $dispatch = [scriptblock]::Create($text.Substring($dispatchStart, $dispatchEnd - $dispatchStart))
@@ -905,6 +906,7 @@ function Check-StackDispatch([bool]$CompetitorFirst, [bool]$PauseBetweenStacks) 
     $PaRuXToken = 'left-placeholder'; $CompetitorToken = 'right-placeholder'
     $PaRuXModel = 'left-model'; $CompetitorModel = 'right-model'
     $all = @()
+    $stackOrder = (New-CompetitiveInvocationSchedule @(8192) @(1) 512 1 1 $CompetitorFirst).stackOrder
     . $dispatch
     $expectedCalls = if ($PauseBetweenStacks) { @($expected[0], 'pause', $expected[1]) } else { $expected }
     $expectedRows = @($expected | ForEach-Object { ($_ + ":warmup"); ($_ + ":measurement") })

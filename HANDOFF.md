@@ -1,3 +1,9 @@
+## 2026-12-21 — Preview the exact competitive inference schedule without making any requests
+
+The existing benchmark now accepts an explicit ScheduleOnly query. It reports the planned order, bounded public synthetic workload digests and phase/count matrix plus conservative endpoint pairing without exposing endpoints, model names, credentials or paths. It returns before transport compilation, requests, handoff, launch or evidence output. The same schedule drives the actual dispatch loops, without weakening any qualification. 156 new offline preview/actual-dispatch-slot tests with inert transport, 311 inference evidence regressions and 49 inert target/transport checks passed. The transport C# was compiled offline; real benchmarking on Windows, GPU and providers: NOT RUN.
+
+Integration parent 0f0f6a89.
+
 ## 2026-12-21 — Check the exact saved pinned image before requesting a new video
 
 The existing ordinary reference card offers a read-only active-image input check. It binds the same current pin and persisted exact selected slot (including after a same-chat reopen), verifies the held managed bytes, checks the supported video start-image header/size/dimensions and validates full PNG framing/checksums. Inactive, private, forked or replaced references do not lend approval. No image decoding/routing load, job submission, resume, draft/clipboard or original-file change. The existing localized explicit new-video request is described separately. Real temporary file and saved-data roundtrip checks plus extracted inert App callbacks: 37 passed; 19 inherited on the original. Actual Windows handles/WinUI, RTX and rendering: NOT RUN.
