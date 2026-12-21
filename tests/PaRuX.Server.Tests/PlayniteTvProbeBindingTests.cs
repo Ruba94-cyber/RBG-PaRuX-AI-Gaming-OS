@@ -51,6 +51,40 @@ public sealed class PlayniteTvProbeBindingTests
         }
     }
 
+    [Theory]
+    [InlineData("fresh-connect", true)]
+    [InlineData("already-observed-baseline", false)]
+    [InlineData("absent-ticket", false)]
+    [InlineData("retired-ticket", false)]
+    [InlineData("retired-watcher", false)]
+    [InlineData("same-value-new-settings", false)]
+    [InlineData("unsaved-selection-change", false)]
+    [InlineData("selected-another-tv", false)]
+    [InlineData("passive-probe", false)]
+    [InlineData("removal", false)]
+    [InlineData("monotonic-expiry", false)]
+    [InlineData("wall-expiry", false)]
+    [InlineData("clock-regressed", false)]
+    public void Only_the_exact_still_fresh_boot_absence_can_survive_a_real_connect(string change, bool allowed)
+    {
+        object watcher = new(), incarnation = new();
+        using var ticket = new CancellationTokenSource();
+        var binding = new PlayniteTvProbeBinding(watcher, ticket, "A|B", incarnation);
+        var trigger = change switch
+        {
+            "passive-probe" => PaRuX.Contracts.PlayniteTvProbeTrigger.ReadOnlyBaseline,
+            "removal" => PaRuX.Contracts.PlayniteTvProbeTrigger.Removal,
+            _ => PaRuX.Contracts.PlayniteTvProbeTrigger.ConnectionChanged
+        };
+        if (change == "retired-ticket") ticket.Cancel();
+        Assert.Equal(allowed, binding.MayCarryStartupAbsence(trigger, change == "already-observed-baseline",
+            change == "retired-watcher" ? new object() : watcher, change == "absent-ticket" ? null : ticket,
+            change == "selected-another-tv" ? "A|C" : "A|B", change == "unsaved-selection-change" ? "A" : "A|B",
+            change == "same-value-new-settings" ? new object() : incarnation,
+            TimeSpan.FromSeconds(change == "monotonic-expiry" ? 8 : 1),
+            TimeSpan.FromSeconds(change == "wall-expiry" ? 8 : change == "clock-regressed" ? -1 : 1)));
+    }
+
     [Fact]
     public void The_automatic_await_revalidates_ownership_without_falling_back_to_an_ordinary_launch()
     {

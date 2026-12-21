@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the current chosen-TV boot evidence across an early connection event
+
+An actual first connection event that supersedes the initial probe before a topology baseline can retain only that same fresh, exact watcher and committed-selection boot-absence observation. A missing, expired, changed, removal-only, ambiguous or conflicting observation cannot authorize a launch. The existing two topology checks and final owner admission remain. Replayed 114 linked binding and gate checks and eight extracted shell cases with inert dispatch (seven before). Windows Native WinUI, HDMI/TV, Playnite and games: NOT RUN.
+
+Integration parent 5eadf217.
+
 ## 2026-12-21 — Prepare exact Windows shortlist expectations from an existing review
 
 An existing current positive whole-pair review can expose only a bounded selectable local JSON input for the native checker. It contains the exact expected public model and publisher identity and an expiration, not credentials, host, free-form paths, ranking, outcome or authority. The explicit local-file option rejects mixed manual inputs and requires the unchanged fresh native checks. Replayed 75 linked App and 305 actual PowerShell fixture checks; non-Windows correctly remains NOT RUN. Native Windows, real socket, model, GPU and actual admission: NOT RUN.

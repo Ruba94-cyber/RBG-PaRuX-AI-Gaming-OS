@@ -15,6 +15,14 @@ internal sealed class PlayniteTvProbeBinding(object watcher, CancellationTokenSo
         && !ticket.IsCancellationRequested && ReferenceEquals(incarnation, currentIncarnation)
         && string.Equals(normalizedSelection, armedSelection, StringComparison.Ordinal)
         && string.Equals(normalizedSelection, liveSelection, StringComparison.Ordinal);
+
+    internal bool MayCarryStartupAbsence(PlayniteTvProbeTrigger trigger, bool hasBaseline,
+        object? currentWatcher, CancellationTokenSource? currentTicket,
+        string? armedSelection, string? liveSelection, object currentIncarnation,
+        TimeSpan monotonicAge, TimeSpan wallAge) =>
+        trigger == PlayniteTvProbeTrigger.ConnectionChanged && !hasBaseline &&
+        IsCurrent(currentWatcher, currentTicket, armedSelection, liveSelection, currentIncarnation) &&
+        PlayniteTvConnectionGate.IsStartupAbsenceFresh(monotonicAge, wallAge);
 }
 
 /// <summary>Read-only Launcher row. Its sample can never authorize a launch.</summary>

@@ -772,7 +772,7 @@ public sealed class PlayniteTvConnectionGateTests
     }
 
     [Fact]
-    public void Startup_bridge_consumes_only_the_first_watcher_ticket_and_never_dry_run_or_retry()
+    public void Startup_bridge_binds_one_boot_absence_and_never_dry_run_or_passive_retry()
     {
         static string Source(string leaf)
         {
@@ -788,6 +788,9 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe, hotPlugPreference);", logon);
         Assert.Contains("ReconcilePlayniteTvConnectionObserverCore(null)", watch);
         Assert.Contains("_initialWatcherAbsence = null;", watch);
+        Assert.Contains("pending.Binding.MayCarryStartupAbsence(trigger, _tvConnectionGate.HasTvBaseline", watch);
+        Assert.Contains("startupAbsence = pending.Absence;", watch);
+        Assert.Contains("_probeStartupAbsence = null;", watch);
         Assert.Contains("TrySeedStartupAbsence(absence.Review, SettingsStore.Current.Data.ConsoleTvs, first", watch);
         Assert.Contains("!startupBridgeAdmitted || startupAbsence is { } held", watch);
         Assert.Contains("ownsAutomaticTv: OwnsProbe", watch);

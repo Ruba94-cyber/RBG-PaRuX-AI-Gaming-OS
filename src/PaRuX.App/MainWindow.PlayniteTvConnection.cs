@@ -31,6 +31,7 @@ public sealed partial class MainWindow
     private sealed record StartupTvAbsence(ConsoleStartupTvProbe.Result Review, long Started, DateTimeOffset Utc,
         SettingsStore.TvConnectionPreference Incarnation);
     private StartupTvAbsence? _pendingStartupTvAbsence, _initialWatcherAbsence;
+    private (PlayniteTvProbeBinding Binding, StartupTvAbsence Absence)? _probeStartupAbsence;
 
     private void RememberStartupTvAbsence(ConsoleStartupTvProbe.Result review, SettingsStore.TvConnectionPreference incarnation)
     {
@@ -277,15 +278,26 @@ public sealed partial class MainWindow
         // restarts or downgrades its launch intent.
         RetireExplicitTvBaselineCheck();
         var previous = _tvConnectionProbe;
+        // A real connection event can overtake the initial enumeration
+        // before any baseline was read. Keep its exact boot absence, never
+        // give a new watch or the same key's replacement that evidence.
+        if (startupAbsence is null && _probeStartupAbsence is { } pending
+            && ReferenceEquals(pending.Absence.Incarnation, incarnation)
+            && ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
+            && pending.Binding.MayCarryStartupAbsence(trigger, _tvConnectionGate.HasTvBaseline,
+                watcher, previous, selection, LiveTvConnectionSelectionKey(), incarnation,
+                Stopwatch.GetElapsedTime(pending.Absence.Started), DateTimeOffset.UtcNow - pending.Absence.Utc))
+            startupAbsence = pending.Absence;
         bool allowLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger,
             previous is { IsCancellationRequested: false } && _tvProbeMayLaunch);
         var ticket = new CancellationTokenSource(PlayniteTvConnectionGate.ObservationWindow);
+        var binding = new PlayniteTvProbeBinding(watcher, ticket, selection, incarnation);
         _tvConnectionProbe = ticket;
+        _probeStartupAbsence = startupAbsence is null ? null : (binding, startupAbsence);
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
         TvConnectionObservationChanged?.Invoke();
-        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection, incarnation),
-            retryUnavailableInitialBaseline, startupAbsence);
+        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, binding, retryUnavailableInitialBaseline, startupAbsence);
     }
 
     private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch,
@@ -306,9 +318,10 @@ public sealed partial class MainWindow
             if (!OwnsProbe()) return;
             GamingDisplaySnapshotDto? first = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!OwnsProbe()) return;
-            // This ticket alone can bridge the end of boot to initial enumeration.
-            // A stale/unknown/replaced observation falls back to the read-only baseline.
-            if (!allowLaunch && first is { Supported: true, InventoryIncomplete: false } && startupAbsence is { } absence &&
+            // This is the original boot absence, including when a real connection event
+            // replaced its initial ticket. It still cannot certify a launch by itself.
+            if (first is { Supported: true, InventoryIncomplete: false } && startupAbsence is { } absence &&
+                ReferenceEquals(absence.Incarnation, SettingsStore.Current.CommittedTvConnection) &&
                 ConsoleStartupPreferenceStillEnabled(alwaysConsole: false) && CanLaunchForTvConnection() &&
                 _tvConnectionGate.TrySeedStartupAbsence(absence.Review, SettingsStore.Current.Data.ConsoleTvs, first,
                     Stopwatch.GetElapsedTime(absence.Started), DateTimeOffset.UtcNow - absence.Utc))
@@ -382,6 +395,7 @@ public sealed partial class MainWindow
             if (ReferenceEquals(_tvConnectionProbe, ticket))
             {
                 _tvConnectionProbe = null;
+                _probeStartupAbsence = null;
                 _tvProbeMayLaunch = false;
                 TvConnectionObservationChanged?.Invoke();
             }
@@ -418,6 +432,7 @@ public sealed partial class MainWindow
         RetireExplicitTvBaselineCheck();
         _tvConnectionProbe?.Cancel();
         _tvConnectionProbe = null;
+        _probeStartupAbsence = null;
         _tvProbeMayLaunch = false;
         _tvInitialEnumerationCompleted = false;
         _initialWatcherAbsence = null;
