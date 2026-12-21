@@ -433,6 +433,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbPreviewCamera.cs" Link="Media\LocalGlbPreviewCamera.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\GoalAutomationPreviewVisit.cs" Link="Automation\GoalAutomationPreviewVisit.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbOrientation.cs" Link="Media\LocalGlbOrientation.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\LocalGlbMaterialCopy.cs" Link="Media\LocalGlbMaterialCopy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageCropGeometry.cs" Link="Media\ChatImageCropGeometry.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageViewerPolicy.cs" Link="Media\ChatImageViewerPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageQuarterTurn.cs" Link="Media\ChatImageQuarterTurn.cs" />

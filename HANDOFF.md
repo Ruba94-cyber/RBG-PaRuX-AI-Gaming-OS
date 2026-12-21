@@ -1,3 +1,9 @@
+## 2026-12-21 — Review one transformed and selectively recolored GLB copy
+
+The opt-in combined preview structurally matches the same selected part before and after the existing bounded transform, then verifies that its isolated material copy preserves transformed BIN, positions, normals, indices and sibling materials. The exact current edit and visit must still own the existing separate-copy save; the original is not written. Geometry-only and color-only retain their established behavior. Source-linked production geometry, actual extracted UI callback/cancellation checks and synthetic real GLB bytes: 167 passed with the separate inherited camera expectation correction. Native WinUI accessibility, actual save-picker/file publication and Windows acceptance: NOT RUN.
+
+Integration parent 0da8e0cc.
+
 ## 2026-12-21 — Repair the inherited GLB comparison-camera test expectation
 
 The production camera already accepted a supplied camera or used the default. The inherited source test still required the removed hard-coded local literal. The revised test verifies the actual default, the supplied value, control initialization and both comparison renders; it does not change application behavior. On the exact unchanged base one obsolete assertion failed (161/162); with the test-only correction 162/162 passed. Native WinUI: NOT RUN.

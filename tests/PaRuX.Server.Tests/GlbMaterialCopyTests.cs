@@ -113,6 +113,52 @@ public sealed class GlbMaterialCopyTests
         Assert.Throws<OperationCanceledException>(() => LocalGlbMaterialCopy.Review(source, row, new(1,0,0), new(true)));
     }
 
+    [Fact]
+    public void Combined_transform_then_recolor_keeps_the_same_part_and_the_transformed_bin()
+    {
+        const string nodes = """ "nodes":[{"mesh":0},{"mesh":1,"translation":[3,0,0]}], """;
+        const string scenes = """ "scenes":[{"nodes":[0,1]}], """;
+        const string meshes = """
+            "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.125,0.25,0.5,1]}}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]},
+            {"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+            """;
+        byte[] source = MakeGlb(scenes, nodes, meshes), original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        var selected = before.PreviewParts[1];
+        var edit = new LocalGlbMaterialCopy.GeometryEdit(90, 0, 0, LocalGlbScalePercent.Uniform(200),
+            false, default, false, false, null, false, null);
+        byte[] geometryOnly = LocalGlbOrientation.TransformCopy(source, 90, 0, 200);
+        var geometry = LocalGlbPreview.ReadMesh(geometryOnly, true, true);
+        var (copy, view, old) = LocalGlbMaterialCopy.ReviewTransformed(source, selected, new(0, 0, 1), edit, default);
+        var after = LocalGlbPreview.ReadMesh(copy, true, true);
+        Assert.Equal(original, source);
+        Assert.Equal(new LocalGlbMaterialCopy.Color(.125, .25, .5), old);
+        Assert.Equal(2, view.TriangleCount);
+        Assert.Equal(8d, LocalGlbPreview.ModelBoundsMetres(view).Z, 4);
+        Assert.Equal(geometry.Positions, after.Positions);
+        Assert.Equal(geometry.Normals, after.Normals);
+        Assert.Equal(geometry.TriangleIndices, after.TriangleIndices);
+        Assert.Equal(Bin(geometryOnly), Bin(copy));
+        Assert.Equal(before.PreviewParts[0], after.PreviewParts[0]);
+        Assert.Equal(before.PreviewColorRuns[0], after.PreviewColorRuns[0]);
+        Assert.Equal(selected with { MaterialIndex = 1 }, after.PreviewParts[1]);
+        Assert.Equal(0x0000ff, after.PreviewColorRuns[1].Rgb);
+
+        Assert.Throws<InvalidDataException>(() => LocalGlbMaterialCopy.ReviewTransformed(source,
+            selected with { NodeIndex = 5 }, new(0, 0, 1), edit, default));
+        Assert.Throws<InvalidDataException>(() => LocalGlbMaterialCopy.ReviewTransformed(source,
+            selected, new(0, 0, 1), edit with { Yaw = 0, Scale = LocalGlbScalePercent.Uniform(100) }, default));
+        Assert.Throws<InvalidDataException>(() => LocalGlbMaterialCopy.ReviewTransformed(
+            new byte[LocalGlbOrientation.MaximumSourceBytes + 1], selected, new(0, 0, 1), edit, default));
+        Assert.Throws<OperationCanceledException>(() => LocalGlbMaterialCopy.ReviewTransformed(
+            source, selected, new(0, 0, 1), edit, new(true)));
+        Assert.Equal(original, source);
+
+        static byte[] Bin(byte[] bytes) =>
+            bytes.AsSpan(20 + (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12))).ToArray();
+    }
+
     private static byte[] MakeGlb(string scenes, string nodes, string meshes)
     {
         byte[] json = Encoding.UTF8.GetBytes($$"""

@@ -24,7 +24,8 @@ public sealed class GlbUnappliedAnglesWiringTests
         Assert.Contains("bool HasChanges() => !HasUnappliedAngles()", view);
         Assert.Contains("|| !TryExactAxisSizes(out LocalGlbAxisSizes? exactSizes) || !HasChanges()) return;", view);
         Assert.Contains("eligible && !busy && !HasUnappliedAngles()", view);
-        Assert.Contains("enabled && !HasUnappliedAngles() && SelectedColorPart()", view);
+        Assert.Contains("(!include || HasChanges())", view);
+        Assert.Contains("(!include || (!HasUnappliedAngles() && CaptureDraft() == geometryDraft))", view);
         Assert.Contains("closed || busy || HasUnappliedAngles() || !StillHere()", view);
     }
 
@@ -38,6 +39,26 @@ public sealed class GlbUnappliedAnglesWiringTests
         Assert.Contains("finally { resettingModel = false; }\n                Invalidate();", apply.Replace("\r\n", "\n"));
         Assert.Contains("&& (HasUnappliedAngles() || reviewed != CaptureDraft());", view);
         Assert.Contains("|| lastReviewedDraft is not { } settings || !CanRestoreDraft()) return;", view);
+    }
+
+    [Fact]
+    public void Combined_color_review_requires_live_original_selection_and_the_same_geometry_at_save()
+    {
+        string view = ReadView();
+        int start = view.IndexOf("colorReview.Click += async", StringComparison.Ordinal);
+        int end = view.IndexOf("string ScaleLabel", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string review = view[start..end];
+        Assert.Contains("bool include = includeTransform.IsChecked == true;", review);
+        Assert.Contains("|| !TryExactAxisSizes(out var exactSizes)) return;", review);
+        Assert.Contains("requestedReview == reviewVersion && SelectedColorPart() == part", review);
+        Assert.Contains("(!include || (!HasUnappliedAngles() && CaptureDraft() == geometryDraft))", review);
+        Assert.Contains("LocalGlbMaterialCopy.ReviewTransformed(source, part, color, edit, editToken)", review);
+        Assert.Contains("LocalGlbMaterialCopy.Review(source, part, color, editToken)", review);
+        Assert.Contains("if (closed || !StillHere() || !InputsMatch() || !session.CanSaveGlbCopy(owner)) return;", review);
+        Assert.Contains("matchesReview = InputsMatch;", review);
+        Assert.DoesNotContain("SaveTransformedGlbCopyAsync", review);
+        Assert.Contains("bool ReviewStillOwned() => StillHere() && matchesReview?.Invoke() == true", view);
     }
 
     private static string ReadView()

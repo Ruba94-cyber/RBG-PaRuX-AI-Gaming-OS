@@ -259,11 +259,18 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(colorChoice, "Chat_GLB_OriginalPart_NewColor");
             var colorReview = new Button { Content = T("Review color-only copy", "Verifica copia con solo il nuovo colore"),
                 Visibility = Visibility.Collapsed, IsEnabled = false };
+            var includeTransform = new CheckBox
+            {
+                Content = T("Include the current model transform", "Includi la trasformazione attuale del modello"),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(includeTransform, "Chat_GLB_OriginalPart_IncludeTransform");
             var colorHelp = new TextBlock { TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(colorReview, "Chat_GLB_OriginalPart_ReviewColor");
             if (partChoice is not null)
             {
                 content.Children.Add(colorChoice);
+                content.Children.Add(includeTransform);
                 content.Children.Add(colorReview);
                 content.Children.Add(colorHelp);
             }
@@ -561,8 +568,14 @@ public sealed partial class ChatView
             void UpdateColorControls()
             {
                 bool eligible = SelectedColorPart() is not null;
-                colorChoice.Visibility = colorReview.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
-                colorReview.IsEnabled = eligible && !busy && !HasUnappliedAngles()
+                colorChoice.Visibility = includeTransform.Visibility = colorReview.Visibility =
+                    eligible ? Visibility.Visible : Visibility.Collapsed;
+                includeTransform.IsEnabled = eligible && !busy;
+                bool include = includeTransform.IsChecked == true;
+                colorReview.Content = include
+                    ? T("Review transformed and recolored copy", "Verifica copia trasformata e ricolorata")
+                    : T("Review color-only copy", "Verifica copia con solo il nuovo colore");
+                colorReview.IsEnabled = eligible && !busy && !HasUnappliedAngles() && (!include || HasChanges())
                     && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
             }
 
@@ -575,14 +588,28 @@ public sealed partial class ChatView
 
             if (partChoice is not null) partChoice.SelectionChanged += (_, _) => ColorInputsChanged();
             colorChoice.SelectionChanged += (_, _) => ColorInputsChanged();
+            includeTransform.Checked += (_, _) => ColorInputsChanged();
+            includeTransform.Unchecked += (_, _) => ColorInputsChanged();
             colorReview.Click += async (_, _) =>
             {
                 if (closed || busy || HasUnappliedAngles() || !StillHere() || !session.CanSaveGlbCopy(owner)
                     || SelectedColorPart() is not { } part
                     || !LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out var color)) return;
+                bool include = includeTransform.IsChecked == true;
+                GlbEditDraft geometryDraft = CaptureDraft();
+                LocalGlbMaterialCopy.GeometryEdit? geometry = null;
+                if (include)
+                {
+                    if (!HasChanges() || !TryOffset(out var offset) || !TryTarget(out var target)
+                        || !TryExactAxisSizes(out var exactSizes)) return;
+                    geometry = new((int)yaw.Value, (int)pitch.Value, (int)roll.Value, ReadScale(),
+                        ground.IsChecked == true, offset, KeepGroundXZ(), UsesBoundsPivot(), target, CentersXZ(), exactSizes);
+                }
                 Invalidate();
                 long requestedReview = reviewVersion;
                 bool InputsMatch() => requestedReview == reviewVersion && SelectedColorPart() == part
+                    && (includeTransform.IsChecked == true) == include
+                    && (!include || (!HasUnappliedAngles() && CaptureDraft() == geometryDraft))
                     && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out var current) && current == color;
                 busy = true;
                 SetEditControlsEnabled(false);
@@ -590,7 +617,9 @@ public sealed partial class ChatView
                 UpdateColorControls();
                 try
                 {
-                    var candidate = await Task.Run(() => LocalGlbMaterialCopy.Review(source, part, color, editToken), editToken);
+                    var candidate = await Task.Run(() => geometry is { } edit
+                        ? LocalGlbMaterialCopy.ReviewTransformed(source, part, color, edit, editToken)
+                        : LocalGlbMaterialCopy.Review(source, part, color, editToken), editToken);
                     if (closed || !StillHere() || !InputsMatch() || !session.CanSaveGlbCopy(owner)) return;
                     var next = LocalGlbPreviewPanel.CreateInteractive(candidate.View, T, "Chat_GLB_Local",
                         comparisonOriginal: original, initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere);
@@ -600,7 +629,14 @@ public sealed partial class ChatView
                     revised = candidate.Bytes;
                     matchesReview = InputsMatch;
                     dialog.IsPrimaryButtonEnabled = true;
-                    colorHelp.Text = T($"Material index {part.MaterialIndex}, linear RGBA: {candidate.Original} → {color}. Geometry changes are not included. Wire colors are accents, not a textured render.",
+                    if (include)
+                    {
+                        lastReviewedDraft = geometryDraft;
+                        var bounds = LocalGlbPreview.ModelBoundsMetres(candidate.View);
+                        colorHelp.Text = T($"The reviewed copy includes the model transform and the new color for this part. Verified bounds (X × Y × Z): {bounds.X:G4} × {bounds.Y:G4} × {bounds.Z:G4} m. Wire colors are accents, not a textured render.",
+                            $"La copia verificata include la trasformazione del modello e il nuovo colore di questa parte. Ingombro verificato (X × Y × Z): {bounds.X:G4} × {bounds.Y:G4} × {bounds.Z:G4} m. I colori dei contorni sono indicativi, non una resa con texture.");
+                    }
+                    else colorHelp.Text = T($"Material index {part.MaterialIndex}, linear RGBA: {candidate.Original} → {color}. Geometry changes are not included. Wire colors are accents, not a textured render.",
                         $"Indice materiale {part.MaterialIndex}, RGBA lineare: {candidate.Original} → {color}. Nessuna modifica alla geometria. I colori dei contorni sono indicativi, non una resa con texture.");
                 }
                 catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
@@ -723,8 +759,7 @@ public sealed partial class ChatView
             {
                 if (partChoice is not null) partChoice.IsEnabled = enabled;
                 colorChoice.IsEnabled = enabled;
-                colorReview.IsEnabled = enabled && !HasUnappliedAngles() && SelectedColorPart() is not null
-                    && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
+                UpdateColorControls();
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 restoreDraft.IsEnabled = enabled && CanRestoreDraft();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;

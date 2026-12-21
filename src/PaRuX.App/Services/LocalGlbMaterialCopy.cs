@@ -24,6 +24,34 @@ internal static class LocalGlbMaterialCopy
         public override string ToString() => FormattableString.Invariant($"[{Red:R}, {Green:R}, {Blue:R}, 1]");
     }
 
+    internal readonly record struct GeometryEdit(int Yaw, int Pitch, int Roll, LocalGlbScalePercent Scale,
+        bool Ground, LocalGlbOffset Offset, bool KeepGroundXZ, bool BoundsPivot, LocalGlbTargetSize? Target,
+        bool CenterXZ, LocalGlbAxisSizes? ExactSizes);
+
+    internal static (byte[] Bytes, PrintableStlViewport View, Color Original) ReviewTransformed(
+        byte[] source, GlbPreviewPart selected, Color color, GeometryEdit edit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (source.Length > LocalGlbOrientation.MaximumSourceBytes || !color.IsUnitColor
+            || selected.NodeIndex is null || selected.MaterialIndex is null) throw Invalid();
+
+        // The original selection is structural. Do not recover a similarly
+        // named or positioned part if the transformed copy cannot resolve it.
+        (var beforeIndex, _) = RequirePart(LocalGlbPreview.ReadMesh(source, inspectParts: true), selected);
+        byte[] transformed = LocalGlbOrientation.TransformCopy(source, edit.Yaw, edit.Pitch, edit.Scale,
+            edit.Roll, ct, edit.Ground, edit.Offset, out _, keepGroundXZ: edit.KeepGroundXZ,
+            useBoundsPivot: edit.BoundsPivot, targetSize: edit.Target, centerXZ: edit.CenterXZ,
+            exactAxisSizes: edit.ExactSizes);
+        ct.ThrowIfCancellationRequested();
+        var after = LocalGlbPreview.ReadMesh(transformed, inspectParts: true);
+        if ((uint)beforeIndex >= (uint)after.PreviewParts.Length || after.PreviewParts[beforeIndex] != selected)
+            throw Invalid();
+
+        // Review decodes again and proves recoloring leaves the transformed
+        // positions, normals, indices and BIN unchanged, including siblings.
+        return Review(transformed, selected, color, ct);
+    }
+
     internal static (byte[] Bytes, PrintableStlViewport View, Color Original) Review(
         byte[] source, GlbPreviewPart selected, Color color, CancellationToken ct)
     {
@@ -185,12 +213,17 @@ internal static class LocalGlbMaterialCopy
     private static (int Index, int FirstTriangle) RequirePart(GlbMeshData mesh, GlbPreviewPart selected)
     {
         int first = 0;
+        (int Index, int FirstTriangle)? found = null;
         for (int i = 0; i < mesh.PreviewParts.Length; i++)
         {
-            if (mesh.PreviewParts[i] == selected) return (i, first);
+            if (mesh.PreviewParts[i] == selected)
+            {
+                if (found.HasValue) throw Invalid();
+                found = (i, first);
+            }
             first += mesh.PreviewParts[i].TriangleCount;
         }
-        throw Invalid();
+        return found ?? throw Invalid();
     }
 
     private static bool ColorRunsMatch(GlbMeshData before, GlbMeshData after, int firstTriangle, int triangleCount)
