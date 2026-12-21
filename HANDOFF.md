@@ -1,3 +1,9 @@
+## 2026-12-21 — Require uninterrupted idle from the first matched media interval
+
+The exact current matched media/assistant/Gaming cycle reuses existing event-driven drain and atomic interval admission from the beginning, so short foreground work cannot escape two instantaneous observations. Unproved/explicit paths preserve the legacy bounded fallback, and retired or replaced identities still refuse using the original strict admission paths. Source-linked actual coordinator and service 130/130 versus 129/130 exact baseline with reproduced early cache/assistant calls. Native Windows/GPU/recovered VRAM/actual runtimes and games NOT RUN.
+
+Integration parent 7a048c4c.
+
 ## 2026-12-21 — Save a separate excerpt from the current storyboard scene
 
 The scoped current ordinary story-only action cuts one verified interval from the reviewed held MP4, verifies bounded complete output plus audio/dimensions/duration, and publishes create-only to the explicitly selected folder under the exact unchanged local conversation reservation. Original/story/history/network and sync remain untouched; retired or replaced cases refuse and discard only owned staging. Focused linked logic 29/29, actual extracted UI dispatch 9/9 vs prior 8/9, and extracted publication callback 6/6 in disposable controls. Five sources parse. Wider inherited class 44/47 with the same three prior failures; Windows file/codec/actual WinUI and renderer NOT RUN.

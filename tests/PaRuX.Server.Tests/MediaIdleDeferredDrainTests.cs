@@ -13,7 +13,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig { AssistantExits = assistantExits };
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
         rig.AssertNoCleanup();
         await text.DisposeAsync();
@@ -36,7 +35,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig();
         await using var first = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         await first.DisposeAsync();
         var interrupted = await rig.NextDelayAsync();
 
@@ -58,7 +56,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig();
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         Task<MediaExecutionCoordinator.Lease> waiting = rig.Coordinator.AcquireAsync("untracked-runtime-writer", rig.TestTimeout).AsTask();
         Assert.Equal(1, rig.Coordinator.Snapshot().Waiting);
         Assert.False(rig.Delays.Reader.TryRead(out _));
@@ -86,7 +83,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig();
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         if (beforeDrain) rig.Owned = false;
         await text.DisposeAsync();
         if (!beforeDrain)
@@ -109,7 +105,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig();
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         if (afterDrain)
         {
             await text.DisposeAsync();
@@ -128,7 +123,6 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig();
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync();
         Task old = rig.Service.WhenIdleForTests();
         var queued = rig.Coordinator.AcquireAsync("media:video", rig.TestTimeout).AsTask();
         await text.DisposeAsync();
@@ -147,11 +141,52 @@ public sealed class MediaIdleDeferredDrainTests
     {
         using var rig = new Rig { Owned = false };
         await using var text = await rig.StartBlockedCycleAsync();
-        await rig.PassOriginalWindowAsync(expectDeferred: false);
+        await rig.PassBoundedFallbackWindowAsync();
         await rig.SettledAsync();
         Assert.Equal("gpu-busy", rig.Service.Snapshot().NotAttemptedReason);
         Assert.False(rig.Deferred.Task.IsCompleted);
         rig.AssertNoCleanup();
+    }
+
+    [Fact]
+    public async Task Brief_foreground_work_before_first_expiry_restarts_the_full_idle_window()
+    {
+        using var rig = new Rig();
+        await using (await rig.Coordinator.AcquireAsync("media:image", rig.TestTimeout)) { }
+        var original = await rig.NextDelayAsync();
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, original.Duration);
+
+        // Complete the reader before allowing the first timer callback to
+        // finish. A purely instantaneous drain check cannot see this use.
+        await using (await rig.Coordinator.AcquireTextAsync("brief-foreground", rig.TestTimeout)) { }
+        original.Elapsed.TrySetResult();
+        Task<ManualDelay> next = rig.NextDelayAsync().AsTask();
+        Task winner = await Task.WhenAny(next, rig.SettledAsync()).WaitAsync(rig.TestTimeout);
+        Assert.True(ReferenceEquals(next, winner),
+            $"Cleanup settled without a fresh idle window (cache={rig.FreeCalls}; assistant={rig.AssistantCalls}).");
+        var renewed = await next;
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, renewed.Duration);
+        rig.AssertNoCleanup();
+        renewed.Elapsed.TrySetResult();
+        await rig.SettledAsync();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.False(rig.Delays.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task Uninterrupted_first_quiet_window_releases_once_without_a_second_timer()
+    {
+        using var rig = new Rig();
+        await using (await rig.Coordinator.AcquireAsync("media:image", rig.TestTimeout)) { }
+        var first = await rig.NextDelayAsync();
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, first.Duration);
+        rig.AssertNoCleanup();
+        first.Elapsed.TrySetResult();
+        await rig.SettledAsync();
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.False(rig.Delays.Reader.TryRead(out _));
     }
 
     private sealed class ManualDelay
@@ -215,10 +250,14 @@ public sealed class MediaIdleDeferredDrainTests
         public async Task<MediaExecutionCoordinator.Lease> StartBlockedCycleAsync()
         {
             await using (await Coordinator.AcquireAsync("media:image", TestTimeout)) { }
-            return await Coordinator.AcquireTextAsync("long-foreground", TestTimeout);
+            ManualDelay? first = Owned ? await NextDelayAsync() : null;
+            var text = await Coordinator.AcquireTextAsync("long-foreground", TestTimeout);
+            if (first is not null)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.Completion.WaitAsync(TestTimeout));
+            return text;
         }
 
-        public async Task PassOriginalWindowAsync(bool expectDeferred = true)
+        public async Task PassBoundedFallbackWindowAsync()
         {
             var first = await NextDelayAsync();
             Assert.Equal(MediaIdleReleaseService.IdleExpiry, first.Duration);
@@ -229,8 +268,7 @@ public sealed class MediaIdleDeferredDrainTests
                 Assert.Equal(MediaIdleReleaseService.BusyRetryDelay, retry.Duration);
                 retry.Elapsed.TrySetResult();
             }
-            if (expectDeferred)
-                Assert.Same(Deferred.Task, await Task.WhenAny(Deferred.Task, Service.WhenIdleForTests()).WaitAsync(TestTimeout));
+
         }
 
         public ValueTask<ManualDelay> NextDelayAsync() => Delays.Reader.ReadAsync(TestTimeout);

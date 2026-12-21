@@ -354,40 +354,51 @@ public sealed class MediaIdleReleaseService
 
         try
         {
-            if (!await WaitBeforeFurtherWork(_hooks.IdleExpiry, null).ConfigureAwait(false)) return;
-            // Idle eviction must never join the writer-priority generation queue. Retry only
-            // busy admission, not a release that already ran and returned an unconfirmed result.
             MediaExecutionCoordinator.Lease? acquired;
-            bool deferred = false;
-            for (int attempt = 0; ; attempt++)
+            bool quietAdmission = false;
+            if (matchedMediaCycle && epochRetired is not null && assistantDrainScope?.Invoke() == true
+                && _hooks.WaitForDrain is { } observeDrain)
             {
-                if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
-                    return;
-
-                var admission = _hooks.TryAcquireLease(endedTransition);
-                acquired = admission.Lease;
-                if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired && acquired is not null)
-                    break;
-                if (PublishDrainRefusal(admission.Outcome)) return;
-                if (attempt == BusyRetryCount)
+                // Starting with a sleep and testing only instantaneous admission
+                // misses foreground work that both starts and ends in that sleep.
+                // Reuse the same exact drain stamp as for the renewed interval.
+                acquired = await AcquireAfterQuietIntervalAsync(observeDrain).ConfigureAwait(false);
+                if (acquired is null) return;
+                quietAdmission = true;
+            }
+            else
+            {
+                if (!await WaitBeforeFurtherWork(_hooks.IdleExpiry, null).ConfigureAwait(false)) return;
+                // Keep the existing bounded admission for unmatched, explicit-
+                // start or otherwise unproved cycles. Never join the writer queue.
+                for (int attempt = 0; ; attempt++)
                 {
-                    if (!matchedMediaCycle || epochRetired is null || assistantDrainScope?.Invoke() != true
-                        || _hooks.WaitForDrain is not { } waitForDrain)
-                    {
-                        Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.",
-                            notAttemptedReason: "gpu-busy");
+                    if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
                         return;
+
+                    var admission = _hooks.TryAcquireLease(endedTransition);
+                    acquired = admission.Lease;
+                    if (admission.Outcome == MediaExecutionCoordinator.IdleReleaseAdmission.Acquired && acquired is not null)
+                        break;
+                    if (PublishDrainRefusal(admission.Outcome)) return;
+                    if (attempt == BusyRetryCount)
+                    {
+                        if (!matchedMediaCycle || epochRetired is null || assistantDrainScope?.Invoke() != true
+                            || _hooks.WaitForDrain is not { } waitForDrain)
+                        {
+                            Publish(timer, "not-released", "Other GPU work did not become idle; no media release was attempted.",
+                                notAttemptedReason: "gpu-busy");
+                            return;
+                        }
+
+                        acquired = await AcquireAfterQuietIntervalAsync(waitForDrain).ConfigureAwait(false);
+                        if (acquired is null) return;
+                        quietAdmission = true;
+                        break;
                     }
 
-                    // One deferred episode for the exact media cycle. No capacity
-                    // is held until an uninterrupted full interval finally admits it.
-                    acquired = await AcquireAfterDeferredIdleAsync(waitForDrain).ConfigureAwait(false);
-                    if (acquired is null) return;
-                    deferred = true;
-                    break;
+                    if (!await WaitBeforeFurtherWork(BusyRetryDelay, null).ConfigureAwait(false)) return;
                 }
-
-                if (!await WaitBeforeFurtherWork(BusyRetryDelay, null).ConfigureAwait(false)) return;
             }
 
             bool freed = false;
@@ -400,13 +411,13 @@ public sealed class MediaIdleReleaseService
                 if (!CanContinue("Gaming Mode interrupted this idle cycle; the timer did not attempt release.", null))
                     return;
 
-                if (deferred && assistantDrainScope?.Invoke() != true)
+                if (quietAdmission && assistantDrainScope?.Invoke() != true)
                 {
-                    Publish(timer, "not-released", "The exact media assistant changed before the deferred release.",
+                    Publish(timer, "not-released", "The exact media assistant changed before the quiet-interval release.",
                         notAttemptedReason: "runtime-replaced");
                     return;
                 }
-                try { freed = await _hooks.Free(timer.Token, deferred ? assistantScope : actionScope).ConfigureAwait(false); }
+                try { freed = await _hooks.Free(timer.Token, quietAdmission ? assistantScope : actionScope).ConfigureAwait(false); }
                 catch (Exception ex) when (IsStepFailure(ex, timer.Token))
                 { freeError = ex.GetType().Name; }
 
@@ -459,26 +470,26 @@ public sealed class MediaIdleReleaseService
                 return true;
             }
 
-            bool CanContinueDeferred()
+            bool CanContinueQuietWindow()
             {
                 if (!CanContinue(GamingInterruptedObservation, null)) return false;
                 if (assistantDrainScope?.Invoke() == true) return true;
-                Publish(timer, "not-released", "The exact media assistant changed before the deferred release.",
+                Publish(timer, "not-released", "The exact media assistant changed before the quiet-interval release.",
                     notAttemptedReason: "runtime-replaced");
                 return false;
             }
 
-            async Task<MediaExecutionCoordinator.Lease?> AcquireAfterDeferredIdleAsync(
+            async Task<MediaExecutionCoordinator.Lease?> AcquireAfterQuietIntervalAsync(
                 Func<long, CancellationToken, Task<MediaExecutionCoordinator.IdleReleaseDrain>> waitForDrain)
             {
                 using var episode = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, gamingCancellation);
                 try
                 {
-                    while (CanContinueDeferred())
+                    while (CanContinueQuietWindow())
                     {
                         var observation = await waitForDrain(endedTransition, episode.Token).ConfigureAwait(false);
                         if (!CanContinue(GamingInterruptedObservation, null) || PublishDrainRefusal(observation.Refusal)
-                            || !CanContinueDeferred())
+                            || !CanContinueQuietWindow())
                             return null;
                         if (observation.Activity is not { } activity || observation.AdmitAfterQuietInterval is not { } admit)
                             return null;
@@ -496,7 +507,7 @@ public sealed class MediaIdleReleaseService
                             continue;
                         }
                         await quietDelay.ConfigureAwait(false);
-                        if (!CanContinueDeferred()) return null;
+                        if (!CanContinueQuietWindow()) return null;
 
                         // Activity may have won just after the delay woke. The exact
                         // coordinator generation is still checked atomically here.
