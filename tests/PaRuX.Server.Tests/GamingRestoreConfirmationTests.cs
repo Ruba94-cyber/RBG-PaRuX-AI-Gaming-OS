@@ -203,7 +203,13 @@ public sealed class GamingRestoreConfirmationTests
                 runtimeHealthCheck: _ => Task.FromResult(true),
                 restoreRuntimeToReady: _ => Task.CompletedTask)
             {
-                EndGamingForTests = _ => { ends++; File.Delete(marker); return Task.FromResult(true); }
+                EndGamingForTests = _ =>
+                {
+                    ends++;
+                    File.Delete(marker);
+                    // This scenario removes the marker but refuses its first stop acknowledgement.
+                    return Task.FromResult(late != "prior-stop-removed-marker" || ends > 1);
+                }
             };
             orchestrator.ReconcileWithPersistedRuntimeState();
             long version = (manual ? orchestrator.ActiveManualGameSessionVersion : orchestrator.ActivePlayniteGameSessionVersion)!.Value;

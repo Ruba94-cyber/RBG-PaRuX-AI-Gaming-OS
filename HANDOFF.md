@@ -1,3 +1,9 @@
+## 2026-12-21 — Restore the intended first-stop refusal in the inherited Gaming fixture
+
+The inherited prior-stop-removed-marker case now actually reports the first required refusal after marker deletion and retains the existing no-repeat provider and confirmed retry assertions. The exact prior and current production replay both pass the same eleven tests after this fixture-only correction. Native no new results.
+
+Integration parent 14c21960.
+
 ## 2026-12-21 — Keep the existing Diffusers resident benchmark explicitly image-only
 
 The private embedded Diffusers image worker and host now require a matching text-to-image PNG protocol at ready, request and terminal boundaries. Ambiguous, mismatched, legacy or cross-workload frames do not certify its result. The existing benchmark lease, verified model scope and routing are unchanged. Replayed 58 actual managed cases and consumed typed readiness and terminal output from the actual embedded Python under inert library fixtures with a tiny synthetic PNG. An image dialect does not qualify a video worker. Native Windows, CUDA, renderer and resident video: NOT RUN.
