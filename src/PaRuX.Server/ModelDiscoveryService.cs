@@ -307,6 +307,14 @@ internal sealed class ModelDiscoveryService
                 // cannot be kept as a successful broad observation on the recovered clock.
                 DateTime? previousBroad = NotInFuture(CandidateTrendingShortlist.ReadBroadObservation(current), now);
                 DateTime? previousCapacityLimit = NotInFuture(current.CapacityLimitedBroadRefreshUtc, now);
+                DateTime? retainedConfirmedTrending = previousBroad is not null
+                    ? ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(current, now) : null;
+                bool confirmedTrendingThisBroad = bounded is { CapacityLimited: false }
+                    && !unavailableCohorts.Contains("trending")
+                    && incompleteRepositoryCohorts is { } details && !details.Contains("trending", StringComparer.Ordinal)
+                    && nextCandidates.Values.Any(row => row is { Disposition: "active", TrendingFeedPosition: > 0 }
+                        && row.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal)
+                        && ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(row, now));
                 var updated = new ModelDiscoveryCatalog
                 {
                     Candidates = nextCandidates.Values.OrderBy(value => value.Key, StringComparer.Ordinal).ToList(),
@@ -314,6 +322,7 @@ internal sealed class ModelDiscoveryService
                     LastSuccessUtc = now,
                     LastBroadSuccessUtc = explicitRepositoryIds is null
                         ? now : previousBroad,
+                    LastConfirmedBoundedTrendingUtc = confirmedTrendingThisBroad ? now : retainedConfirmedTrending,
                     UnavailableBroadCohorts = explicitRepositoryIds is null
                         ? bounded is null ? null : unavailableCohorts.Order(StringComparer.Ordinal).ToList()
                         : previousBroad is not null ? current.UnavailableBroadCohorts : null,

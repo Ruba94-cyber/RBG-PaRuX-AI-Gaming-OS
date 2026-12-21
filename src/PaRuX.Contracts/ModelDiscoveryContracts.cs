@@ -62,6 +62,10 @@ public sealed class ModelDiscoveryCatalog
     /// <summary>Successful broad-cohort observation; exact repository lookups never renew it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? LastBroadSuccessUtc { get; set; }
+    /// <summary>Historical date of a positively observed bounded Standard Trending feed with no known
+    /// Trending gaps or catalog clipping. Never a current shortlist, eligibility, or freshness receipt.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? LastConfirmedBoundedTrendingUtc { get; set; }
     /// <summary>Unavailable feeds in the exact stored broad observation. Null means its breadth
     /// was not recorded; an empty list means no configured feed was wholly unavailable.
     /// This does not attest individual repository details or capacity.</summary>

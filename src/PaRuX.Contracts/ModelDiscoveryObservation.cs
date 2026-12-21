@@ -18,6 +18,25 @@ public static class ModelDiscoveryObservation
         && labels.Distinct(StringComparer.Ordinal).Count() == labels.Count
         && labels.All(label => IsKnownBroadCohort(label) && original.Contains(label, StringComparer.Ordinal));
 
+    /// <summary>Read the independent historic witness without substituting a broad, exact or scheduled check.</summary>
+    public static DateTime? HistoricalConfirmedBoundedTrending(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
+    {
+        if (nowUtc.Kind != DateTimeKind.Utc ||
+            catalog is not { SchemaVersion: 1, LastConfirmedBoundedTrendingUtc: { Kind: DateTimeKind.Utc } confirmed,
+                LastBroadSuccessUtc: { Kind: DateTimeKind.Utc } broad,
+                LastSuccessUtc: { Kind: DateTimeKind.Utc } success } ||
+            confirmed <= DateTime.UnixEpoch || confirmed > broad || broad > success || success > nowUtc)
+            return null;
+
+        // A manifest cannot claim the exact same broad observation both covered Trending and
+        // recorded a gap/limit. An earlier confirmed stamp can coexist with a later incomplete one.
+        if (confirmed == broad && (catalog.UnavailableBroadCohorts is null
+            || catalog.IncompleteBroadRepositoryCohorts is null || !IsUsableTrendingBreadth(catalog)
+            || catalog.CapacityLimitedBroadRefreshUtc == broad))
+            return null;
+        return confirmed;
+    }
+
     public static DateTime? CurrentBroadObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
     {
         // Rank and membership accept only the explicit broad-observation stamp. An exact lookup

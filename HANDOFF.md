@@ -1,3 +1,9 @@
+## 2026-12-21 — Distinguish the last confirmed Trending sample from a newer partial or targeted check
+
+Only a bounded official-provider broad observation with a positive pinned Standard Trending result and no known Trending gap or local clipping renews the independent historical date. Incomplete, failed, targeted, offline and revoked-epoch reads do not borrow newer dates; legacy, contradictory and future observations fail closed. Model Hub clearly labels the historical scope and shows current authorized full-refresh guidance only when needed. No new publisher request, data source, model activation, ranking or eligibility change. 118 actual linked Core, publisher-parser/inert HTTP/catalogue and App presenter checks passed (16 new); two App files parsed. Live Hugging Face, real models, native WinUI and Windows acceptance: NOT RUN.
+
+Integration parent 5cccf631.
+
 ## 2026-12-21 — Cancel only the reviewed whole-index re-embedding generation
 
 The existing Settings cancellation workflow now requires the same already-running socket-attested Core, exact visible category/launch and an owner-reviewed active re-embedding generation. The separate reviewed command rechecks it inside the existing lock before applying the existing stop and automatic-retry suppression effects. Changed, duplicate, retired or legacy-unconfirmed attempts never fall back or wake Core. A current empty no-store acknowledgment does not certify completion; the passive plan remains authoritative. Genuine semantic Core/Contracts/Intelligence plus 48 actual SQLite/TestServer/transport/regression and 12 extracted inert Settings tests passed. Native WinUI, OS socket attestation and Windows execution: NOT RUN.

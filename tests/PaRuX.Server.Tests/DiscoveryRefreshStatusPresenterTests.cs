@@ -13,6 +13,69 @@ namespace PaRuX.Server.Tests
         private static readonly DateTime BaseTimeUtc = new(2026, 10, 21, 14, 0, 0, DateTimeKind.Utc);
 
         [Theory]
+        [InlineData("older", true, true)]
+        [InlineData("older", false, true)]
+        [InlineData("matching", true, true)]
+        [InlineData("matching-partial", true, false)]
+        [InlineData("matching-clipped", true, false)]
+        [InlineData("matching-untyped", true, false)]
+        [InlineData("missing-legacy", true, false)]
+        [InlineData("future-schema", true, false)]
+        [InlineData("rollback", false, false)]
+        [InlineData("future", false, false)]
+        [InlineData("unspecified", false, false)]
+        public void Historical_trending_line_never_borrows_a_newer_broad_or_exact_observation(
+            string scenario, bool canRefresh, bool confirmed)
+        {
+            DateTime historical = BaseTimeUtc.AddHours(-2);
+            DateTime broad = scenario.StartsWith("matching", StringComparison.Ordinal) ? historical : BaseTimeUtc.AddHours(-1);
+            var cat = new ModelDiscoveryCatalog
+            {
+                LastSuccessUtc = scenario == "rollback" ? BaseTimeUtc.AddMinutes(1) : BaseTimeUtc.AddMinutes(-5),
+                LastBroadSuccessUtc = broad,
+                LastConfirmedBoundedTrendingUtc = scenario switch
+                {
+                    "missing-legacy" => null,
+                    "future" => BaseTimeUtc.AddMinutes(1),
+                    "unspecified" => DateTime.SpecifyKind(historical, DateTimeKind.Unspecified),
+                    _ => historical
+                },
+                SchemaVersion = scenario == "future-schema" ? 2 : 1,
+                UnavailableBroadCohorts = scenario == "matching-untyped" ? null : [],
+                IncompleteBroadRepositoryCohorts = scenario is "matching-partial" or "older" ? ["trending"] : [],
+                CapacityLimitedBroadRefreshUtc = scenario == "matching-clipped" ? broad : null
+            };
+            string shown = Assert.IsType<string>(DiscoveryRefreshStatusPresenter.HistoricalTrendingLine(
+                cat, canRefresh, false, BaseTimeUtc));
+            string italian = Assert.IsType<string>(DiscoveryRefreshStatusPresenter.HistoricalTrendingLine(
+                cat, canRefresh, true, BaseTimeUtc));
+            Assert.StartsWith(confirmed ? "Last confirmed bounded Trending check: 2026-10-21 12:00:00 UTC."
+                : "No confirmed bounded Trending check is available.", shown);
+            Assert.Contains("does not verify which models are current", shown);
+            Assert.Equal(canRefresh && scenario != "matching",
+                shown.Contains("refresh the full catalogue, not a single repository", StringComparison.Ordinal));
+            Assert.Equal(confirmed, italian.Contains("2026-10-21 12:00:00 UTC", StringComparison.Ordinal));
+            Assert.DoesNotContain("2026-10-21 13:", shown);
+        }
+
+        [Fact]
+        public void Historical_trending_line_reads_only_the_admitted_catalogue_and_current_policy_in_the_view()
+        {
+            DirectoryInfo? directory = new(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+                directory = directory.Parent;
+            Assert.NotNull(directory);
+            string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "ModelHubView.cs"));
+            int render = view.IndexOf("private void RenderDiscoveryRefreshStatus()", StringComparison.Ordinal);
+            int next = view.IndexOf("private static async Task<SuggestionFeedStatusDto?>", render, StringComparison.Ordinal);
+            string method = view[render..next];
+            Assert.Contains("HistoricalTrendingLine(_discoveryCatalog,", method);
+            Assert.Contains("canRefresh: _discoveryOnlinePolicyAllowed == true && string.IsNullOrWhiteSpace(pausedReason)", method);
+            Assert.Contains("""presentation.StatusText + "\n" + trending""", method);
+            Assert.DoesNotContain("await ", method);
+        }
+
+        [Theory]
         [InlineData(true, false, "Last checked")]
         [InlineData(false, false, "Online discovery is disabled")]
         [InlineData(true, true, "Candidate catalog refresh could not be confirmed")]

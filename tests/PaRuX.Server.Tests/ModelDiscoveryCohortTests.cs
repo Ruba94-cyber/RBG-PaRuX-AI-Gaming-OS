@@ -879,6 +879,124 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         else Assert.Throws<InvalidDataException>(() => store.Load());
     }
 
+    [Theory]
+    [InlineData("feed-unavailable")]
+    [InlineData("detail-incomplete")]
+    [InlineData("catalog-clipped")]
+    [InlineData("no-pinned-trending")]
+    public async Task Only_a_confirmed_bounded_standard_trending_check_renews_historical_breadth(string gap)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        DateTime now = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        DateTime established = now;
+        string phase = "complete";
+        var completeFeeds = new Dictionary<string, string[]> { ["trendingScore"] = ["org/covered"] };
+        string[] overflow = Enumerable.Range(1, 16).Select(n => $"org/overflow{n}").ToArray();
+        using var internet = new CancellationTokenSource();
+        var handler = new RecordingHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/models")
+            {
+                if (phase == "all-fail") return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                if (phase == "revoked" && request.RequestUri.Query.Contains("sort=trendingScore&", StringComparison.Ordinal))
+                    internet.Cancel();
+                var feeds = completeFeeds;
+                if (phase == "partial")
+                {
+                    if (gap == "feed-unavailable" && request.RequestUri.Query.Contains("sort=trendingScore&", StringComparison.Ordinal))
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    feeds = new() { ["downloads"] = ["org/popular"],
+                        ["trendingScore"] = gap == "detail-incomplete" ? ["org/missing", "org/covered"]
+                            : gap == "catalog-clipped" ? overflow : ["org/covered"] };
+                }
+                return Reply(request, feeds);
+            }
+
+            string repo = path["/api/models/".Length..];
+            if (repo == "org/missing") return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            int files = repo.StartsWith("org/overflow", StringComparison.Ordinal) ? 70 : 1;
+            var siblings = Enumerable.Range(1, files).Select(n =>
+            {
+                string rfilename = $"model-{n}.gguf";
+                return phase == "partial" && gap == "no-pinned-trending" && repo == "org/covered"
+                    ? (object)new { rfilename }
+                    : new { rfilename, size = 1024, lfs = new { size = 1024, sha256 = new string('b', 64) } };
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    id = repo, sha = Revision, @private = false, gated = false, disabled = false,
+                    pipeline_tag = "text-generation", tags = new[] { "gguf" },
+                    cardData = new { license = "apache-2.0" }, siblings
+                }))
+            };
+        });
+        using var http = new HttpClient(handler);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        ModelDiscoveryService Reopen() => new(new HuggingFaceModelDiscoveryProvider(http), new(_directory), () => now)
+            { GroupNoticeRoot = _directory };
+        var service = Reopen();
+        Assert.Null(service.GetCatalog().LastConfirmedBoundedTrendingUtc);
+        Assert.Equal("refreshed", (await service.RefreshAsync(default)).Outcome);
+        Assert.Equal(established, Reopen().GetCatalog().LastConfirmedBoundedTrendingUtc);
+
+        phase = "partial";
+        now = now.AddMinutes(6);
+        Assert.Equal("refreshed", (await Reopen().RefreshAsync(default)).Outcome);
+        var partial = Reopen().GetCatalog();
+        Assert.Equal(now, partial.LastBroadSuccessUtc);
+        Assert.Equal(established, ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(partial, now));
+        if (gap == "catalog-clipped") Assert.Equal(now, partial.CapacityLimitedBroadRefreshUtc);
+        if (gap == "detail-incomplete") Assert.Contains("trending", partial.IncompleteBroadRepositoryCohorts!);
+        if (gap == "feed-unavailable") Assert.Contains("trending", partial.UnavailableBroadCohorts!);
+        Assert.Contains(partial.Candidates, row => row.LastSeenUtc == now && row.Disposition == "active");
+
+        phase = "exact";
+        now = now.AddMinutes(6);
+        int beforeExact = handler.Requests.Count;
+        var exact = new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = ["org/exact"] };
+        Assert.Equal("refreshed", (await Reopen().RefreshExplicitAsync(exact, default)).Outcome);
+        Assert.DoesNotContain(handler.Requests.Skip(beforeExact), item => item.Contains("sort=", StringComparison.Ordinal));
+        var afterExact = Reopen().GetCatalog();
+        Assert.Equal(now, afterExact.LastSuccessUtc);
+        Assert.Equal(partial.LastBroadSuccessUtc, afterExact.LastBroadSuccessUtc);
+        Assert.Equal(established, ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(afterExact, now));
+
+        phase = "all-fail";
+        now = now.AddMinutes(6);
+        Assert.Equal("failed", (await Reopen().RefreshAsync(default)).Outcome);
+        Assert.True(Reopen().GetCatalog().BroadRefreshFailed);
+        Assert.Equal(established, ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(Reopen().GetCatalog(), now));
+
+        phase = "revoked";
+        now = now.AddMinutes(6);
+        string file = Path.Combine(_directory, ModelDiscoveryCatalogStore.FileName);
+        var beforeRevoke = File.ReadAllBytes(file);
+        Assert.NotEqual("refreshed", (await Reopen().RefreshAsync(default, internet.Token)).Outcome);
+        Assert.Equal(beforeRevoke, File.ReadAllBytes(file));
+        Assert.True(internet.IsCancellationRequested);
+
+        using (ModelNetworkPolicy.OverrideForTests(true))
+        {
+            int beforeOffline = handler.Requests.Count;
+            Assert.Equal("offline", (await Reopen().RefreshAsync(default)).Outcome);
+            Assert.Equal(beforeOffline, handler.Requests.Count);
+            Assert.Equal(established, Reopen().GetCatalog().LastConfirmedBoundedTrendingUtc);
+        }
+
+        phase = "complete";
+        now = now.AddMinutes(6);
+        Assert.Equal("refreshed", (await Reopen().RefreshAsync(default)).Outcome);
+        Assert.Equal(now, ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(Reopen().GetCatalog(), now));
+
+        now = established.AddMinutes(-1);
+        Assert.Null(ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(Reopen().GetCatalog(), now));
+        Assert.Equal("refreshed", (await Reopen().RefreshExplicitAsync(exact, default)).Outcome);
+        Assert.Null(store.Load().LastConfirmedBoundedTrendingUtc);
+    }
+
     private static HttpResponseMessage Reply(HttpRequestMessage request, Dictionary<string, string[]> feeds)
     {
         string path = request.RequestUri!.AbsolutePath;

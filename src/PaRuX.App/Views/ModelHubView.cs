@@ -1954,13 +1954,18 @@ namespace PaRuX.Views
                 pausedReason = DiscoveryRefreshStatusPresenter.DefaultPausedReason;
             }
 
+            DateTime observedUtc = DateTime.UtcNow;
             DiscoveryRefreshStatusPresentation presentation = DiscoveryRefreshStatusPresenter.PresentWithOnlinePolicy(
                 _discoveryCatalog,
                 onlinePolicyAllowed: _discoveryOnlinePolicyAllowed,
                 pausedReason: pausedReason,
-                refreshUnconfirmed: _catalogStale);
+                refreshUnconfirmed: _catalogStale,
+                clock: () => observedUtc);
 
-            _discoveryRefreshStatus.Text = presentation.StatusText;
+            string? trending = DiscoveryRefreshStatusPresenter.HistoricalTrendingLine(_discoveryCatalog,
+                canRefresh: _discoveryOnlinePolicyAllowed == true && string.IsNullOrWhiteSpace(pausedReason),
+                italian: StartItalian, nowUtc: observedUtc);
+            _discoveryRefreshStatus.Text = trending is null ? presentation.StatusText : presentation.StatusText + "\n" + trending;
             if (!string.IsNullOrEmpty(presentation.TooltipText))
                 ToolTipService.SetToolTip(_discoveryRefreshStatus, presentation.TooltipText);
             else

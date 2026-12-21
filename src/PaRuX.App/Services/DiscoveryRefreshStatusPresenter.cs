@@ -153,6 +153,29 @@ namespace PaRuX.Services
             return WithBreadthNotices(new DiscoveryRefreshStatusPresentation(label + "; " + details), catalog, now);
         }
 
+        /// <summary>Historical breadth only; never use this line to admit comparisons or starter choices.</summary>
+        internal static string? HistoricalTrendingLine(ModelDiscoveryCatalog? catalog, bool canRefresh,
+            bool italian, DateTime nowUtc)
+        {
+            if (catalog is null) return null;
+            DateTime? confirmed = ModelDiscoveryObservation.HistoricalConfirmedBoundedTrending(catalog, nowUtc);
+            string historical = confirmed is { } date
+                ? (italian ? "Ultima verifica confermata del campione del feed Di tendenza: "
+                    : "Last confirmed bounded Trending check: ")
+                    + date.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC."
+                : (italian ? "Nessuna verifica confermata del campione del feed Di tendenza."
+                    : "No confirmed bounded Trending check is available.");
+            string scope = italian ? " Non dimostra quali modelli siano attuali."
+                : " This does not verify which models are current.";
+            bool needsBroadCheck = confirmed is not { } last || catalog.LastBroadSuccessUtc != last
+                || catalog.BroadRefreshFailed || catalog.LastErrorCode is not null || nowUtc - last > TimeSpan.FromHours(24);
+            string action = canRefresh && needsBroadCheck
+                ? (italian ? " Per ricontrollare il feed, aggiorna il catalogo completo, non un singolo repository."
+                    : " To check the feed again, refresh the full catalogue, not a single repository.")
+                : string.Empty;
+            return historical + scope + action;
+        }
+
         private static DiscoveryRefreshStatusPresentation WithBreadthNotices(
             DiscoveryRefreshStatusPresentation presentation, ModelDiscoveryCatalog? catalog, DateTime now)
         {
