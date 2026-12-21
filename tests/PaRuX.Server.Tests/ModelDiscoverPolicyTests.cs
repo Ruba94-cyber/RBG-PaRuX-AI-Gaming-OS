@@ -1550,6 +1550,57 @@ public sealed class ModelDiscoverPolicyTests
         Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", changed), now.AddSeconds(-1), now));
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("no-ready-runtime", true)]
+    [InlineData("does-not-fit", true)]
+    [InlineData("not-installed", false)]
+    [InlineData("external-source", false)]
+    [InlineData("no-managed-provenance", false)]
+    [InlineData("split", false)]
+    [InlineData("uncensored", false)]
+    [InlineData("suspicious-licence", false)]
+    [InlineData("ignored", false)]
+    [InlineData("ambiguous-metadata", false)]
+    [InlineData("ambiguous-file", false)]
+    [InlineData("changed-file", false)]
+    [InlineData("changed-pin", false)]
+    public void Discover_can_check_the_exact_managed_file_without_starting_or_measuring_a_model(string scenario, bool eligible)
+    {
+        var (entry, model, candidate) = SpeedFixture();
+        DateTime now = model.LastWriteTimeUtc.AddHours(1);
+        model.LastBenchmarkTokensPerSecond = null;
+        model.Provenance!.LicenseMetadataStatus = ModelLicenseMetadataStatus.Declared;
+        model.Provenance.PublisherDeclaredLicense = candidate.DeclaredLicense = "apache-2.0";
+        model.Provenance.MetadataObservedUtc = candidate.LastSeenUtc = now;
+        candidate.PublicUngatedVerified = true;
+        switch (scenario)
+        {
+            case "no-ready-runtime": entry = entry with { BackendStatus = "missing" }; break;
+            case "does-not-fit": entry = entry with { Fit = DiscoverFit.TooBig }; break;
+            case "not-installed": entry = entry with { Installed = false }; break;
+            case "external-source": entry = entry with { SourceKind = "user_managed" }; break;
+            case "no-managed-provenance": model.Provenance = null; break;
+            case "split": model.SplitSet = new(); break;
+            case "uncensored": entry = entry with { Task = DiscoverTask.Uncensored }; break;
+            case "suspicious-licence": candidate.DeclaredLicense = "custom"; break;
+            case "ignored": candidate.IgnoredUtc = now; break;
+            case "changed-file": model.LastWriteTimeUtc = now; break;
+            case "changed-pin": candidate.DeclaredSha256 = new('d', 64); break;
+        }
+        var review = ModelDiscoverPolicy.BindDiscoverInstalledFileCheck(entry,
+            scenario == "ambiguous-file" ? [model, model] : [model],
+            scenario == "ambiguous-metadata" ? [candidate, candidate] : [candidate], now);
+        Assert.Equal(eligible, review is not null);
+        if (review is not null)
+        {
+            Assert.Equal(entry.LocalFile, review.File.LocalFile);
+            Assert.Equal(candidate.DeclaredSha256, review.File.Sha256);
+        }
+        if (scenario is "no-ready-runtime" or "does-not-fit")
+            Assert.Null(ModelDiscoverPolicy.BindVerifiedSpeed(entry, [model], [candidate]));
+    }
+
     private static (DiscoverEntry Entry, ManagedModelInfo Model, ModelDiscoveryCandidate Candidate) SpeedFixture()
     {
         string sha = new('c', 64), revision = new('a', 40);

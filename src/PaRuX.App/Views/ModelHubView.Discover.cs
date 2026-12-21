@@ -758,6 +758,7 @@ namespace PaRuX.Views
 
             var text = new StackPanel { Spacing = 3 };
             foreach (UIElement e in new UIElement[] { v.Title, v.Facts, v.Description, v.Fit, v.Speed, v.CheckSpeed, v.State, v.Fix, v.Bar }) text.Children.Add(e);
+            AttachDiscoverInstalledFileCheck(text, v);
             var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             actions.Children.Add(v.Primary);
             actions.Children.Add(v.Cancel);
@@ -949,6 +950,33 @@ namespace PaRuX.Views
                 && IsCandidatePinnedSourceValid(candidate, target.LocalFile.FileName)) ? target : null;
         }
 
+        private GeneralChatCandidateReview? CurrentDiscoverInstalledFileCheck(DiscoverEntry entry)
+        {
+            if (_catalogStale || CorporateMode.IsActive || _discoveryCatalog is not { } catalog
+                || ModelDiscoverPolicy.BindDiscoverInstalledFileCheck(entry, _managedModels, catalog.Candidates,
+                    DateTime.UtcNow) is not { } review
+                || !catalog.Candidates.Any(candidate => candidate.Key == review.File.CandidateKey
+                    && IsCandidatePinnedSourceValid(candidate, review.File.LocalFile.FileName)))
+                return null;
+            return review;
+        }
+
+        private void AttachDiscoverInstalledFileCheck(StackPanel details, DiscoverCardView card)
+        {
+            DiscoverEntry entry = card.Entry;
+            if (CurrentDiscoverInstalledFileCheck(entry) is not { } review
+                || ReviewedDiscoverInventoryPeer(entry) is not { } peer) return;
+            int generation = _refreshGeneration;
+            object visit = _discoverOnlineVisit;
+            AddInstalledCandidateFileCheck(details, review, peer, "ModelHub_Discover_CheckInstalledFile_",
+                () => _activeTab == ModelHubTab.Discover && ReferenceEquals(visit, _discoverOnlineVisit)
+                    && _discoverCards.TryGetValue(entry.Id, out DiscoverCardView? active)
+                    && ReferenceEquals(active, card),
+                () => !_refreshBusy && _refreshGeneration == generation
+                    && ReviewedDiscoverInventoryPeer(entry) == peer && CurrentDiscoverInstalledFileCheck(entry) == review,
+                () => _discoverSpeedRead is not null);
+        }
+
         private WorkflowQueueIdentity? ReviewedDiscoverInventoryPeer(DiscoverEntry entry) =>
             _discoverReviewedPeers.TryGetValue(entry, out WorkflowQueueIdentity? reviewedPeer)
                 && TryGetShortlistInventoryPeer() == reviewedPeer ? reviewedPeer : null;
@@ -1025,6 +1053,14 @@ namespace PaRuX.Views
                 || !_discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? active)
                 || !ReferenceEquals(active, card))
                 return;
+            if (_candidateLocalFileCheckInFlight)
+            {
+                card.SpeedDisplayScope = null;
+                card.SpeedStatus = T("A local evidence check is already running. Try again when it finishes.",
+                    "È già in corso una verifica locale. Riprova quando è terminata.");
+                UpdateDiscoverSpeed(card);
+                return;
+            }
             card.SpeedDisplayScope = null;
             if (CurrentDiscoverSpeedTarget(card.Entry) != target)
             {

@@ -14,32 +14,39 @@ namespace PaRuX.Views
 
         private void AddReviewedCandidateFileCheck(StackPanel card, GeneralChatCandidateReview review, WorkflowQueueIdentity peer)
         {
+            long scope = _candidateUtilityStateVersion;
+            object visit = _measuredShortlistVisit.Capture();
+            AddInstalledCandidateFileCheck(card, review, peer, "ModelHub_CandidateCheckLocalFile_",
+                () => _isAdvancedMode && scope == _candidateUtilityStateVersion
+                    && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text),
+                () => TryGetShortlistInventoryPeer() == peer && GetCandidateManualChatReview(review.File.CandidateKey) == review);
+        }
+
+        private void AddInstalledCandidateFileCheck(StackPanel card, GeneralChatCandidateReview review, WorkflowQueueIdentity peer,
+            string automationIdPrefix, Func<bool> ownsView, Func<bool> currentReviewedFile, Func<bool>? extraBusy = null)
+        {
             var button = new Button
             {
-                Content = T("Check installed file integrity", "Verifica l’integrità del file installato"),
+                Content = WrappedCardActionLabel(T("Check installed file integrity", "Verifica l’integrità del file installato")),
                 MinHeight = 40,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
             string key = review.File.CandidateKey;
-            AutomationProperties.SetAutomationId(button, "ModelHub_CandidateCheckLocalFile_" + key);
+            AutomationProperties.SetAutomationId(button, automationIdPrefix + key);
+            AutomationProperties.SetName(button, T("Check installed file integrity", "Verifica l’integrità del file installato"));
             AutomationProperties.SetHelpText(button, T(
                 "Reads one installed file. Does not download, run, choose, or promote a model.",
                 "Legge un file installato. Non scarica, avvia, seleziona o promuove alcun modello."));
             var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
-            long scope = _candidateUtilityStateVersion;
-            object visit = _measuredShortlistVisit.Capture();
-            bool OwnsCard() => button.IsLoaded && IsLoaded && _isAdvancedMode && Visibility == Visibility.Visible
-                && ReferenceEquals(button.XamlRoot, XamlRoot) && button.XamlRoot is not null
-                && scope == _candidateUtilityStateVersion
-                && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text);
-            bool CurrentReview() => OwnsCard() && TryGetShortlistInventoryPeer() == peer
-                && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && GetCandidateManualChatReview(key) == review;
+            bool OwnsCard() => button.IsLoaded && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(button.XamlRoot, XamlRoot) && button.XamlRoot is not null && ownsView();
+            bool CurrentReview() => OwnsCard() && currentReviewedFile() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
 
             button.Click += async (_, _) =>
             {
                 if (!OwnsCard()) return;
-                if (_candidateLocalFileCheckInFlight || _discoverUseInFlight) { Show("busy"); return; }
+                if (_candidateLocalFileCheckInFlight || _discoverUseInFlight || extraBusy?.Invoke() == true) { Show("busy"); return; }
                 if (!CurrentReview()) { Show("changed"); return; }
                 _candidateLocalFileCheckInFlight = true;
                 button.IsEnabled = false;
@@ -59,7 +66,7 @@ namespace PaRuX.Views
                             reviewedPublisherSizeBytes = target.LocalFile.SizeBytes
                         }, lifetime.Token, maximumResponseBytes: CandidateManualChatReview.MaximumFileCheckResponseBytes,
                         timeout: TimeSpan.FromSeconds(35), readResponse: CandidateManualChatReview.ReadFileCheckReplyAsync);
-                    Show(CurrentReview() ? status : "changed");
+                    Show(!lifetime.IsCancellationRequested && CurrentReview() ? status : "changed");
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {

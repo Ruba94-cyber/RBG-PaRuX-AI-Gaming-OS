@@ -469,10 +469,28 @@ public static class ModelDiscoverPolicy
     }
 
     public static DiscoverSpeedTarget? BindVerifiedSpeed(DiscoverEntry entry,
+        IEnumerable<ManagedModelInfo>? inventory, IEnumerable<ModelDiscoveryCandidate>? candidates) =>
+        entry.BackendStatus == "ready" && IsRunnable(entry.Fit)
+            ? BindDiscoverInstalledChatPublisherFile(entry, inventory, candidates) : null;
+
+    // File integrity does not require a ready runtime, hardware fit, or a saved benchmark.
+    // The pinned source and exact ordinary installed file are still verified by Core.
+    internal static GeneralChatCandidateReview? BindDiscoverInstalledFileCheck(DiscoverEntry entry,
+        IReadOnlyList<ManagedModelInfo> inventory, IReadOnlyList<ModelDiscoveryCandidate> candidates, DateTime nowUtc)
+    {
+        if (BindDiscoverInstalledChatPublisherFile(entry, inventory, candidates) is not { } target
+            || BindGeneralChatReview(target.CandidateKey, target.LocalFile.FileName, candidates, inventory) is not { } review
+            || review.File != target)
+            return null;
+        return CandidateManualChatReview.Eligible(
+            candidates.Single(candidate => candidate.Key == target.CandidateKey), review, nowUtc);
+    }
+
+    private static DiscoverSpeedTarget? BindDiscoverInstalledChatPublisherFile(DiscoverEntry entry,
         IEnumerable<ManagedModelInfo>? inventory, IEnumerable<ModelDiscoveryCandidate>? candidates)
     {
         if (!entry.Installed || entry.SourceKind != "installed" || entry.Task != DiscoverTask.Chat
-            || entry.BackendStatus != "ready" || !IsRunnable(entry.Fit) || entry.LocalFile is not { } binding
+            || entry.LocalFile is not { } binding
             || candidates is null || ResolveBoundInstalledFile(binding, inventory) is not { SplitSet: null } local
             || !HasObservedManagedWeight(local) || local.Provenance is not { IntegrityStatus: "verified" } pin
             || !SafeShortlistFileName(local.FileName) || !GgufFileNaming.IsSinglePrimaryTextWeight(local.FileName)

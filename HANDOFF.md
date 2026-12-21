@@ -1,3 +1,9 @@
+## 2026-12-21 — Verify an exact installed Chat model from Discover
+
+The exact current Standard Discover card reuses the bounded attested Core file check from Advanced, with same reviewed file/inventory/peer and serialized evidence operations. Split, user-managed or unconfirmed items are not offered. 432/432 focused checks including real linked file verification and 10 extracted controls, vs inherited 408/408; four sources parse. No download, model start, selection, benchmark, promotion or native byte-at-child-open claim. WinUI, real HF and hardware: NOT RUN.
+
+Integration parent e96d31c9.
+
 ## 2026-12-21 — Show existing Corporate Operator controls after confirmed sign-in
 
 The optional two-second own-role read uses only the exact existing live capability, same attested peer and current visible visit. Only confirmed Operator reveals already authorized offline/history controls; explicit Role check supersedes pending presentation, and an unavailable role retains the confirmed login. Existing keyboard focus, Viewer authority and permissions remain. Actual source-linked role/visit callbacks with inert peer: 15/15 vs 1/15. Whole sources syntax pass. Actual Windows named-account sign-in, WinUI and DPAPI: NOT RUN.
