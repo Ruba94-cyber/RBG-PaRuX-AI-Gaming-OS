@@ -820,6 +820,28 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             return saved ? new(staged.UpdatedUtc, staged.Branches) : null;
         }
 
+        internal static GeneratedNarrationCommit? SaveReviewedChatWavNarration(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, ChatWavNarrationHandoff.Source source, ChatWavNarrationHandoff.Target target,
+            ChatWavNarrationHandoff.Wave wave, ChatMessage marker, Func<bool> ownsWrite)
+        {
+            bool Matches(Conversation history) => ChatWavNarrationHandoff.MatchesSource(history, source)
+                && ChatWavNarrationHandoff.CaptureTarget(history, target.Number) == target;
+            bool Owns() => ownsWrite() && Matches(owner) && MatchesNamedStoryboardEditableHistory(owner, checkpoint);
+            if (!Owns() || !Matches(checkpoint.Conversation) || !LocalStoryboardRenderArchive.IsCanonicalId(marker.MessageId)
+                || marker is not { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StoryNarration,
+                    IsError: false, IsStreaming: false, Attachments.Count: 0, MediaJobId: null }
+                || marker.CharacterReferenceOwnerId != owner.Id || marker.CharacterStoryScopeId != target.Scene.ScopeId
+                || marker.CharacterStorySceneId != target.Scene.RevisionId || !StoryNarrationWav.IsReceipt(marker.CharacterStoryNarration)
+                || !wave.Matches(marker.CharacterStoryNarration!) || CloneConversation(owner) is not { } staged) return null;
+            staged.Messages.Add(marker);
+            bool saved = SaveCore(staged, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                Owns() && Matches(durable) && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)
+                && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages[^1], JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(marker, JsonOpts)),
+                requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: Owns);
+            return saved ? new(staged.UpdatedUtc, staged.Branches) : null;
+        }
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));

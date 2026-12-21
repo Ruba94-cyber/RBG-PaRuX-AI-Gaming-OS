@@ -144,6 +144,49 @@ internal static class StoryNarrationWav
         }
     }
 
+    /// <summary>Publish only the precise bytes from the held reviewed ordinary WAV, as a new scoped local copy.</summary>
+    internal static async Task<bool> CommitReviewedWaveCopyAsync(string managedRoot, Audio audio,
+        ChatWavNarrationHandoff.Wave proof, Func<bool> ownsWrite, Func<StoryNarrationReceipt, bool> commit, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || !ownsWrite()) return false;
+        string asset = Guid.NewGuid().ToString("N");
+        var receipt = audio.Receipt(asset);
+        if (!proof.Matches(receipt)) return false;
+        RequireLocalRoot(managedRoot);
+        RefuseRedirects(managedRoot, allowMissing: true, isDirectory: true);
+        Directory.CreateDirectory(managedRoot);
+        RefuseRedirects(managedRoot, allowMissing: false, isDirectory: true);
+        ProtectManagedRoot(managedRoot);
+        RequireOrdinaryWindowsStagePath(managedRoot, directory: true);
+        ct.ThrowIfCancellationRequested();
+        if (!ownsWrite()) return false;
+
+        string staging = Path.Combine(managedRoot, asset + ".partial");
+        string final = ManagedFile(managedRoot, asset);
+        using var output = DocumentFileIntake.OpenWindowsStage(staging, needRead: true);
+        bool retained = false;
+        try
+        {
+            DocumentFileIntake.VerifyWindowsHandle(output.SafeFileHandle, staging);
+            if (!ownsWrite()) return false;
+            await output.WriteAsync(audio.Bytes.AsMemory(), ct);
+            await Task.Run(() => output.Flush(flushToDisk: true), ct);
+            output.Position = 0;
+            if (output.Length != proof.Size || Convert.ToHexString(await SHA256.HashDataAsync(output, ct)) != proof.Sha256
+                || !ownsWrite()) return false;
+            ct.ThrowIfCancellationRequested();
+            RequireOrdinaryWindowsStagePath(managedRoot, directory: true);
+            if (!DocumentFileIntake.RenameWindowsStage(output.SafeFileHandle, final)) return false;
+            DocumentFileIntake.VerifyWindowsHandle(output.SafeFileHandle, final);
+            retained = ownsWrite() && !ct.IsCancellationRequested && commit(receipt);
+            return retained;
+        }
+        finally
+        {
+            if (!retained) DocumentFileIntake.DiscardWindowsStage(output.SafeFileHandle);
+        }
+    }
+
     internal static bool IsReceipt(StoryNarrationReceipt? receipt) =>
         receipt != null && Guid.TryParseExact(receipt.AssetId, "N", out Guid id) && id != Guid.Empty
         && ChatCharacterReferencePolicy.IsDigest(receipt.Sha256) && receipt.SizeBytes is >= MinimumBytes and <= MaximumBytes

@@ -38,6 +38,55 @@ public sealed partial class ChatSession
             ownsIntake: OwnsIntake, pickerToken: pickerToken);
     }
 
+    internal async Task<bool> CommitReviewedChatWavNarrationAsync(Conversation owner,
+        HistoryStore.NamedStoryboardCheckpoint checkpoint, ChatWavNarrationHandoff.Source source, ChatWavNarrationHandoff.Target target,
+        ChatWavNarrationHandoff.Wave proof, FileStream heldSource, long visit, Func<bool> ownsView, CancellationToken ct)
+    {
+        bool Owns() => !ct.IsCancellationRequested && ownsView() && ConversationRevision == visit
+            && ReferenceEquals(owner, Conversation) && CanReviewStoryNarrationPicker
+            && ChatWavNarrationHandoff.MatchesSource(owner, source)
+            && ChatWavNarrationHandoff.CaptureTarget(owner, target.Number) == target
+            && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint);
+        if (!Owns()) return false;
+        DocumentFileIntake.VerifyWindowsHandle(heldSource.SafeFileHandle, source.Path);
+        heldSource.Position = 0;
+        var current = await ChatWavNarrationHandoff.VerifyAsync(source, heldSource, Owns, ct);
+        if (current is not { } verified || verified.Review != proof || !Owns()) return false;
+        StorageQuotaService.EnsureCapacity(proof.Size);
+        var directory = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, target.Scene);
+        ChatMessage? published = null;
+        bool saved = await StoryNarrationWav.CommitReviewedWaveCopyAsync(directory, verified.Audio, proof, Owns, receipt =>
+        {
+            lock (_persistGate)
+            {
+                if (!Owns()) return false;
+                DocumentFileIntake.VerifyWindowsHandle(heldSource.SafeFileHandle, source.Path);
+                var marker = new ChatMessage
+                {
+                    Role = "assistant", MessageId = Guid.NewGuid().ToString("N"),
+                    Content = T($"An exact local copy of the saved WAV is now narration for storyboard scene {target.Number}. The original is unchanged.",
+                        $"Una copia locale esatta del WAV salvato fa ora da narrazione alla scena {target.Number} dello storyboard. L’originale non cambia."),
+                    CharacterReferenceAction = ChatCharacterReferencePolicy.StoryNarration,
+                    CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = target.Scene.ScopeId,
+                    CharacterStorySceneId = target.Scene.RevisionId, CharacterStoryNarration = receipt
+                };
+                if (HistoryStore.SaveReviewedChatWavNarration(owner, checkpoint, source, target, proof, marker, Owns) is not { } committed)
+                    return false;
+                owner.Messages.Add(marker);
+                owner.UpdatedUtc = committed.UpdatedUtc;
+                owner.Branches = committed.Branches;
+                published = marker;
+                return true;
+            }
+        }, ct);
+        if (saved && published is not null)
+        {
+            try { MessageAdded?.Invoke(published); ConversationPersisted?.Invoke(); }
+            catch (Exception) { } // An unrelated listener cannot undo the linked copy.
+        }
+        return saved;
+    }
+
     private async Task GenerateStoryNarrationAsync(int scene, string text, string? voice, bool replace)
     {
         long visit = ConversationRevision;

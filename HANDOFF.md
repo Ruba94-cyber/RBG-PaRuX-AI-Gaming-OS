@@ -1,3 +1,9 @@
+## 2026-12-21 — Use an exact saved Chat WAV as storyboard scene narration
+
+The existing ordinary audio card opens an exact preview and separate default-cancel target review. The same held input is reverified, the new private scoped file uses create-only and held-byte digest/no-replace custody, and the current source, exact vacant target and no pending write are checked through SQLite. A failed operation discards only its own held copy. No Incognito/fork, overwrite, generation or export. Actual PCM/source/SQLite/narrated regression: 45/45, including ten SQLite fixtures, and exact old/new control wiring differential. Six sources parse. Windows native file handles/dialog/playback, renderer and release: NOT RUN.
+
+Integration parent 73152cd6.
+
 ## 2026-12-21 — Index exact qualified C++ constructors and destructors
 
 The bounded textual observer recognizes only supported qualified owner/member definitions with an exact same-line body opener and current C++ file extension; current comment/raw-string guards apply. No inference, external parser/execution, migration, general modern C++ grammar or call edges. Actual RepoIndex and Saved Symbols with managed SQLite: 88/88 vs 84/88 exact prior, including changed files/rename and untouched manual-link IDs. Native WinUI/compiler/LSP/Windows/50k: NOT RUN.

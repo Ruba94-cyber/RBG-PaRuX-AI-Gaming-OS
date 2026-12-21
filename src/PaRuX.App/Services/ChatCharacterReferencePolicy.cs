@@ -2894,6 +2894,16 @@ internal static class ChatCharacterReferencePolicy
         return new(target, number, board.ReopenedById, marker, marker?.CharacterReferenceAction, marker?.CharacterStoryNarration);
     }
 
+    internal static NarrationTarget? CaptureVacantNarrationTarget(Conversation chat, int number)
+    {
+        if (CaptureNarrationPickerSelection(chat, number) is not { Marker: null } selection
+            || !HasExactOrderedNarrationEvidence(chat, selection.Target, marker: null)
+            || chat.Messages.Any(row => string.Equals(row.CharacterStorySceneId, selection.Target.RevisionId, StringComparison.OrdinalIgnoreCase)
+                && (row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear)))
+            return null;
+        return selection.Target;
+    }
+
     internal static bool MatchesNarrationPickerSelection(Conversation chat, NarrationPickerSelection selection) =>
         CaptureNarrationPickerSelection(chat, selection.Number) is { } current
         && current.Target == selection.Target && current.BoardActivation == selection.BoardActivation

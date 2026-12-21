@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -61,7 +62,147 @@ public sealed partial class ChatView
             if (!OwnsCard() || start.Visibility != Visibility.Visible) return;
             OpenChatAttachmentAudio(card, start, attachment.FileName, path, OwnsCard);
         };
+        if (!owner.IsIncognito && owner.ParentConversationId is null && owner.ParentMessageId is null
+            && attachment.MediaType is ("audio/wav" or "audio/x-wav")
+            && string.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            var use = new Button { Content = T("Use as scene narration…", "Usa come narrazione della scena…") };
+            AutomationProperties.SetAutomationId(use, "Chat_AttachedAudio_UseSceneNarration");
+            AutomationProperties.SetHelpText(use, T("Review this saved WAV and choose a scene without narration in this chat.",
+                "Verifica questo WAV salvato e scegli una scena senza narrazione nella stessa chat."));
+            long revision = session.ConversationRevision;
+            use.Click += async (_, _) =>
+            {
+                if (use.IsEnabled)
+                    await ReviewChatWaveNarrationAsync(owner, revision, message, attachment, card, use);
+            };
+            card.Children.Add(use);
+        }
         return card;
+    }
+
+    private bool _chatWaveNarrationReview;
+
+    private async Task ReviewChatWaveNarrationAsync(Conversation owner, long revision, ChatMessage message,
+        ChatAttachment attachment, StackPanel card, Button use)
+    {
+        if (_chatWaveNarrationReview || XamlRoot is not { } root) return;
+        var session = ChatSession.Current;
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is null) return;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        CancellationToken ct = lifetime.Token;
+        ContentDialog? dialog = null;
+        bool OwnsCard() => !ct.IsCancellationRequested && visit.IsCurrent && revision == session.ConversationRevision
+            && card.IsLoaded && ReferenceEquals(root, card.XamlRoot) && session.CanReviewStoryNarrationPicker;
+        void Retire()
+        {
+            try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+            void Close()
+            {
+                try { dialog?.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+            if (_dispatcher.HasThreadAccess) Close();
+            else _dispatcher.TryEnqueue(Close);
+        }
+        void RetireCard(object sender, RoutedEventArgs args) => Retire();
+
+        _chatWaveNarrationReview = true;
+        use.IsEnabled = false;
+        card.Unloaded += RetireCard;
+        visit.ReleaseOnRetire(Retire);
+        using var closeOnTimeout = ct.Register(() => _dispatcher.TryEnqueue(() =>
+        {
+            try { dialog?.Hide(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        }));
+        try
+        {
+            if (!OwnsCard() || ChatWavNarrationHandoff.CaptureSource(owner, message, attachment) is not { } source
+                || !CharacterReferenceFileReview.IsOrdinaryManagedReference(attachment, AppPaths.AttachmentsDir, AppPaths.GeneratedAudioDir))
+            {
+                if (OwnsCard()) ShowTransientStatus(T("Choose an exact saved local WAV in this chat.", "Scegli un WAV locale salvato in questa chat."));
+                return;
+            }
+
+            // This verified ordinary file remains held through the explicit review and commit.
+            await using var heldSource = StoryNarrationWav.OpenOrdinaryWindowsStageRead(source.Path);
+            bool OwnsSource() => OwnsCard() && ChatWavNarrationHandoff.CaptureSource(owner, message, attachment) == source;
+            if (await ChatWavNarrationHandoff.VerifyAsync(source, heldSource, OwnsSource, ct) is not { } verified
+                || !OwnsSource())
+            {
+                if (OwnsCard()) ShowTransientStatus(T("This is not a supported canonical PCM16 WAV.", "Questo WAV non è in un formato PCM16 canonico supportato."));
+                return;
+            }
+            var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true), ct);
+            if (!OwnsSource() || checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                || !ChatWavNarrationHandoff.MatchesSource(checkpoint.Conversation, source)) return;
+            var options = Enumerable.Range(1, ChatCharacterReferencePolicy.MaximumScenes)
+                .Select(number => ChatWavNarrationHandoff.CaptureTarget(owner, number))
+                .OfType<ChatWavNarrationHandoff.Target>()
+                .Where(target => ChatWavNarrationHandoff.CaptureTarget(checkpoint.Conversation, target.Number) == target).ToArray();
+            if (options.Length == 0)
+            {
+                if (OwnsSource()) ShowTransientStatus(T("No scene has an exactly empty narration slot in this saved storyboard.",
+                    "In questo storyboard salvato non ci sono scene con uno spazio narrazione verificato come libero."));
+                return;
+            }
+
+            string length = verified.Review.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
+            var choices = new ComboBox { Header = T("Scene without narration", "Scena senza narrazione"), SelectedIndex = -1 };
+            AutomationProperties.SetAutomationId(choices, "Chat_AttachedAudio_NarrationScene");
+            foreach (var target in options) choices.Items.Add($"{target.Number}. {target.Title}");
+            var body = new StackPanel { Spacing = 8 };
+            body.Children.Add(new TextBlock
+            {
+                Text = T($"Saved WAV: {source.Name}. {length} s, PCM16. An exact local copy will be linked; the original is unchanged.",
+                    $"WAV salvato: {source.Name}. {length} s, PCM16. Verrà associata una copia locale esatta; l’originale non cambia."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            body.Children.Add(choices);
+            dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Review narration attachment", "Verifica allegato di narrazione"), Content = body,
+                PrimaryButtonText = T("Attach exact WAV copy", "Associa copia WAV esatta"), CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close, IsPrimaryButtonEnabled = false
+            };
+            AutomationProperties.SetAutomationId(dialog, "Chat_AttachedAudio_NarrationReview");
+            ChatWavNarrationHandoff.Target? Target() => (uint)choices.SelectedIndex < (uint)options.Length
+                ? options[choices.SelectedIndex] : null;
+            bool OwnsTarget(ChatWavNarrationHandoff.Target selected) => OwnsSource() && Target() == selected
+                && ChatWavNarrationHandoff.CaptureTarget(owner, selected.Number) == selected;
+            choices.SelectionChanged += (_, _) =>
+            {
+                if (dialog is not null) dialog.IsPrimaryButtonEnabled = Target() is { } selected && OwnsTarget(selected);
+            };
+            ChatWavNarrationHandoff.Target? confirmed = null;
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (Target() is { } selected && OwnsTarget(selected)) confirmed = selected;
+                else args.Cancel = true;
+            };
+            var outcome = await dialog.ShowAsync();
+            dialog = null;
+            if (outcome != ContentDialogResult.Primary || confirmed is not { } exact || !OwnsTarget(exact)) return;
+            bool attached = await session.CommitReviewedChatWavNarrationAsync(owner, checkpoint, source, exact,
+                verified.Review, heldSource, revision, () => OwnsTarget(exact), ct);
+            if (!attached && OwnsCard()) ShowTransientStatus(T("The saved WAV was not linked. No existing track changed.",
+                "Il WAV salvato non è stato associato. Nessuna traccia esistente è cambiata."));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidDataException || IsAttachmentAudioFailure(ex))
+        {
+            if (OwnsCard()) ShowTransientStatus(T("The saved WAV could not be verified and attached.",
+                "Non è stato possibile verificare e associare il WAV salvato."));
+        }
+        finally
+        {
+            card.Unloaded -= RetireCard;
+            dialog = null;
+            _chatWaveNarrationReview = false;
+            if (card.IsLoaded && ReferenceEquals(root, card.XamlRoot)) use.IsEnabled = true;
+        }
     }
 
     private void OpenChatAttachmentAudio(StackPanel card, Button start, string displayName, string path, Func<bool> ownsCard)
