@@ -210,12 +210,17 @@ internal static class StoryMediaClient
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
         AssembleCoreAsync(peer, "assemble", selection, requireNarration: false, ownsVisit, ownsSelection, commit, ct);
 
+    internal static Task AssemblePortraitAsync(WorkflowQueueIdentity peer, StoryClipCheckRequest selection,
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
+        AssembleCoreAsync(peer, "assemble-portrait", selection, requireNarration: false, ownsVisit, ownsSelection, commit, ct,
+            requirePortraitCanvas: true);
+
     internal static Task AssembleNarratedAsync(WorkflowQueueIdentity peer, StoryNarratedExportRequest request,
         Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct) =>
         AssembleCoreAsync(peer, "assemble-narrated", request, requireNarration: true, ownsVisit, ownsSelection, commit, ct);
 
     private static async Task AssembleCoreAsync<T>(WorkflowQueueIdentity peer, string route, T payload, bool requireNarration,
-        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct)
+        Func<bool> ownsVisit, Func<bool> ownsSelection, Func<ChatAttachment, string, Func<bool>, bool> commit, CancellationToken ct, bool requirePortraitCanvas = false)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(6));
@@ -261,7 +266,7 @@ internal static class StoryMediaClient
             await using (Stream input = await response.Content.ReadAsStreamAsync(token))
             {
                 if (!await StoryExportBody.TryCopyAsync(input, output, receipt.Length,
-                    Convert.FromHexString(receipt.Digest), token, requireNarration))
+                    Convert.FromHexString(receipt.Digest), token, requireNarration, requirePortraitCanvas))
                     throw new StoryMediaException(IsCurrent() ? "invalid_story_output" : "story_export_selection_changed");
             }
             await Task.Run(() => output.Flush(flushToDisk: true), token);

@@ -105,6 +105,30 @@ internal static class JoinedMp4VideoSamples
         RequireChunkExtents(chunkMap, chunkOffsets, offsetWidth, sizes, uniform, mediaExtents, expected, ct);
     }
 
+    // Exact shape for the dedicated silent owned AVC portrait export only.
+    // Read the visual sample description; a track header or HTTP label is not sufficient.
+    internal static void RequirePortraitCanvas(ReadOnlySpan<byte> movie, CancellationToken ct)
+    {
+        int budget = 4096;
+        var track = RequireOnly(movie, Trak, 0x6d766578 /* mvex */, ref budget, ct);
+        var media = RequireOnly(track, Mdia, 0, ref budget, ct);
+        var handler = RequireOnly(media, Hdlr, 0, ref budget, ct);
+        if (handler.Length < 24 || Read32(handler) != 0 || Read32(handler[4..]) != 0
+            || Read32(handler[8..]) != 0x76696465 /* vide */) throw InvalidOutput();
+        var table = RequireOnly(RequireOnly(media, Minf, 0, ref budget, ct), Stbl, 0, ref budget, ct);
+        var description = RequireOnly(table, Stsd, 0, ref budget, ct);
+        if (description.Length < 8 || Read32(description) != 0 || Read32(description[4..]) != 1)
+            throw InvalidOutput();
+        description = description[8..];
+        var entry = ReadBox(description, ref budget, ct);
+        var visual = description[entry.Header..entry.Size];
+        if (description.Length != entry.Size || entry.Type != 0x61766331 /* avc1 */ || visual.Length < 78
+            || BinaryPrimitives.ReadUInt16BigEndian(visual[6..]) != 1
+            || BinaryPrimitives.ReadUInt16BigEndian(visual[24..]) != 720
+            || BinaryPrimitives.ReadUInt16BigEndian(visual[26..]) != 1280) throw InvalidOutput();
+        _ = RequireOnly(visual[78..], 0x61766343 /* avcC */, 0x73696e66 /* sinf */, ref budget, ct);
+    }
+
     private static void RequireChunkExtents(ReadOnlySpan<byte> map, ReadOnlySpan<byte> offsets, int offsetWidth,
         ReadOnlySpan<byte> sizes, uint uniform, IReadOnlyList<MediaExtent> media, int expected, CancellationToken ct)
     {

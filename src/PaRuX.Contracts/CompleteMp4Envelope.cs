@@ -6,7 +6,7 @@ namespace PaRuX.Contracts;
 internal static class CompleteMp4Envelope
 {
     internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false,
-        int? expectedJoinedSamples = null)
+        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
@@ -50,7 +50,7 @@ internal static class CompleteMp4Envelope
                 movieStart = offset + headerSize;
                 movieEnd = offset + (long)declaredLength;
             }
-            if (expectedJoinedSamples.HasValue && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
+            if ((expectedJoinedSamples.HasValue || requirePortraitCanvas) && type is (0x6d6f6f66 or 0x6d667261)) // moof or mfra
                 throw JoinedMp4VideoSamples.InvalidOutput();
             if (type == mdat)
             {
@@ -62,16 +62,17 @@ internal static class CompleteMp4Envelope
         }
         if (!sawMovie || !sawMedia) throw InvalidOutput();
         if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
-        if (expectedJoinedSamples is int exact)
+        if (expectedJoinedSamples.HasValue || requirePortraitCanvas)
         {
             long length = movieEnd - movieStart;
             if (length > JoinedMp4VideoSamples.MaximumMovieBytes
-                || exact is < 1 or > JoinedMp4VideoSamples.MaximumSamples)
+                || expectedJoinedSamples is < 1 or > JoinedMp4VideoSamples.MaximumSamples)
                 throw JoinedMp4VideoSamples.InvalidOutput();
             var movie = new byte[(int)length];
             stream.Position = movieStart;
             await ReadHeaderAsync(stream, movie, ct).ConfigureAwait(false);
-            JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
+            if (expectedJoinedSamples is int exact) JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
+            if (requirePortraitCanvas) JoinedMp4VideoSamples.RequirePortraitCanvas(movie, ct);
         }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();

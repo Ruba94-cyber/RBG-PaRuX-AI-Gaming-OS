@@ -658,6 +658,16 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.ExportPortraitStoryboard
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Export the saved storyboard as a silent portrait video from its original chat, without attachments or a one-time skill.",
+                        "Esporta lo storyboard salvato come video verticale muto dalla chat originale, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.ExportNarratedStoryboardInOrder
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -1588,6 +1598,13 @@ namespace PaRuX.Services
                     narrated: command.Operation == ChatCharacterReferencePolicy.ExportNarratedStoryboardInOrder, exportOrder: exact);
                 return;
             }
+            if (command.Operation == ChatCharacterReferencePolicy.ExportPortraitStoryboard)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision)
+                    return;
+                await CheckCharacterStoryAsync(assemble: true, narrated: false, portrait: true);
+                return;
+            }
             if (command.Operation == "assemble-narrated-range")
             {
                 await CheckCharacterStoryAsync(assemble: true, narrated: true,
@@ -2277,11 +2294,12 @@ namespace PaRuX.Services
 
         private async Task CheckCharacterStoryAsync(bool assemble, bool narrated, int sceneNumber = 0, int omittedNarrationScene = 0,
             ChatCharacterReferencePolicy.StorySceneRange? exportRange = null,
-            ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null)
+            ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null, bool portrait = false)
         {
             Conversation owner = Conversation;
             var reviewedBoard = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-            var reportPin = assemble && exportOrder is null ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            bool pinBoundExport = portrait || exportOrder is not null;
+            var reportPin = assemble && !pinBoundExport ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
             string ownerId = owner.Id;
             long ownerVisit = ConversationRevision;
             string? reportPinId = reportPin?.MessageId, reportPinDigest = reportPin?.CharacterReferenceDigest;
@@ -2366,10 +2384,11 @@ namespace PaRuX.Services
                     && reviewedBoard is not null && ChatCharacterReferencePolicy.ReadStoryboard(owner)?.Title == reviewedBoard.Title
                     && ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, reviewedBoard);
                 HistoryStore.NamedStoryboardCheckpoint? orderedCheckpoint = null;
-                if (exportOrder is not null)
+                if (pinBoundExport)
                 {
                     if (!assemble || exportRange is not null || sceneNumber != 0 || omittedNarrationScene != 0
-                        || reviewedBoard is null || !exportOrder.Fits(reviewedBoard.Scenes.Count))
+                        || reviewedBoard is null || (portrait && (narrated || exportOrder is not null))
+                        || (exportOrder is not null && !exportOrder.Fits(reviewedBoard.Scenes.Count)))
                         throw new StoryMediaException("invalid_story_scene_order");
                     if (!OwnsOrderedExport() ||
                         (orderedCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)) is null
@@ -2378,7 +2397,7 @@ namespace PaRuX.Services
                 }
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
                     AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble,
-                    exportOrder: exportOrder, ownsOrderedRead: exportOrder is not null ? OwnsOrderedExport : null);
+                    exportOrder: exportOrder, ownsOrderedRead: pinBoundExport ? OwnsOrderedExport : null);
                 RequireStoryOperation();
                 if (assemble)
                 {
@@ -2396,14 +2415,14 @@ namespace PaRuX.Services
                             : ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportOrder: exportOrder));
                     bool CanCommitExport() => !cts.IsCancellationRequested && OwnsStoryVisit() && !gaming.IsActive
                         && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer
-                        && (exportOrder is null || OwnsOrderedExport()) && MatchesClips() && MatchesNarration();
+                        && (!pinBoundExport || OwnsOrderedExport()) && MatchesClips() && MatchesNarration();
 
                     void CheckExportSelection()
                     {
                         RequireStoryOperation();
                         if (PaRuXServerController.TryReadReviewedCoreIdentity() != exportPeer)
                             throw new StoryMediaException("story_export_core_unavailable");
-                        if (!MatchesClips() || (exportOrder is not null && (!OwnsOrderedExport()
+                        if (!MatchesClips() || (pinBoundExport && (!OwnsOrderedExport()
                             || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)?.Identity != exportCheckpoint.Identity)))
                             throw new StoryMediaException("story_export_selection_changed");
                         if (!MatchesNarration()) throw new StoryMediaException("story_export_narration_changed");
@@ -2412,7 +2431,10 @@ namespace PaRuX.Services
                     CheckExportSelection();
                     var selection = new PaRuX.Contracts.StoryClipCheckRequest(reviewedBoard.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
-                    string text = exportOrder is { } narratedOrder && narrated
+                    string text = portrait
+                            ? T("Exported the storyboard as a 720 × 1280 portrait video without narration. The source clips are unchanged.",
+                                "Storyboard esportato in un video verticale 720 × 1280 senza narrazione. Le clip originali sono invariate.")
+                            : exportOrder is { } narratedOrder && narrated
                             ? T($"Exported storyboard clips locally with narration in this order: {narratedOrder.Text}. Scenes without narration are silent. The storyboard is unchanged.",
                                 $"Clip dello storyboard esportate in locale con narrazione in questo ordine: {narratedOrder.Text}. Le scene senza narrazione sono mute. Lo storyboard non è cambiato.")
                             : exportOrder is { } ordered
@@ -2473,7 +2495,10 @@ namespace PaRuX.Services
                     else
                     {
                         CheckExportSelection();
-                        await StoryMediaClient.AssembleAsync(exportPeer, selection, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
+                        if (portrait)
+                            await StoryMediaClient.AssemblePortraitAsync(exportPeer, selection, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
+                        else
+                            await StoryMediaClient.AssembleAsync(exportPeer, selection, OwnsStoryVisit, CanCommitExport, CommitResult, cts.Token);
                     }
                     bool attached = false;
                     lock (_persistGate)

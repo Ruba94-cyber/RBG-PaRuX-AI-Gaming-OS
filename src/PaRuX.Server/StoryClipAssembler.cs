@@ -37,12 +37,13 @@ internal sealed class StoryClipAssembler
     }
 
     internal Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, CancellationToken ct,
-        StoryNarrationTrack? narration = null) =>
-        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct, narration);
+        StoryNarrationTrack? narration = null, bool portrait = false) =>
+        AssembleAsync(sources, LocalAiPaths.ComfyOutputRoot, Path.Combine(PaRuXDataRoot.Path, "story-assembly-work"), ct, narration, portrait);
 
     internal async Task<StoryAssemblyOutput> AssembleAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
-        string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null)
+        string scratchRoot, CancellationToken ct, StoryNarrationTrack? narration = null, bool portrait = false)
     {
+        if (portrait && narration != null) throw new InvalidDataException("Portrait story export is silent.");
         if (!await SingleAssembly.WaitAsync(0, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Another local story assembly is running.");
         bool transferred = false;
@@ -59,8 +60,8 @@ internal sealed class StoryClipAssembler
             _residualWorkspace = null;
             var gaming = GamingChildGate.Ambient;
             StoryAssemblyOutput output = gaming == null
-                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct, narration).ConfigureAwait(false)
-                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked, narration))
+                ? await AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, ct, narration, portrait).ConfigureAwait(false)
+                : await gaming.RunAsync(ct, (linked, _) => AssembleCoreAsync(sources, mediaRoot, scratchRoot, HoldUntilChildStops, linked, narration, portrait))
                     .ConfigureAwait(false);
             transferred = true;
             return output;
@@ -73,7 +74,7 @@ internal sealed class StoryClipAssembler
 
     private async Task<StoryAssemblyOutput> AssembleCoreAsync(IReadOnlyList<StoryCoreOutput> sources, string mediaRoot,
         string scratchRoot, Action<StoryEncoderStillRunningException, string> hold, CancellationToken ct,
-        StoryNarrationTrack? narration)
+        StoryNarrationTrack? narration, bool portrait)
     {
         if (sources.Count is < 1 or > StoryClipProvenance.MaximumClips)
             throw new InvalidDataException("A story must contain between one and twelve verified clips.");
@@ -118,7 +119,7 @@ internal sealed class StoryClipAssembler
                     await file.FlushAsync(limit.Token).ConfigureAwait(false);
                 }
 
-                long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType),
+                long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType, portrait),
                     ProgressMetric.ClipFramesAt24Fps, limit.Token).ConfigureAwait(false);
                 long length = await RequireNormalizedMp4Async(Path.Combine(work, normalized), MaximumClipOutputBytes, limit.Token)
                     .ConfigureAwait(false);
@@ -155,7 +156,7 @@ internal sealed class StoryClipAssembler
             File.Delete(Path.Combine(work, "clips.ffconcat"));
             if (narration != null) File.Delete(narrationPath);
             StoryAssemblyOutput output = await StoryAssemblyOutput.BindAsync(work, MaximumStoryOutputBytes,
-                finalDuration, ReleaseDeliveryAdmission, limit.Token).ConfigureAwait(false);
+                finalDuration, ReleaseDeliveryAdmission, limit.Token, portrait).ConfigureAwait(false);
             retain = true;
             return output;
         }
@@ -266,12 +267,14 @@ internal sealed class StoryClipAssembler
     ];
 
     // Normalize the display geometry, sample range and YUV matrix before stream-copy concatenation.
-    private static IReadOnlyList<string> NormalizeArgs(string input, string output, string format) =>
+    private static IReadOnlyList<string> NormalizeArgs(string input, string output, string format, bool portrait) =>
         [.. CommonArgs, "-max_pixels", "2073600", "-threads", "2", "-probesize", "8388608", "-analyzeduration", "10000000",
             "-f", format == "video/mp4" ? "mov" : "matroska",
             .. (format == "video/mp4" ? new[] { "-enable_drefs", "0", "-use_absolute_path", "0" } : Array.Empty<string>()),
             "-i", input, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-            "-filter_threads", "1", "-vf", "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)':in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
+            "-filter_threads", "1", "-vf", portrait
+                ? "scale=w='max(2,trunc(min(720,1280*dar)/2)*2)':h='max(2,trunc(min(1280,720/dar)/2)*2)':in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=24"
+                : "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)':in_color_matrix=auto:out_color_matrix=bt709:out_range=tv,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
             "-t", "21", "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709",
             "-crf", "23", "-maxrate", "4M", "-bufsize", "8M", "-fs", "16777216", "-f", "mp4", output];
 
@@ -472,7 +475,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
     internal string Sha256 => Convert.ToHexString(_digest);
 
     internal static async Task<StoryAssemblyOutput> BindAsync(string workspace, long cap, long durationMicroseconds,
-        Action<string?>? release, CancellationToken ct)
+        Action<string?>? release, CancellationToken ct, bool portrait = false)
     {
         StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
         string path = Path.Combine(workspace, "story.mp4");
@@ -486,6 +489,7 @@ internal sealed class StoryAssemblyOutput : IDisposable
             // Require complete framing on the same retained handle used for
             // the digest and delivery. Encoder progress alone is not proof.
             long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct).ConfigureAwait(false);
+            if (portrait) await CompleteMp4Envelope.RequireCompleteAsync(file, ct, requirePortraitCanvas: true).ConfigureAwait(false);
             byte[] digest = await ReadAndHashAsync(file, size, null, ct).ConfigureAwait(false);
             var output = new StoryAssemblyOutput(workspace, file, size, durationMicroseconds, digest, release);
             retained = true;

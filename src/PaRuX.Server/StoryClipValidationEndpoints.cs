@@ -111,6 +111,14 @@ internal static class StoryClipValidationEndpoints
         return await AssembleSelected(context, jobs, request!, narration: null);
     }
 
+    internal static async Task<IResult> AssemblePortrait(HttpContext context, MediaJobService jobs)
+    {
+        if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
+        var (request, refusal) = await ReadSelectionAsync(context);
+        if (refusal != null) return refusal;
+        return await AssembleSelected(context, jobs, request!, narration: null, portrait: true);
+    }
+
     internal static async Task<IResult> AssembleNarrated(HttpContext context, MediaJobService jobs)
     {
         if (!DesktopOwnerRouteExtensions.IsDesktopOwner(context)) return Forbidden();
@@ -143,11 +151,11 @@ internal static class StoryClipValidationEndpoints
     }
 
     private static async Task<IResult> AssembleSelected(HttpContext context, MediaJobService jobs,
-        StoryClipCheckRequest request, StoryNarrationTrack? narration)
+        StoryClipCheckRequest request, StoryNarrationTrack? narration, bool portrait = false)
     {
         try
         {
-            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request, context.RequestAborted, narration);
+            StoryAssemblyOutput? output = await jobs.AssembleStoryClipsAsync(request, context.RequestAborted, narration, portrait);
             if (output == null) return Results.NotFound(new { code = "missing_clip_receipt" });
             // Backstop for pipelines that fail before invoking the file result; disposal is idempotent.
             context.Response.RegisterForDispose(output);

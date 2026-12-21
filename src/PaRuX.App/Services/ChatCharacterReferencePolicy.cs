@@ -446,6 +446,7 @@ internal static class ChatCharacterReferencePolicy
         TrySceneNumber(value, out number)
         && value == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    internal const string ExportPortraitStoryboard = "assemble-portrait";
     internal const string ExportStoryboardInOrder = "assemble-ordered";
     internal const string ExportNarratedStoryboardInOrder = "assemble-narrated-ordered";
 
@@ -523,6 +524,7 @@ internal static class ChatCharacterReferencePolicy
             "resume the storyboard render" or "riprendi la generazione dello storyboard" => ResumeStoryboard,
             "discard the saved storyboard render" or "scarta la generazione salvata dello storyboard" => DiscardStoryboardResume,
             "check the storyboard clips" or "controlla le clip dello storyboard" => "check",
+            "export the storyboard in portrait without narration" or "esporta lo storyboard in verticale senza narrazione" => ExportPortraitStoryboard,
             "export the storyboard without narration" or "esporta lo storyboard senza narrazione" => "assemble",
             _ => null
         };
@@ -2174,7 +2176,7 @@ internal static class ChatCharacterReferencePolicy
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
         if (command is ShowStoryboardProgress or ReviewTextStoryboardReorder)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
-        if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
+        if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or ExportPortraitStoryboard or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start" or TextStoryStartCommand) && IsBoundedLine(value, 96)
@@ -3804,7 +3806,7 @@ internal static class ChatCharacterReferencePolicy
             throw new StoryClipCheckException("range", 0);
         void RequireOrderedRead()
         {
-            if (exportOrder is not null && (!exactLiveHandoff || ownsOrderedRead?.Invoke() != true
+            if ((exportOrder is not null || ownsOrderedRead is not null) && (!exactLiveHandoff || ownsOrderedRead?.Invoke() != true
                 || !MatchesRenderStoryboard(chat, board))) throw new StoryClipCheckException("selection-changed", 0);
         }
         RequireOrderedRead();

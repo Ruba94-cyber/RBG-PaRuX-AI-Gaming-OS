@@ -400,14 +400,14 @@ public sealed class MediaJobService
 
     // An owner-authorized caller must have an exact durable receipt before this backend runs.
     internal Task<StoryAssemblyOutput?> AssembleStoryClipsAsync(StoryClipCheckRequest request, CancellationToken ct,
-        StoryNarrationTrack? narration = null) =>
+        StoryNarrationTrack? narration = null, bool portrait = false) =>
         SelectStoryClipOutputs(request, ct) is { } selected
-            ? AssembleSelectedStoryAsync(selected, ct, narration)
+            ? AssembleSelectedStoryAsync(selected, ct, narration, portrait)
             : Task.FromResult<StoryAssemblyOutput?>(null);
 
     private static async Task<StoryAssemblyOutput?> AssembleSelectedStoryAsync(
-        List<(StoryClipCheckItem Expected, StoryCoreOutput Output)> selected, CancellationToken ct, StoryNarrationTrack? narration) =>
-        await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct, narration)
+        List<(StoryClipCheckItem Expected, StoryCoreOutput Output)> selected, CancellationToken ct, StoryNarrationTrack? narration, bool portrait) =>
+        await new StoryClipAssembler().AssembleAsync(selected.Select(item => item.Output).ToArray(), ct, narration, portrait)
             .ConfigureAwait(false);
 
     internal static MediaJobStatus MetadataStatus(MediaJobStatus snapshot)

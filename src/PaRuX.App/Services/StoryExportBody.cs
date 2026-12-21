@@ -56,7 +56,7 @@ internal static class StoryExportBody
     }
 
     internal static async Task<bool> TryCopyAsync(Stream input, Stream staging, long length, byte[] expectedSha256,
-        CancellationToken ct, bool requireNarration = false)
+        CancellationToken ct, bool requireNarration = false, bool requirePortraitCanvas = false)
     {
         ct.ThrowIfCancellationRequested();
         if (length is < MinimumBytes or > MaximumBytes || expectedSha256.Length != 32 ||
@@ -89,7 +89,7 @@ internal static class StoryExportBody
 
         // A matching digest binds the received bytes but does not prove that the encoder
         // emitted a complete container. Check the same exclusive staging handle before publication.
-        try { await CompleteMp4Envelope.RequireCompleteAsync(staging, ct, requireNarration).ConfigureAwait(false); }
+        try { await CompleteMp4Envelope.RequireCompleteAsync(staging, ct, requireNarration, requirePortraitCanvas: requirePortraitCanvas).ConfigureAwait(false); }
         catch (InvalidDataException) { return false; }
         ct.ThrowIfCancellationRequested();
         return staging.Length == length;

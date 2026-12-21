@@ -1,3 +1,9 @@
+## 2026-12-21 — Export a saved whole storyboard as a silent portrait video
+
+The explicit portrait command uses the same exact saved board, clip order, ordinary current Chat and desktop-owner Core, with distinct fixed route and no landscape fallback. Existing landscape and narrated paths are unchanged. Actual Linux FFmpeg synthetic output decoded the ordered blue portrait scene full height then centered landscape scene padded on the vertical canvas, 720 by 1280 with no audio and untouched original bytes. Focused exact built Core replay 19/19; old implementation 14/19 with genuine decoded landscape and expected portrait failures. Full portable Core built with 12 existing warnings and zero errors; ten sources parse. Native WinUI/Windows encoder, GPU, resident video and release: NOT RUN.
+
+Integration parent 29a23031.
+
 ## 2026-12-21 — Filter the exact reviewed Corporate owner history by action
 
 The existing owner dialog freezes the exact selected response, retains order, and distinguishes an empty reviewed window from a category with no matches. Reset shows the same captured rows; a retired or replaced view removes only that dialog data. No extra reads/export/grants. Actual extracted dialog/contract controls: 10/10 vs 0/10 prior; whole sources parse. Native WinUI/Windows: NOT RUN.
