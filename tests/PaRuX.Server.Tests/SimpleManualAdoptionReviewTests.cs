@@ -60,7 +60,11 @@ public sealed class SimpleManualAdoptionReviewTests
         internal CandidateRecommendationStatusResponse Recommendation = Ready();
         internal CandidateUtilityComparisonResponse Comparison = Pair();
         internal DateTimeOffset Now = Clock;
-        internal int PairReads, Sends;
+        internal int PairReads, Sends, StoredReads;
+        internal bool Stored = true;
+        internal bool StoredReadFails;
+        internal Action? DuringStoredRead;
+        internal ReviewedProofStoredObservationRequest? DispatchedObservation;
         internal bool Owns = true;
         internal Action? DuringRead, DuringSend;
         internal bool Unknown;
@@ -83,15 +87,26 @@ public sealed class SimpleManualAdoptionReviewTests
                 DuringRead?.Invoke();
                 return Task.FromResult(Comparison);
             },
-            (peer, body, _) =>
+            (peer, body, expectedStored, _) =>
             {
                 Sends++;
                 Assert.Equal(Peer, peer);
                 Assert.Equal(new ReviewedProofPromotionRequest(ReviewedProofPromotionRequest.ProtocolV1, true, 19,
                     Candidate, "candidate.gguf", new(Revision, Digest, 1024), Witness), body);
+                DispatchedObservation = new(body.ExpectedGeneration, body.CandidateKey, body.ManagedFileName,
+                    body.Challenger, body.Comparison, Now);
+                Assert.Equal(DispatchedObservation, expectedStored);
                 DuringSend?.Invoke();
                 if (Unknown) throw new InvalidOperationException("inert uncertain transport");
                 return Task.FromResult(ReturnReceipt ?? new CandidateRecommendationTransitionResponse("Committed", "committed", "fixture", 21, null));
+            }, (peer, read, _) =>
+            {
+                StoredReads++;
+                Assert.Equal(Peer, peer);
+                Assert.Equal(DispatchedObservation, read);
+                DuringStoredRead?.Invoke();
+                if (StoredReadFails) throw new HttpRequestException("Exact stored-proof route unavailable.");
+                return Task.FromResult(Stored);
             }, () => Now);
     }
 
@@ -336,6 +351,12 @@ public sealed class SimpleManualAdoptionReviewTests
     [InlineData("unsupported-post-status", "unknown")]
     [InlineData("uncertain-response", "unknown")]
     [InlineData("retired-during-send", "unknown")]
+    [InlineData("same-pin-wrong-proof", "unknown")]
+    [InlineData("old-core-unavailable-proof-read", "unknown")]
+    [InlineData("retired-during-proof-read", "unknown")]
+    [InlineData("replacement-core-during-proof-read", "unknown")]
+    [InlineData("clock-rollback-during-proof-read", "unknown")]
+    [InlineData("expiration-during-proof-read", "unknown")]
     public async Task OneConfirmedRequestAndNoRetryEvenWhenEvidenceAfterDispatchIsUncertain(string mode, string expected)
     {
         var f = new Fixture();
@@ -343,6 +364,15 @@ public sealed class SimpleManualAdoptionReviewTests
         var review = Assert.IsType<SimpleManualAdoptionReview.Review>(
             (await flow.PrepareAsync(f.Ports, () => f.Owns, default)).Match);
         f.Unknown = mode == "uncertain-response";
+        f.Stored = mode != "same-pin-wrong-proof";
+        f.StoredReadFails = mode == "old-core-unavailable-proof-read";
+        f.DuringStoredRead = () =>
+        {
+            if (mode == "retired-during-proof-read") f.Owns = false;
+            if (mode == "replacement-core-during-proof-read") f.Observed = Peer with { ProcessId = 77 };
+            if (mode == "clock-rollback-during-proof-read") f.Now = f.Now.AddTicks(-1);
+            if (mode == "expiration-during-proof-read") f.Now = f.Now.AddMinutes(15).AddTicks(1);
+        };
         f.DuringSend = () =>
         {
             if (mode == "retired-during-send") f.Owns = false;
@@ -364,6 +394,9 @@ public sealed class SimpleManualAdoptionReviewTests
         Assert.Equal(expected, (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
         Assert.Equal("not_sent", (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
         Assert.Equal(1, f.Sends);
+        Assert.Equal(mode is "exact" or "same-pin-wrong-proof" or "old-core-unavailable-proof-read"
+            or "retired-during-proof-read" or "replacement-core-during-proof-read"
+            or "clock-rollback-during-proof-read" or "expiration-during-proof-read" ? 1 : 0, f.StoredReads);
     }
 
     [Theory]

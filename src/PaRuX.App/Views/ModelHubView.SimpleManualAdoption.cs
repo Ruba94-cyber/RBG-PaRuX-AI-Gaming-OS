@@ -143,17 +143,16 @@ public sealed partial class ModelHubView
             client.ReadReviewedProofPromotionCapabilityAsync, (_, receipt, ct) => ReadSimpleEvaluationStatusAsync(receipt, ct),
             client.ReadSimpleManualAdoptionStatusAsync,
             (peer, request, ct) => client.CompareCandidateUtilityAsync(request, peer, ct),
-            async (peer, request, ct) =>
+            async (peer, request, expectedStored, ct) =>
             {
                 if (validationOnly) throw new InvalidOperationException("The read-only validation handoff cannot request adoption.");
                 ownsDispatch = true;
                 _recommendationTransitionInFlight = true;
                 _simpleAdoptionUnknown = true; // Set before dispatch, including if the page is retired in flight.
-                _unconfirmedSimpleAdoption = new(peer, new(request.ExpectedGeneration, request.CandidateKey,
-                    request.ManagedFileName, request.Challenger, request.Comparison, DateTimeOffset.UtcNow));
+                _unconfirmedSimpleAdoption = new(peer, expectedStored);
                 try { return await client.PromoteReviewedProofAsync(request, peer, ct); }
                 finally { _recommendationTransitionInFlight = false; }
-            }, () => DateTimeOffset.UtcNow);
+            }, client.ReadPreviouslyConfirmedStoredRecommendationAsync, () => DateTimeOffset.UtcNow);
         var workflow = new SimpleManualAdoptionReview(completed);
         try
         {
@@ -239,8 +238,8 @@ public sealed partial class ModelHubView
             }
             if (CanShow()) result.Text = outcome.State switch
             {
-                "committed" => T("The exact model is now recommended for Standard/Balanced Chat.",
-                    "Il modello esatto è ora consigliato per la chat Standard/Bilanciata."),
+                "committed" => T("PaRuX saved the exact reviewed recommendation for Standard/Balanced Chat. This does not verify a running model.",
+                    "PaRuX ha salvato la raccomandazione esatta esaminata per la chat Standard/Bilanciata. Questo non verifica che il modello sia in esecuzione."),
                 "restored" => T("The candidate was not promoted. Core confirmed the previous model was kept or restored. Nothing was retried.",
                     "Il candidato non è stato promosso. Core ha confermato che il modello precedente è rimasto in uso o è stato ripristinato. Nessun nuovo tentativo."),
                 "refused" => T("Core refused the change. No model was promoted by this request.",

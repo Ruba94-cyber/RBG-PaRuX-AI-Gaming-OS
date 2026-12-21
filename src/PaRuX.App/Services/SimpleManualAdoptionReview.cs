@@ -18,7 +18,9 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
         Func<WorkflowQueueIdentity, SimpleCandidateEvaluation.Receipt, CancellationToken, Task<CandidateEvaluationJobStatus>> ReadJob,
         Func<WorkflowQueueIdentity, CancellationToken, Task<CandidateRecommendationStatusResponse>> ReadRecommendation,
         Func<WorkflowQueueIdentity, CandidateUtilityComparisonRequest, CancellationToken, Task<CandidateUtilityComparisonResponse>> ReadPair,
-        Func<WorkflowQueueIdentity, ReviewedProofPromotionRequest, CancellationToken, Task<CandidateRecommendationTransitionResponse>> Send,
+        Func<WorkflowQueueIdentity, ReviewedProofPromotionRequest, ReviewedProofStoredObservationRequest,
+            CancellationToken, Task<CandidateRecommendationTransitionResponse>> Send,
+        Func<WorkflowQueueIdentity, ReviewedProofStoredObservationRequest, CancellationToken, Task<bool>> ReadStoredProof,
         Func<DateTimeOffset> Now);
 
     private static readonly TimeSpan ReviewLifetime = TimeSpan.FromMinutes(2);
@@ -177,8 +179,12 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
             return new("not_sent", "review_expired");
         if (!Owns(ports, stillCurrent, ct)) return new("not_sent", "review_changed");
 
+        // Preserve the single exact expected stored observation for both immediate
+        // successful read-back and the owner's separate unconfirmed-outcome check.
+        var expectedStored = new ReviewedProofStoredObservationRequest(request.ExpectedGeneration, request.CandidateKey,
+            request.ManagedFileName, request.Challenger, request.Comparison, dispatchAt);
         CandidateRecommendationTransitionResponse receipt;
-        try { receipt = await ports.Send(Peer, request, ct); }
+        try { receipt = await ports.Send(Peer, request, expectedStored, ct); }
         catch (Exception) { return new("unknown"); }
         if (!Owns(ports, stillCurrent, ct)) return new("unknown");
         if (receipt is { Outcome: "Committed", ReasonCode: "committed", RuntimeRestored: null }
@@ -193,7 +199,13 @@ internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison comp
                     && observed.ActiveRevision == File.Revision
                     && observed.ExactReadbackProtocol == CandidateRecommendationStatusResponse.ExactReadbackProtocolV1
                     && observed.ActivePublisherPin == new CandidateUtilityReviewedPublisherPin(File.Sha256, File.LocalFile.SizeBytes))
-                    return new("committed");
+                {
+                    bool CanObserve() => Owns(ports, stillCurrent, ct) && expectedStored.IsFreshAt(ports.Now());
+                    // Matching public pins in the summary cannot confirm the exact pair
+                    // evidence. Only a separate, bounded read of the durable proof can.
+                    if (CanObserve() && await ports.ReadStoredProof(Peer, expectedStored, ct) && CanObserve())
+                        return new("committed");
+                }
             }
             catch (Exception) { }
             return new("unknown");

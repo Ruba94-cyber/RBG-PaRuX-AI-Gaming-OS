@@ -1,3 +1,9 @@
+## 2026-12-21 — Confirm the exact stored proof after a successful manual model recommendation
+
+The actual confirmation requires both the normal matching response and an exact read of the same captured challenger/reference/dispatch witness used for explicit ambiguous-outcome review. A failed, stale, unavailable or changed proof stays unconfirmed. There is no replay, activation claim, download, routing or new authority. Managed source-linked and existing persisted observer tests: 104/104; prior inherited 98/98 and six adapted exact-old false-commit controls reproduced. Three sources parse; native WinUI, Windows socket, model and GPU: NOT RUN.
+
+Integration parent 4747a8cd.
+
 ## 2026-12-21 — Keep Chat video export on the held reviewed MP4
 
 Preview uses the seekable held source. Explicit ordinary clip/frame export uses the documented on-demand Windows StorageFile with a bounded single-use transfer from the same held handle and checks complete input/current visit before copying, with no path fallback. Managed fixtures and wired regressions: 359/359; prior view with the new checks: 353 pass and six expected targeted failures. Five sources parse. Real WinUI, streamed StorageFile in MediaClip, Windows codecs, native seek/cancellation and export remain NOT RUN.
