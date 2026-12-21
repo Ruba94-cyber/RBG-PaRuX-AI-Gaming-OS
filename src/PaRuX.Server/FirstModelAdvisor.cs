@@ -486,7 +486,7 @@ public static class FirstModelAdvisor
         IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null)
     {
         model = ChooseAndBindPublisherQuant(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
-            discoveryFiles, out bool floorAdmitted, out bool publisherPolicyConflict);
+            discoveryFiles, storage, out bool floorAdmitted, out bool publisherPolicyConflict);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -1229,7 +1229,7 @@ public static class FirstModelAdvisor
 
     private static RecommendedModel ChooseAndBindPublisherQuant(RecommendedModel model, long vram, long ram,
         bool sharedMemoryPrimary, long? usableSystemRamOverride, IReadOnlyList<ModelDiscoveryCandidate>? files,
-        out bool floorAdmitted, out bool publisherPolicyConflict)
+        AiStorageBudgetStatus? storage, out bool floorAdmitted, out bool publisherPolicyConflict)
     {
         publisherPolicyConflict = false;
         if (files is not { Count: > 0 } || model.QuantVariants is not { Count: > 0 } variants)
@@ -1252,17 +1252,35 @@ public static class FirstModelAdvisor
         }
         if (eligible.Count > 0)
         {
+            // Recommend a complete artifact that satisfies the observed storage budget,
+            // not the best in-memory quant followed by a repo-wide storage refusal.
+            // Zero is a real limit; unknown storage does not add a fit requirement.
+            var diskEligible = storage is null ? eligible : eligible.Where(variant =>
+                EvaluateDisk(variant.TotalBytes, storage, isInstalled: false).Status
+                    is not ("not_enough_space" or "quota_exceeded")).ToList();
+            var chosen = diskEligible.Count > 0 ? ChooseExact(diskEligible, out publisherPolicyConflict) : null;
+            // Keep the existing advisory and its concrete disk/quota explanation
+            // when no exact artifact crosses both gates. This is not a storage override.
+            if (chosen is null && diskEligible.Count != eligible.Count)
+                chosen = ChooseExact(eligible, out publisherPolicyConflict);
+            if (chosen is not null)
+            {
+                floorAdmitted = true;
+                return chosen;
+            }
+        }
+
+        RecommendedModel? ChooseExact(List<RecommendedModelQuantVariant> available, out bool conflict)
+        {
+            conflict = false;
             RecommendedModel recommendable = model.Clone();
-            recommendable.QuantVariants = eligible;
+            recommendable.QuantVariants = available;
             RecommendedModel sized = ChooseQuantForThisPc(recommendable, vram, ram, sharedMemoryPrimary,
                 usableSystemRamOverride, out bool admitted, out RecommendedModelQuantVariant? winner);
-            if (admitted && winner != null)
-            {
-                BindPublisherArtifact(sized, winner, choices, sources, revision, out publisherPolicyConflict);
-                sized.QuantVariants = variants; // Keep the full advisory listing, not only downloadable choices.
-                floorAdmitted = true;
-                return sized;
-            }
+            if (!admitted || winner is null) return null;
+            BindPublisherArtifact(sized, winner, choices, sources, revision, out conflict);
+            sized.QuantVariants = variants; // Keep the full advisory listing, not only downloadable choices.
+            return sized;
         }
 
         // If no authenticated variant crosses the same floor/fit gates, retain the

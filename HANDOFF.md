@@ -1,3 +1,9 @@
+## 2026-12-21 — Verified Standard model alternatives honor storage limits
+
+The ordinary Standard hardware advisor now ranks pin-admitted GGUF alternatives from a single publisher revision within observed storage capacity. All held shard names, sizes and digests, existing format and policy gates, quality floor and independent hardware fit stay required. If no eligible alternate fits, the previous blocked advisory remains. Storage or publisher changes cannot replace a previously reviewed artifact. Replayed 226 of 226 actual Core and linked desktop policy tests using inert publisher metadata, including a synthetic RTX 5080 hardware status; exact prior advisor passed 219. Physical Windows, real RTX 5080 inference, live publisher, download and AUTO: NOT RUN.
+
+Integration parent cb606ef9.
+
 ## 2026-12-21 — Buffered Responses only projects attributable token accounting
 
 Buffered Responses now keeps visible text, emitted tool items and continuation independent of usage. Exact projection requires one canonical assistant reply, positive prompt input and compatible accounting for the visible output in the same frame; uncertain usage is null, not zero. Replayed 113 of 113 focused actual Core Responses, Anthropic and gateway regression cases. All 21 tightened negative cases previously emitted counts. External clients, actual inference and native Windows: NOT RUN.
