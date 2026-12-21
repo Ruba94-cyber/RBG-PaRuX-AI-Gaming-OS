@@ -155,11 +155,11 @@ public sealed class DiscoverAmdIntelHeadroomTests
         string endpoint = Source("src", "PaRuX.Server", "RuntimeHardwareEndpointExtensions.cs");
         string view = Source("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
         Assert.Contains("sample => headroom = sample", manager);
-        int read = manager.IndexOf("hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? dxgiObservedUtc);",
+        int read = manager.IndexOf("hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? adapterObservedUtc);",
             StringComparison.Ordinal);
         Assert.True(read >= 0);
         int witness = manager.IndexOf(
-            "RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, dxgiObservedUtc) is { } witness)",
+            "RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, adapterObservedUtc) is { } witness)",
             read, StringComparison.Ordinal);
         Assert.True(witness > read);
         Assert.True(manager.IndexOf("observeHeadroom(witness);", witness, StringComparison.Ordinal) > witness);

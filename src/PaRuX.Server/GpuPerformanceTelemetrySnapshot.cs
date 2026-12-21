@@ -331,11 +331,11 @@ internal static class RuntimeGpuMemoryBudget
         GpuPerformanceTelemetrySnapshot? snapshot,
         DateTime nowUtc,
         out long? usedBytes,
-        out DateTime? dxgiObservedUtc,
+        out DateTime? adapterObservedUtc,
         DateTime? admittedSampleNotBeforeUtc = null)
     {
         usedBytes = null;
-        dxgiObservedUtc = null;
+        adapterObservedUtc = null;
         if (!hardware.AcceleratorEligible
             || hardware.UsesSharedSystemMemoryAsPrimary
             || hardware.DedicatedVideoMemoryBytes <= 0)
@@ -368,7 +368,7 @@ internal static class RuntimeGpuMemoryBudget
             // AMD/Intel discrete: the dedicated total is not free capacity. Use the OS video-memory
             // budget (DXGI QueryVideoMemoryInfo), matched to exactly one adapter; anything else is
             // unknown. Shared UMA capacity is handled via RAM, not here.
-            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out dxgiObservedUtc,
+            return ResolveDxgiBudgetFreeBytes(hardware, snapshot, nowUtc, out usedBytes, out adapterObservedUtc,
                 admittedSampleNotBeforeUtc);
         }
 
@@ -397,6 +397,10 @@ internal static class RuntimeGpuMemoryBudget
             && (long)usedMib + freeMib <= totalMib
             && (long)usedMib * Mib <= hardware.DedicatedVideoMemoryBytes)
             usedBytes = (long)usedMib * Mib;
+        // The hardware status endpoint will bind this original CLI row to its second
+        // DXGI selection. Unattributed legacy NVIDIA keeps its independent path.
+        if (hardware is { InventorySource: "dxgi", Vendor: "nvidia" })
+            adapterObservedUtc = selected.SampledUtc;
         return Math.Min(hardware.DedicatedVideoMemoryBytes, freeBytes);
     }
 

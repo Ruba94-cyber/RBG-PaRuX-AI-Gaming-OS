@@ -10,6 +10,125 @@ public sealed class RuntimeDedicatedStatusBindingTests
     private const long GiB = 1024L * 1024 * 1024;
 
     [Theory]
+    [InlineData("same", 8192, 4096)]
+    [InlineData("vulkan", 8192, 4096)]
+    [InlineData("stable-optional-driver", 8192, 4096)]
+    [InlineData("unrelated-second-gpu", 8192, 4096)]
+    [InlineData("measured-zero", 0, 0)]
+    [InlineData("free-only", 8192, null)]
+    [InlineData("usage-scalar-differs", 8192, null)]
+    [InlineData("sample-becomes-too-old", null, null)]
+    [InlineData("sample-becomes-future", null, null)]
+    [InlineData("replaced-same-name", null, null)]
+    [InlineData("detached", null, null)]
+    [InlineData("backend-switch", null, null)]
+    [InlineData("other-vendor", null, null)]
+    [InlineData("second-collision", null, null)]
+    [InlineData("first-witness-missing", null, null)]
+    [InlineData("second-identity-unknown", null, null)]
+    [InlineData("driver-changed", null, null)]
+    [InlineData("device-id-changed", null, null)]
+    [InlineData("driver-disappeared", null, null)]
+    [InlineData("incomplete-inventory", null, null)]
+    [InlineData("free-scalar-differs", null, null)]
+    public void Nvidia_root_and_nested_status_rebind_the_original_telemetry_to_the_exact_current_DXGI_selection(
+        string scenario, int? expectedFree, int? expectedUsage)
+    {
+        const string name = "Fixture GeForce";
+        const string driver = "12.34.56.78";
+        GpuAdapterStatus Nvidia(long? luid = 17, string? driverVersion = driver, uint devId = 123) => new()
+        {
+            VendorId = 0x10de, DeviceId = devId, Name = name,
+            DedicatedVideoMemoryBytes = 16 * GiB, DxgiLuid = luid, DriverVersion = driverVersion
+        };
+        GpuInventoryStatus Inventory(params GpuAdapterStatus[] adapters) =>
+            new() { Available = true, Source = "dxgi", Adapters = adapters.ToList() };
+        RuntimeManagerStatus Machine(string backend) => new()
+        {
+            VramTotalMib = 16384, RamTotalBytes = 32 * GiB,
+            Backends = [new RuntimeBackendStatus { Backend = backend, Installed = true }]
+        };
+        string activeBackend = scenario == "vulkan" ? "text-vulkan" : "text-cuda";
+        var firstInventory = Inventory(Nvidia(scenario == "first-witness-missing" ? null : 17,
+            scenario == "stable-optional-driver" ? null : driver));
+        var active = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(Machine(activeBackend), firstInventory, 32 * GiB);
+
+        var latter = scenario switch
+        {
+            "detached" => Inventory(),
+            "replaced-same-name" => Inventory(Nvidia(18)),
+            "first-witness-missing" => Inventory(Nvidia(17)),
+            "second-identity-unknown" => Inventory(Nvidia(null)),
+            "driver-changed" => Inventory(Nvidia(17, "87.65.43.21")),
+            "driver-disappeared" => Inventory(Nvidia(17, null)),
+            "device-id-changed" => Inventory(Nvidia(17, driver, 456)),
+            "unrelated-second-gpu" => Inventory(Nvidia(), new GpuAdapterStatus { Index = 1, VendorId = 0x10de,
+                DeviceId = 98, Name = "Other Fixture GeForce", DedicatedVideoMemoryBytes = 8 * GiB, DxgiLuid = 18 }),
+            "second-collision" => Inventory(Nvidia(), Nvidia(18)),
+            "other-vendor" => Inventory(new GpuAdapterStatus { VendorId = 0x1002, DeviceId = 123,
+                Name = name, DedicatedVideoMemoryBytes = 16 * GiB, DxgiLuid = 17 }),
+            "incomplete-inventory" => new GpuInventoryStatus
+            { Available = true, Source = "dxgi", Error = "fixture incomplete", Adapters = [Nvidia()] },
+            _ => firstInventory
+        };
+        var current = RuntimeHardwareProfileResolver.Resolve(Machine(scenario is "backend-switch" or "other-vendor"
+            ? "text-vulkan" : activeBackend), latter);
+        var original = Now.AddMilliseconds(-500);
+        var snapshot = new GpuPerformanceTelemetrySnapshot(Now,
+            [new GpuPerformanceTelemetryDto { Name = name, Index = 4, MemoryTotalMib = 16384,
+                MemoryFreeMib = scenario == "measured-zero" ? 0 : 8192, SampledUtc = original,
+                MemoryUsedMib = scenario == "measured-zero" ? 0 : scenario == "free-only" ? null : 4096 }]);
+        long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(active, snapshot, Now,
+            out long? used, out DateTime? observed);
+        var witness = RuntimeSelectedDedicatedHeadroom.FromMetrics(active, free, used, observed);
+        var inputUsage = used is long usageBytes
+            ? new RuntimeDedicatedVramUsage(scenario == "usage-scalar-differs" ? 1024 : (int)(usageBytes >> 20), "nvidia-device-telemetry")
+            : null;
+        int? inputFree = scenario == "free-scalar-differs" ? 5 : RuntimeManagerService.ToFreeMib(free);
+        var interpreted = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, current, latter, scenario switch
+        {
+            "sample-becomes-too-old" => original.AddSeconds(2).AddTicks(1),
+            "sample-becomes-future" => original.AddTicks(-1),
+            _ => original.AddSeconds(2)
+        }, inputFree, inputUsage);
+        Assert.Equal(expectedFree, interpreted.FreeMib);
+        Assert.Equal(expectedUsage, interpreted.Usage?.UsedMib);
+        Assert.Null(interpreted.DedicatedHeadroom);
+        var previousReport = new RuntimeTextLoadReport
+        { VramUsedMib = inputUsage?.UsedMib, VramUsedSource = "nvidia-device-telemetry", TotalModelLayers = 30 };
+        var shaped = Assert.IsType<RuntimeTextLoadReport>(RuntimeSelectedDedicatedHeadroom.BindNestedUsage(previousReport, interpreted));
+        Assert.Equal(expectedUsage, shaped.VramUsedMib);
+        Assert.Equal(expectedUsage is null ? null : "nvidia-device-telemetry", shaped.VramUsedSource);
+        Assert.Equal(30, shaped.TotalModelLayers);
+        Assert.Equal(original, observed);
+        Assert.Equal(original, Assert.IsType<RuntimeSelectedDedicatedHeadroom>(witness).StatusCheckedUtc);
+    }
+
+    [Fact]
+    public void Non_DXGI_legacy_Nvidia_free_memory_does_not_invent_a_selected_adapter_witness()
+    {
+        var machine = new RuntimeManagerStatus { VramTotalMib = 16384,
+            Backends = [new RuntimeBackendStatus { Backend = "text-cuda", Installed = true }] };
+        var inventory = new GpuInventoryStatus { Available = false, Source = "unavailable" };
+        var profile = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(machine, inventory, 32 * GiB);
+        var snapshot = new GpuPerformanceTelemetrySnapshot(Now,
+            [new GpuPerformanceTelemetryDto { Name = "Fixture GeForce", Index = 0, MemoryTotalMib = 16384,
+                MemoryUsedMib = 4096, MemoryFreeMib = 8192, SampledUtc = Now }]);
+        var free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, snapshot, Now,
+            out long? used, out DateTime? observed);
+        Assert.Equal("nvidia-legacy", profile.Vendor);
+        Assert.Equal(8 * GiB, free);
+        Assert.Null(used);
+        Assert.Null(observed);
+        var witness = RuntimeSelectedDedicatedHeadroom.FromMetrics(profile, free, used, observed);
+        Assert.Null(witness);
+        var projected = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, profile, inventory, Now, 8192, null);
+        Assert.Equal(8192, projected.FreeMib);
+        Assert.Null(projected.Usage);
+        Assert.Null(projected.DedicatedHeadroom);
+    }
+
+    [Theory]
     [InlineData("amd", 0x1002u, true, false)]
     [InlineData("intel", 0x8086u, false, false)]
     [InlineData("amd", 0x1002u, true, true)]
@@ -28,7 +147,7 @@ public sealed class RuntimeDedicatedStatusBindingTests
         };
         DateTime oldest = Now.AddMilliseconds(-1900);
         var adapter = new GpuAdapterMemorySample(vendorId, 123, name, 16 * GiB, usageOnly ? 0 : 8 * GiB,
-            GiB, olderRow ? oldest : Now.AddMilliseconds(-500), 11, 8 * GiB);
+            GiB, oldest, 11, 8 * GiB);
         var snapshot = new GpuPerformanceTelemetrySnapshot(
             olderRow ? Now.AddMilliseconds(-500) : oldest, [], [adapter]);
         long? free = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(profile, snapshot, Now,
@@ -61,7 +180,8 @@ public sealed class RuntimeDedicatedStatusBindingTests
     [InlineData("row")]
     [InlineData("snapshot")]
     [InlineData("clock")]
-    public void Non_utc_dxgi_observation_cannot_supply_a_live_witness(string source)
+    [InlineData("row-after-snapshot")]
+    public void Non_utc_or_post_assembly_dxgi_observation_cannot_supply_a_live_witness(string source)
     {
         const string name = "Fixture Discrete";
         DateTime bad = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
@@ -69,7 +189,8 @@ public sealed class RuntimeDedicatedStatusBindingTests
             16 * GiB, 0, 32 * GiB, false, "dxgi") { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 123 };
         var sample = new GpuAdapterMemorySample(0x1002, 123, name, 16 * GiB, 10 * GiB, GiB,
             source == "row" ? bad : Now, 11, 2 * GiB);
-        var snapshot = new GpuPerformanceTelemetrySnapshot(source == "snapshot" ? bad : Now, [], [sample]);
+        var snapshot = new GpuPerformanceTelemetrySnapshot(source switch
+        { "snapshot" => bad, "row-after-snapshot" => Now.AddTicks(-1), _ => Now }, [], [sample]);
         Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
             profile, snapshot, source == "clock" ? bad : Now, out long? used, out DateTime? observedUtc));
         Assert.Null(used);

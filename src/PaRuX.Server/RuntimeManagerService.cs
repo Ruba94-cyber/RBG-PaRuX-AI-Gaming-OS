@@ -84,9 +84,9 @@ public sealed class RuntimeManagerService
         GpuPerformanceTelemetrySnapshot? snapshot = await _gpuTelemetryProvider.GetSnapshotAsync(ct).ConfigureAwait(false);
         DateTime statusCheckedUtc = DateTime.UtcNow;
         long? freeBytes = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
-            hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? dxgiObservedUtc);
+            hardware, snapshot, statusCheckedUtc, out long? usedBytes, out DateTime? adapterObservedUtc);
         if (observeHeadroom is not null
-            && RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, dxgiObservedUtc) is { } witness)
+            && RuntimeSelectedDedicatedHeadroom.FromMetrics(hardware, freeBytes, usedBytes, adapterObservedUtc) is { } witness)
             observeHeadroom(witness);
         string? usedSource = usedBytes is null ? null : hardware.Vendor.ToLowerInvariant() switch
         {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Discard NVIDIA status when the selected DXGI adapter changes
+
+The status-only projection now requires the existing original telemetry time and exact selected compatible NVIDIA DXGI identity across both existing observations, including backend, vendor/device/LUID, dedicated capacity, unique name and optional driver agreement. Replacement or contradiction drops both scoped root and nested measurements; true zero stays zero. The change does not attest a shared CLI/DXGI physical identifier, create a Vulkan budget, alter AMD/Intel production or legacy behavior, or add polling/activation. Actual linked Core checks: 71 passed. The original reproduced a stale 8,192 MiB read on same-name replacement. Two inherited Intel fixture errors were exact-anchor reproduced and repaired with the same-time case plus distinct future-row refusal; no production Intel change. Physical DXGI/RTX/eGPU/driver/Windows: NOT RUN.
+
+Integration parent 04081641.
+
 ## 2026-12-21 — Distinguish the last confirmed Trending sample from a newer partial or targeted check
 
 Only a bounded official-provider broad observation with a positive pinned Standard Trending result and no known Trending gap or local clipping renews the independent historical date. Incomplete, failed, targeted, offline and revoked-epoch reads do not borrow newer dates; legacy, contradictory and future observations fail closed. Model Hub clearly labels the historical scope and shows current authorized full-refresh guidance only when needed. No new publisher request, data source, model activation, ranking or eligibility change. 118 actual linked Core, publisher-parser/inert HTTP/catalogue and App presenter checks passed (16 new); two App files parsed. Live Hugging Face, real models, native WinUI and Windows acceptance: NOT RUN.

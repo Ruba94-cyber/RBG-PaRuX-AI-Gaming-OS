@@ -23,6 +23,8 @@ public readonly record struct RuntimeHardwareProfile(
     // In-memory identity from the same DXGI inventory row the backend policy chose.
     internal long? SelectedDxgiLuid { get; init; }
     internal uint? SelectedDxgiDeviceId { get; init; }
+    // Status custody only. Do not make routing or launch depend on this optional witness.
+    internal string? SelectedDxgiNvidiaDriverVersionForStatus { get; init; }
     // Advisory NVIDIA usage needs a unique label on both sides of the
     // DXGI/CLI join. This is not a shared physical device identifier.
     internal bool SelectedNvidiaNameUnique { get; init; }
@@ -214,6 +216,8 @@ public static class RuntimeHardwareProfileResolver
         {
             SelectedDxgiLuid = profileAdapter?.DxgiLuid,
             SelectedDxgiDeviceId = profileAdapter?.DeviceId,
+            SelectedDxgiNvidiaDriverVersionForStatus = inspectUsageAttribution
+                && profileAdapter is { VendorId: NvidiaVendorId } ? profileAdapter.DriverVersion : null,
             SelectedNvidiaNameUnique = inspectUsageAttribution && inventory.Error is null && inventory.Source == "dxgi"
                 && matchingNvidiaLabels == 1,
             SelectedNvidiaNameCollision = matchingNvidiaLabels > 1
