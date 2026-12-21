@@ -575,6 +575,15 @@ FROM workflow_queue_receipts WHERE nonce = $nonce;";
         }
     }
 
+    internal WorkflowStepStatusProjection? ReadWorkflowStepStatus(string id)
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            return WorkflowStepStatusRead.Read(connection, id);
+        }
+    }
+
     public List<AgentTaskDto> List()
     {
         lock (Gate)

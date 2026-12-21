@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep oversized task results out of workflow status checks
+
+Actual linked SQLite TaskStore, ASP.NET JSON results and Desktop receipt reader passed 68/68 versus 47/68 exact prior. One synthetic result produced 307846 ordinary response bytes and 62 negotiated status bytes; the old review could not read beyond its 256 KiB cap. Headerless body parity, owner restrictions, cancellation, strict framing and privacy omission were covered. Six sources parsed. Native WinUI, sockets, workflow execution and full suite were NOT RUN. PRX-AUTO remains PARTIAL.
+
+Integration parent 9b830327.
+
 ## 2026-12-21 — Refuse incompatible explicit Wan start-image canvases before submission
 
 The full isolated managed source compiled and the actual linked plan, existing HTTP response, queue, direct runner and recovery controls passed 121/121 versus 115/121 exact prior. Compatible 640x352, 1280x720 and 352x640 reached the original graph unchanged; historical outputs and the text-only preset remain unchanged. Actual ComfyUI, model rendering, native Windows, GPU and full suite were NOT RUN. BIC-13 stays PARTIAL.

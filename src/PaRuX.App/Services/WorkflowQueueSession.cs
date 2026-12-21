@@ -236,7 +236,7 @@ internal sealed class WorkflowQueueSession(
                 && observation.Status is { } status && AgentTaskStatus.All.Contains(status) ? status : null;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
-            or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
+            or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException or LocalAiException)
         {
             return null;
         }
@@ -257,18 +257,48 @@ internal sealed class WorkflowQueueSession(
         };
     }
 
+    private const int LegacyStepBodyLimit = 256 * 1024;
+
     private static async Task<StepStatus?> ReadStepAttestedAsync(WorkflowQueueIdentity identity,
         string taskId, CancellationToken ct)
     {
         if (!IsCanonicalTaskId(taskId)) return null;
-        using HttpClient http = Attest(identity, 256 * 1024);
+        using HttpClient http = Attest(identity, LegacyStepBodyLimit);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(http.Timeout);
+        return await ReadStepFromAttestedTransportAsync(http, identity, taskId, deadline.Token).ConfigureAwait(false);
+    }
+
+    internal static async Task<StepStatus?> ReadStepFromAttestedTransportAsync(HttpClient client,
+        WorkflowQueueIdentity identity, string taskId, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !IsCanonicalTaskId(taskId)) return null;
         using var request = new HttpRequestMessage(HttpMethod.Get,
             new Uri(identity.Endpoint, "/api/v1/orchestrator/tasks/" + taskId));
         request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
-        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) return null;
-        // Project away goals, logs, progress narratives and results.
-        return await response.Content.ReadFromJsonAsync<StepStatus>(WireJson, ct).ConfigureAwait(false);
+        request.Headers.Add(WorkflowStepStatusProjection.HeaderName, WorkflowStepStatusProjection.HeaderValue);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (response.StatusCode != System.Net.HttpStatusCode.OK
+            || response.Content.Headers.NonValidated.Contains("Content-Encoding")
+            || (response.Content.Headers.ContentType?.CharSet is { } charset
+                && !string.Equals(charset.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase))
+            || (response.Headers.TransferEncoding.Count > 0
+                && (response.Headers.TransferEncoding.Count != 1 || response.Headers.TransferEncodingChunked != true
+                    || response.Content.Headers.NonValidated.Contains("Content-Length"))))
+            return null;
+        if (response.Headers.TryGetValues(WorkflowStepStatusProjection.HeaderName, out var projected))
+        {
+            if (!projected.SequenceEqual(new[] { WorkflowStepStatusProjection.HeaderValue }) || response.Headers.CacheControl?.NoStore != true)
+                return null;
+            var exact = await ReviewedAuditHttpBody.ReadAsync<WorkflowStepStatusProjection>(response,
+                WorkflowStepStatusProjection.MaximumResponseBytes, ct).ConfigureAwait(false);
+            return exact.IsDisplayable(taskId) ? new(exact.Id, exact.Status) : null;
+        }
+
+        // Legacy Core ignores the request header. This is the SAME response,
+        // not a follow-up GET or fallback to a different process/endpoint.
+        var legacy = await ReviewedAuditHttpBody.ReadAsync<StepStatus>(response, LegacyStepBodyLimit, ct).ConfigureAwait(false);
+        return legacy.Id == taskId && legacy.Status is { } status && AgentTaskStatus.All.Contains(status) ? legacy : null;
     }
 
     internal static async Task<WorkflowRunResult?> SendAttestedLegacyAsync(

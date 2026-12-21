@@ -2571,11 +2571,8 @@ app.MapGet("/api/v1/orchestrator/tasks", (TaskStore tasks) =>
 
 ReviewedComputerUseReceiptEndpoints.Map(app);
 
-app.MapGet("/api/v1/orchestrator/tasks/{id}", (string id, TaskStore tasks) =>
-{
-    AgentTaskDto? task = tasks.Get(id);
-    return task != null ? Results.Ok(task) : Results.NotFound(new { error = "Task not found" });
-});
+app.MapGet("/api/v1/orchestrator/tasks/{id}", (HttpContext context, string id, TaskStore tasks) =>
+    WorkflowStepStatusRead.Handle(context, id, tasks.Get, tasks.ReadWorkflowStepStatus));
 
 app.MapPost("/api/v1/orchestrator/tasks/{id}/status", (string id, UpdateAgentTaskStatusRequest request, TaskStore tasks) =>
 {
