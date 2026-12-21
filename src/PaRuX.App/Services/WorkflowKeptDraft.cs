@@ -18,6 +18,7 @@ internal sealed class WorkflowKeptDraft
     internal WorkflowQueueIdentity Core { get; }
     internal string Name { get; }
     internal string Description { get; }
+    internal bool IsImportedTemplate { get; }
 
     // The editor borrows a kept snapshot until a deliberate Keep, Discard,
     // or first Save dispatch. Only the exact slot shown to that visit may change.
@@ -25,9 +26,10 @@ internal sealed class WorkflowKeptDraft
         ReferenceEquals(Interlocked.CompareExchange(ref slot, replacement, presented), presented);
 
     private WorkflowKeptDraft(WorkflowQueueIdentity core, WorkflowDto? previous, string name, string description,
-        IReadOnlyList<WorkflowStepTemplate> steps)
+        IReadOnlyList<WorkflowStepTemplate> steps, bool importedTemplate = false)
     {
         Core = core;
+        IsImportedTemplate = importedTemplate;
         Name = name;
         Description = description;
         _steps = WorkflowStepEditor.Copy(steps);
@@ -53,6 +55,12 @@ internal sealed class WorkflowKeptDraft
             return null;
         return new(core, previous, name, description, steps);
     }
+
+    internal static WorkflowKeptDraft? CaptureImportedTemplate(WorkflowQueueIdentity core, string name,
+        string description, IReadOnlyList<WorkflowStepTemplate> steps) =>
+        WithinBounds(name, description, steps)
+            ? new(core, previous: null, name, description, steps, importedTemplate: true)
+            : null;
 
     private static bool WithinBounds(string name, string? description, IReadOnlyList<WorkflowStepTemplate> steps)
     {

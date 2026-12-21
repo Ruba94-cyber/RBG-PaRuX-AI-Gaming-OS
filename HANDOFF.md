@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep an exact unsent imported workflow draft for the current session
+
+The existing Keep/Resume uses the same volatile one-slot scope, current exact Core, source review and prior changes for the editable no-predecessor v1 import. It preserves untrusted template provenance and no-starter state without retaining raw pasted JSON or authorizing Save/Run. Also disambiguate sender vs discard in that exact button callback: exact old projected semantic compile CS1503. Actual linked graph, kept store, SQLite and extracted callback 39/39; sender-normalized prior comparable 36/37. Three sources parse; Windows UI/full build and native workflows NOT RUN.
+
+Integration parent 9bd93667.
+
 ## 2026-12-21 — Fix the stale narration helper scope for the existing sample action
 
 Move the byte-identical EN/IT stale narration helper from the playback method's local scope to private view scope. Both existing call sites bind in an extracted production semantic compile; the exact prior sample method reports CS0103. No behavior, copy, renderer, or authority change. Full Windows App build, native playback and full suite NOT RUN.

@@ -2131,6 +2131,8 @@ namespace PaRuX.Views
             if (restoreStepsFrom is not null && (copyFrom is not null || imported is not null || !RestoreIsCurrent()))
                 return;
             if (imported is not null && (previous is not null || copyFrom is not null || imported.PreviousVersionId is not null)) return;
+            bool importedTemplate = imported is not null || resume?.Snapshot.IsImportedTemplate == true;
+            if (importedTemplate && (previous is not null || copyFrom is not null || restoreStepsFrom is not null)) return;
             var importedSteps = copyFrom is not null && previous is null
                 ? WorkflowStepEditor.CopySavedStepsAsNewDraft(copyFrom) : null;
             if (copyFrom is not null && importedSteps is null)
@@ -2520,7 +2522,7 @@ namespace PaRuX.Views
                 undoFollowUp.Visibility = lastFollowUp is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
-            bool offersStarter = previous is null && copyFrom is null && imported is null;
+            bool offersStarter = previous is null && copyFrom is null && !importedTemplate;
             bool starterVisitRetired = false;
             bool StarterVisitCurrent() => !starterVisitRetired && ReconnectVisitCurrent();
             WorkflowStepEditor.StarterReplacement? lastStarterReplacement = null;
@@ -4262,7 +4264,7 @@ namespace PaRuX.Views
 
             panel.Children.Add(new TextBlock
             {
-                Text = imported is not null
+                Text = importedTemplate
                     ? T("This text came from an untrusted template. Review every goal, role and dependency. Save creates only a local v1; running it is a separate action.",
                         "Il testo proviene da un modello non attendibile. Controlla ogni obiettivo, ruolo e dipendenza. Il salvataggio crea solo una v1 locale; l’esecuzione è separata.")
                     : copyFrom is not null
@@ -4322,13 +4324,13 @@ namespace PaRuX.Views
             using var saveVisit = new CancellationTokenSource();
             bool resumeAdmitted = resume is null;
             bool OwnsSaveVisit() => resumeAdmitted && !saveVisit.IsCancellationRequested && ReconnectVisitCurrent();
-            bool canKeep = copyFrom is null && imported is null && restoreStepsFrom is null
+            bool canKeep = copyFrom is null && restoreStepsFrom is null
                 && ReferenceEquals(_keptEditorDraft, resume);
             KeptEditorDraft? keepOnReturn = null;
             bool submitted = false;
             var dialog = new ContentDialog
             {
-                Title = imported is not null ? T("Review imported template", "Rivedi modello importato")
+                Title = importedTemplate ? T("Review imported template", "Rivedi modello importato")
                     : copyFrom is not null ? T("New workflow from v", "Nuovo workflow dalla v") + copyFrom.VersionNumber
                     : previous == null ? T("Create workflow", "Crea il workflow")
                     : T("Revise workflow · current v", "Rivedi il workflow · attuale v") + previous.VersionNumber,
@@ -4369,11 +4371,13 @@ namespace PaRuX.Views
             {
                 if (saving) args.Cancel = true;
             };
-            dialog.SecondaryButtonClick += (_, args) =>
+            dialog.SecondaryButtonClick += (sender, args) =>
             {
                 if (!canKeep || saving || submitted || refreshRequired || !ReferenceEquals(_keptEditorDraft, resume)
                     || !OwnsSaveVisit() || !SameAuthoringCore() || !ResumeMatchesCurrent()
-                    || WorkflowKeptDraft.Capture(editorPeer!, previous, name.Text, description.Text, steps) is not { } draft
+                    || (importedTemplate
+                        ? WorkflowKeptDraft.CaptureImportedTemplate(editorPeer!, name.Text, description.Text, steps)
+                        : WorkflowKeptDraft.Capture(editorPeer!, previous, name.Text, description.Text, steps)) is not { } draft
                     || !draft.TryResolve(editorPeer, _workflowHistory, out _))
                 {
                     args.Cancel = true;

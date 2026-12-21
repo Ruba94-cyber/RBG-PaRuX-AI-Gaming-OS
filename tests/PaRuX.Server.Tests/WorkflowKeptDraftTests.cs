@@ -40,6 +40,46 @@ public sealed class WorkflowKeptDraftTests
         Assert.Equal(new[] { 1, 0 }, draft.OpenSteps()[2].DependsOnStepIndexes);
     }
 
+    [Fact]
+    public void Imported_template_keeps_edited_contents_as_untrusted_local_v1_on_the_same_core()
+    {
+        WorkflowDto original = Previous();
+        original.Id = "10000000000000000000000000000001";
+        original.PreviousVersionId = "10000000000000000000000000000002";
+        var parsed = Assert.IsType<CreateWorkflowRequest>(WorkflowTemplateExchange.Parse(
+            Assert.IsType<string>(WorkflowTemplateExchange.Format(original))));
+        Assert.Null(parsed.PreviousVersionId);
+        parsed.Steps[1].Goal = "  updated offline excerpt  ";
+        var captured = Assert.IsType<WorkflowKeptDraft>(WorkflowKeptDraft.CaptureImportedTemplate(
+            Peer, parsed.Name + " revised", parsed.Description ?? "", parsed.Steps));
+        parsed.Steps[1].Goal = "replacement";
+        Assert.True(captured.IsImportedTemplate);
+        Assert.True(captured.TryResolve(Peer, null, out WorkflowDto? previous));
+        Assert.Null(previous);
+        Assert.False(captured.TryResolve(Peer with { BootstrapUtcTicks = 99 }, null, out _));
+        Assert.Equal("Existing revised", captured.Name);
+        Assert.Equal("  updated offline excerpt  ", captured.OpenSteps()[1].Goal);
+        Assert.Equal(new[] { 0 }, captured.OpenSteps()[1].DependsOnStepIndexes);
+        Assert.False(WorkflowKeptDraft.Capture(Peer, null, parsed.Name, "", parsed.Steps)!.IsImportedTemplate);
+        Assert.Null(WorkflowKeptDraft.CaptureImportedTemplate(Peer, new string('a', 128 * 1024 + 1), "", parsed.Steps));
+    }
+
+    [Fact]
+    public void Workspace_preserves_the_untrusted_import_review_without_enabling_saved_copy_or_restore_Keep()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("bool importedTemplate = imported is not null || resume?.Snapshot.IsImportedTemplate == true;", view);
+        Assert.Contains("if (importedTemplate && (previous is not null || copyFrom is not null || restoreStepsFrom is not null)) return;", view);
+        Assert.Contains("bool offersStarter = previous is null && copyFrom is null && !importedTemplate;", view);
+        Assert.Contains("Title = importedTemplate ? T(\"Review imported template\"", view);
+        Assert.Contains("bool canKeep = copyFrom is null && restoreStepsFrom is null", view);
+        Assert.Contains("WorkflowKeptDraft.CaptureImportedTemplate(editorPeer!, name.Text, description.Text, steps)", view);
+    }
+
     [Theory]
     [InlineData("fresh-same-history", true)]
     [InlineData("peer-changed", false)]
