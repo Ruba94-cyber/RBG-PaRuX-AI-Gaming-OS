@@ -13,6 +13,47 @@ public sealed partial class CreateWorkspaceView
     private long _galleryVideoStartVisit;
     private MediaGalleryVideoStart.StagedImage? _stagedGalleryVideoStart;
 
+    internal bool CanAcceptReviewedChatVideoStart() =>
+        ChatVideoStartHandoff.CanStage(_createLoaded && Visibility == Visibility.Collapsed
+            && _modeBar is not null && _modeItems.ContainsKey("Video"),
+            _operations.IsBusy, GamingManager.Current.IsActive, _videoStartImagePath, static () => true);
+
+    internal bool TryStageReviewedChatVideoStart(ChatSession.PreparedChatVideoStart prepared, Func<bool> ownsSource)
+    {
+        bool Admitted() => CanAcceptReviewedChatVideoStart() && ownsSource();
+        // This populates only the existing hidden Video draft. The user
+        // independently opens Create and selects Video when ready.
+        if (!Admitted()) return false;
+        ++_videoStartPickerRequest;
+        ++_videoStartImageRevision;
+        _videoStartImagePath = prepared.Reviewed.Selection.Path;
+        _reviewedPickedVideoStart = prepared.Reviewed.Fingerprint;
+        _stagedGalleryVideoStart = null;
+        _stagedChatVideoStart = prepared;
+        _videoStartImageHeader = (prepared.Reviewed.Header.Width, prepared.Reviewed.Header.Height);
+        _videoStartLabel.Text = Path.GetFileName(_videoStartImagePath);
+        RenderVideoStartImageAspect();
+        _status.Text = T("The reviewed Chat image is staged. Nothing was generated.",
+            "L’immagine verificata della chat è pronta. Non è stato generato nulla.");
+        return true;
+    }
+
+    private void OnChatVideoStartOwnerChanged()
+    {
+        if (_stagedChatVideoStart is not { } exact) return;
+        _dispatcher.TryEnqueue(() => RetireStaleChatVideoStart(exact));
+    }
+
+    private void RetireStaleChatVideoStart(ChatSession.PreparedChatVideoStart? exact)
+    {
+        if (exact is null || !ReferenceEquals(_stagedChatVideoStart, exact)
+            || ChatSession.Current.IsChatVideoStartVisitCurrent(exact)) return;
+        // Only the old Chat-backed slot is involved. A newer picker/gallery
+        // source cannot be cleared by a delayed conversation callback.
+        ++_videoStartPickerRequest;
+        _ = SetVideoStartImageAsync(null);
+    }
+
     private async Task UseGalleryVideoStartAsync(MediaGalleryItem item, Func<bool> ownsCard)
     {
         bool Available() => ownsCard() && _createLoaded && Visibility == Visibility.Visible && !_operations.IsBusy
@@ -54,6 +95,7 @@ public sealed partial class CreateWorkspaceView
         ++_videoStartImageRevision;
         _videoStartImagePath = path;
         _stagedGalleryVideoStart = staged;
+        _stagedChatVideoStart = null;
         _reviewedPickedVideoStart = null;
         _videoStartImageHeader = (header.Width, header.Height);
         _videoStartLabel.Text = Path.GetFileName(path);

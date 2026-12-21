@@ -2221,6 +2221,8 @@ namespace PaRuX.Views
             Button save = new Button { Content = T("Save as…", "Salva con nome…") };
             Button external = new Button { Content = T("Open", "Apri") };
             Button folder = new Button { Content = T("Folder", "Cartella") };
+            Button stageVideo = new Button { Content = T("Review as video start…", "Rivedi come inizio del video…") };
+            AutomationProperties.SetAutomationId(stageVideo, "Chat_ImageViewer_ReviewVideoStart");
             Button pinCharacter = new Button { Content = T("Use as character", "Usa come personaggio") };
             AutomationProperties.SetAutomationId(pinCharacter, "Chat_ImageViewer_PinCharacter");
             ToolTipService.SetToolTip(pinCharacter, T("Use this image as the reference only in this chat",
@@ -2240,7 +2242,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(canvas, "Chat_ImageViewer_FitCanvasCopy");
             var resize = new Button { Content = T("Resize copy…", "Ridimensiona copia…") };
             AutomationProperties.SetAutomationId(resize, "Chat_ImageViewer_ResizeCopy");
-            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, pinCharacter, appendCharacter, crop, rotate, cover, canvas, resize));
+            toolbar.Children.Add(ArrangeImageViewerCommands(layout.FileColumns, save, external, folder, stageVideo, pinCharacter, appendCharacter, crop, rotate, cover, canvas, resize));
 
             var content = new StackPanel { MaxWidth = 500, HorizontalAlignment = HorizontalAlignment.Stretch };
             content.Children.Add(toolbar);
@@ -2266,13 +2268,36 @@ namespace PaRuX.Views
             bool viewerClosed = false;
             bool viewerRetired = false;
             ChatImageViewerPolicy.FileSelection? fileSelection = null;
+            (ChatSession.PreparedChatVideoStart Source, ChatImageViewerPolicy.FileSelection Visible, BitmapImage Preview)? reviewedStart = null;
+            (ChatSession.PreparedChatVideoStart Source, ChatImageViewerPolicy.FileSelection Visible, BitmapImage Preview)? confirmedStart = null;
+            CancellationTokenSource? startReview = null;
+
+            void StopStartReview()
+            {
+                if (startReview is { } pending)
+                {
+                    startReview = null;
+                    try { pending.Cancel(); } catch (ObjectDisposedException) { }
+                }
+            }
             void Refresh(Button? activated = null)
             {
                 viewerSelection++;
                 ChatAttachment current = images[index];
                 fileSelection = null;
+                reviewedStart = null;
+                StopStartReview();
                 viewerImage.Source = new BitmapImage(new Uri(current.LocalPath));
                 fileSelection = new ChatImageViewerPolicy.FileSelection(cropOwner, current);
+                stageVideo.Content = T("Review as video start…", "Rivedi come inizio del video…");
+                bool qualifiesForVideo = ChatVideoStartHandoff.Capture(cropOwner, current) is not null
+                    && !GamingManager.Current.IsActive && !CorporateMode.IsActive;
+                bool canStageVideo = qualifiesForVideo && App.MainWin?.CanStageReviewedChatVideoStart() == true;
+                stageVideo.Visibility = canStageVideo ? Visibility.Visible : Visibility.Collapsed;
+                stageVideo.IsEnabled = canStageVideo;
+                if (qualifiesForVideo && !canStageVideo)
+                    caption.Text += "\n" + T("For a video start, open Create Video first and use an empty start-image slot.",
+                        "Per usare l’immagine come inizio del video, apri prima Crea video e lascia vuota l’immagine iniziale.");
                 viewerImage.Stretch = Stretch.Uniform;
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
@@ -2329,8 +2354,77 @@ namespace PaRuX.Views
             folder.Click += async (_, _) => await RunViewerFileActionAsync(OpenMediaFolderAsync);
             Refresh();
 
-            dialog.Closing += (_, _) => viewerClosed = true;
-            void RetireViewerOnUnload(object sender, RoutedEventArgs args) => viewerClosed = true;
+            dialog.Closing += (_, _) => { viewerClosed = true; StopStartReview(); };
+            void RetireViewerOnUnload(object sender, RoutedEventArgs args)
+            {
+                viewerClosed = true;
+                viewerRetired = true;
+                StopStartReview();
+            }
+            stageVideo.Click += async (_, _) =>
+            {
+                if (fileSelection is not { } exact) return;
+                bool SameVisible() => !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)
+                    && ReferenceEquals(fileSelection, exact) && exact.IsOwnedBy(ChatSession.Current.Conversation)
+                    && !GamingManager.Current.IsActive && !CorporateMode.IsActive;
+                if (viewerClosed || !SameVisible()) return;
+                if (App.MainWin?.CanStageReviewedChatVideoStart() != true)
+                {
+                    ShowTransientStatus(T("Open Create Video first and leave its start-image slot empty.",
+                        "Apri prima Crea video e lascia vuota l’immagine iniziale."));
+                    return;
+                }
+                if (reviewedStart is { } reviewed && ReferenceEquals(reviewed.Visible, exact)
+                    && ReferenceEquals(viewerImage.Source, reviewed.Preview))
+                {
+                    if (ChatSession.Current.OwnsChatVideoStart(reviewed.Source))
+                    {
+                        confirmedStart = reviewed; // Only the explicit second click may close and hand off.
+                        dialog.Hide();
+                    }
+                    else ShowTransientStatus(T("The saved Chat image changed. Select it again before handing it off.",
+                        "L’immagine salvata della chat è cambiata. Selezionala di nuovo prima del passaggio."));
+                    return;
+                }
+                if (startReview is not null) return;
+                using var lifetime = new CancellationTokenSource();
+                startReview = lifetime;
+                bool Current() => !viewerClosed && ReferenceEquals(startReview, lifetime)
+                    && !lifetime.IsCancellationRequested && SameVisible();
+                stageVideo.IsEnabled = false;
+                try
+                {
+                    var prepared = await ChatSession.Current.PrepareChatVideoStartAsync(cropOwner, exact.Image, Current, lifetime.Token);
+                    if (!Current()) return;
+                    if (prepared is null)
+                    {
+                        ShowTransientStatus(T("The exact saved image could not be verified as a local video start.",
+                            "Non è stato possibile verificare l’immagine salvata come inizio di un video locale."));
+                        return;
+                    }
+                    using var bytes = prepared.Reviewed.OpenPreview();
+                    using var stream = bytes.AsRandomAccessStream();
+                    var preview = new BitmapImage { DecodePixelWidth = Math.Min(960, prepared.Reviewed.Header.Width) };
+                    await preview.SetSourceAsync(stream);
+                    if (!Current() || !ChatSession.Current.OwnsChatVideoStart(prepared)) return;
+                    viewerImage.Source = preview;
+                    reviewedStart = (prepared, exact, preview);
+                    stageVideo.Content = T("Use reviewed image for video", "Usa l’immagine verificata per il video");
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    if (Current()) ShowTransientStatus(T("The video start review is unavailable.", "La verifica dell’immagine iniziale non è disponibile."));
+                }
+                finally
+                {
+                    if (ReferenceEquals(startReview, lifetime))
+                    {
+                        if (Current()) stageVideo.IsEnabled = true;
+                        startReview = null;
+                    }
+                }
+            };
             pinCharacter.Click += async (_, _) => await PinViewerCharacterAsync(append: false);
             appendCharacter.Click += async (_, _) => await PinViewerCharacterAsync(append: true);
             async Task PinViewerCharacterAsync(bool append)
@@ -2396,13 +2490,32 @@ namespace PaRuX.Views
                 rotationSource = current;
                 dialog.Hide();
             };
-            void RetireViewerFileActions() => viewerRetired = true;
+            void RetireViewerFileActions()
+            {
+                viewerRetired = true;
+                StopStartReview();
+            }
             ChatSession.Current.ConversationChanged += RetireViewerFileActions;
             Unloaded += RetireViewerOnUnload;
             try
             {
                 await dialog.ShowAsync();
-                if (resizeSource != null) await ShowChatImageDownsizeAsync(cropOwner, resizeSource);
+                if (confirmedStart is { } transfer)
+                {
+                    bool OwnsTransfer() => !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)
+                        && ReferenceEquals(fileSelection, transfer.Visible) && ReferenceEquals(viewerImage.Source, transfer.Preview)
+                        && transfer.Visible.IsOwnedBy(ChatSession.Current.Conversation);
+                    if (OwnsTransfer())
+                    {
+                        bool staged = App.MainWin?.TryStageReviewedChatVideoStart(transfer.Source, OwnsTransfer) == true;
+                        if (OwnsTransfer()) ShowTransientStatus(staged
+                            ? T("The reviewed start image is staged. Open Create and choose Video when you are ready.",
+                                "L’immagine iniziale verificata è pronta. Apri Crea e scegli Video quando vuoi.")
+                            : T("The image was not staged. Open Create Video once and clear any current start image before reviewing again.",
+                                "L’immagine non è stata preparata. Apri Crea video e cancella l’eventuale immagine iniziale prima di riprovare."));
+                    }
+                }
+                else if (resizeSource != null) await ShowChatImageDownsizeAsync(cropOwner, resizeSource);
                 else if (canvasSource != null) await ShowChatImageCanvasFitAsync(cropOwner, canvasSource);
                 else if (coverSource != null) await ShowChatImageCropAsync(cropOwner, coverSource, opaqueCover: true);
                 else if (cropSource != null) await ShowChatImageCropAsync(cropOwner, cropSource);
@@ -2416,6 +2529,7 @@ namespace PaRuX.Views
             finally
             {
                 viewerClosed = true;
+                StopStartReview();
                 Unloaded -= RetireViewerOnUnload;
                 ChatSession.Current.ConversationChanged -= RetireViewerFileActions;
             }

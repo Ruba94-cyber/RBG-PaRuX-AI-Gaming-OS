@@ -68,6 +68,7 @@ namespace PaRuX.Views
         private readonly Button _videoUseTextOnly = new() { Visibility = Visibility.Collapsed };
         private string? _videoStartImagePath;
         private VideoStartImageUpload.ReviewedBytes? _reviewedPickedVideoStart;
+        private ChatSession.PreparedChatVideoStart? _stagedChatVideoStart;
         private long _videoStartPickerRequest;
         private long _videoInputVisit;
         private long _videoStartImageRevision;
@@ -139,6 +140,7 @@ namespace PaRuX.Views
             Loaded += (_, _) =>
             {
                 GamingManager.Current.StateChanged += OnCreateGamingStateChanged;
+                ChatSession.Current.ConversationChanged += OnChatVideoStartOwnerChanged;
                 _createLoaded = true;
                 ObserveModelInventory();
             };
@@ -158,6 +160,7 @@ namespace PaRuX.Views
                 RetireInpaintComparison();
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
+                ChatSession.Current.ConversationChanged -= OnChatVideoStartOwnerChanged;
                 ReleaseInlineAudioPreview();
                 ReleaseInlineVideoPreview();
                 _operations.CancelActive();
@@ -181,6 +184,7 @@ namespace PaRuX.Views
         {
             // MainWindow collapses the cached workspace without unloading it.
             // Retire pending work without clearing an already selected reference.
+            if (Visibility == Visibility.Visible) RetireStaleChatVideoStart(_stagedChatVideoStart);
             if (Visibility != Visibility.Visible)
             {
                 Interlocked.Increment(ref _musicReviewVisit);
@@ -554,6 +558,7 @@ namespace PaRuX.Views
             bool OwnsPreview() => IsCurrentPickedVideoInput(visit, selection, requiresStartImage);
             _videoStartImagePath = path;
             _stagedGalleryVideoStart = null;
+            _stagedChatVideoStart = null;
             _reviewedPickedVideoStart = null;
             _videoStartImageHeader = null;
             _videoStartCheck.Text = string.Empty;
@@ -892,6 +897,7 @@ namespace PaRuX.Views
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
                 var galleryStart = type == "video" ? _stagedGalleryVideoStart : null;
+                var chatStart = type == "video" ? _stagedChatVideoStart : null;
                 var pickedReview = type == "video" ? _reviewedPickedVideoStart : null;
                 bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
                 bool hasPickedVideoReference = !string.IsNullOrEmpty(selectedStartImage);
@@ -948,7 +954,9 @@ namespace PaRuX.Views
                     var draft = new CreateVideoDraft(_videoInputVisit, _videoStartImageRevision, _videoDraftRevision,
                         preferenceRevision, requiresVideoReference, prompt, IntValue(_videoWidth, 1280), IntValue(_videoHeight, 720),
                         Math.Clamp(_videoDuration.Value, 1, 60), IntValue(_videoFps, 24), IntValue(_videoSteps, 30), videoSeed);
-                    bool OwnsVideo() => IsCurrentVideoDraft(draft);
+                    bool OwnsVideo() => IsCurrentVideoDraft(draft)
+                        && (chatStart is null || (ReferenceEquals(_stagedChatVideoStart, chatStart)
+                            && ChatSession.Current.IsChatVideoStartVisitCurrent(chatStart)));
                     continueVideo = OwnsVideo;
                     if (!OwnsVideo()) return;
                     if (hasPickedVideoReference && galleryStart is null && pickedReview is null)
@@ -971,7 +979,11 @@ namespace PaRuX.Views
                                 || MediaGalleryVideoStart.ObserveLocalPath(galleryStart.Item) != selectedStartImage))
                                 throw new InvalidOperationException(GalleryStartChanged());
                             if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);
-                            reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
+                            if (chatStart is not null && chatStart.Reviewed.Selection.Path != selectedStartImage)
+                                throw new InvalidDataException("The saved Chat start image is no longer the selected input.");
+                            reviewedVideoReference = chatStart is not null
+                                ? await ChatSession.Current.ReadPreparedChatVideoStartAsync(chatStart, ticket.Token)
+                                : await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
                             ticket.Token.ThrowIfCancellationRequested();
                             if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);
                             if (galleryStart is not null && !galleryStart.Matches(reviewedVideoReference))
@@ -984,6 +996,9 @@ namespace PaRuX.Views
                         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                         {
                             if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);
+                            if (chatStart is not null)
+                                throw new InvalidOperationException(T("The saved Chat image is no longer verified. Review it again in the original chat.",
+                                    "L’immagine salvata della chat non è più verificabile. Rivedila nella chat originale."));
                             throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP of at most 25 MiB, with both sides between 64 and 8192 pixels.",
                                 "Scegli un PNG, JPEG o WebP leggibile di massimo 25 MiB, con entrambi i lati tra 64 e 8192 pixel."));
                         }
@@ -1050,7 +1065,8 @@ namespace PaRuX.Views
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
                 var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,
-                    continueInpaint ?? continueVideo, type == "video" ? review => acceptedVideo = review : null);
+                    continueInpaint ?? continueVideo, type == "video" ? review => acceptedVideo = review : null,
+                    chatStart is not null ? () => ChatSession.Current.OwnsChatVideoStart(chatStart) : null);
                 // Once the original save starts its local outcome may be ambiguous.
                 // Keep status review, but do not offer a second save for this same accepted job.
                 acceptedVideo?.RetireResultSave();
@@ -1123,12 +1139,14 @@ namespace PaRuX.Views
             string jobType,
             IProgress<MediaJobStatus> progress,
             CancellationToken ct,
-            Func<bool>? stillCurrent = null, Action<CreateVideoJobReview>? acceptedVideo = null)
+            Func<bool>? stillCurrent = null, Action<CreateVideoJobReview>? acceptedVideo = null,
+            Func<bool>? exactVideoSource = null)
         {
             void CheckCurrent()
             {
                 ct.ThrowIfCancellationRequested();
-                if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(ct);
+                if (stillCurrent?.Invoke() == false || exactVideoSource?.Invoke() == false)
+                    throw new OperationCanceledException(ct);
             }
 
             try

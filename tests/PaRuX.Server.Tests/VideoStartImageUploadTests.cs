@@ -186,7 +186,7 @@ public sealed class VideoStartImageUploadTests
 
         int generation = view.IndexOf("private async Task GenerateMediaAsync(", StringComparison.Ordinal);
         int refusePending = view.IndexOf("galleryStart is null && pickedReview is null", generation, StringComparison.Ordinal);
-        int read = view.IndexOf("reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(", generation, StringComparison.Ordinal);
+        int read = view.IndexOf(": await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token)", generation, StringComparison.Ordinal);
         int match = view.IndexOf("galleryStart is null && pickedReview?.Matches(reviewedVideoReference) != true", generation, StringComparison.Ordinal);
         int enhance = view.IndexOf("ApplyPromptEnhancementAsync(_enhanceVideo", generation, StringComparison.Ordinal);
         int dispatch = view.IndexOf("RunWithCompanionConsentAsync(request, type, progress, ticket.Token", generation, StringComparison.Ordinal);

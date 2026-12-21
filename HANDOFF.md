@@ -1,3 +1,9 @@
+## 2026-12-21 — Stage an exact saved Chat image into an existing Create Video draft
+
+The ordinary saved-image viewer offers an explicit verified preview and separate confirm for the existing idle, hidden and empty Create Video start slot. No Incognito handoff, workspace startup, navigation, export, previous draft overwrite or generation; explicit Generate preserves exact original SQLite receipt and held-byte digest custody. 85/85 actual managed, SQLite and extracted admission checks; six changed whole sources pass Roslyn syntax. Native WinUI, held file/WIC behavior, media/runtime/RTX and release remain NOT RUN.
+
+Integration parent 5569c52b.
+
 ## 2026-12-21 — Repair the inherited Create dimension callback contract
 
 The test now covers the already existing exact callbacks, including their draft revision advance. Both old assertions failed on unmodified source at 6484ce7 and both pass with the corrected assertions. No production code change; native tests: NOT RUN.

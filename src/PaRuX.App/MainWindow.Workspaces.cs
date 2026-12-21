@@ -105,6 +105,23 @@ namespace PaRuX
         }
 
         /// <summary>Opens Create directly on its Music tab.</summary>
+        internal bool CanStageReviewedChatVideoStart() =>
+            IsWorkspaceAllowedForSetup(NavigationItemFor(StudioWorkspace.Create).Tag as string)
+            && !CorporateMode.IsActive && !GamingManager.Current.IsActive
+            && PeekPage(StudioWorkspace.Create) is CreateWorkspaceView create
+            && create.CanAcceptReviewedChatVideoStart();
+
+        internal bool TryStageReviewedChatVideoStart(ChatSession.PreparedChatVideoStart start, Func<bool> ownsSelection)
+        {
+            bool Allowed() => CanStageReviewedChatVideoStart() && ownsSelection()
+                && ChatSession.Current.OwnsChatVideoStart(start);
+            // Do not create/show the workspace here: its ordinary first-open
+            // inventory refresh may start Core. Only an existing draft is staged.
+            return Allowed() && PeekPage(StudioWorkspace.Create) is CreateWorkspaceView create
+                && create.Visibility == Visibility.Collapsed
+                && create.TryStageReviewedChatVideoStart(start, Allowed);
+        }
+
         public void ShowMusicCreate()
         {
             ShowStudioWorkspace(StudioWorkspace.Create);

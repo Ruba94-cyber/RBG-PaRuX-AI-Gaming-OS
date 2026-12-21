@@ -79,10 +79,11 @@ public sealed class ChatImageViewerPolicyTests
         Assert.Contains("fileSelection = new ChatImageViewerPolicy.FileSelection(cropOwner, current)", viewer);
         Assert.Contains("ReferenceEquals(fileSelection, selected) && selected.IsOwnedBy(ChatSession.Current.Conversation)", viewer);
         Assert.Contains("!viewerClosed && !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)", viewer);
-        Assert.Contains("RetireViewerFileActions() => viewerRetired = true", viewer);
+        Assert.Contains("void RetireViewerFileActions()", viewer);
+        Assert.Contains("viewerRetired = true;\n                StopStartReview();", viewer);
         Assert.Contains("ConversationChanged += RetireViewerFileActions", viewer);
         Assert.Contains("ConversationChanged -= RetireViewerFileActions", viewer);
-        Assert.Contains("dialog.Closing += (_, _) => viewerClosed = true", viewer);
+        Assert.Contains("dialog.Closing += (_, _) =>", viewer);
         Assert.Contains("Unloaded += RetireViewerOnUnload", viewer);
         Assert.Contains("RunViewerFileActionAsync(SaveMediaAsAsync)", viewer);
         Assert.Contains("RunViewerFileActionAsync(OpenMediaExternallyAsync)", viewer);

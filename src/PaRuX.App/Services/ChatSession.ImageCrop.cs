@@ -14,6 +14,64 @@ public sealed partial class ChatSession
         && (selectedPath == null || string.Equals(source.LocalPath, selectedPath, StringComparison.Ordinal))
         && owner.Messages.Any(message => message.Attachments?.Any(attachment => ReferenceEquals(attachment, source)) == true);
 
+    internal sealed record PreparedChatVideoStart(Conversation Owner, long Visit,
+        HistoryStore.NamedStoryboardCheckpoint Checkpoint, ChatVideoStartHandoff.Reviewed Reviewed);
+
+    internal async Task<PreparedChatVideoStart?> PrepareChatVideoStartAsync(Conversation owner, ChatAttachment image,
+        Func<bool> ownsView, CancellationToken ct)
+    {
+        long visit = ConversationRevision;
+        bool Current() => !ct.IsCancellationRequested && ownsView() && CurrentVideoStartOwner(owner, visit);
+        if (!Current() || IsBusy || _characterIntake
+            || ChatVideoStartHandoff.Capture(owner, image) is not { } choice
+            || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } checkpoint
+            || !Current() || !MatchesVideoStartCustody(owner, choice, checkpoint)) return null;
+        try
+        {
+            if (!CharacterReferenceFileReview.IsOrdinaryManagedReference(choice.Copy(), AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir)
+                || !Current()) return null;
+            await using var held = StoryNarrationWav.OpenOrdinaryWindowsStageRead(choice.Path);
+            if (await ChatVideoStartHandoff.ReadAsync(choice, held, Current, ct) is not { } reviewed
+                || !Current() || !MatchesVideoStartCustody(owner, choice, checkpoint)) return null;
+            var prepared = new PreparedChatVideoStart(owner, visit, checkpoint, reviewed);
+            return Current() && OwnsChatVideoStart(prepared) ? prepared : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException) { return null; }
+    }
+
+    internal bool IsChatVideoStartVisitCurrent(PreparedChatVideoStart source) => CurrentVideoStartOwner(source.Owner, source.Visit);
+
+    internal bool OwnsChatVideoStart(PreparedChatVideoStart source) =>
+        CurrentVideoStartOwner(source.Owner, source.Visit)
+        && MatchesVideoStartCustody(source.Owner, source.Reviewed.Selection, source.Checkpoint)
+        && HistoryStore.CaptureNamedStoryboardCheckpoint(source.Owner.Id, readOnly: true)?.Identity == source.Checkpoint.Identity
+        && CurrentVideoStartOwner(source.Owner, source.Visit);
+
+    internal async Task<byte[]> ReadPreparedChatVideoStartAsync(PreparedChatVideoStart source, CancellationToken ct)
+    {
+        bool Owns() => !ct.IsCancellationRequested && CurrentVideoStartOwner(source.Owner, source.Visit);
+        if (!Owns() || !OwnsChatVideoStart(source)
+            || !CharacterReferenceFileReview.IsOrdinaryManagedReference(source.Reviewed.Selection.Copy(),
+                AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir))
+            throw new InvalidDataException("The saved Chat start image is no longer available.");
+        await using var held = StoryNarrationWav.OpenOrdinaryWindowsStageRead(source.Reviewed.Selection.Path);
+        if (await ChatVideoStartHandoff.ReadBytesAsync(source.Reviewed.Selection, held, Owns, ct).ConfigureAwait(false) is not { } exact
+            || !OwnsChatVideoStart(source) || !Owns())
+            throw new InvalidDataException("The saved Chat start image is no longer current.");
+        // The existing Create Generate path compares these bounded held bytes
+        // with the reviewed digest before prompt enhancement or submission.
+        return exact.Bytes;
+    }
+
+    private bool CurrentVideoStartOwner(Conversation owner, long visit) => ReferenceEquals(owner, Conversation)
+        && ConversationRevision == visit && !owner.IsIncognito && !GamingManager.Current.IsActive;
+
+    private static bool MatchesVideoStartCustody(Conversation owner, ChatVideoStartHandoff.Selection choice,
+        HistoryStore.NamedStoryboardCheckpoint checkpoint) =>
+        HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+        && ChatVideoStartHandoff.Matches(owner, choice) && ChatVideoStartHandoff.Matches(checkpoint.Conversation, choice);
+
     internal Task<bool> SaveImageCropAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, ChatImageCropBounds area, bool regionEdit = false, bool requireGamingIdle = false,
         CancellationToken ct = default) => SaveChatImageCopyAsync(
