@@ -3,11 +3,12 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
 . (Join-Path $repoRoot 'scripts/app-local-vc-runtime-roster.ps1')
+. (Join-Path $repoRoot 'scripts/corporate-entrypoint-text.ps1')
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate runner does not parse: $errors" }
-foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInventory', 'Assert-CorporateAppLocalVcRuntime', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
+foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInventory', 'Assert-CorporateAppLocalVcRuntime', 'Assert-CorporateEntryPointText', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -314,13 +315,23 @@ if ($dllNames.Count -ne 7 -or ($dllNames -join '/') -cne ($testRoster -join '/')
 $checked++
 $crtFolders = @('app', 'app/PaRuX.Server', $cpu.Substring(0, $cpu.LastIndexOf('/')), $vulkanRoot)
 $crtPaths = @(foreach ($folder in $crtFolders) { foreach ($dll in $dllNames) { "$folder/$dll" } })
-$strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu, $vulkanExe) + $crtPaths
+$entryPointText = Get-PaRuXCorporateEntryPointText
+$offlineLauncher = 'launchers/Start PaRuX Corporate Lite.cmd'
+$cpuLauncher = 'launchers/Start PaRuX Corporate Lite (CPU only).cmd'
+$downloadLauncher = 'launchers/Start PaRuX Corporate Model Downloads.cmd'
+$editionMarker = 'app/parux.corporate'
+$strictPaths = $requiredPaths + @($cpuLauncher, $downloadLauncher) + $retrieval + @($marker, $gguf, $cpu, $vulkanExe) + $crtPaths
 $defects = @()
+$badLauncherInspectionZip = $null
 $inspectionZip = $null
 $invalidInspectionZip = $null
 $machineStateInspectionZip = $null
 $missingRuntimeInspectionZip = $null
-foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker',
+$validCases = @('valid', 'valid-crlf')
+foreach ($case in @('valid', 'valid-crlf', 'missing-cpu-launcher', 'missing-download-launcher',
+    'wrong-marker-text', 'offline-downloads-enabled', 'cpu-gpu-assignment-changed', 'download-opt-in-changed',
+    'trailing-command', 'byte-substitution', 'missing-final-newline', 'mixed-line-endings', 'case-aliased-cpu-launcher',
+    'missing-settings', 'empty-onnx', 'missing-reranker',
     'missing-cpu', 'short-cpu', 'multiple-cpu', 'missing-marker', 'invalid-utf8-marker',
     'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag',
     'missing-app-crt', 'missing-core-crt', 'missing-cpu-crt', 'missing-vulkan-crt', 'empty-crt', 'wrong-copy-crt',
@@ -333,7 +344,29 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
         $cpu = [byte[]]::new(4096)
         $vulkanExe = [byte[]]::new(4096)
     }
+    foreach ($name in $entryPointText.Keys) {
+        $launcherLf = $entryPointText[$name].Replace("`r`n", "`n") + "`n"
+        if ($case -ceq 'valid-crlf') { $launcherLf = $launcherLf.Replace("`n", "`r`n") }
+        $payloads[$name] = [Text.Encoding]::ASCII.GetBytes($launcherLf)
+    }
     switch ($case) {
+        'missing-cpu-launcher' { $paths = @($paths | Where-Object { $_ -cne $cpuLauncher }) }
+        'missing-download-launcher' { $paths = @($paths | Where-Object { $_ -cne $downloadLauncher }) }
+        'wrong-marker-text' { $payloads[$editionMarker][0] = 88 }
+        'offline-downloads-enabled' {
+            $payloads[$offlineLauncher] = [Text.Encoding]::ASCII.GetBytes([Text.Encoding]::ASCII.GetString($payloads[$offlineLauncher]).Replace('DOWNLOADS=0', 'DOWNLOADS=1'))
+        }
+        'cpu-gpu-assignment-changed' {
+            $payloads[$cpuLauncher] = [Text.Encoding]::ASCII.GetBytes([Text.Encoding]::ASCII.GetString($payloads[$cpuLauncher]).Replace('GPU=0', 'GPU=1'))
+        }
+        'download-opt-in-changed' {
+            $payloads[$downloadLauncher] = [Text.Encoding]::ASCII.GetBytes([Text.Encoding]::ASCII.GetString($payloads[$downloadLauncher]).Replace('DOWNLOADS=1', 'DOWNLOADS=0'))
+        }
+        'trailing-command' { $payloads[$offlineLauncher] += [Text.Encoding]::ASCII.GetBytes("rem extra`n") }
+        'byte-substitution' { $payloads[$offlineLauncher][0] = 255 }
+        'missing-final-newline' { $payloads[$offlineLauncher] = [byte[]]$payloads[$offlineLauncher][0..($payloads[$offlineLauncher].Length - 2)] }
+        'mixed-line-endings' { $payloads[$offlineLauncher] = [byte[]]($payloads[$offlineLauncher][0..8] + @(13) + $payloads[$offlineLauncher][9..($payloads[$offlineLauncher].Length - 1)]) }
+        'case-aliased-cpu-launcher' { $paths = @($paths | ForEach-Object { if ($_ -ceq $cpuLauncher) { $_.ToUpperInvariant().Replace('LAUNCHERS/', 'launchers/') } else { $_ } }) }
         'missing-settings' { $paths = @($paths | Where-Object { $_ -cne $retrieval[0] }) }
         'empty-onnx' { $payloads[$retrieval[1]] = [byte[]]::new(0) }
         'missing-reranker' { $paths = @($paths | Where-Object { $_ -cne $retrieval[-2] }) }
@@ -401,6 +434,7 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
             $withStateArchive = New-InertZip ($withState | ConvertTo-Json -Depth 4 -Compress) -Paths ($paths + @($reserved)) -Payloads $payloads
             try { $machineStateInspectionZip = $withStateArchive.ToArray() } finally { $withStateArchive.Dispose() }
         }
+        elseif ($case -ceq 'offline-downloads-enabled') { $badLauncherInspectionZip = $zip.ToArray() }
         elseif ($case -ceq 'wrong-gguf-header') { $invalidInspectionZip = $zip.ToArray() }
         elseif ($case -ceq 'missing-vulkan-crt') { $missingRuntimeInspectionZip = $zip.ToArray() }
         $diagnostic = @{}
@@ -409,12 +443,12 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
         $identity = @{}
         try {
             $null = Read-CorporateBoundManifest $zip $sha $source $identity -RequireOfflineStartup
-            if ($case -cne 'valid') { $defects += $case }
+            if ($case -cnotin $validCases) { $defects += $case }
             elseif ($identity.bindingStatus -cne 'PASS' -or -not $identity.memberHashesVerified) {
                 throw 'Valid strict package inventory did not bind.'
             }
         } catch {
-            if ($case -ceq 'valid' -or $_.Exception.Message -cnotlike 'Strict Corporate *' -or
+            if ($case -cin $validCases -or $_.Exception.Message -cnotlike 'Strict Corporate *' -or
                 $identity.bindingStatus -cne 'FAIL' -or $identity.memberHashesVerified) { throw }
         }
         if ($zip.Position -ne 0) { throw 'Checking startup members left the archive stream displaced.' }
@@ -430,15 +464,18 @@ try {
     $package = Join-Path $inspectionRoot.FullName 'private fixture.zip'
     $invalid = Join-Path $inspectionRoot.FullName 'invalid startup.zip'
     $machineState = Join-Path $inspectionRoot.FullName 'private machine state.zip'
+    $wrongLauncher = Join-Path $inspectionRoot.FullName 'private wrong launcher.zip'
     $incompleteRuntime = Join-Path $inspectionRoot.FullName 'private incomplete runtime.zip'
     $noResults = Join-Path $inspectionRoot.FullName 'must-not-write'
     [IO.File]::WriteAllBytes($package, $inspectionZip)
     [IO.File]::WriteAllBytes($invalid, $invalidInspectionZip)
     [IO.File]::WriteAllBytes($machineState, $machineStateInspectionZip)
     [IO.File]::WriteAllBytes($incompleteRuntime, $missingRuntimeInspectionZip)
+    [IO.File]::WriteAllBytes($wrongLauncher, $badLauncherInspectionZip)
     $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
     $badDigest = (Get-FileHash -LiteralPath $invalid -Algorithm SHA256).Hash.ToLowerInvariant()
     $machineStateDigest = (Get-FileHash -LiteralPath $machineState -Algorithm SHA256).Hash.ToLowerInvariant()
+    $wrongLauncherDigest = (Get-FileHash -LiteralPath $wrongLauncher -Algorithm SHA256).Hash.ToLowerInvariant()
     $incompleteRuntimeDigest = (Get-FileHash -LiteralPath $incompleteRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
     $runner = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
     $shell = (Get-Process -Id $PID).Path
@@ -448,7 +485,7 @@ try {
         $result = ConvertFrom-Json -InputObject $raw
         if ($result.archiveValidation -cne $Status -or $result.nativeAcceptance -cne 'NOT RUN' -or
             $result.signing -cne 'NOT RUN' -or $result.releaseReadiness -cne 'NOT EVALUATED' -or
-            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write|private machine state|corporate-human-accounts|private incomplete runtime|msvcp140') {
+            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write|private machine state|corporate-human-accounts|private incomplete runtime|msvcp140|private wrong launcher|DOWNLOADS=1') {
             throw "Archive inspection reported incorrect or non-redacted evidence for $Label."
         }
         if ($Status -ceq 'PASS' -and ($result.sha256 -cne $digest -or $result.expectedSourceCommit -cne $source -or
@@ -456,6 +493,7 @@ try {
         $script:checked++
     }
 
+    Assert-Inspection 1 'FAIL' 'changed offline launcher' @('-ZipPath', $wrongLauncher, '-ExpectedZipSha256', $wrongLauncherDigest, '-ExpectedSourceCommit', $source)
     Assert-Inspection 0 'PASS' 'exact inert package' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'FAIL' 'bad outer digest' @('-ZipPath', $package, '-ExpectedZipSha256', ('f' * 64), '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'FAIL' 'different declared source' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $otherSource)
@@ -474,7 +512,7 @@ try {
             Assert-Inspection 1 'BLOCKED' 'symbolic alias' @('-ZipPath', $link, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
         } finally { [IO.File]::Delete($link) }
     }
-    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 4 -or (Test-Path -LiteralPath $noResults)) {
+    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 5 -or (Test-Path -LiteralPath $noResults)) {
         throw 'Archive inspection wrote an unexpected file or directory.'
     }
     $checked++

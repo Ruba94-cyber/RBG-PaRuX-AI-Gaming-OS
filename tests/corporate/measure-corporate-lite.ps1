@@ -49,6 +49,7 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
 . (Join-Path $repoRoot 'scripts/app-local-vc-runtime-roster.ps1')
+. (Join-Path $repoRoot 'scripts/corporate-entrypoint-text.ps1')
 
 # Keep the evidence checks conservative: a retrieved source is not itself a citation,
 # and an answer to a multi-part question must contain every requested fact.
@@ -321,7 +322,33 @@ function Assert-CorporateAppLocalVcRuntime([IO.Compression.ZipArchive]$Archive, 
     }
 }
 
+function Assert-CorporateEntryPointText([IO.Compression.ZipArchive]$Archive) {
+    $expectedEntries = Get-PaRuXCorporateEntryPointText
+    foreach ($name in $expectedEntries.Keys) {
+        $entry = $Archive.GetEntry('PaRuX-Corporate-Lite/' + $name)
+        $expectedLf = $expectedEntries[$name].Replace("`r`n", "`n") + "`n"
+        $expectedCrlf = $expectedLf.Replace("`n", "`r`n")
+        if ($null -eq $entry -or ($entry.Length -ne $expectedLf.Length -and $entry.Length -ne $expectedCrlf.Length)) {
+            throw 'Strict Corporate acceptance lacks the canonical edition marker or launcher text.'
+        }
+        $bytes = [byte[]]::new([int]$entry.Length)
+        $stream = $entry.Open()
+        try {
+            for ($offset = 0; $offset -lt $bytes.Length; $offset += $read) {
+                $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+                if ($read -le 0) { throw 'Strict Corporate entry-point text ended early.' }
+            }
+            if ($stream.ReadByte() -ne -1) { throw 'Strict Corporate entry-point text exceeded its expected size.' }
+        } finally { $stream.Dispose() }
+        $text = [Text.Encoding]::Latin1.GetString($bytes)
+        if ($text -cne $expectedLf -and $text -cne $expectedCrlf) {
+            throw 'Strict Corporate acceptance lacks the canonical edition marker or launcher text.'
+        }
+    }
+}
+
 function Assert-CorporateOfflineStartupInventory([IO.Compression.ZipArchive]$Archive, $Manifest) {
+    Assert-CorporateEntryPointText $Archive
     foreach ($flag in @('modelIncluded', 'embeddingIncluded', 'rerankerIncluded')) {
         if ($Manifest.$flag -isnot [bool] -or -not $Manifest.$flag) {
             throw 'Strict Corporate acceptance requires the bundled chat, embedding and reranker assets.'

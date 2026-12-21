@@ -1,3 +1,9 @@
+## 2026-12-21 — Validate the exact offline Corporate marker and launcher templates
+
+Fresh strict held archives require the current canonical marker and three existing launcher templates, allowing exact whole-script LF or CRLF representations. The producer emits deterministic ASCII CRLF without changing the existing default, CPU and explicitly separate download behavior. The verifier never executes commands, and historical identity-only paths remain unchanged. Replayed 106 actual held archive and CLI cases and 12 source-linked producer and shell guard checks. Native Windows, launcher execution, clean first boot and signing: NOT RUN.
+
+Integration parent e7460eaa.
+
 ## 2026-12-21 — Review exact bundled Media requirements before download
 
 An exact current Standard publisher listing can preview the verified embedded task graph requirements and declared companion roles from its existing bounded snapshot. The bundled graph must actually connect the admitted inputs and loaders to its output, with no cycle or unsupported variant. Read-only card review joins the immutable candidate and inclusive 24-hour snapshot age without starting Core, transfer, installs or reading local weights. Declared sizes are not download totals or proof of readiness. Replayed 117 source-linked embedded graph and inert view cases, including all 70 exact inherited cases. Native Windows, live publisher, weights, renderer and GPU: NOT RUN.

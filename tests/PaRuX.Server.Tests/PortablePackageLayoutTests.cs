@@ -130,9 +130,11 @@ public sealed class PortablePackageLayoutTests
         Assert.Contains("Join-Path $launchersStage \"Start PaRuX Corporate Model Downloads.cmd\"", corporate, StringComparison.Ordinal);
         Assert.Contains("Join-Path $launchersStage \"Start PaRuX Corporate Lite (CPU only).cmd\"", corporate, StringComparison.Ordinal);
         Assert.Contains("Join-Path $docsStage \"MANIFEST.json\"", corporate, StringComparison.Ordinal);
-        Assert.Contains("%PARUX_PACKAGE%", corporate, StringComparison.Ordinal);
-        Assert.Contains("%~dp0..", corporate, StringComparison.Ordinal);
-        Assert.DoesNotContain("%~dp0PaRuXData", corporate, StringComparison.Ordinal);
+        Assert.Contains("corporate-entrypoint-text.ps1", corporate, StringComparison.Ordinal);
+        string launcherText = Read("scripts", "corporate-entrypoint-text.ps1");
+        Assert.Contains("%PARUX_PACKAGE%", launcherText, StringComparison.Ordinal);
+        Assert.Contains("%~dp0..", launcherText, StringComparison.Ordinal);
+        Assert.DoesNotContain("%~dp0PaRuXData", launcherText, StringComparison.Ordinal);
     }
 
     [Fact]

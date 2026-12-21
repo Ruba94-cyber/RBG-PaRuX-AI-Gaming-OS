@@ -507,44 +507,15 @@ foreach ($vcDir in @($runtimeDest, $vulkanDest, (Join-Path $appStage "PaRuX.Serv
         if (-not (Test-Path -LiteralPath (Join-Path $vcDir $vcFile) -PathType Leaf)) { throw "Visual C++ runtime not staged: $vcDir\$vcFile" }
     }
 }
-# The marker lives in app\ (no loose file at the package root); PaRuXDataRoot finds PaRuXData beside app\.
-Set-Content (Join-Path $appStage "parux.corporate") "PaRuX Corporate Lite Offline: AI + documents only, no cloud." -Encoding ASCII
+# The marker lives in app\; the launchers bind the sibling PaRuXData at the package root.
+. (Join-Path $PSScriptRoot "corporate-entrypoint-text.ps1")
+$entryPointText = Get-PaRuXCorporateEntryPointText
+Write-PaRuXCorporateEntryPointText (Join-Path $appStage "parux.corporate") $entryPointText['app/parux.corporate']
 $settings = @{ OnboardingCompleted = $true; SetupProfileId = "ai"; StudioModeEnabled = $false; DefaultProfile = "AUTO" } | ConvertTo-Json
 Set-Content (Join-Path $data "settings.json") $settings -Encoding UTF8
-@'
-@echo off
-rem Corporate offline default: no external HTTP, data in the PaRuXData folder of the package (one level above "launchers").
-setlocal DisableDelayedExpansion
-for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
-set "PARUX_CORPORATE=1"
-set "PARUX_CORPORATE_MODEL_DOWNLOADS=0"
-set "PARUX_DATA_ROOT=%PARUX_PACKAGE%\PaRuXData"
-set "PARUX_LOCALAI_STATE_DIR=%PARUX_PACKAGE%\PaRuXData"
-start "" "%PARUX_PACKAGE%\PaRuX.exe"
-'@ | Set-Content (Join-Path $launchersStage "Start PaRuX Corporate Lite.cmd") -Encoding ASCII
-@'
-@echo off
-rem Use only with IT approval. Allows GGUF model transfers, not cloud inference.
-setlocal DisableDelayedExpansion
-for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
-set "PARUX_CORPORATE=1"
-set "PARUX_CORPORATE_MODEL_DOWNLOADS=1"
-set "PARUX_DATA_ROOT=%PARUX_PACKAGE%\PaRuXData"
-set "PARUX_LOCALAI_STATE_DIR=%PARUX_PACKAGE%\PaRuXData"
-start "" "%PARUX_PACKAGE%\PaRuX.exe"
-'@ | Set-Content (Join-Path $launchersStage "Start PaRuX Corporate Model Downloads.cmd") -Encoding ASCII
-@'
-@echo off
-rem IT option: force the CPU engine only. The bundled Vulkan (GPU) engine is never started.
-setlocal DisableDelayedExpansion
-for %%I in ("%~dp0..") do set "PARUX_PACKAGE=%%~fI"
-set "PARUX_CORPORATE=1"
-set "PARUX_CORPORATE_MODEL_DOWNLOADS=0"
-set "PARUX_CORPORATE_GPU=0"
-set "PARUX_DATA_ROOT=%PARUX_PACKAGE%\PaRuXData"
-set "PARUX_LOCALAI_STATE_DIR=%PARUX_PACKAGE%\PaRuXData"
-start "" "%PARUX_PACKAGE%\PaRuX.exe"
-'@ | Set-Content (Join-Path $launchersStage "Start PaRuX Corporate Lite (CPU only).cmd") -Encoding ASCII
+Write-PaRuXCorporateEntryPointText (Join-Path $launchersStage "Start PaRuX Corporate Lite.cmd") $entryPointText['launchers/Start PaRuX Corporate Lite.cmd']
+Write-PaRuXCorporateEntryPointText (Join-Path $launchersStage "Start PaRuX Corporate Model Downloads.cmd") $entryPointText['launchers/Start PaRuX Corporate Model Downloads.cmd']
+Write-PaRuXCorporateEntryPointText (Join-Path $launchersStage "Start PaRuX Corporate Lite (CPU only).cmd") $entryPointText['launchers/Start PaRuX Corporate Lite (CPU only).cmd']
 $modelGuide = if ($NoModel) { "This NoModel edition has NO chat model: import a compatible GGUF before expecting local chat answers." } else { "Local GGUF included: $([IO.Path]::GetFileName($ModelPath)). The model is not guaranteed to fit every 8-16 GB PC; verify memory headroom before running." }
 $modelLicenceGuide = "Bundled model origin: $modelOriginLabel. Licence: $modelLicenseLabel. The package checksum proves included bytes, not model origin or redistribution rights."
 if ($includeSmallAlternate) {
