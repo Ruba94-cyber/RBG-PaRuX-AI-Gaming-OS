@@ -129,6 +129,46 @@ public sealed partial class CorporateNamedAccountReviewTests
         Assert.Equal(admitted, CorporateNamedAccountReview.IsDisplayNameSafe(name));
 
     [Fact]
+    public void Setup_readback_is_only_an_explicit_current_owner_read_after_unconfirmed_submission()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string App(params string[] parts) => File.ReadAllText(Path.Combine([root.FullName, "src", "PaRuX.App", .. parts]));
+        string named = App("Views", "SettingsView.CorporateNamedAccounts.cs");
+        int begin = named.IndexOf("async Task SetupAsync(", StringComparison.Ordinal);
+        int end = named.IndexOf("if (review.State is CorporateNamedAccountReview.Unconfigured", begin, StringComparison.Ordinal);
+        string setup = named[begin..end];
+        int submitted = setup.IndexOf("submitted = true;", StringComparison.Ordinal);
+        Assert.True(submitted > setup.IndexOf("await dialog.ShowAsync()", StringComparison.Ordinal) &&
+            setup.IndexOf("peer, step, nonce, visit.Token", StringComparison.Ordinal) > submitted);
+        Assert.Contains("if (submitted) OfferNamedSetupReadback(", setup);
+        Assert.Contains("if (confirmed.State != CorporateNamedAccountSetup.Published)", setup);
+        int readbackBegin = named.IndexOf("private void OfferNamedSetupReadback(", StringComparison.Ordinal);
+        Assert.True(readbackBegin >= 0);
+        string readback = named[readbackBegin..named.IndexOf("private async Task ChangeNamedAccountAccessAsync(", readbackBegin,
+            StringComparison.Ordinal)];
+        int click = readback.IndexOf("check.Click +=", StringComparison.Ordinal);
+        int fetch = readback.IndexOf("await OwnerRecordsClient.Current.ReviewCorporateNamedAccountsAtPeerAsync(peer, visit.Token)",
+            StringComparison.Ordinal);
+        Assert.True(click >= 0 && fetch > click);
+        Assert.Contains("if (!OwnsCheck() || !current() || !OwnsCheck()) return;", readback[fetch..]);
+        Assert.Contains("owns() && list.Children.Contains(check)", readback);
+        Assert.Contains("CorporateNamedAccountReview.Reviewed", readback);
+        Assert.Contains("CorporateNamedAccountReview.BootstrapReady", readback);
+        Assert.DoesNotContain("observed.Accounts", readback);
+        Assert.DoesNotContain("ReviewOrConfirmCorporateNamedSetup", readback);
+        Assert.DoesNotContain("EnsureRunning", readback);
+
+        string client = App("Services", "OwnerRecordsClient.cs");
+        int a = client.IndexOf("ReviewCorporateNamedAccountsAtPeerAsync(", StringComparison.Ordinal);
+        string reader = client[a..client.IndexOf("ReviewOrConfirmCorporateNamedSetupAtPeerAsync(", a, StringComparison.Ordinal)];
+        Assert.Contains("HttpMethod.Get, CorporateNamedAccountReview.Route", reader);
+        Assert.Contains("peer: peer, requireNoStore: true", reader);
+        Assert.DoesNotContain("HttpMethod.Post", reader);
+    }
+
+    [Fact]
     public void Settings_opens_only_an_explicit_named_account_read_and_never_uses_device_roles()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

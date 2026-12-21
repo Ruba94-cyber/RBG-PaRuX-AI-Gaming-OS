@@ -1,3 +1,9 @@
+## 2026-12-21 — Read current Corporate setup after an unconfirmed submission
+
+The same live owner card now offers a read-only observation after a previous explicitly confirmed first-run setup request has an unconfirmed result. It uses the existing bounded no-store owner read on that same attested Core. Verified current setup is distinct from a receipt that the lost request created it. No retry, automatic poll, Core start or alternate authority is added. Replayed eleven actual extracted workflow callback scenarios (three before) and ten linked route/parser/lifecycle checks. Windows, WinUI, native protected storage and deployed accounts: NOT RUN.
+
+Integration parent 32d500c9.
+
 ## 2026-12-21 — Validate the sample mapping of owned silent video assemblies
 
 In the existing exact planned-count silent AVC lane, one local data reference and one supported sample-to-chunk and offset mapping account for every planned sample inside disjoint media payload ranges. Headers, gaps and overlapping bytes do not count. Other media paths are unchanged. Replayed 85 actual-source cases (64 on the exact prior source), including actual Linux FFmpeg assembly of two synthetic sequences into 72 frames and recovery of the unchanged MP4 artifact. Native Windows, WinRT decode/playback, ComfyUI, GPU and performance: NOT RUN.

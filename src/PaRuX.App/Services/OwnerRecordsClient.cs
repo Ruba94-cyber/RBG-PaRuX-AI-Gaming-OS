@@ -50,7 +50,7 @@ namespace PaRuX.Services
             // Share the established attested owner transport, never generic
             // bootstrap discovery, ordinary roles or an older Core fallback.
             var review = await ReadAuditAsync<CorporateNamedAccountReview>(HttpMethod.Get, CorporateNamedAccountReview.Route,
-                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer).ConfigureAwait(false);
+                null, ct, CorporateNamedAccountReview.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
             return review.IsDisplayable() ? review : null;
         }
 

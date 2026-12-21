@@ -171,6 +171,7 @@ public sealed partial class SettingsView
                     || !Owns() || PaRuXServerController.TryReadReviewedCoreIdentity() != peer || !Owns()) return;
                 action.IsEnabled = button.IsEnabled = false;
                 string step = installation ? CorporateNamedAccountSetup.Installation : CorporateNamedAccountSetup.EmptyVault;
+                bool submitted = false;
                 bool Current() => Owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && Owns();
                 try
                 {
@@ -198,23 +199,27 @@ public sealed partial class SettingsView
                         DefaultButton = ContentDialogButton.Close
                     };
                     if (!Current() || await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+                    submitted = true;
                     var confirmed = await OwnerRecordsClient.Current.ReviewOrConfirmCorporateNamedSetupAtPeerAsync(
                         peer, step, nonce, visit.Token);
                     if (!Current()) return;
+                    if (confirmed.State != CorporateNamedAccountSetup.Published)
+                    {
+                        OfferNamedSetupReadback(button, list, status, Owns, Current, peer, visit, installation);
+                        return;
+                    }
                     list.Children.Clear();
-                    status.Text = confirmed.State == CorporateNamedAccountSetup.Published
-                        ? T("Setup confirmed. Review local accounts again to see the next state.",
-                            "Configurazione confermata. Verifica di nuovo gli account locali per vedere lo stato aggiornato.")
-                        : T("Setup was not confirmed. Review local accounts again before taking another action.",
-                            "Configurazione non confermata. Verifica di nuovo gli account locali prima di procedere.");
+                    status.Text = T("Setup confirmed. Review local accounts again to see the next state.",
+                        "Configurazione confermata. Verifica di nuovo gli account locali per vedere lo stato aggiornato.");
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    if (Owns())
+                    if (!Current()) return;
+                    if (submitted) OfferNamedSetupReadback(button, list, status, Owns, Current, peer, visit, installation);
+                    else
                     {
-                        list.Children.Clear();
-                        status.Text = T("Setup could not be confirmed. Review local accounts again; nothing was retried.",
-                            "Impossibile confermare la configurazione. Verifica di nuovo gli account locali; non è stato eseguito alcun nuovo tentativo.");
+                        status.Text = T("Setup could not be reviewed. No setup was submitted.",
+                            "Impossibile verificare la configurazione. Non è stato inviato alcun comando di configurazione.");
                     }
                 }
                 finally
@@ -809,6 +814,76 @@ public sealed partial class SettingsView
 
     private string NamedSignInUnavailable() =>
         T("Named sign-in could not be verified.", "Impossibile verificare il login nominativo.");
+
+    private void OfferNamedSetupReadback(Button refresh, StackPanel list, TextBlock status, Func<bool> owns, Func<bool> current,
+        WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, bool installation)
+    {
+        if (!current()) return;
+        list.Children.Clear();
+        status.Text = T("The setup response was not confirmed. Nothing was retried.",
+            "La risposta della configurazione non è stata confermata. Non è stato eseguito alcun nuovo tentativo.");
+        var check = new Button { Content = T("Check current setup (read only)", "Controlla la configurazione attuale (sola lettura)") };
+        AutomationProperties.SetAutomationId(check, "Settings_CorporateNamedAccounts_CheckSetup");
+        list.Children.Add(check);
+        check.Click += async (_, _) =>
+        {
+            bool OwnsCheck() => owns() && list.Children.Contains(check);
+            if (!check.IsEnabled || !refresh.IsEnabled || !OwnsCheck()) return;
+            if (!current())
+            {
+                if (OwnsCheck()) list.Children.Remove(check);
+                return;
+            }
+            if (!OwnsCheck()) return;
+            bool verified = false;
+            check.IsEnabled = refresh.IsEnabled = false;
+            try
+            {
+                var observed = await OwnerRecordsClient.Current.ReviewCorporateNamedAccountsAtPeerAsync(peer, visit.Token);
+                if (!OwnsCheck() || !current() || !OwnsCheck()) return;
+                // This is a new observation, never a receipt attributing
+                // publication to the earlier request and never an account list.
+                bool verifiedStore = observed?.State == CorporateNamedAccountReview.Reviewed;
+                bool verifiedIdentity = observed?.State == CorporateNamedAccountReview.BootstrapReady;
+                if (verifiedStore || installation && verifiedIdentity)
+                {
+                    status.Text = verifiedStore
+                        ? T("The local account store is currently verified. This does not confirm the earlier request. Review local accounts to continue.",
+                            "L’archivio locale degli account è ora verificato. Questo non conferma la richiesta precedente. Verifica gli account locali per proseguire.")
+                        : T("The local installation identity is currently verified. This does not confirm the earlier request. Review local accounts to continue.",
+                            "L’identità dell’installazione locale è ora verificata. Questo non conferma la richiesta precedente. Verifica gli account locali per proseguire.");
+                    verified = true;
+                }
+                else
+                {
+                    status.Text = verifiedIdentity
+                        ? T("The installation identity is verified, but the account store could not be confirmed. No setup was retried.",
+                            "L’identità dell’installazione è verificata, ma l’archivio degli account non è confermato. Nessun nuovo tentativo di configurazione.")
+                        : T("Current setup could not be verified. No setup was retried.",
+                            "Impossibile verificare la configurazione attuale. Nessun nuovo tentativo di configurazione.");
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (OwnsCheck() && current() && OwnsCheck())
+                    status.Text = T("Current setup could not be verified. No setup was retried.",
+                        "Impossibile verificare la configurazione attuale. Nessun nuovo tentativo di configurazione.");
+            }
+            finally
+            {
+                if (OwnsCheck())
+                {
+                    bool retireCheck = verified || !current();
+                    if (OwnsCheck())
+                    {
+                        if (retireCheck) list.Children.Remove(check);
+                        else check.IsEnabled = true;
+                        refresh.IsEnabled = true;
+                    }
+                }
+            }
+        };
+    }
 
     private async Task ChangeNamedAccountAccessAsync(Button refresh, Button button, StackPanel list, TextBlock status,
         Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit,
