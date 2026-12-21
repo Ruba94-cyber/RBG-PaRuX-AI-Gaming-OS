@@ -58,8 +58,36 @@ public sealed class PlayniteLauncherFocusRescueTests
         Assert.True(guard > hidesStop && rescue > guard);
         Assert.DoesNotContain("Click", view[guard..rescue]);
         Assert.DoesNotContain("Invoke", view[guard..rescue]);
-        Assert.Contains("IsUsableFocus(CurrentFocus())", view);
+        Assert.Contains("bool hasValidFocus = IsUsableFocus(currentFocus);", view);
         Assert.Contains("ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)", view);
+    }
+
+    [Fact]
+    public void Queued_focus_rechecks_the_exact_launcher_scope_and_does_not_override_a_new_control()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+
+        int start = view.IndexOf("private void QueueFocus(", StringComparison.Ordinal);
+        int end = view.IndexOf("private DependencyObject? CurrentFocus()", start, StringComparison.Ordinal);
+        string queue = view[start..end];
+        int before = queue.IndexOf("focusWhenQueued = CurrentFocus();", StringComparison.Ordinal);
+        int enqueue = queue.IndexOf("_queue.TryEnqueue(", StringComparison.Ordinal);
+        int scope = queue.IndexOf("|| !_mayPlaceLauncherFocus()", StringComparison.Ordinal);
+        int current = queue.IndexOf("currentFocus = CurrentFocus();", StringComparison.Ordinal);
+        int move = queue.IndexOf("preferred.Focus(FocusState.Programmatic)", StringComparison.Ordinal);
+        Assert.True(before > 0 && enqueue > before && scope > enqueue && current > scope && move > current);
+        Assert.Contains("!ReferenceEquals(_root.XamlRoot, xamlRoot)", queue[enqueue..move]);
+        Assert.Contains("!ReferenceEquals(target.XamlRoot, xamlRoot)", queue[enqueue..move]);
+        Assert.Contains("!ReferenceEquals(currentFocus, focusWhenQueued)", queue[current..move]);
+        Assert.Contains("IsInside(currentFocus, target)", queue[current..move]);
+        Assert.Contains("ReferenceEquals(control.XamlRoot, xamlRoot) && IsInside(control, target)", queue[current..move]);
+        Assert.Contains("&& CanFocusInTarget(first)", queue[move..]);
+        Assert.DoesNotContain("Click", queue);
+        Assert.DoesNotContain("InvokeAsync", queue);
     }
 
     [Theory]

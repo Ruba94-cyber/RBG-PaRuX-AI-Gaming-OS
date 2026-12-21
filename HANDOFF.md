@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep queued Playnite Launcher focus in the exact current input surface
+
+Queued focus from initial opening, ordinary navigation or lost-focus rescue now stays bound to the exact foreground launcher, page and root, and respects a valid new selection on the destination. Stale, hidden, disabled, replaced or nested foreground conditions do not retarget focus. Existing legitimate default and Back anchors remain, and no activation or tile invocation is added. Replayed 25 linked focus and source cases and 16 exact extracted inert callback checks (eight before). Native WinUI, foreground/input effects, physical controller and Playnite: NOT RUN.
+
+Integration parent 98fa6990.
+
 ## 2026-12-21 — Keep the current chosen-TV boot evidence across an early connection event
 
 An actual first connection event that supersedes the initial probe before a topology baseline can retain only that same fresh, exact watcher and committed-selection boot-absence observation. A missing, expired, changed, removal-only, ambiguous or conflicting observation cannot authorize a launch. The existing two topology checks and final owner admission remain. Replayed 114 linked binding and gate checks and eight extracted shell cases with inert dispatch (seven before). Windows Native WinUI, HDMI/TV, Playnite and games: NOT RUN.

@@ -149,13 +149,13 @@ public sealed partial class MainWindow
                 }
             }
 
-            bool MayRestorePreferenceFocus()
+            bool MayPlaceLauncherFocus()
             {
                 if (surface is null || !ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)
                     || App.IsShuttingDown || !IsConsoleLauncherForeground()) return false;
                 var (scope, _) = ConsoleFocusScope();
                 // The in-app keyboard and any nested interactive popup belong to
-                // their own input visit, not to the underlying preference.
+                // their own input visit, not to the underlying launcher.
                 if (scope is null) return false;
                 DependencyObject? element = surface.Root;
                 for (int depth = 0; depth < 256 && element is not null; depth++)
@@ -169,7 +169,7 @@ public sealed partial class MainWindow
             surface = new PlayniteLauncherSurface(DispatcherQueue, large, settingsOnly,
                 () => { try { dialog.Hide(); } catch (Exception ex) { Log.Write("Playnite launcher close failed: " + ex.GetType().Name); } },
                 onSubPage => dialog.CloseButtonText = onSubPage ? PadT("Back", "Indietro") : PadT("Close", "Chiudi"),
-                RequestControllerSettings, MayRestorePreferenceFocus);
+                RequestControllerSettings, MayPlaceLauncherFocus);
             ownsSurface = true;
             dialog.Resources["ContentDialogMaxWidth"] = large ? 740d : 620d;
             dialog.Content = new ScrollViewer
@@ -192,7 +192,7 @@ public sealed partial class MainWindow
             {
                 if (App.IsShuttingDown || !ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)
                     || Volatile.Read(ref _playniteLauncherClosing) != 0) return;
-                (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(surface.Root) as Control)?.Focus(FocusState.Programmatic);
+                surface.FocusInitialPage();
             };
 
             _plSurface = surface;

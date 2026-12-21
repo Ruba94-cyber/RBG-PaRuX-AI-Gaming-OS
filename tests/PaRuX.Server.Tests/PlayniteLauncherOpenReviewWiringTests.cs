@@ -168,11 +168,11 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         Assert.Contains("saveFocusEpoch == _preferenceSaveFocusEpoch", view);
         Assert.Contains("stillOwnsFocus: StillOwnsFocus, exactPreferred: restoreFocus", view);
         Assert.Contains("ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)", view);
-        Assert.Contains("ReferenceEquals(preferred.XamlRoot, target.XamlRoot) && IsInside(preferred, target)", view);
+        Assert.Contains("ReferenceEquals(control.XamlRoot, xamlRoot) && IsInside(control, target)", view);
 
         string host = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/MainWindow.PlayniteLauncher.cs"));
-        int ownership = host.IndexOf("bool MayRestorePreferenceFocus()", StringComparison.Ordinal);
-        int callback = host.IndexOf("RequestControllerSettings, MayRestorePreferenceFocus);", StringComparison.Ordinal);
+        int ownership = host.IndexOf("bool MayPlaceLauncherFocus()", StringComparison.Ordinal);
+        int callback = host.IndexOf("RequestControllerSettings, MayPlaceLauncherFocus);", StringComparison.Ordinal);
         Assert.True(ownership >= 0 && callback > ownership);
         string path = host[ownership..callback];
         Assert.Contains("ReferenceEquals(_plSurface, surface)", path);

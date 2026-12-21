@@ -35,7 +35,7 @@ namespace PaRuX.Views
         private readonly Action _closeDialog;
         private readonly Action _openControllerSettings;
         private readonly Action<bool> _titleBack;
-        private readonly Func<bool> _mayRestorePreferenceFocus;
+        private readonly Func<bool> _mayPlaceLauncherFocus;
 
         private readonly StackPanel _root = new() { Spacing = 12 };
         private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 24 };
@@ -78,7 +78,7 @@ namespace PaRuX.Views
         public bool IsOnSubPage => _page == Page.Shortcuts || (_page == Page.Settings && !_settingsOnly);
 
         public PlayniteLauncherSurface(DispatcherQueue queue, bool large, bool settingsOnly, Action closeDialog, Action<bool> titleBack, Action openControllerSettings,
-            Func<bool> mayRestorePreferenceFocus)
+            Func<bool> mayPlaceLauncherFocus)
         {
             _settingsOnly = settingsOnly;
             _queue = queue;
@@ -86,7 +86,7 @@ namespace PaRuX.Views
             _closeDialog = closeDialog;
             _openControllerSettings = openControllerSettings;
             _titleBack = titleBack;
-            _mayRestorePreferenceFocus = mayRestorePreferenceFocus;
+            _mayPlaceLauncherFocus = mayPlaceLauncherFocus;
             _timer = queue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(2500);
             _timer.Tick += (_, _) => PollStatus();
@@ -390,29 +390,40 @@ namespace PaRuX.Views
             if (page == Page.Home) _ = RefreshAsync();
         }
 
+        internal void FocusInitialPage() => QueueFocus(PlayniteLauncherFocusAnchor.FirstFocusable);
+
+        private StackPanel FocusTargetForPage() => _page == Page.Home ? _home : _page == Page.Settings ? _settingsPage : _shortcutsPage;
+
         private void QueueFocus(PlayniteLauncherFocusAnchor anchor, bool rescueOnly = false,
             Func<bool>? stillOwnsFocus = null, Control? exactPreferred = null)
         {
+            if (_disposed || _root.XamlRoot is not { } xamlRoot) return;
             int epoch = _focusEpoch;
+            StackPanel target = FocusTargetForPage();
+            DependencyObject? focusWhenQueued = CurrentFocus();
             _queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                bool hasValidFocus = rescueOnly && !_disposed && epoch == _focusEpoch && IsUsableFocus(CurrentFocus());
-                if (!PlayniteLauncherFocusPolicy.ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)
-                    || (stillOwnsFocus is not null && !stillOwnsFocus())) return;
+                if (_disposed || epoch != _focusEpoch || !ReferenceEquals(_root.XamlRoot, xamlRoot)
+                    || !ReferenceEquals(FocusTargetForPage(), target) || !ReferenceEquals(target.XamlRoot, xamlRoot)
+                    || !_mayPlaceLauncherFocus() || (stillOwnsFocus is not null && !stillOwnsFocus())) return;
 
-                StackPanel target = _page == Page.Home ? _home : _page == Page.Settings ? _settingsPage : _shortcutsPage;
+                DependencyObject? currentFocus = CurrentFocus();
+                bool hasValidFocus = IsUsableFocus(currentFocus);
+                if (!PlayniteLauncherFocusPolicy.ShouldApply(epoch, _focusEpoch, _disposed, rescueOnly, hasValidFocus)
+                    || (hasValidFocus && !ReferenceEquals(currentFocus, focusWhenQueued)
+                        && IsInside(currentFocus, target))) return;
+
                 Control? preferred = exactPreferred ?? (anchor switch
                 {
                     PlayniteLauncherFocusAnchor.SettingsTile => _settingsButton,
                     PlayniteLauncherFocusAnchor.ShortcutsEntry => _shortcutsEntry,
                     _ => null
                 });
-                if (preferred is not null && IsUsableFocus(preferred)
-                    && (exactPreferred is null || (ReferenceEquals(preferred.XamlRoot, target.XamlRoot) && IsInside(preferred, target)))
-                    && preferred.Focus(FocusState.Programmatic)) return;
+                bool CanFocusInTarget(Control control) =>
+                    ReferenceEquals(control.XamlRoot, xamlRoot) && IsInside(control, target) && IsUsableFocus(control);
+                if (preferred is not null && CanFocusInTarget(preferred) && preferred.Focus(FocusState.Programmatic)) return;
 
-                if (FocusManager.FindFirstFocusableElement(target) is Control first
-                    && (stillOwnsFocus is null || (IsUsableFocus(first) && IsInside(first, target))))
+                if (FocusManager.FindFirstFocusableElement(target) is Control first && CanFocusInTarget(first))
                     first.Focus(FocusState.Programmatic);
             });
         }
@@ -1000,7 +1011,7 @@ namespace PaRuX.Views
             bool IsCurrent() => pageEpoch == _focusEpoch && !_disposed && _page == Page.Settings;
             bool StillOwnsFocus() => IsCurrent() && saveFocusEpoch == _preferenceSaveFocusEpoch
                 && !_savingPreferences && focusRoot is not null
-                && ReferenceEquals(_root.XamlRoot, focusRoot) && _mayRestorePreferenceFocus();
+                && ReferenceEquals(_root.XamlRoot, focusRoot);
 
             // Reserve the entire set of controls: two whole-snapshot saves from the
             // same baseline cannot both succeed, even when they edit different fields.

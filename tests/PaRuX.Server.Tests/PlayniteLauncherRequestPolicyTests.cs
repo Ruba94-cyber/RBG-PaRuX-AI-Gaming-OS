@@ -140,7 +140,7 @@ public sealed class PlayniteLauncherRequestPolicyTests
         int begin = view.IndexOf("dialog.Opened +=", StringComparison.Ordinal);
         int end = view.IndexOf("_plSurface = surface;", begin, StringComparison.Ordinal);
         string handler = view[begin..end];
-        int focus = handler.IndexOf("FindFirstFocusableElement(surface.Root)", StringComparison.Ordinal);
+        int focus = handler.IndexOf("surface.FocusInitialPage();", StringComparison.Ordinal);
         Assert.True(focus > 0);
         string guard = handler[..focus];
         Assert.Contains("App.IsShuttingDown", guard);
