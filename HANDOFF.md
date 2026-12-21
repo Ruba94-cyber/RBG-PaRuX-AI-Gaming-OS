@@ -1,3 +1,9 @@
+## 2026-12-21 — Verify one exact reviewed first-party PE and embedded publisher without signing
+
+The separate opt-in VerifyOnly pinned one-PE path requires a reviewed file length and SHA-256 plus a reviewed public signing certificate DER SHA-256. It refuses missing or mixed pins, wrong or catalog signers and changing paths/bytes; ordinary verification and signing are not relaxed. Portable inert PowerShell: 24/24 focused checks, 5/5 release source contracts; exact prior script rejects the new opt-in. Native Windows trust provider, package/signing, installation and publication NOT RUN.
+
+Integration parent 81287819.
+
 ## 2026-12-21 — Keep each Android Gallery video attempt within its foreground visit
 
 The existing ordinary video open retains its first foreground behavior. Background cancels and releases only this player's stream; foreground alone does not reopen. Explicit Resume uses bounded in-memory offset and matching decoder duration or requires restart at zero. Exact current Gallery row, paired owner and route epoch gate app/wire follow-ups, without asserting original bytes. Actual Kotlin/OkHttp/route and inherited controls: 25/25, zero DNS/socket; extracted Compose/OkHttp type and locale checks pass. Existing stills/save/share and private chat unchanged. Physical Android, paired Windows and native player/codec: NOT RUN.
