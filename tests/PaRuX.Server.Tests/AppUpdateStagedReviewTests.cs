@@ -40,7 +40,7 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task An_exact_but_different_same_size_cache_leaf_is_unconfirmed_and_never_repaired(bool wrongEnvelope)
+    public async Task Only_held_package_byte_mismatch_is_distinct_and_no_leaf_is_repaired(bool wrongEnvelope)
     {
         Directory.CreateDirectory(Slot);
         byte[] selectedMsi = wrongEnvelope ? Package : [17, 18, 19, 99];
@@ -48,7 +48,7 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
         await File.WriteAllBytesAsync(Msi, selectedMsi);
         await File.WriteAllBytesAsync(EnvelopePath, selectedEnvelope);
 
-        Assert.Equal(StagedMsiReviewState.Unconfirmed, await Observe());
+        Assert.Equal(wrongEnvelope ? StagedMsiReviewState.Unconfirmed : StagedMsiReviewState.PackageMismatch, await Observe());
         Assert.Equal(selectedMsi, await File.ReadAllBytesAsync(Msi));
         Assert.Equal(selectedEnvelope, await File.ReadAllBytesAsync(EnvelopePath));
     }
@@ -104,6 +104,57 @@ public sealed class AppUpdateStagedReviewTests : IDisposable
             if (appears) return File.OpenRead(EnvelopePath);
             throw new UnauthorizedAccessException("Synthetic inability to attest the leaf.");
         }
+    }
+
+    [Theory]
+    [InlineData("size", "PackageMismatch")]
+    [InlineData("digest", "PackageMismatch")]
+    [InlineData("read-failure", "Unconfirmed")]
+    [InlineData("unexpected-eof", "Unconfirmed")]
+    [InlineData("size-changed", "Unconfirmed")]
+    [InlineData("invalid-expected-length", "Unconfirmed")]
+    [InlineData("invalid-expected-digest", "Unconfirmed")]
+    public async Task Held_cache_only_reports_a_positive_byte_mismatch(string scenario, string expected)
+    {
+        Directory.CreateDirectory(Slot);
+        byte[] existing = scenario == "size" ? [17, 18, 19] : scenario == "digest" ? [17, 18, 19, 99] : Package;
+        await File.WriteAllBytesAsync(Msi, existing);
+        await File.WriteAllBytesAsync(EnvelopePath, Envelope);
+        var manifest = new SignedAppUpdateManifest
+        {
+            Version = _manifest.Version,
+            PackageSizeBytes = scenario == "invalid-expected-length" ? 0 : _manifest.PackageSizeBytes,
+            PackageSha256 = scenario == "invalid-expected-digest" ? "unavailable" : _manifest.PackageSha256
+        };
+
+        Assert.Equal(Enum.Parse<StagedMsiReviewState>(expected),
+            await AppUpdateClient.ObserveHeldStagedFilesAsync((name, _) => name == "msi"
+                ? new UnconfirmedFileRead(Msi, scenario) : File.OpenRead(EnvelopePath),
+                "msi", "envelope", manifest, Envelope, default));
+        if (scenario is "size" or "digest")
+        {
+            // The read-only result is not a new spelling for a verified package:
+            // the existing installer-side byte verifier still rejects the same held bytes.
+            await using var exact = File.OpenRead(Msi);
+            var rejected = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                MsiAppUpdatePackage.VerifyHeldPackageAsync(exact, manifest, default));
+            Assert.Contains(scenario == "size" ? "size does not match" : "SHA-256 does not match", rejected.Message);
+        }
+        Assert.Equal(existing, await File.ReadAllBytesAsync(Msi));
+        Assert.Equal(Envelope, await File.ReadAllBytesAsync(EnvelopePath));
+    }
+
+    private sealed class UnconfirmedFileRead(string path, string scenario)
+        : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    {
+        private int _lengthReads;
+        public override long Length => scenario == "size-changed" && ++_lengthReads == 1 ? base.Length + 1 : base.Length;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => scenario switch
+        {
+            "unexpected-eof" => ValueTask.FromResult(0),
+            "read-failure" => ValueTask.FromException<int>(new IOException("fixture read refused")),
+            _ => base.ReadAsync(buffer, ct)
+        };
     }
 
     [Fact]

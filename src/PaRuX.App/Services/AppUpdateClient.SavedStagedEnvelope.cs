@@ -8,7 +8,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal enum SavedStagedMsiState { Unconfirmed, OutsideCache, EnvelopeMissing, NotNewer, EnvelopeOnly, VerifiedPair }
+internal enum SavedStagedMsiState { Unconfirmed, OutsideCache, EnvelopeMissing, NotNewer, EnvelopeOnly, VerifiedPair, PackageMismatch }
 
 internal sealed record SavedStagedMsiReview(SavedStagedMsiState State, string? Version = null);
 
@@ -204,16 +204,18 @@ public sealed partial class AppUpdateClient
                 || !scopeCurrent()) return Unconfirmed();
             string packageName = Path.GetFileName(packagePath);
             await using var package = openOptionalLeaf(packageName, ct);
-            if (package is not null)
-                await MsiAppUpdatePackage.VerifyHeldPackageAsync(package, signed, ct).ConfigureAwait(false);
-            else
+            if (!scopeCurrent()) return Unconfirmed();
+            bool packageMismatch = package is not null
+                && !await MsiAppUpdatePackage.HeldStagedBytesMatchAsync(package, signed, ct).ConfigureAwait(false);
+            if (package is null)
             {
                 await using var appeared = openOptionalLeaf(packageName, ct);
                 if (appeared is not null) return Unconfirmed();
             }
             ct.ThrowIfCancellationRequested();
-            return !scopeCurrent() ? Unconfirmed() : new(package is null
-                ? SavedStagedMsiState.EnvelopeOnly : SavedStagedMsiState.VerifiedPair, version);
+            return !scopeCurrent() ? Unconfirmed() : new(packageMismatch
+                ? SavedStagedMsiState.PackageMismatch : package is null ? SavedStagedMsiState.EnvelopeOnly
+                    : SavedStagedMsiState.VerifiedPair, version);
         }
         catch (Exception ex) when (IsCacheObservationFailure(ex)) { return Unconfirmed(); }
     }

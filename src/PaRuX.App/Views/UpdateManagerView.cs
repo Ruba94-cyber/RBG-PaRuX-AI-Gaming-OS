@@ -341,11 +341,16 @@ namespace PaRuX.Views
                 + T(" is not newer than this installation. The MSI was not checked.", " non è più recente di questa installazione. L’MSI non è stato controllato."),
             SavedStagedMsiState.EnvelopeOnly => T("Signed cached version ", "Versione firmata in cache ") + verified.Version
                 + T(": envelope verified, matching MSI absent.", ": busta verificata, MSI corrispondente assente."),
+            SavedStagedMsiState.PackageMismatch => StagedPackageMismatchCaption(),
             SavedStagedMsiState.VerifiedPair => T("Signed cached version ", "Versione firmata in cache ") + verified.Version
                 + T(": exact staged MSI and envelope verified offline. This is not a latest-release check or approval to install.",
                     ": MSI e busta preparati verificati offline. Non è una verifica dell’ultima versione né un’approvazione all’installazione."),
             _ => unconfirmed
         };
+
+        private static string StagedPackageMismatchCaption() => T(
+            "The cached MSI does not match the signed release’s size or checksum. Do not install this copy. No files were changed.",
+            "La dimensione o l’impronta dell’MSI in cache non corrisponde al rilascio firmato. Non installare questa copia. Nessun file è stato modificato.");
 
         private async Task RunReviewedActionAsync(object revision, Func<UpdateManagerSession.ActionLease, Task> run)
         {
@@ -371,7 +376,8 @@ namespace PaRuX.Views
             bool OwnsCard() => _session.IsCurrent(action) && !App.IsShuttingDown && root is not null
                 && ReferenceEquals(XamlRoot, root) && ReferenceEquals(button.XamlRoot, root)
                 && ReferenceEquals(result.XamlRoot, root);
-            if (!OwnsCard() || !button.IsEnabled) return;
+            bool OwnsCache() => OwnsCard() && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal);
+            if (!OwnsCache() || !button.IsEnabled) return;
             using var check = new CancellationTokenSource();
             _msiCacheReview = check;
             CancellationToken ct = check.Token;
@@ -383,10 +389,8 @@ namespace PaRuX.Views
             try
             {
                 var state = await AppUpdateClient.Current.CheckStagedUpdateAsync(reviewed.ToDownloadRequest(), dataRoot, ct);
-                if (!OwnsCard() || ct.IsCancellationRequested || _msiCacheReview != check) return;
-                if (state == StagedMsiReviewState.VerifiedMsiOnly
-                    && string.Equals(dataRoot, PaRuXDataRoot.ReadResolvedPath(), StringComparison.Ordinal))
-                    armRecovery(dataRoot);
+                if (!OwnsCache() || ct.IsCancellationRequested || _msiCacheReview != check) return;
+                if (state == StagedMsiReviewState.VerifiedMsiOnly) armRecovery(dataRoot);
                 result.Text = state switch
                 {
                     StagedMsiReviewState.VerifiedPair => T("The staged MSI and its exact signed envelope were verified. A future install still requires fresh verification and approval.",
@@ -395,6 +399,7 @@ namespace PaRuX.Views
                         "L’MSI preparato è stato verificato, ma la sua busta firmata esatta non è stata preparata."),
                     StagedMsiReviewState.ExactEnvelopeOnly => T("The exact signed envelope is staged, but its MSI is not staged.",
                         "La busta firmata esatta è stata preparata, ma l’MSI non è stato preparato."),
+                    StagedMsiReviewState.PackageMismatch => StagedPackageMismatchCaption(),
                     StagedMsiReviewState.NothingStaged => T("No staged files were found for this exact update.",
                         "Nessun file preparato trovato per questo aggiornamento esatto."),
                     _ => unconfirmed
@@ -403,12 +408,16 @@ namespace PaRuX.Views
             catch (OperationCanceledException) { }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (OwnsCard() && !ct.IsCancellationRequested && _msiCacheReview == check) result.Text = unconfirmed;
+                if (OwnsCache() && !ct.IsCancellationRequested && _msiCacheReview == check) result.Text = unconfirmed;
             }
             finally
             {
                 if (_msiCacheReview == check) _msiCacheReview = null;
-                if (OwnsCard()) button.IsEnabled = true;
+                if (OwnsCard())
+                {
+                    if (!OwnsCache()) result.Text = string.Empty;
+                    button.IsEnabled = true;
+                }
             }
         }
 

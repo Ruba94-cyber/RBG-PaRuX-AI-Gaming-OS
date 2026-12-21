@@ -492,11 +492,12 @@ namespace PaRuX.Services
                 await using FileStream? heldMsi = msi is not null ? OpenStagedRead(msiPath) : null;
                 await using FileStream? heldEnvelope = envelope is not null ? OpenStagedRead(envelopePath) : null;
                 if (heldEnvelope is not null) await VerifyExactEnvelopeBytesAsync(heldEnvelope, expected, ct).ConfigureAwait(false);
-                if (heldMsi is not null) await MsiAppUpdatePackage.VerifyHeldPackageAsync(heldMsi, manifest, ct).ConfigureAwait(false);
+                bool packageMismatch = heldMsi is not null
+                    && !await MsiAppUpdatePackage.HeldStagedBytesMatchAsync(heldMsi, manifest, ct).ConfigureAwait(false);
                 if (ObserveStagedCacheLeaf(msiPath) != msi || ObserveStagedCacheLeaf(envelopePath) != envelope)
                     return StagedMsiReviewState.Unconfirmed;
                 ct.ThrowIfCancellationRequested();
-                return StagedFilesState(msi is not null, envelope is not null);
+                return packageMismatch ? StagedMsiReviewState.PackageMismatch : StagedFilesState(msi is not null, envelope is not null);
             }
             catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
         }
@@ -514,14 +515,15 @@ namespace PaRuX.Services
                 await using FileStream? msi = openOptionalLeaf(msiName, ct);
                 await using FileStream? envelope = openOptionalLeaf(envelopeName, ct);
                 if (envelope is not null) await VerifyExactEnvelopeBytesAsync(envelope, expected, ct).ConfigureAwait(false);
-                if (msi is not null) await MsiAppUpdatePackage.VerifyHeldPackageAsync(msi, manifest, ct).ConfigureAwait(false);
+                bool packageMismatch = msi is not null
+                    && !await MsiAppUpdatePackage.HeldStagedBytesMatchAsync(msi, manifest, ct).ConfigureAwait(false);
 
                 await using FileStream? appearedMsi = msi is null ? openOptionalLeaf(msiName, ct) : null;
                 await using FileStream? appearedEnvelope = envelope is null ? openOptionalLeaf(envelopeName, ct) : null;
                 ct.ThrowIfCancellationRequested();
                 if (appearedMsi is not null || appearedEnvelope is not null)
                     return StagedMsiReviewState.Unconfirmed;
-                return StagedFilesState(msi is not null, envelope is not null);
+                return packageMismatch ? StagedMsiReviewState.PackageMismatch : StagedFilesState(msi is not null, envelope is not null);
             }
             catch (Exception ex) when (IsCacheObservationFailure(ex)) { return StagedMsiReviewState.Unconfirmed; }
         }
@@ -1016,7 +1018,7 @@ namespace PaRuX.Services
         }
     }
 
-    internal enum StagedMsiReviewState { Unconfirmed, NothingStaged, VerifiedPair, VerifiedMsiOnly, ExactEnvelopeOnly }
+    internal enum StagedMsiReviewState { Unconfirmed, NothingStaged, VerifiedPair, VerifiedMsiOnly, ExactEnvelopeOnly, PackageMismatch }
 
     public sealed class AppReleaseStatus
     {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Distinguish confirmed cached MSI byte mismatch without changing update authorization
+
+The existing cache reviews now show a fixed result only when the exact held local MSI positively differs from the already confirmed signed length or SHA-256. Missing, inaccessible, altered during observation or unconfirmed signature/metadata and retired scopes retain their separate refusal outcomes. The underlying package verifier still refuses mismatches, and the independent installer, repair admission, authority and download behavior are unchanged. Actual linked tests with disposable files and inert trust fixtures: 112 passed plus seven extracted localized card and scope cases. Native Windows Authenticode, installer, UAC, actual package repair and Windows acceptance: NOT RUN.
+
+Integration parent 3bfefc2f.
+
 ## 2026-12-21 — Copy an exact reviewed workflow range beside the original
 
 The existing Copy Range review now optionally inserts clones immediately after the source rather than at the end. Exact live graph and source fields must still match. Only affected ordinals are translated: internal copied inputs refer to copies, external prerequisites stay on the original cards and existing consumers keep their input order. Exact Undo preserves unrelated draft edits and refuses edited copies or a new consumer of them. No save, workflow run, provider call or external publication. With the separate inherited fixture correction, 234 exact linked graph, disposable SQLite regressions and extracted inert desktop callbacks passed. Native WinUI and actual workflow execution: NOT RUN.

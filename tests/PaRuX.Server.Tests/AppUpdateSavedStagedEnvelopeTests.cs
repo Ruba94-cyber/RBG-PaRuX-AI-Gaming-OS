@@ -51,7 +51,10 @@ public sealed class AppUpdateSavedStagedEnvelopeTests : IDisposable
     [InlineData("partial-envelope", "Unconfirmed")]
     [InlineData("overlong-envelope", "Unconfirmed")]
     [InlineData("noncanonical-signed-version", "Unconfirmed")]
-    [InlineData("same-size-bad-package", "Unconfirmed")]
+    [InlineData("same-size-bad-package", "PackageMismatch")]
+    [InlineData("short-bad-package", "PackageMismatch")]
+    [InlineData("retired-during-bad-package", "Unconfirmed")]
+    [InlineData("package-inaccessible", "Unconfirmed")]
     [InlineData("package-appears", "Unconfirmed")]
     [InlineData("envelope-appears", "Unconfirmed")]
     [InlineData("unreadable-envelope", "Unconfirmed")]
@@ -82,17 +85,23 @@ public sealed class AppUpdateSavedStagedEnvelopeTests : IDisposable
 
         string msiPath = Path.Combine(DirectoryPath, PackageName);
         if (scenario is not ("envelope-only" or "package-appears"))
-            await File.WriteAllBytesAsync(msiPath, scenario == "same-size-bad-package" ? [8, 6, 3, 0] : Package);
+            await File.WriteAllBytesAsync(msiPath, scenario switch
+            {
+                "same-size-bad-package" or "retired-during-bad-package" => [8, 6, 3, 0],
+                "short-bad-package" => Package[..^1],
+                _ => Package
+            });
         var before = Directory.GetFiles(DirectoryPath).Order().ToArray();
 
         var result = await AppUpdateClient.ObserveSelectedHeldEnvelopeAsync(slot,
             scenario == "not-newer" ? Target : Installed, Open, Verify, () => current, default);
         Assert.Equal(state, result.State);
-        Assert.Equal(state is SavedStagedMsiState.VerifiedPair or SavedStagedMsiState.EnvelopeOnly or SavedStagedMsiState.NotNewer
+        Assert.Equal(state is SavedStagedMsiState.VerifiedPair or SavedStagedMsiState.EnvelopeOnly or SavedStagedMsiState.NotNewer or SavedStagedMsiState.PackageMismatch
             ? Target : null, result.Version);
         Assert.Equal(scenario is "retired-at-admission" ? 0 : scenario is "envelope-missing" or "envelope-appears" ? 2 : 1, envelopeOpens);
         Assert.Equal(scenario is "envelope-only" or "package-appears" ? 2
-            : scenario is "pair" or "same-size-bad-package" or "retired-after-package-open" ? 1 : 0, msiOpens);
+            : scenario is "pair" or "same-size-bad-package" or "short-bad-package" or "retired-during-bad-package"
+                or "retired-after-package-open" or "package-inaccessible" ? 1 : 0, msiOpens);
         Assert.Equal(scenario is "retired-at-admission" or "envelope-missing" or "envelope-appears" or "partial-envelope"
             or "overlong-envelope" or "same-size-bad-envelope" or "unreadable-envelope" ? 0 : 1, verifies);
 
@@ -118,6 +127,8 @@ public sealed class AppUpdateSavedStagedEnvelopeTests : IDisposable
             msiOpens++;
             if (scenario == "package-appears" && msiOpens == 2) File.WriteAllBytes(file, Package);
             if (scenario == "retired-after-package-open") current = false;
+            if (scenario == "package-inaccessible") throw new UnauthorizedAccessException("fixture");
+            if (scenario == "retired-during-bad-package") return new RetiredWhileReading(file, () => current = false);
             return File.Exists(file) ? File.OpenRead(file) : null;
         }
 
@@ -247,5 +258,15 @@ public sealed class AppUpdateSavedStagedEnvelopeTests : IDisposable
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private sealed class RetiredWhileReading(string path, Action retire)
+        : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            retire();
+            return base.ReadAsync(buffer, token);
+        }
+    }
+
     public void Dispose() => _root.Delete(recursive: true);
 }

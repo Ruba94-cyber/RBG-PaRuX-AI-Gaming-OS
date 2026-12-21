@@ -284,9 +284,44 @@ namespace PaRuX.Services
         // Reuse the package verifier without closing a caller-owned exact read handle.
         internal static async Task VerifyHeldPackageAsync(FileStream stream, SignedAppUpdateManifest manifest, CancellationToken ct)
         {
+            switch (await ObserveHeldByteMatchAsync(stream, manifest, ct).ConfigureAwait(false))
+            {
+                case HeldByteMatch.Match:
+                    return;
+                case HeldByteMatch.LengthMismatch:
+                    throw new InvalidDataException("The downloaded MSI size does not match the signed manifest.");
+                case HeldByteMatch.DigestMismatch:
+                    throw new InvalidDataException("The downloaded MSI SHA-256 does not match the signed manifest.");
+                default:
+                    throw new InvalidDataException("The signed MSI bytes could not be verified.");
+            }
+        }
+
+        // Diagnostic only: a mismatch is positive evidence from the held package's
+        // bytes, not a rejection of a release signature, or an inaccessible file.
+        internal static async Task<bool> HeldStagedBytesMatchAsync(FileStream stream, SignedAppUpdateManifest manifest,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (stream.Position != 0 || manifest.PackageSha256 is not { Length: 64 } digest || !digest.All(char.IsAsciiHexDigit))
+                throw new InvalidDataException("The exact signed package bytes could not be observed.");
+            return await ObserveHeldByteMatchAsync(stream, manifest, ct).ConfigureAwait(false) == HeldByteMatch.Match;
+        }
+
+        private enum HeldByteMatch { Match, LengthMismatch, DigestMismatch }
+
+        private static async Task<HeldByteMatch> ObserveHeldByteMatchAsync(FileStream stream,
+            SignedAppUpdateManifest manifest, CancellationToken ct)
+        {
             long signedLength = RequireSignedPackageLength(manifest);
-            if (stream.Length != signedLength)
-                throw new InvalidDataException("The downloaded MSI size does not match the signed manifest.");
+            long observedLength = stream.Length;
+            if (observedLength != signedLength)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (stream.Length != observedLength)
+                    throw new InvalidDataException("The downloaded MSI size changed during observation.");
+                return HeldByteMatch.LengthMismatch;
+            }
 
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[] rented = ArrayPool<byte>.Shared.Rent(1024 * 1024);
@@ -306,8 +341,8 @@ namespace PaRuX.Services
                 if (stream.ReadByte() != -1 || stream.Length != signedLength)
                     throw new InvalidDataException("The downloaded MSI exceeds its signed size.");
                 string actual = Convert.ToHexStringLower(hash.GetHashAndReset());
-                if (!string.Equals(actual, manifest.PackageSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The downloaded MSI SHA-256 does not match the signed manifest.");
+                return string.Equals(actual, manifest.PackageSha256, StringComparison.OrdinalIgnoreCase)
+                    ? HeldByteMatch.Match : HeldByteMatch.DigestMismatch;
             }
             finally { ArrayPool<byte>.Shared.Return(rented); }
         }
