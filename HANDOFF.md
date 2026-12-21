@@ -1,3 +1,9 @@
+## 2026-12-21 — Use exact AMD and Intel adapter budget for current Standard model advice
+
+The existing single runtime status observation can contribute its exact selected DXGI/driver-scoped admitted budget only for fresh Standard discovered text quant choices, including a real zero and a final expiry recheck. Capacity, storage, licenses, whole pins/floor and explicit operations are not relaxed. No new sample or Nvidia/UMA/current performance claim. Actual linked Advisor/provider/binder 205/205 vs 185/185 inherited; prior adapter without this evidence differs on 20 exact targeted cases. Three sources parse; full Core, live Hugging Face, native Windows/GPU/inference: NOT RUN.
+
+Integration parent 4ef3a961.
+
 ## 2026-12-21 — Keep the exact MCP terminal prompt count with nullable output counters
 
 A fully dispatched terminal scoped event requires exact previous ID/model and finish plus one positive bounded prompt, absent/null completion and total, and recognized DONE. Malformed, duplicate, foreign, premature or trailing evidence does not establish exact usage. Complete and prior absent-leaf behavior stays; no partial cache/timing/total/output fallback. Actual linked Streaming MCP and inert SSE 137/137 vs prior 134/137, two syntax checks. Live providers, actual tools, full suite and Windows: NOT RUN.

@@ -190,6 +190,158 @@ public sealed class FirstModelAdvisorStorageAlternativeTests
 
     private static string[] Digests(char a, char b) => [new(a, 64), new(b, 64)];
 
+    [Theory]
+    [InlineData(0x1002u)]
+    [InlineData(0x8086u)]
+    public async Task Current_selected_Vulkan_budget_ranks_the_exact_smaller_same_revision_split_set(uint vendor)
+    {
+        ModelDiscoveryCatalog catalog = await ReadCatalogAsync(StandardRows());
+        var (status, inventory, picked) = Vulkan(vendor);
+        FirstModelAdvice capacity = VulkanAdvice(catalog, status, inventory, null);
+        FirstModelAdvice limited = VulkanAdvice(catalog, status, inventory, new(picked, 9 * GiB, Now));
+        FirstModelCandidate candidate = Assert.Single(limited.Candidates);
+
+        Assert.Equal(16 * GiB, limited.VramBytes); // Physical capacity has not changed.
+        Assert.Equal("Q5_K_M", Assert.Single(capacity.Candidates).Model.ChosenQuant);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        Assert.Equal("FitsOnGpu", candidate.Suitability);
+        Assert.Equal("permissive", candidate.LicenseStatus);
+        Assert.Equal(Revision, candidate.Model.ProviderRevision);
+        Assert.Equal(new[] { SmallFirst, SmallSecond }, candidate.Model.ProviderFiles.Select(part => part.Path));
+        Assert.Equal(new[] { 3 * GiB, 4 * GiB }, candidate.Model.ProviderFiles.Select(part => part.SizeBytes));
+        Assert.Equal(Digests('1', '2'), candidate.Model.ProviderFiles.Select(part => part.Sha256));
+        Assert.Equal(candidate.Model.Id, limited.RecommendedId);
+        Assert.Contains("observed dedicated budget", candidate.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("observed dedicated budget", capacity.Candidates[0].Reason, StringComparison.Ordinal);
+        Assert.False(candidate.HasComparableBenchmark);
+        Assert.Null(candidate.MeasuredTokensPerSecond);
+        Assert.Contains(candidate, AutoSetupModelPicker.RankedCandidates(limited, new(Now)));
+    }
+
+    [Theory]
+    [InlineData("different-luid")]
+    [InlineData("different-driver")]
+    [InlineData("duplicate-row")]
+    [InlineData("generic-inventory")]
+    [InlineData("numeric-conflict")]
+    [InlineData("missing-metric")]
+    [InlineData("too-large-metric")]
+    [InlineData("future-metric")]
+    [InlineData("expired-metric")]
+    [InlineData("expired-before-publication")]
+    [InlineData("clock-rollback")]
+    [InlineData("nvidia")]
+    [InlineData("uma")]
+    [InlineData("gaming")]
+    [InlineData("shutdown-pending")]
+    public async Task Stale_or_unbound_budget_does_not_change_the_ordinary_capacity_estimate(string invalid)
+    {
+        ModelDiscoveryCatalog catalog = await ReadCatalogAsync(StandardRows());
+        uint vendor = invalid == "nvidia" ? 0x10deu : 0x1002u;
+        var (status, inventory, picked) = Vulkan(vendor, uma: invalid == "uma");
+        RuntimeSelectedDedicatedHeadroom? sample = new(picked, 9 * GiB, Now);
+        TimeProvider? clock = null;
+        switch (invalid)
+        {
+            case "different-luid": sample = sample with { Sampled = picked with { SelectedDxgiLuid = 202 } }; break;
+            case "different-driver": inventory.Adapters[0].DriverVersion = "1.1.1.9"; break;
+            case "duplicate-row": inventory.Adapters.Add(inventory.Adapters[0]); break;
+            case "generic-inventory": inventory.Source = "synthetic"; break;
+            case "numeric-conflict": status.VramFreeMib = 111; break;
+            case "missing-metric": sample = sample with { RemainingBudgetBytes = null }; break;
+            case "too-large-metric": sample = sample with { RemainingBudgetBytes = 17 * GiB }; break;
+            case "future-metric": sample = sample with { StatusCheckedUtc = Now.AddTicks(1) }; break;
+            case "expired-metric": sample = sample with { StatusCheckedUtc = Now.AddSeconds(-10) }; break;
+            case "expired-before-publication": clock = new PublicationClock(Now.AddSeconds(10)); break;
+            case "clock-rollback": clock = new PublicationClock(Now.AddTicks(-1)); break;
+            case "gaming": status.GamingActive = true; break;
+            case "shutdown-pending": status.GamingShutdownPending = true; break;
+        }
+
+        FirstModelAdvice capacity = VulkanAdvice(catalog, status, inventory, null);
+        FirstModelAdvice exact = VulkanAdvice(catalog, status, inventory, sample, clock);
+        var unchanged = Assert.Single(capacity.Candidates);
+        var candidate = Assert.Single(exact.Candidates);
+        Assert.Equal(unchanged.Suitability, candidate.Suitability);
+        Assert.Equal(unchanged.Model.ChosenQuant, candidate.Model.ChosenQuant);
+        Assert.Equal(unchanged.Model.ProviderFiles.Select(part => part.Path), candidate.Model.ProviderFiles.Select(part => part.Path));
+        Assert.Equal(invalid == "clock-rollback" ? null : capacity.RecommendedId, exact.RecommendedId);
+        Assert.DoesNotContain("observed dedicated budget", candidate.Reason, StringComparison.Ordinal);
+        Assert.Contains("capacity estimate", candidate.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0, "TooLarge", false)]
+    [InlineData(32, "CpuOnly", true)]
+    public async Task Measured_zero_does_not_borrow_physical_VRAM_and_uses_RAM_only_when_available(
+        int availableRam, string suitability, bool recommended)
+    {
+        ModelDiscoveryCatalog catalog = await ReadCatalogAsync(StandardRows());
+        var (status, inventory, picked) = Vulkan(0x8086);
+        status.RamAvailableBytes = availableRam * GiB;
+        status.VramFreeMib = 0;
+        var capacity = VulkanAdvice(catalog, status, inventory, null);
+        var exact = VulkanAdvice(catalog, status, inventory, new(picked, 0, Now));
+        var candidate = Assert.Single(exact.Candidates);
+        Assert.Equal("FitsOnGpu", Assert.Single(capacity.Candidates).Suitability);
+        Assert.Equal(16 * GiB, exact.VramBytes);
+        Assert.Equal(suitability, candidate.Suitability);
+        Assert.Contains("observed dedicated budget (0", candidate.Reason, StringComparison.Ordinal);
+        Assert.Equal(recommended, exact.RecommendedId == candidate.Model.Id);
+        if (!recommended) Assert.Empty(candidate.Model.ProviderFiles);
+    }
+
+    [Fact]
+    public async Task Dedicated_budget_never_bypasses_exact_whole_set_or_storage_rules()
+    {
+        List<Part> parts = StandardRows();
+        parts.RemoveAt(1);
+        ModelDiscoveryCatalog catalog = await ReadCatalogAsync(parts);
+        var (status, inventory, picked) = Vulkan(0x1002);
+        status.RamAvailableBytes = 0;
+        var advice = VulkanAdvice(catalog, status, inventory, new(picked, 9 * GiB, Now),
+            storage: new AiStorageBudgetStatus { DestinationFreeBytes = 9 * GiB, QuotaHeadroomBytes = 9 * GiB });
+        var item = Assert.Single(advice.Candidates);
+        Assert.Null(advice.RecommendedId);
+        Assert.Empty(item.Model.ProviderFiles);
+        Assert.Equal("TooLarge", item.Suitability);
+    }
+
+    private static (RuntimeManagerStatus Status, GpuInventoryStatus Inventory, RuntimeHardwareProfile Profile) Vulkan(
+        uint vendor, bool uma = false)
+    {
+        var status = new RuntimeManagerStatus
+        {
+            RamTotalBytes = 32 * GiB,
+            RamAvailableBytes = 32 * GiB,
+            VramTotalMib = 16 * 1024,
+            VramFreeMib = 9 * 1024,
+            Backends = [new RuntimeBackendStatus { Backend = "text-vulkan", Installed = true }]
+        };
+        var inventory = new GpuInventoryStatus
+        {
+            Available = true, Source = "dxgi",
+            Adapters = [new GpuAdapterStatus { Name = uma ? "AMD Radeon 780M" : "Discrete Vulkan", VendorId = vendor,
+                DeviceId = 42, DxgiLuid = 101, DriverVersion = "1.1.1.8",
+                DedicatedVideoMemoryBytes = uma ? GiB : 16 * GiB, SharedSystemMemoryBytes = 16 * GiB }]
+        };
+        return (status, inventory, RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(status, inventory, status.RamTotalBytes));
+    }
+
+    private static FirstModelAdvice VulkanAdvice(ModelDiscoveryCatalog catalog, RuntimeManagerStatus status, GpuInventoryStatus inventory,
+        RuntimeSelectedDedicatedHeadroom? measured, TimeProvider? clock = null, AiStorageBudgetStatus? storage = null) =>
+        FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            DiscoveryFirst = true, DiscoveryCatalog = catalog, StorageBudget = storage, Clock = clock ?? new FixtureClock(),
+            Status = status, Inventory = inventory, MeasuredHeadroom = measured
+        });
+
+    private sealed class PublicationClock(DateTime published) : TimeProvider
+    {
+        private int _reads;
+        public override DateTimeOffset GetUtcNow() => Interlocked.Increment(ref _reads) == 1 ? Now : published;
+    }
+
     private sealed record Part(string Path, long Size, string? Digest);
 
     private static List<Part> StandardRows() =>

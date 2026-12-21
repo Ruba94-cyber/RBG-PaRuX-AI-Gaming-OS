@@ -8,6 +8,7 @@ internal sealed class FirstModelAdvisorContext
 {
     public RuntimeManagerStatus? Status { get; init; }
     public GpuInventoryStatus? Inventory { get; init; }
+    internal RuntimeSelectedDedicatedHeadroom? MeasuredHeadroom { get; init; }
     public IEnumerable<ManagedModelInfo>? LocalModels { get; init; }
     internal IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? RecordedInstalledSplitAdvice { get; init; }
     public InstalledRuntime? Runtime { get; init; }
@@ -122,6 +123,13 @@ public static class FirstModelAdvisor
         }
 
         RuntimeHardwareProfile profile = RuntimeHardwareProfileResolver.Resolve(context.Status, context.Inventory);
+        DateTime observedUtc = context.Clock.GetUtcNow().UtcDateTime;
+        RuntimeDedicatedVramHeadroom? guidedHeadroom = context is
+            { DiscoveryFirst: true, OfflineMode: false, Inventory: { } inventory, MeasuredHeadroom: { } measured }
+            && context.Status is { GamingActive: false, GamingShutdownPending: false }
+            ? RuntimeSelectedDedicatedHeadroom.BindStatus(measured, profile, inventory, observedUtc,
+                context.Status.VramFreeMib, context.Status.DedicatedVramUsage).DedicatedHeadroom
+            : null;
         long usableRamBytes = Math.Min(
             ResolveUsableSystemRamBytes(context.Status.RamTotalBytes, context.Status.RamAvailableBytes),
             profile.UsableSystemRamBytes);
@@ -131,7 +139,17 @@ public static class FirstModelAdvisor
                 ? Math.Min(profile.SharedSystemMemoryLimitBytes, usableRamBytes)
                 : profile.DedicatedVideoMemoryBytes;
 
-        return AdviseCore(
+        FirstModelAdvice advice = Build(guidedHeadroom, observedUtc);
+        if (guidedHeadroom is null) return advice;
+
+        DateTime publishedUtc = context.Clock.GetUtcNow().UtcDateTime;
+        // A report taking long enough to outlive the admitted snapshot keeps
+        // the ordinary capacity estimate. Never acquire a second GPU sample here.
+        return publishedUtc >= observedUtc
+            && publishedUtc - guidedHeadroom.StatusCheckedUtc <= CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
+            ? advice : Build(null, publishedUtc);
+
+        FirstModelAdvice Build(RuntimeDedicatedVramHeadroom? headroom, DateTime now) => AdviseCore(
             acceleratorMemoryBytes,
             Math.Max(0, context.Status.RamTotalBytes),
             profile.AdapterName ?? string.Empty,
@@ -139,7 +157,7 @@ public static class FirstModelAdvisor
             usableRamBytes,
             profile.GpuPresent,
             profile.AcceleratorEligible,
-            context);
+            context, headroom, now);
     }
 
     public static FirstModelAdvice Advise(long vram, long ram, string gpuName,
@@ -178,7 +196,9 @@ public static class FirstModelAdvisor
         long? usableSystemRamOverride,
         bool physicalGpuPresent,
         bool acceleratorEligible,
-        FirstModelAdvisorContext? context)
+        FirstModelAdvisorContext? context,
+        RuntimeDedicatedVramHeadroom? guidedHeadroom = null,
+        DateTime? observedUtc = null)
     {
         var candidates = new List<FirstModelCandidate>();
         var seenRepoAndQuant = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -186,7 +206,8 @@ public static class FirstModelAdvisor
 
         bool isStore = context?.IsStoreEdition ?? false;
         bool offline = context?.OfflineMode ?? false;
-        DateTime utcNow = (context?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        DateTime utcNow = observedUtc ?? (context?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
         AiStorageBudgetStatus? storage = context?.StorageBudget;
         long? freeDisk = storage?.DestinationFreeBytes;
         long? quotaHeadroom = storage?.QuotaHeadroomBytes;
@@ -370,11 +391,10 @@ public static class FirstModelAdvisor
                 candidates.Add(BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
                     context.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
-                    isLocalFile: false, context, deployableFiles));
+                    isLocalFile: false, context, deployableFiles,
+                    discoveryFirst && freshness == "live" && lane == ModelContentProfileIds.Standard ? guidedHeadroom : null));
             }
         }
-
-        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
 
         bool CanRecommendDownload(FirstModelCandidate candidate) =>
             !offline && candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
@@ -483,10 +503,14 @@ public static class FirstModelAdvisor
         string? assignedRole,
         bool isLocalFile,
         FirstModelAdvisorContext? context,
-        IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null)
+        IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null,
+        RuntimeDedicatedVramHeadroom? guidedHeadroom = null)
     {
+        long? observedBudget = !sharedMemoryPrimary && guidedHeadroom is { RemainingBudgetBytes: >= 0 } observed
+            && observed.RemainingBudgetBytes <= vram ? observed.RemainingBudgetBytes : null;
         model = ChooseAndBindPublisherQuant(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
-            discoveryFiles, storage, out bool floorAdmitted, out bool publisherPolicyConflict);
+            discoveryFiles, storage, observedBudget, out bool usedBudget, out bool floorAdmitted, out bool publisherPolicyConflict);
+        if (usedBudget) vram = observedBudget!.Value;
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -501,7 +525,14 @@ public static class FirstModelAdvisor
         string reason = (isInstalled ? "Locally available on disk. " : string.Empty)
             + Explain(suitability, model, vram, ram, gpuName, runtimeMemoryFactor, sharedMemoryPrimary,
                 usableSystemRamOverride ?? RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram),
-                context?.Status?.RamAvailableBytes);
+                context?.Status?.RamAvailableBytes, usedBudget);
+        if (usedBudget)
+            reason += " The exact text offer estimate uses this selected Vulkan adapter's observed dedicated budget ("
+                + GbMeasured(vram) + ", " + guidedHeadroom!.StatusCheckedUtc.ToString("HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+                + "). It is not a reservation, runtime compatibility check, or measured speed.";
+        else if (model.SourceKind == "discovered" && model.ContentProfileId == ModelContentProfileIds.Standard
+            && context is { DiscoveryFirst: true })
+            reason += " This is a capacity estimate, not current adapter-bound dedicated-memory evidence.";
 
         string requirements = BuildRequirementsSummary(model, isStoreEdition);
         string tradeoffs = BuildTradeoffsSummary(model, suitability, diskStatus, isInstalled);
@@ -1308,8 +1339,10 @@ public static class FirstModelAdvisor
 
     private static RecommendedModel ChooseAndBindPublisherQuant(RecommendedModel model, long vram, long ram,
         bool sharedMemoryPrimary, long? usableSystemRamOverride, IReadOnlyList<ModelDiscoveryCandidate>? files,
-        AiStorageBudgetStatus? storage, out bool floorAdmitted, out bool publisherPolicyConflict)
+        AiStorageBudgetStatus? storage, long? guidedDedicatedBudget, out bool usedBudget,
+        out bool floorAdmitted, out bool publisherPolicyConflict)
     {
+        usedBudget = false;
         publisherPolicyConflict = false;
         if (files is not { Count: > 0 } || model.QuantVariants is not { Count: > 0 } variants)
             return ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride, out floorAdmitted, out _);
@@ -1331,6 +1364,11 @@ public static class FirstModelAdvisor
         }
         if (eligible.Count > 0)
         {
+            if (guidedDedicatedBudget is { } confirmed)
+            {
+                vram = confirmed; // Restrict both exact variant choice and the final advice; zero is meaningful.
+                usedBudget = true;
+            }
             // Recommend a complete artifact that satisfies the observed storage budget,
             // not the best in-memory quant followed by a repo-wide storage refusal.
             // Zero is a real limit; unknown storage does not add a fit requirement.
@@ -1572,7 +1610,8 @@ public static class FirstModelAdvisor
 
     private static string Explain(
         ModelSuitability suitability, RecommendedModel model, long vram, long ram, string gpuName,
-        double runtimeMemoryFactor, bool sharedMemoryPrimary, long usableSystemRamBytes, long? liveAvailableRamBytes)
+        double runtimeMemoryFactor, bool sharedMemoryPrimary, long usableSystemRamBytes, long? liveAvailableRamBytes,
+        bool useDedicatedBudget = false)
     {
         long resident = ResidentBytes(model, ram);
         string size = resident < model.EstimatedSizeBytes
@@ -1580,6 +1619,9 @@ public static class FirstModelAdvisor
             : Gb(model.EstimatedSizeBytes);
         string gpu = string.IsNullOrWhiteSpace(gpuName) ? "your GPU" : gpuName;
         string needed = Gb(RuntimeMemoryBytes(resident, runtimeMemoryFactor));
+        string dedicated = useDedicatedBudget
+            ? $"the {GbMeasured(vram)} observed dedicated-memory budget on {gpu}"
+            : $"{gpu}'s {Gb(vram)} of video memory";
 
         return suitability switch
         {
@@ -1587,17 +1629,21 @@ public static class FirstModelAdvisor
                 $"About {size} of weights, {needed} once the KV cache and compute buffers are counted, "
                 + (sharedMemoryPrimary
                     ? $"which fits within {gpu}'s {Gb(vram)} shared system-memory limit for the accelerator. This is not dedicated VRAM, and real speed depends on memory bandwidth."
-                    : $"which fits entirely in {gpu}'s {Gb(vram)} of video memory."),
+                    : useDedicatedBudget ? $"which is estimated to fit within {dedicated}."
+                        : $"which fits entirely in {gpu}'s {Gb(vram)} of video memory."),
             ModelSuitability.SplitWithRam =>
                 $"About {size} of weights, {needed} once the KV cache and compute buffers are counted, "
                 + (sharedMemoryPrimary
                     ? $"more than {gpu}'s {Gb(vram)} shared-memory aperture but within conservative usable system RAM; that accelerator aperture is part of RAM and is not added twice. "
-                    : $"more than {gpu}'s {Gb(vram)} of video memory, so part of it runs in system RAM. ")
+                    : useDedicatedBudget ? $"more than {dedicated}, so the estimate requires system RAM as well. "
+                        : $"more than {gpu}'s {Gb(vram)} of video memory, so part of it runs in system RAM. ")
                 + "Actual throughput depends on the runtime and offload ratio; PaRuX has no matching local benchmark unless shown separately.",
             ModelSuitability.CpuOnly =>
                 $"About {size} of weights, {needed} with runtime overhead, which fits the conservative system RAM budget "
                 + $"({Gb(usableSystemRamBytes)} usable of {Gb(ram)} total) and runs on the processor without GPU acceleration."
                 + (liveAvailableRamBytes is > 0 ? $" Windows reported {Gb(liveAvailableRamBytes.Value)} available at the latest snapshot." : string.Empty),
+            ModelSuitability.TooLarge when useDedicatedBudget =>
+                $"About {size} of weights, {needed} with runtime overhead; this exceeds the estimated fit with {dedicated} and conservative system RAM.",
             ModelSuitability.TooLarge =>
                 liveAvailableRamBytes is >= 0 && usableSystemRamBytes < RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(ram)
                     ? $"About {size} of weights, {needed} with runtime overhead, exceeding the current conservative RAM headroom ({GbMeasured(usableSystemRamBytes)} usable; {GbMeasured(liveAvailableRamBytes.Value)} reported available at the latest snapshot, {Gb(ram)} total). The snapshot can change before load."

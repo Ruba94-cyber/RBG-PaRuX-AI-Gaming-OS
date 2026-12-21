@@ -3699,18 +3699,12 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     var gpuInventory = new GpuInventoryService();
 
     RuntimeManagerStatus? status = null;
+    RuntimeSelectedDedicatedHeadroom? measuredHeadroom = null;
     GpuInventoryStatus? gpu = null;
     IReadOnlyList<ManagedModelInfo>? localModels = null;
     IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? recordedSplits = null;
 
-    // A machine that cannot report its hardware still gets suggestions, flagged as generic in the
-    // summary - better than an error on the very first screen somebody sees.
-    try
-    {
-        status = await runtime.GetStatusAsync(ct);
-        gpu = gpuInventory.GetStatus();
-        localModels = models.ListManagedModelsForStarterAdvice(out recordedSplits);
-    }
+    try { localModels = models.ListManagedModelsForStarterAdvice(out recordedSplits); }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
 
     // Real ownership and per-backend build tag from the component inventory; unknown stays null (never assumed).
@@ -3753,10 +3747,20 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
 
+    // The existing status request already samples telemetry. Keep it close to
+    // advice so the short-lived adapter witness need not survive inventory/disk work.
+    try
+    {
+        (status, measuredHeadroom) = await runtime.GetStatusForHardwareEndpointAsync(ct);
+        gpu = gpuInventory.GetStatus();
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException) { }
+
     FirstModelAdvice firstAdvice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
     {
         Status = status,
         Inventory = gpu,
+        MeasuredHeadroom = measuredHeadroom,
         LocalModels = localModels,
         RecordedInstalledSplitAdvice = recordedSplits,
         Runtime = installedRuntime,
