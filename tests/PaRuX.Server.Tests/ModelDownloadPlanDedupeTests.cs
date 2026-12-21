@@ -13,6 +13,119 @@ public sealed class ModelDownloadPlanDedupeTests
 {
     private const string Revision = "0123456789abcdef0123456789abcdef01234567";
 
+    [Theory]
+    [InlineData("exact", 16, 48)]
+    [InlineData("already-landed", 16, 48)]
+    [InlineData("no-partial", 0, 64)]
+    [InlineData("zero-partial", 0, 64)]
+    [InlineData("oversized-partial", 65, 64)]
+    [InlineData("another-repo", 16, 64)]
+    [InlineData("another-revision", 16, 64)]
+    [InlineData("changed-expected-size", 16, 64)]
+    [InlineData("changed-hash", 16, 64)]
+    [InlineData("another-source-url", 16, 64)]
+    [InlineData("another-file-name", 16, 64)]
+    [InlineData("missing-sidecar", 16, 64)]
+    [InlineData("duplicate-sidecar-field", 16, 64)]
+    [InlineData("invalid-sidecar", 16, 64)]
+    [InlineData("oversized-sidecar", 16, 64)]
+    public async Task Guided_plan_quota_credits_only_a_preserved_exact_partial_from_the_same_count(
+        string scenario, int length, int expectedAdditional)
+    {
+        using var library = new IsolatedLibrary();
+        const string repo = "acme/split";
+        const string name = "fixture-Q4_K_M-00002-of-00002.gguf";
+        const string landed = "fixture-Q4_K_M-00001-of-00002.gguf";
+        string url = ModelDiscoveryIdentity.PinnedUrl(repo, Revision, name), sha = new('a', 64);
+        var pin = new ModelDownloadPlanFile
+        {
+            Index = 2, FileName = name, RepoFilePath = name, DownloadUrl = url, SizeBytes = 64, Sha256 = sha
+        };
+        var first = new ModelDownloadPlanFile
+        {
+            Index = 1, FileName = landed, RepoFilePath = landed, SizeBytes = 64, Sha256 = new('b', 64),
+            DownloadUrl = ModelDiscoveryIdentity.PinnedUrl(repo, Revision, landed)
+        };
+        var plan = new ModelDownloadPlan
+        {
+            RepoId = repo, Revision = Revision, Quantization = "Q4_K_M",
+            PartCount = 2, Parts = [first, pin], TextWeightsOnly = true
+        };
+        if (scenario == "already-landed") File.WriteAllBytes(Path.Combine(library.Root, landed), new byte[64]);
+        string path = Path.Combine(library.Root, name + ".guided-text-part");
+        byte[] data = Enumerable.Repeat((byte)42, length).ToArray();
+        if (scenario != "no-partial") File.WriteAllBytes(path, data);
+        string sidecar = path + ".source.json";
+        string json = JsonSerializer.Serialize(new
+        {
+            RepoId = scenario == "another-repo" ? "acme/another" : repo,
+            Revision = scenario == "another-revision" ? new string('b', 40) : Revision,
+            FileName = scenario == "another-file-name" ? name.ToUpperInvariant() : name,
+            DownloadUrl = scenario == "another-source-url" ? url + "?download=true" : url,
+            ExpectedSizeBytes = scenario == "changed-expected-size" ? 65 : 64,
+            ExpectedSha256 = scenario == "changed-hash" ? new string('c', 64) : sha
+        });
+        if (scenario == "duplicate-sidecar-field")
+            json = json.Replace("\"RepoId\":", "\"RepoId\":\"unauthorized/value\",\"RepoId\":", StringComparison.Ordinal);
+        else if (scenario == "invalid-sidecar") json = "{";
+        else if (scenario == "oversized-sidecar") json += new string(' ', 8192);
+        if (scenario != "missing-sidecar") File.WriteAllText(sidecar, json);
+        var result = await ModelDownloadService.ReadGuidedPlanQuotaAsync(plan, [pin], 64, CancellationToken.None);
+        Assert.Equal(expectedAdditional, result.AdditionalBytes);
+        Assert.True(result.Budget.UsedBytes >= length);
+        // Consider a quota window of precisely the missing bytes. Crediting a foreign,
+        // overlong or unreadable partial must not turn a refusal into admission.
+        Assert.Equal(expectedAdditional == 48, AiStorageBudget.IsWithinBudget(AiStorageBudget.LimitBytes - 48, result.AdditionalBytes));
+        if (scenario != "no-partial") Assert.Equal(data, File.ReadAllBytes(path));
+        else Assert.False(File.Exists(path));
+        if (scenario != "missing-sidecar") Assert.Equal(json, File.ReadAllText(sidecar));
+        else Assert.False(File.Exists(sidecar));
+        Assert.False(File.Exists(Path.Combine(library.Root, name)));
+    }
+
+    [Fact]
+    public async Task Guided_quota_never_credits_an_identically_sized_replacement_after_the_sample()
+    {
+        using var library = new IsolatedLibrary();
+        const string repo = "acme/split", name = "fixture-Q4_K_M.gguf";
+        string sha = new('a', 64), url = ModelDiscoveryIdentity.PinnedUrl(repo, Revision, name);
+        var pin = new ModelDownloadPlanFile { FileName = name, DownloadUrl = url, SizeBytes = 64, Sha256 = sha };
+        var plan = new ModelDownloadPlan { RepoId = repo, Revision = Revision, Parts = [pin], TextWeightsOnly = true };
+        string path = Path.Combine(library.Root, name + ".guided-text-part");
+        string movedPath = path + ".disposable-moved-fixture";
+        byte[] chunk = new byte[16];
+        File.WriteAllBytes(path, chunk);
+        File.WriteAllText(path + ".source.json", JsonSerializer.Serialize(new
+        {
+            RepoId = repo, Revision, FileName = name, DownloadUrl = url,
+            ExpectedSizeBytes = 64, ExpectedSha256 = sha
+        }));
+        DateTime sameTimestamp = File.GetLastWriteTimeUtc(path);
+        bool attempt = false, moved = false;
+        var result = await ModelDownloadService.ReadGuidedPlanQuotaAsync(plan, [pin], 64, CancellationToken.None,
+            () =>
+            {
+                attempt = true;
+                try { File.Move(path, movedPath); }
+                catch (IOException) when (OperatingSystem.IsWindows()) { return; } // The retained read handle denies replacement.
+                moved = true;
+                File.WriteAllBytes(path, chunk);
+                File.SetLastWriteTimeUtc(path, sameTimestamp);
+            });
+        Assert.True(attempt);
+        if (OperatingSystem.IsLinux()) Assert.True(moved);
+        Assert.Equal(moved ? 64 : 48, result.AdditionalBytes);
+        Assert.Equal(chunk, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Guided_plan_aggregate_quota_review_obeys_cancellation_before_observing_the_set()
+    {
+        var plan = new ModelDownloadPlan();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => ModelDownloadService.ReadGuidedPlanQuotaAsync(
+            plan, [new ModelDownloadPlanFile()], 64, new CancellationToken(canceled: true)));
+    }
+
     [Fact]
     public async Task Guided_plan_keeps_its_internet_epoch_after_admission_and_requires_a_new_review()
     {

@@ -15,11 +15,12 @@ internal static class AiStorageBudget
     public static async Task<AiStorageBudgetStatus> GetStatusAsync(
         long additionalBytes = 0,
         string? modelDestinationDirectory = null,
-        IModelDestinationSpaceProvider? destinationSpaceProvider = null)
+        IModelDestinationSpaceProvider? destinationSpaceProvider = null,
+        Action<string, long>? countedManagedFile = null)
     {
         long used = await Task.Run(() =>
         {
-            long total = DirectorySize(ModelDownloadService.ModelsDirectory);
+            long total = DirectorySize(ModelDownloadService.ModelsDirectory, countedManagedFile);
             total += DirectorySize(DatasetDownloadService.DatasetsDirectory);
             total += DirectorySize(Path.Combine(
                 PaRuX.Contracts.PaRuXDataRoot.Path, "ai-runtimes"));
@@ -61,7 +62,9 @@ internal static class AiStorageBudget
         return requestedBytes <= LimitBytes - usedBytes;
     }
 
-    public static long DirectorySize(string path)
+    public static long DirectorySize(string path) => DirectorySize(path, null);
+
+    private static long DirectorySize(string path, Action<string, long>? counted)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return 0;
         long total = 0;
@@ -70,7 +73,13 @@ internal static class AiStorageBudget
         {
             foreach (string file in Directory.EnumerateFiles(path, "*", options))
             {
-                try { total = checked(total + new FileInfo(file).Length); } catch { }
+                try
+                {
+                    long length = new FileInfo(file).Length;
+                    total = checked(total + length);
+                    counted?.Invoke(file, length);
+                }
+                catch { }
             }
         }
         catch { }

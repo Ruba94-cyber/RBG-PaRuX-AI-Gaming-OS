@@ -1,3 +1,9 @@
+## 2026-12-21 — Do not double-charge exact retained guided model partials against quota
+
+Aggregate quota charges remaining bytes only for a matching held file and exact repository, revision, URL, destination, length and SHA-256 metadata, explicitly counted once during the same managed quota scan. Unknown/unreadable/placeholder, changed or replaced files receive zero credit. Existing physical disk, final hashes, consent, network epoch, per-member and publication rules stay. Full portable Core built; real local quota + scoped inert transfer regression 69/69 vs unchanged 52/52, including same-sized post-sample replacement and exact 16 already counted out of 64. Native Windows custody/WinUI and actual download/GPU/release: NOT RUN.
+
+Integration parent 3ae3fa39.
+
 ## 2026-12-21 — Use an exact saved Chat WAV as storyboard scene narration
 
 The existing ordinary audio card opens an exact preview and separate default-cancel target review. The same held input is reverified, the new private scoped file uses create-only and held-byte digest/no-replace custody, and the current source, exact vacant target and no pending write are checked through SQLite. A failed operation discards only its own held copy. No Incognito/fork, overwrite, generation or export. Actual PCM/source/SQLite/narrated regression: 45/45, including ten SQLite fixtures, and exact old/new control wiring differential. Six sources parse. Windows native file handles/dialog/playback, renderer and release: NOT RUN.

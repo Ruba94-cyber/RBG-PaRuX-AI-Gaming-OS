@@ -1382,7 +1382,15 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
 
         long additionalBytes = toFetch.Sum(p => p.SizeBytes);
-        AiStorageBudgetStatus budget = await AiStorageBudget.GetStatusAsync(additionalBytes);
+        AiStorageBudgetStatus budget;
+        if (plan.TextWeightsOnly && planInternet is not null)
+        {
+            // The shared snapshot already counts preserved guided partial bytes. Re-review
+            // after cancellation or an Internet epoch change must charge only additional bytes.
+            (budget, additionalBytes) = await ReadGuidedPlanQuotaAsync(plan, toFetch, additionalBytes, ct);
+            CheckPlanInternet(planInternet, ct);
+        }
+        else budget = await AiStorageBudget.GetStatusAsync(additionalBytes);
         if (!budget.WithinBudget)
             throw new InvalidOperationException(
                 "Downloading this model (" + AiStorageBudget.FormatBytes(additionalBytes) + ") would exceed the 700 GB AI storage budget "
@@ -1439,6 +1447,161 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         _planDownloadJobs[planKey] = started.Select(status => status.Id).ToArray();
         return started;
+    }
+
+    internal static async Task<(AiStorageBudgetStatus Budget, long AdditionalBytes)> ReadGuidedPlanQuotaAsync(
+        ModelDownloadPlan plan, IReadOnlyList<ModelDownloadPlanFile> missing, long total, CancellationToken ct,
+        Action? afterSampleForTests = null)
+    {
+        var retained = new Dictionary<string, GuidedQuotaPartial>(StringComparer.Ordinal);
+        var counted = new Dictionary<string, long?>(StringComparer.Ordinal);
+        try
+        {
+            foreach (ModelDownloadPlanFile file in missing)
+            {
+                ct.ThrowIfCancellationRequested();
+                GuidedQuotaPartial? partial = GuidedQuotaPartial.TryCapture(plan, file);
+                if (partial is null) continue;
+                if (!retained.TryAdd(partial.Path, partial)) partial.Dispose();
+            }
+            if (retained.Count == 0) return (await AiStorageBudget.GetStatusAsync(total), total);
+
+            // An observation earns credit only if the very same managed-model
+            // directory walk included it once at its held length.
+            AiStorageBudgetStatus budget = await AiStorageBudget.GetStatusAsync(countedManagedFile: (path, length) =>
+            {
+                if (retained.ContainsKey(path) && !counted.TryAdd(path, length)) counted[path] = null;
+            }).ConfigureAwait(false);
+            afterSampleForTests?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            long credit = 0;
+            foreach (GuidedQuotaPartial partial in retained.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (counted.TryGetValue(partial.Path, out long? length) && length == partial.Length && partial.IsCurrent())
+                    credit = checked(credit + partial.Length);
+            }
+            long additional = checked(total - credit);
+            budget.WithinBudget = AiStorageBudget.IsWithinBudget(budget.UsedBytes, additional);
+            return (budget, additional);
+        }
+        finally
+        {
+            foreach (GuidedQuotaPartial partial in retained.Values) partial.Dispose();
+        }
+    }
+
+    private sealed class GuidedQuotaPartial : IDisposable
+    {
+        private const int MaximumIdentityBytes = 8192;
+        private static readonly JsonSerializerOptions StrictIdentityJson = new() { AllowDuplicateProperties = false, MaxDepth = 2 };
+        private const FileAttributes NonOrdinary = FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath;
+
+        private readonly FileStream _partial, _sidecar;
+        private readonly DateTime _partialWrite, _sidecarWrite;
+        private readonly byte[] _identityBytes;
+        internal string Path { get; }
+        internal long Length { get; }
+
+        private GuidedQuotaPartial(string path, FileStream partial, FileStream sidecar, DateTime partialWrite,
+            DateTime sidecarWrite, long length, byte[] identityBytes)
+        {
+            Path = path;
+            _partial = partial;
+            _sidecar = sidecar;
+            _partialWrite = partialWrite;
+            _sidecarWrite = sidecarWrite;
+            Length = length;
+            _identityBytes = identityBytes;
+        }
+
+        internal static GuidedQuotaPartial? TryCapture(ModelDownloadPlan plan, ModelDownloadPlanFile pin)
+        {
+            FileStream? partial = null, sidecar = null;
+            try
+            {
+                if (pin.SizeBytes <= 0 || !VerifiedDownload.IsValidSha256(pin.Sha256)) return null;
+                if (CorporatePackagePathObservation.InspectDirectoryChain(ModelsDirectory) != DirectoryObservation.Ordinary)
+                    return null;
+                string path = ModelPartialPath(System.IO.Path.GetFullPath(System.IO.Path.Combine(ModelsDirectory, pin.FileName)),
+                    createOnlyPublication: true, candidateKey: null, guidedAnonymousText: true);
+                string identityPath = path + ".source.json";
+                if (!Ordinary(path) || !Ordinary(identityPath)) return null;
+                var file = new FileInfo(path);
+                var identity = new FileInfo(identityPath);
+                long length = file.Length;
+                long identityLength = identity.Length;
+                DateTime write = file.LastWriteTimeUtc, identityWrite = identity.LastWriteTimeUtc;
+                if (length <= 0 || length > pin.SizeBytes || identityLength is <= 0 or > MaximumIdentityBytes) return null;
+                partial = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                sidecar = new FileStream(identityPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (partial.Length != length || sidecar.Length != identityLength) return null;
+                byte[] bytes = new byte[(int)identityLength];
+                sidecar.ReadExactly(bytes);
+                var metadata = JsonSerializer.Deserialize<PartialSourceIdentity>(bytes, StrictIdentityJson);
+                if (metadata is null || metadata.RepoId != plan.RepoId || metadata.Revision != plan.Revision
+                    || metadata.FileName != pin.FileName || metadata.DownloadUrl != pin.DownloadUrl
+                    || metadata.ExpectedSizeBytes != pin.SizeBytes || metadata.ExpectedSha256 != pin.Sha256)
+                    return null;
+                var reviewed = new GuidedQuotaPartial(path, partial, sidecar, write, identityWrite, length, bytes);
+                if (!reviewed.IsCurrent()) return null;
+                partial = null;
+                sidecar = null;
+                return reviewed;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException
+                or InvalidDataException or NotSupportedException) { return null; }
+            finally
+            {
+                sidecar?.Dispose();
+                partial?.Dispose();
+            }
+        }
+
+        private static bool Ordinary(string path) =>
+            TryReadGuidedPathAttributes(path) is { } attributes && (attributes & NonOrdinary) == 0;
+
+        private static bool NamesHeldFile(FileStream held, long length, DateTime write)
+        {
+            string path = held.Name;
+            if (!Ordinary(path)) return false;
+            var current = new FileInfo(path);
+            if (held.Length != length || current.Length != length || current.LastWriteTimeUtc != write) return false;
+            if (OperatingSystem.IsWindows())
+            {
+                using var observed = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return ExactCandidateFileId.Same(ExactCandidateFileCustody.Read(held, path),
+                    ExactCandidateFileCustody.Read(observed, path));
+            }
+            if (!OperatingSystem.IsLinux()) return false;
+            string fd = "/proc/self/fd/" + held.SafeFileHandle.DangerousGetHandle().ToInt64()
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return string.Equals(new FileInfo(fd).LinkTarget, path, StringComparison.Ordinal);
+        }
+
+        internal bool IsCurrent()
+        {
+            try
+            {
+                if (CorporatePackagePathObservation.InspectDirectoryChain(ModelsDirectory) != DirectoryObservation.Ordinary)
+                    return false;
+                if (!NamesHeldFile(_partial, Length, _partialWrite)
+                    || !NamesHeldFile(_sidecar, _identityBytes.Length, _sidecarWrite))
+                    return false;
+                _sidecar.Position = 0;
+                byte[] observed = new byte[_identityBytes.Length];
+                _sidecar.ReadExactly(observed);
+                return observed.AsSpan().SequenceEqual(_identityBytes);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or InvalidDataException or NotSupportedException) { return false; }
+        }
+
+        public void Dispose()
+        {
+            _sidecar.Dispose();
+            _partial.Dispose();
+        }
     }
 
     private async Task CheckPlannedFileHeadAsync(ModelDownloadPlanFile part, string? token, CancellationToken ct,
