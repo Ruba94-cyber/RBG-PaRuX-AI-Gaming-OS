@@ -1,3 +1,9 @@
+## 2026-12-21 — Align an inherited citation display contract without changing source opening
+
+The exact citation opening contract retains its original ownership/source route assertions, and now confirms the existing source citation is carried through the display alias. This stale single source assertion failed on both earlier/current view before alignment and passed on both after; no production behavior or access change. Native Windows: NOT RUN.
+
+Integration parent 5696b47b.
+
 ## 2026-12-21 — Show admitted dedicated VRAM information in Managed Models
 
 The existing read-only Runtime Manager status now carries its strict selected-adapter hardware matches into Settings. Measured whole-adapter use is distinct from capacity, and shared/unknown/conflicting signals do not imply free or dedicated bytes. Old or retired async responses cannot affect a new Models view; existing actions/role/Gaming diagnostics are unchanged. Actual linked presenter/mapper/fit 177/177, eight extracted Settings callbacks vs prior 1/8, three syntax. Native Windows/driver/GPU probes and benchmarks: NOT RUN.

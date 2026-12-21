@@ -448,7 +448,8 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.DoesNotContain("DocumentOpener.OpenAsync(", open[guarded..fallback]);
         Assert.Contains("captured.CellRange, captured.Slide, captured.Heading", open[fallback..]);
 
-        Assert.Contains("Text = hit.Citation", view[search..]);
+        Assert.Contains("string displayCitation = hit.Citation;", view[search..]);
+        Assert.Contains("Text = displayCitation", view[search..]);
         Assert.Contains("DocumentSearchExcerpt.FromReturnedText(hit.Text)", view[search..]);
     }
     [Fact]
