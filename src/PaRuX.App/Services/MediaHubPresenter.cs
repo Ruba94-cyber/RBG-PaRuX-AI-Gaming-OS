@@ -62,6 +62,38 @@ public static class MediaHubPresenter
         return "Uncensored models are listed in the Uncensored tab: " + listed + ". " + when;
     }
 
+    /// <summary>One input-oriented task from the current Standard discovery; no installed or runtime claim.</summary>
+    internal static IReadOnlyList<MediaCatalogueEntryDto> StartImageGuideOffers(
+        MediaCatalogueResponse catalogue, DateTime utcNow)
+    {
+        if (catalogue is not { DiscoveryStatus: "ok", DiscoveryLastSuccessUtc: { } observed,
+                Capabilities.Count: <= 32 } || observed <= DateTime.UnixEpoch
+            || !MediaCatalogueObservation.IsCurrent(observed, utcNow))
+            return Array.Empty<MediaCatalogueEntryDto>();
+        MediaCatalogueCapabilityDto[] videoGroups = catalogue.Capabilities
+            .Where(item => item?.CapabilityId == ModelCapabilityIds.VideoGenerate).Take(2).ToArray();
+        // The discovery store caps all capabilities together at 300 candidates. Leave room for
+        // the bundled catalogue, but never render a truncated, possibly ambiguous video cohort.
+        if (videoGroups is not [var video] || video.Entries is not { Count: <= 512 } entries)
+            return Array.Empty<MediaCatalogueEntryDto>();
+        var ids = entries.OfType<MediaCatalogueEntryDto>().ToLookup(row => row.VariantId, StringComparer.OrdinalIgnoreCase);
+        var publisherFiles = entries.OfType<MediaCatalogueEntryDto>().Where(row => row.DownloadUrl is { Length: > 0 })
+            .ToLookup(row => row.DownloadUrl, StringComparer.Ordinal);
+        return entries.Where(entry =>
+                entry is { Discovered: true, Lane: Standard, CapabilityId: ModelCapabilityIds.VideoGenerate,
+                    Support: "supported", Downloadable: true, BundledVideoGraphAcceptsStartImage: true,
+                    ManagedComfyCapacityFit: "fits" or "offload", EstimatedVramBytes: > 0,
+                    VariantId.Length: > 0 and <= 200,
+                    WorkflowRequirements: { Input: "prompt_optional_start_image", Output: "video", CheckpointFolder: not null } graph }
+                && entry.FitClass == entry.ManagedComfyCapacityFit
+                && graph.PublisherObservedUtc == observed
+                && ids[entry.VariantId].Take(2).Count() == 1
+                && publisherFiles[entry.DownloadUrl].Take(2).Count() == 1
+                && MediaBundledWorkflowReview.Describe(entry, italian: false, utcNow) is not null)
+            .OrderBy(entry => entry.ManagedComfyCapacityFit == "fits" ? 0 : 1)
+            .ToArray();
+    }
+
     public static IReadOnlyList<MediaHubCapabilityModel> Build(MediaCatalogueResponse catalogue, string lane)
     {
         string l = lane == Uncensored ? Uncensored : Standard;

@@ -112,6 +112,7 @@ namespace PaRuX.Views
             }
             if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)
             {
+                RetireMediaStartImageGuide();
                 _mediaSelectionEpoch++;
                 InvalidatePendingMediaSearch();
                 InvalidateLegacyCheckpointCopy();

@@ -323,6 +323,89 @@ public sealed class MediaBundledWorkflowRequirementsTests
         Assert.DoesNotContain("Total listed", body);
     }
 
+    [Theory]
+    [InlineData("wan2.2-ti2v-5b-fp16")]
+    [InlineData("ltx-video-2b-v095")]
+    public void Start_image_guide_uses_real_supported_video_graph_and_scoped_capacity(string variantId)
+    {
+        MediaCatalogueResponse catalogue = Guide(variantId);
+        MediaCatalogueEntryDto card = Assert.Single(Assert.Single(catalogue.Capabilities).Entries);
+        Assert.True(card.BundledVideoGraphAcceptsStartImage);
+        Assert.Equal("prompt_optional_start_image", card.WorkflowRequirements?.Input);
+        Assert.Equal("fits", card.ManagedComfyCapacityFit);
+        Assert.Same(card, Assert.Single(MediaHubPresenter.StartImageGuideOffers(catalogue, Checked)));
+        Assert.Same(card, Assert.Single(MediaHubPresenter.StartImageGuideOffers(catalogue, Checked.AddHours(24))));
+        Assert.Empty(MediaHubPresenter.StartImageGuideOffers(catalogue, Checked.AddHours(24).AddTicks(1)));
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("failed_cached")]
+    [InlineData("offline_cached")]
+    [InlineData("future-batch")]
+    [InlineData("previous-batch")]
+    [InlineData("absent-scope")]
+    [InlineData("unknown-scope")]
+    [InlineData("scope-contradiction")]
+    [InlineData("missing-pin")]
+    [InlineData("wrong-host")]
+    [InlineData("text-only")]
+    [InlineData("wrong-graph")]
+    [InlineData("unsafe-path")]
+    [InlineData("duplicate-id")]
+    [InlineData("duplicate-url")]
+    [InlineData("duplicate-capability")]
+    [InlineData("uncensored")]
+    [InlineData("unsupported-14b")]
+    public void Start_image_guide_does_not_substitute_other_lanes_tasks_or_evidence(string scenario)
+    {
+        var catalogue = Guide(scenario == "unsupported-14b" ? "wan2.2-t2v-14b-fp8" : "wan2.2-ti2v-5b-fp16");
+        var group = Assert.Single(catalogue.Capabilities);
+        var card = Assert.Single(group.Entries);
+        var graph = card.WorkflowRequirements;
+        var json = JsonSerializerOptions.Web;
+        switch (scenario)
+        {
+            case "partial": case "failed_cached": case "offline_cached": catalogue.DiscoveryStatus = scenario; break;
+            case "future-batch": catalogue.DiscoveryLastSuccessUtc = Checked.AddTicks(1); break;
+            case "previous-batch": card.WorkflowRequirements = graph! with { PublisherObservedUtc = Checked.AddMinutes(-1) }; break;
+            case "absent-scope": card.ManagedComfyCapacityFit = null; break;
+            case "unknown-scope": card.ManagedComfyCapacityFit = "unknown"; break;
+            case "scope-contradiction": card.ManagedComfyCapacityFit = "offload"; break;
+            case "missing-pin": card.Sha256 = ""; break;
+            case "wrong-host": card.DownloadUrl = card.DownloadUrl.Replace("huggingface.co", "publisher.invalid"); break;
+            case "text-only": card.BundledVideoGraphAcceptsStartImage = false; break;
+            case "wrong-graph": card.WorkflowRequirements = graph! with { Input = "prompt" }; break;
+            case "unsafe-path": card.WorkflowRequirements = graph! with { PublisherPath = "../" + card.FileName }; break;
+            case "duplicate-id":
+                var duplicate = JsonSerializer.Deserialize<MediaCatalogueEntryDto>(JsonSerializer.Serialize(card, json), json)!;
+                duplicate.DownloadUrl = "";
+                group.Entries.Add(duplicate);
+                break;
+            case "duplicate-url":
+                var alias = JsonSerializer.Deserialize<MediaCatalogueEntryDto>(JsonSerializer.Serialize(card, json), json)!;
+                alias.VariantId += "-alias";
+                group.Entries.Add(alias);
+                break;
+            case "duplicate-capability": catalogue.Capabilities.Add(group); break;
+            case "uncensored": card.Lane = "uncensored"; break;
+        }
+        Assert.Empty(MediaHubPresenter.StartImageGuideOffers(catalogue, Checked));
+    }
+
+    private static MediaCatalogueResponse Guide(string id)
+    {
+        var (family, variant) = Fixture(id);
+        var capability = MediaCatalogue.Shipped.Capabilities.Single(row => row.Id == family.Capability);
+        var planned = new MediaCatalogue(MediaCatalogue.Shipped.Version, [capability], [family with { Variants = [variant] }]);
+        var hardware = new MediaHardware(32L << 30, 32L << 30);
+        var catalogue = MediaCatalogueView.Build(planned, hardware, "fixture", "standard",
+            new HashSet<string>(), _ => null, discoveredUsable: true, batchObservedUtc: Checked, managedComfyCapacity: hardware);
+        catalogue.DiscoveryStatus = "ok";
+        catalogue.DiscoveryLastSuccessUtc = Checked;
+        return catalogue;
+    }
+
     private static (MediaCatalogueFamily Family, MediaCatalogueVariant Variant) Fixture(string variantId)
     {
         var family = MediaCatalogue.Shipped.Families.Single(f => f.Variants.Any(v => v.Id == variantId));

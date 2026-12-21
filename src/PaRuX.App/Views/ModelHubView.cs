@@ -1110,6 +1110,9 @@ namespace PaRuX.Views
                 RenderRecommended(_startRecommended);
                 _startMediaStatuses = mediaTask.Result;
                 _discoverMediaOffers = mediaRecommendedTask.Result;
+                // All may keep previously displayed data, but the input-specific guide requires
+                // a positively observed current catalogue from this exact successful view refresh.
+                _mediaStartImageGuideCatalogue = mediaCatalogueTask.Result;
                 _mediaCatalogue = mediaCatalogueTask.Result ?? _mediaCatalogue;
                 _startHubLoaded = true;
                 RenderDownloads(downloadsTask.Result);

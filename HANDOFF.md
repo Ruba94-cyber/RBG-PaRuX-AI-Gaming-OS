@@ -1,3 +1,9 @@
+## 2026-12-21 — Guide Standard Media to exact supported image-to-video offers
+
+The existing current Standard Media catalogue can be narrowed to a start-image task and separate exact read-only bundled graph review. Absent/incomplete/stale or contradictory catalogue/hardware evidence, ambiguous and text-only choices are withheld. All and manually requested search remain distinct; no weights, new network access, runtime start, activation or model dispatch. Actual bundled graph controls and extracted App callbacks: 183/183 vs 143/143 unchanged, 40 new tests; six sources parse. Native WinUI, live publisher, actual Comfy/GPU and generation: NOT RUN.
+
+Integration parent 5f5e7b10.
+
 ## 2026-12-21 — Guard the Android Incognito window before drawing private text
 
 The existing exact Incognito view requires the scoped applied Activity flag and an acknowledged protected blank draw before private UI or composer actions. Replaced views cannot grant or clear a successor flag, and ordinary content replacement is awaited before clearing a flag owned here. Scope is Android capture/task preview/nonsecure display, not protection against external photography or a physical validation result. 19/19 source-linked Kotlin, Android API 35 driver and extracted Compose 1.7.2 admission compile, six sources and locale XML checked. Exact prior isolated wiring 6/7. Physical phone/screenshots/screen projection, APK/emulator, actual pairing and Windows: NOT RUN.

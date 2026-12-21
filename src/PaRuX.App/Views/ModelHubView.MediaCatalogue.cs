@@ -87,6 +87,7 @@ namespace PaRuX.Views
         {
             _mediaDiscoveryReceiptLine = null;
             if (_mediaCatalogue == null) return false;
+            if (_mediaLane != MediaHubPresenter.Standard || CorporateMode.IsActive) RetireMediaStartImageGuide();
             _media.Children.Clear();
             _media.Children.Add(new TextBlock
             {
@@ -127,38 +128,48 @@ namespace PaRuX.Views
             discoveryRow.Children.Add(receiptLine);
             _media.Children.Add(discoveryRow);
 
-            var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchSelection.Draft };
-            AutomationProperties.SetAutomationId(searchBox, "ModelHub_MediaDiscovery_Search");
-            _mediaSearchInput = searchBox;
-            searchBox.TextChanged += (_, _) =>
+            if (!_mediaStartImageGuide)
             {
-                if (_activeTab != ModelHubTab.Media || !ReferenceEquals(_mediaSearchInput, searchBox)
-                    || !_mediaSearchSelection.EditDraft(searchBox.Text)) return;
-                InvalidatePendingMediaSearch();
-                SetMediaSearchFeedback(T("Query changed. Search to see matching listings.",
-                    "Ricerca modificata. Avvia la ricerca per vedere i modelli corrispondenti."));
-            };
-            string searchLabel = T("Search", "Cerca");
-            var searchButton = new Button { Content = WrappedCardActionLabel(searchLabel), IsEnabled = !_mediaSearching };
-            AutomationProperties.SetName(searchButton, searchLabel);
-            AutomationProperties.SetAutomationId(searchButton, "ModelHub_MediaDiscovery_Search_Button");
-            _mediaSearchButton = searchButton;
-            searchButton.Click += async (_, _) => await SearchMediaDiscoveryAsync(searchBox.Text, searchButton);
-            _media.Children.Add(new DiscoverCardPanel(searchBox, searchButton)
+                var searchBox = new TextBox { PlaceholderText = T("Search media checkpoints on Hugging Face", "Cerca checkpoint multimediali su Hugging Face"), HorizontalAlignment = HorizontalAlignment.Stretch, Text = _mediaSearchSelection.Draft };
+                AutomationProperties.SetAutomationId(searchBox, "ModelHub_MediaDiscovery_Search");
+                _mediaSearchInput = searchBox;
+                searchBox.TextChanged += (_, _) =>
+                {
+                    if (_activeTab != ModelHubTab.Media || !ReferenceEquals(_mediaSearchInput, searchBox)
+                        || !_mediaSearchSelection.EditDraft(searchBox.Text)) return;
+                    InvalidatePendingMediaSearch();
+                    SetMediaSearchFeedback(T("Query changed. Search to see matching listings.",
+                        "Ricerca modificata. Avvia la ricerca per vedere i modelli corrispondenti."));
+                };
+                string searchLabel = T("Search", "Cerca");
+                var searchButton = new Button { Content = WrappedCardActionLabel(searchLabel), IsEnabled = !_mediaSearching };
+                AutomationProperties.SetName(searchButton, searchLabel);
+                AutomationProperties.SetAutomationId(searchButton, "ModelHub_MediaDiscovery_Search_Button");
+                _mediaSearchButton = searchButton;
+                searchButton.Click += async (_, _) => await SearchMediaDiscoveryAsync(searchBox.Text, searchButton);
+                _media.Children.Add(new DiscoverCardPanel(searchBox, searchButton)
+                {
+                    Margin = new Thickness(0, 6, 0, 0)
+                });
+                _mediaSearchStatusLine = new TextBlock
+                {
+                    Text = _mediaSearchFeedback,
+                    Visibility = _mediaSearchFeedback.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
+                    TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0)
+                };
+                AutomationProperties.SetAutomationId(_mediaSearchStatusLine, "ModelHub_MediaDiscovery_Search_Status");
+                _media.Children.Add(_mediaSearchStatusLine);
+                _mediaSearchResultPanel = new StackPanel();
+                _media.Children.Add(_mediaSearchResultPanel);
+                RenderMediaSearchResults();
+            }
+            else
             {
-                Margin = new Thickness(0, 6, 0, 0)
-            });
-            _mediaSearchStatusLine = new TextBlock
-            {
-                Text = _mediaSearchFeedback,
-                Visibility = _mediaSearchFeedback.Length == 0 ? Visibility.Collapsed : Visibility.Visible,
-                TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0)
-            };
-            AutomationProperties.SetAutomationId(_mediaSearchStatusLine, "ModelHub_MediaDiscovery_Search_Status");
-            _media.Children.Add(_mediaSearchStatusLine);
-            _mediaSearchResultPanel = new StackPanel();
-            _media.Children.Add(_mediaSearchResultPanel);
-            RenderMediaSearchResults();
+                _mediaSearchInput = null;
+                _mediaSearchButton = null;
+                _mediaSearchStatusLine = null;
+                _mediaSearchResultPanel = null;
+            }
 
             var laneRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
             foreach (string lane in new[] { MediaHubPresenter.Standard, MediaHubPresenter.Uncensored })
@@ -177,6 +188,7 @@ namespace PaRuX.Views
                     if (!string.Equals(_mediaLane, captured, StringComparison.OrdinalIgnoreCase))
                     {
                         InvalidatePendingMediaSearch();
+                        RetireMediaStartImageGuide();
                         _mediaSelectionEpoch++;
                     }
                     _mediaLane = captured;
@@ -185,6 +197,11 @@ namespace PaRuX.Views
                 laneRow.Children.Add(tab);
             }
             _media.Children.Add(laneRow);
+            if (_mediaLane == MediaHubPresenter.Standard && !CorporateMode.IsActive)
+            {
+                RenderMediaStartImageGuide(_mediaCatalogue, current);
+                if (_mediaStartImageGuide) return true;
+            }
             if (_mediaLane == MediaHubPresenter.Standard)
             {
                 string pointer = MediaHubPresenter.UncensoredPointer(_mediaCatalogue, _globalMediaLane);
