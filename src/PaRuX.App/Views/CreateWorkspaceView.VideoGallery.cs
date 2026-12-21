@@ -26,6 +26,9 @@ public sealed partial class CreateWorkspaceView
         if (!Admitted()) return false;
         ++_videoStartPickerRequest;
         ++_videoStartImageRevision;
+        _preparedVideoCanvas = null;
+        _preparedVideoCanvasInventory = null;
+        _pickedVideoSourceIsPng = false;
         _videoStartImagePath = prepared.Reviewed.Selection.Path;
         _reviewedPickedVideoStart = prepared.Reviewed.Fingerprint;
         _stagedGalleryVideoStart = null;
@@ -93,6 +96,9 @@ public sealed partial class CreateWorkspaceView
         // Publish the verified selection together; do not load a template,
         // replace a prompt, copy the image or dispatch a generation job.
         ++_videoStartImageRevision;
+        _preparedVideoCanvas = null;
+        _preparedVideoCanvasInventory = null;
+        _pickedVideoSourceIsPng = false;
         _videoStartImagePath = path;
         _stagedGalleryVideoStart = staged;
         _stagedChatVideoStart = null;

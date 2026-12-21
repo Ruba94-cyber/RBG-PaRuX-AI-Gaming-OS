@@ -1,3 +1,9 @@
+## 2026-12-21 — Review temporary transparent margins on a picked video start PNG
+
+Portable verification passed 23/23 including real decoded synthetic PNG alpha and pixel placement, plus 41/41 linked xUnit versus 40/41 exact old comparator (new wiring absent). Five C# sources parsed. No file save, sync, actual WinUI/WinRT decode, GPU, runtime model or Wan/LTX render ran.
+
+Integration parent 81b4a305.
+
 ## 2026-12-21 — Change requested roles across a reviewed unsent workflow range
 
 Portable checks passed 153/153, including 136 inherited baseline cases, 15 new typed authoring cases and two exact extracted EN/IT callbacks. Three C# files parsed. Stale or unsupported scope refuses without changes; no workflow save, model dispatch, authorization or native WinUI action ran.

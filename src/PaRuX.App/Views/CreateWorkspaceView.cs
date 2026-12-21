@@ -240,6 +240,8 @@ namespace PaRuX.Views
         {
             CancelRetiredImageEnhancement();
             foreach (MediaModelRow row in ModelRows()) row.ApplyWorkspaceInventory();
+            if (_preparedVideoCanvas is not null) RenderVideoStartImageAspect();
+            else _updatePickedVideoCanvasActions?.Invoke();
         }
 
         private UIElement BuildUi()
@@ -553,8 +555,9 @@ namespace PaRuX.Views
             panel.Children.Add(_videoUseTextOnly);
             panel.Children.Add(_videoStartLabel);
             panel.Children.Add(_videoStartCheck);
-            _videoWidth.ValueChanged += (_, _) => { ++_videoDraftRevision; RenderVideoStartImageAspect(); };
-            _videoHeight.ValueChanged += (_, _) => { ++_videoDraftRevision; RenderVideoStartImageAspect(); };
+            panel.Children.Add(BuildPickedVideoCanvasActions());
+            _videoWidth.ValueChanged += (_, _) => { ++_videoDraftRevision; ++_videoCanvasRevision; RenderVideoStartImageAspect(); };
+            _videoHeight.ValueChanged += (_, _) => { ++_videoDraftRevision; ++_videoCanvasRevision; RenderVideoStartImageAspect(); };
             _videoDuration.ValueChanged += (_, _) => { ++_videoDraftRevision; };
             _videoFps.ValueChanged += (_, _) => { ++_videoDraftRevision; };
             _videoSteps.ValueChanged += (_, _) => { ++_videoDraftRevision; };
@@ -590,6 +593,10 @@ namespace PaRuX.Views
             bool requiresStartImage = _videoTemplateRequiresStartImage;
             bool OwnsPreview() => IsCurrentPickedVideoInput(visit, selection, requiresStartImage);
             _videoStartImagePath = path;
+            _preparedVideoCanvas = null;
+            _preparedVideoCanvasInventory = null;
+            _pickedVideoSourceIsPng = false;
+            _updatePickedVideoCanvasActions?.Invoke();
             _stagedGalleryVideoStart = null;
             _stagedChatVideoStart = null;
             _reviewedPickedVideoStart = null;
@@ -615,6 +622,7 @@ namespace PaRuX.Views
                 var reviewed = new VideoStartImageUpload.ReviewedBytes(bytes);
                 if (!OwnsPreview()) return;
                 _reviewedPickedVideoStart = reviewed;
+                _pickedVideoSourceIsPng = header.Format == "png";
                 _videoStartImageHeader = (header.Width, header.Height);
                 RenderVideoStartImageAspect();
             }
@@ -638,6 +646,15 @@ namespace PaRuX.Views
 
         private void RenderVideoStartImageAspect()
         {
+            _updatePickedVideoCanvasActions?.Invoke();
+            if (_preparedVideoCanvas is { } fit)
+            {
+                _videoStartCheck.Text = OwnsPreparedVideoCanvas(fit)
+                    ? T($"Temporary PNG with transparent margins: {fit.Width}×{fit.Height}. The video workflow still checks its actual output size.",
+                        $"PNG temporaneo con margini trasparenti: {fit.Width}×{fit.Height}. Il flusso video controlla comunque le dimensioni effettive.")
+                    : VideoCanvasReviewAgain();
+                return;
+            }
             if (_videoStartImageHeader is not { } image) return;
             int width = IntValue(_videoWidth, 1280);
             int height = IntValue(_videoHeight, 720);
@@ -943,6 +960,7 @@ namespace PaRuX.Views
                 var galleryStart = type == "video" ? _stagedGalleryVideoStart : null;
                 var chatStart = type == "video" ? _stagedChatVideoStart : null;
                 var pickedReview = type == "video" ? _reviewedPickedVideoStart : null;
+                var videoCanvas = type == "video" ? _preparedVideoCanvas : null;
                 bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
                 bool hasPickedVideoReference = !string.IsNullOrEmpty(selectedStartImage);
                 byte[]? reviewedVideoReference = null;
@@ -1018,6 +1036,7 @@ namespace PaRuX.Views
                 }
                 else if (type == "video")
                 {
+                    if (_reviewingVideoCanvas) return;
                     if (requiresVideoReference && !hasPickedVideoReference)
                     {
                         FinishOperation(null, T("Choose a start image for this template, or explicitly use text only.",
@@ -1046,7 +1065,14 @@ namespace PaRuX.Views
                     var draft = new CreateVideoDraft(_videoInputVisit, _videoStartImageRevision, _videoDraftRevision,
                         preferenceRevision, requiresVideoReference, prompt, IntValue(_videoWidth, 1280), IntValue(_videoHeight, 720),
                         Math.Clamp(_videoDuration.Value, 1, 60), IntValue(_videoFps, 24), IntValue(_videoSteps, 30), videoSeed);
-                    bool OwnsVideo() => IsCurrentVideoDraft(draft)
+                    bool OwnsCanvas() => ReferenceEquals(_preparedVideoCanvas, videoCanvas)
+                        && (videoCanvas is null || OwnsPreparedVideoCanvas(videoCanvas));
+                    if (!OwnsCanvas())
+                    {
+                        FinishOperation(null, VideoCanvasReviewAgain());
+                        return;
+                    }
+                    bool OwnsVideo() => IsCurrentVideoDraft(draft) && OwnsCanvas()
                         && (chatStart is null || (ReferenceEquals(_stagedChatVideoStart, chatStart)
                             && ChatSession.Current.IsChatVideoStartVisitCurrent(chatStart)));
                     continueVideo = OwnsVideo;
@@ -1083,11 +1109,14 @@ namespace PaRuX.Views
                             if (galleryStart is null && pickedReview?.Matches(reviewedVideoReference) != true)
                                 throw new InvalidOperationException(T("The selected start image changed. Choose it again before generating.",
                                     "L’immagine iniziale selezionata è cambiata. Selezionala di nuovo prima di generare."));
+                            if (videoCanvas is not null)
+                                reviewedVideoReference = videoCanvas.ForUpload(reviewedVideoReference);
                             _ = VideoStartImageHeader.Inspect(reviewedVideoReference);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                         {
                             if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);
+                            if (videoCanvas is not null) throw new InvalidOperationException(VideoCanvasReviewAgain());
                             if (chatStart is not null)
                                 throw new InvalidOperationException(T("The saved Chat image is no longer verified. Review it again in the original chat.",
                                     "L’immagine salvata della chat non è più verificabile. Rivedila nella chat originale."));
