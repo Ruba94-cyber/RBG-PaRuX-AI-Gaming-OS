@@ -97,6 +97,7 @@ namespace PaRuX.Views
         private readonly TextBox _editPrompt = new TextBox { PlaceholderText = T("Describe the edit", "Descrivi la modifica"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64 };
         private readonly TextBlock _editSourceLabel = new TextBlock { Text = T("No source image selected", "Nessuna immagine di origine selezionata"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
         private readonly ComboBox _editMode = new ComboBox { MinWidth = 220 };
+        private long _reviewedEditDraftRevision;
         private readonly TextBlock _editModeDescription = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
         private readonly StackPanel _variationStrengthPanel = new StackPanel { Spacing = 3, Visibility = Visibility.Collapsed };
         private readonly Button _editRunButton = new Button { Content = T("Edit image", "Modifica l'immagine") };
@@ -664,7 +665,13 @@ namespace PaRuX.Views
             _editMode.Items.Add(instructionEdit);
             _editMode.Items.Add(imageVariation);
             _editMode.Items.Add(maskInpaint);
-            _editMode.SelectionChanged += (_, _) => UpdateEditModeDescription();
+            _editMode.SelectionChanged += (_, _) =>
+            {
+                Interlocked.Increment(ref _reviewedEditDraftRevision);
+                UpdateEditModeDescription();
+            };
+            _editPrompt.TextChanged += (_, _) => Interlocked.Increment(ref _reviewedEditDraftRevision);
+            _editStrength.ValueChanged += (_, _) => Interlocked.Increment(ref _reviewedEditDraftRevision);
             _editMode.SelectedIndex = 0;
             panel.Children.Add(Labeled("Edit mode", _editMode));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_editModeDescription, "Create_EditMode_Description_Text");
@@ -918,7 +925,7 @@ namespace PaRuX.Views
 
         private async Task GenerateMediaAsync(string type)
         {
-            if (type == "image" && _operations.IsBusy) return;
+            if (type is ("image" or "img2img" or "edit") && _operations.IsBusy) return;
             CreateVideoJobReview? acceptedVideo = null;
             bool storedResult = false;
             long recoveryVisit = _videoInputVisit;
@@ -926,8 +933,9 @@ namespace PaRuX.Views
             Func<bool>? continueVideo = null;
             Func<bool>? continueInpaint = null;
             Func<bool>? continueImage = null;
+            Func<bool>? continueReviewedEdit = null;
             Func<string?>? imageProjectAtLink = null;
-            bool IsCurrent() => (continueInpaint ?? continueVideo ?? continueImage)?.Invoke() != false;
+            bool IsCurrent() => (continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit)?.Invoke() != false;
             try
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
@@ -1096,39 +1104,69 @@ namespace PaRuX.Views
                     ticket.Token.ThrowIfCancellationRequested();
                     if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);
                 }
-                else if (type is "edit" or "img2img" or "inpaint")
+                else if (type is "edit" or "img2img")
+                {
+                    long visit = _editVisit, revision = Interlocked.Read(ref _reviewedEditDraftRevision);
+                    if (!OwnsEditVisit(visit) || SelectedEditType() != type) return;
+                    string prompt = RequireText(_editPrompt.Text, "Describe the image edit first.");
+                    var reviewed = CreateReviewedEditInput.Capture(visit, revision, type, _inpaintReviewedSource,
+                        _editSelection, _editSourcePath, prompt, _editStrength.Value);
+                    if (reviewed is null)
+                    {
+                        FinishOperation(null, T("Choose and review a supported source image and valid edit settings before continuing.",
+                            "Seleziona e controlla un’immagine supportata e impostazioni di modifica valide prima di continuare."));
+                        return;
+                    }
+                    ticket = BeginOperation(T("Checking the reviewed edit source…", "Verifica dell’immagine selezionata per la modifica…"));
+                    if (ticket is null) return;
+                    bool OwnsEdit() => _operations.Owns(ticket) && OwnsEditVisit(visit)
+                        && reviewed.Owns(_editVisit, Interlocked.Read(ref _reviewedEditDraftRevision),
+                            SelectedEditType(), _inpaintReviewedSource, _editSelection, _editSourcePath);
+                    continueReviewedEdit = OwnsEdit;
+
+                    var projectSession = ProjectWorkspaceSession.Current;
+                    var originalProject = projectSession.CaptureArtifactProjectSelection();
+                    imageProjectAtLink = () => _operations.Owns(ticket)
+                        && visit == Interlocked.Read(ref _editVisit) && revision == Interlocked.Read(ref _reviewedEditDraftRevision)
+                        && reviewed.Source.Selection == Interlocked.Read(ref _editSelection)
+                        && projectSession.IsCurrentArtifactProjectSelection(originalProject)
+                        ? originalProject.ProjectId : null;
+
+                    Stream OpenReviewedEditSource(string path)
+                    {
+                        try { return StoryNarrationWav.OpenOrdinaryWindowsStageRead(path); }
+                        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+                        {
+                            throw new InvalidDataException(T("Choose a readable ordinary image on a local fixed drive.",
+                                "Scegli un’immagine leggibile e non reindirizzata su un disco fisso locale."), ex);
+                        }
+                    }
+                    byte[] input = await reviewed.ReadReviewedAsync(OwnsEdit, OpenReviewedEditSource, ticket.Token);
+                    if (!OwnsEdit()) throw new OperationCanceledException(ticket.Token);
+                    reviewed.Apply(request, input);
+                    _status.Text = T("Editing image…", "Modifica dell'immagine…");
+                }
+                else if (type == "inpaint")
                 {
                     string source = _editSourcePath ?? throw new InvalidOperationException("Choose a source image first.");
-                    if (type == "inpaint")
-                    {
-                        var snapshot = _inpaintReviewedSource;
-                        if (snapshot is null || !OwnsInpaintSnapshot(snapshot, _editVisit))
-                            throw new InvalidOperationException(T("Load and review the current source image before masking it.",
-                                "Carica e controlla l’immagine di origine corrente prima di mascherarla."));
-                        long visit = _editVisit;
-                        continueInpaint = () => OwnsInpaintSnapshot(snapshot, visit);
-                        ApplyInpaintRequest(request);
-                    }
-                    request.Prompt = RequireText(_editPrompt.Text, type == "inpaint" ? "Describe what should appear in the painted area." : "Describe the image edit first.");
-                    if (type == "inpaint")
-                    {
-                        ticket = BeginOperation(T("Verifying the masked source…", "Verifica dell’immagine mascherata…"));
-                        if (ticket is null) return;
-                    }
-                    byte[] input = type == "inpaint"
-                        ? await VideoStartImageUpload.ReadPickedFileAsync(source, ticket!.Token)
-                        : await File.ReadAllBytesAsync(source);
-                    if (type == "inpaint")
-                    {
-                        ticket!.Token.ThrowIfCancellationRequested();
-                        if (continueInpaint?.Invoke() != true) { FinishOperation(ticket); return; }
-                        if (!InpaintSourceSnapshot.Matches(_inpaintReviewedSource!, input))
-                            throw new InvalidOperationException(T("The image changed after masking. Choose it again and paint a new mask.",
-                                "L’immagine è cambiata dopo la mascheratura. Sceglila di nuovo e ridisegna la maschera."));
-                        _status.Text = T("Repainting masked area…", "Ridipintura dell'area mascherata…");
-                    }
+                    var snapshot = _inpaintReviewedSource;
+                    if (snapshot is null || !OwnsInpaintSnapshot(snapshot, _editVisit))
+                        throw new InvalidOperationException(T("Load and review the current source image before masking it.",
+                            "Carica e controlla l’immagine di origine corrente prima di mascherarla."));
+                    long visit = _editVisit;
+                    continueInpaint = () => OwnsInpaintSnapshot(snapshot, visit);
+                    ApplyInpaintRequest(request);
+                    request.Prompt = RequireText(_editPrompt.Text, "Describe what should appear in the painted area.");
+                    ticket = BeginOperation(T("Verifying the masked source…", "Verifica dell’immagine mascherata…"));
+                    if (ticket is null) return;
+                    byte[] input = await VideoStartImageUpload.ReadPickedFileAsync(source, ticket.Token);
+                    ticket.Token.ThrowIfCancellationRequested();
+                    if (continueInpaint?.Invoke() != true) { FinishOperation(ticket); return; }
+                    if (!InpaintSourceSnapshot.Matches(_inpaintReviewedSource!, input))
+                        throw new InvalidOperationException(T("The image changed after masking. Choose it again and paint a new mask.",
+                            "L’immagine è cambiata dopo la mascheratura. Sceglila di nuovo e ridisegna la maschera."));
+                    _status.Text = T("Repainting masked area…", "Ridipintura dell'area mascherata…");
                     request.SourceImageBase64 = Convert.ToBase64String(input);
-                    if (type == "img2img") request.Strength = Math.Clamp(_editStrength.Value, 0.05, 1);
                 }
                 else throw new InvalidOperationException("Unknown media generation mode.");
 
@@ -1149,16 +1187,17 @@ namespace PaRuX.Views
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
                 var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,
-                    continueInpaint ?? continueVideo ?? continueImage, type == "video" ? review => acceptedVideo = review : null,
+                    continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit, type == "video" ? review => acceptedVideo = review : null,
                     chatStart is not null ? () => ChatSession.Current.OwnsChatVideoStart(chatStart) : null,
-                    guardImageCreate: continueImage is not null);
+                    guardImageCreate: continueImage is not null || continueReviewedEdit is not null);
                 // Once the original save starts its local outcome may be ambiguous.
                 // Keep status review, but do not offer a second save for this same accepted job.
                 acceptedVideo?.RetireResultSave();
                 // An already accepted image remains the original Core job. A retired
                 // draft cannot initiate another local copy or repaint a different canvas.
-                if (continueImage?.Invoke() == false) { FinishOperation(ticket); return; }
-                string path = await SaveMediaAssetAsync(asset, type, ticket.Token, continueImage, imageProjectAtLink);
+                Func<bool>? ownsReviewedImageSave = continueImage ?? continueReviewedEdit;
+                if (ownsReviewedImageSave?.Invoke() == false) { FinishOperation(ticket); return; }
+                string path = await SaveMediaAssetAsync(asset, type, ticket.Token, ownsReviewedImageSave, imageProjectAtLink);
                 storedResult = true;
                 if (!IsCurrent()) { FinishOperation(ticket); return; }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
@@ -1200,10 +1239,15 @@ namespace PaRuX.Views
                 FinishOperation(ticket, !IsCurrent() ? null : T("This image model cannot use What to avoid. Choose a compatible model or leave the field blank.",
                     "Questo modello immagine non può usare Cosa evitare. Scegli un modello compatibile o lascia vuoto il campo."));
             }
+            catch (InvalidDataException ex) when (continueReviewedEdit is not null && ex.Message == CreateReviewedEditInput.SourceChanged)
+            {
+                FinishOperation(ticket, !IsCurrent() ? null : T("The image changed after review. Choose it again; nothing was sent.",
+                    "L’immagine è cambiata dopo il controllo. Sceglila di nuovo: non è stato inviato nulla."));
+            }
             catch (OperationCanceledException)
             {
                 FinishOperation(ticket, continueInpaint?.Invoke() == false ? null
-                    : continueImage?.Invoke() == false ? null
+                    : (continueImage ?? continueReviewedEdit)?.Invoke() == false ? null
                     : continueVideo?.Invoke() == false
                         ? OwnsInterruptedVideoVisit(recoveryVisit) && acceptedVideo is null
                             ? T("The video draft changed. The previous attempt will not update this canvas.",

@@ -215,6 +215,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ReviewedCutoutTransport.cs" Link="Media\ReviewedCutoutTransport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateVideoDraft.cs" Link="Media\CreateVideoDraft.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateImageDraft.cs" Link="Media\CreateImageDraft.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CreateReviewedEditInput.cs" Link="Media\CreateReviewedEditInput.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaJobCancellation.cs" Link="Media\MediaJobCancellation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechPcmPlaybackQueue.cs" Link="Speech\SpeechPcmPlaybackQueue.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SpeechStreamingPlaybackSession.cs" Link="Speech\SpeechStreamingPlaybackSession.cs" />

@@ -1,3 +1,9 @@
+## 2026-12-21 — Use the exact reviewed source for ordinary image Edit and Variation
+
+The ordinary Edit/Variation action admits one ticket before a bounded held read, requires the already-previewed source length/digest plus exact current mode, revision and controls, and holds the original review through consent, retry, transport and output admission. No substitute source or successor project link; native and other paths remain outside the change. Actual synthetic PNG/read 7/7, extracted UI 12/12 vs exact prior 0/12 new requirements, actual staged transport 12/12; three C# sources parse. Same inherited five failures in 21/26 exact prior comparison; Windows renderer, selected drive and full suite NOT RUN.
+
+Integration parent 2b4867ee.
+
 ## 2026-12-21 — Keep Performance Engine cancellation reachable in narrow layouts
 
 The two existing Performance Engine control rows use the established measured action panel to keep the same Cancel command and other buttons reachable under constrained width, with wrapped visible labels and stable automation names and callbacks. No performance job or wider UI behavior changed. Exact portable panel/card/callback 10/10; comparable old 2/5, with all three narrow cases failing. Two C# files parse. Native WinUI, FlaUI, DPI and actual job NOT RUN.
