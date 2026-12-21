@@ -29,6 +29,19 @@ internal static class ReviewedSplitUpdatePolicy
         return new(model.FileName, repo, revision, digest, license, model.SizeBytes, split.PartCount, whole);
     }
 
+    internal static bool Matches(ManagedSplitUpdateReviewRequest request, ManagedSplitLocalReview reply,
+        DateTimeOffset requested, DateTimeOffset received)
+    {
+        if (reply.Reviewed != request || requested.Offset != TimeSpan.Zero || received.Offset != TimeSpan.Zero
+            || requested > received) return false;
+        return reply.Status == "local_verified"
+            ? request.InstalledTotalBytes is > 0 and <= ManagedSplitLocalReview.MaximumReviewBytes
+                && reply.VerifiedUtc is { } time && time.Offset == TimeSpan.Zero && time > DateTimeOffset.UnixEpoch
+                && time >= requested && time <= received
+            : reply.Status is ("gaming" or "busy" or "review_budget" or "selection_unavailable")
+                && reply.VerifiedUtc is null;
+    }
+
     internal static bool Matches(ManagedSplitUpdateReviewRequest request, ManagedSplitUpdateReview reply)
     {
         if (reply.Reviewed != request) return false;

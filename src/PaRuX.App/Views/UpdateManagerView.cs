@@ -996,6 +996,7 @@ namespace PaRuX.Views
             panel.Children.Add(cancel);
             panel.Children.Add(status);
             panel.Children.Add(notice);
+            AddLocalWholeSplitReview(panel, revision, peer, selection);
             bool Owns() => _session.IsCurrent(revision) && IsLoaded && review.IsLoaded
                 && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
             review.Click += async (_, _) => await RunButtonBusyAsync(review, T("Checking…", "Controllo…"), async () =>
@@ -1043,6 +1044,94 @@ namespace PaRuX.Views
             });
             return panel;
         }
+
+        private void AddLocalWholeSplitReview(StackPanel panel, object revision, WorkflowQueueIdentity peer,
+            ManagedSplitUpdateReviewRequest exact)
+        {
+            var review = new Button
+            {
+                Content = T("Verify installed shards locally", "Verifica in locale le parti installate"),
+                IsEnabled = exact.InstalledTotalBytes <= ManagedSplitLocalReview.MaximumReviewBytes
+            };
+            var cancel = new Button
+            {
+                Content = T("Cancel local check", "Annulla verifica locale"),
+                Visibility = Visibility.Collapsed
+            };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(review, "UpdateManager_VerifyLocalSplitSet");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(cancel, "UpdateManager_CancelVerifyLocalSplitSet");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.AutomationLiveSetting.Polite);
+            panel.Children.Add(new TextBlock
+            {
+                Text = T("Checks local files against their recorded publisher hashes without contacting the publisher or loading the model. Limit: 32 GiB and 40 seconds.",
+                    "Controlla i file locali con gli hash registrati dell’editore senza contattarlo e senza caricare il modello. Limite: 32 GiB e 40 secondi."),
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.75
+            });
+            panel.Children.Add(review);
+            panel.Children.Add(cancel);
+            panel.Children.Add(status);
+            bool Owns() => _session.IsCurrent(revision) && IsLoaded && review.IsLoaded
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
+            review.Click += async (_, _) => await RunButtonBusyAsync(review, T("Verifying…", "Verifica…"), async () =>
+            {
+                if (!Owns() || exact.InstalledTotalBytes > ManagedSplitLocalReview.MaximumReviewBytes) return;
+                if (_wholeSplitReview is not null)
+                {
+                    status.Text = T("Another whole-set check is in progress.", "È in corso un altro controllo di un set completo.");
+                    return;
+                }
+                using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                _wholeSplitReview = lifetime;
+                bool OwnsActiveCheck() => ReferenceEquals(_wholeSplitReview, lifetime) && Owns();
+                void Stop(object sender, RoutedEventArgs args) { if (ReferenceEquals(_wholeSplitReview, lifetime)) lifetime.Cancel(); }
+                review.Unloaded += Stop;
+                cancel.Click += Stop;
+                cancel.Visibility = Visibility.Visible;
+                status.Text = string.Empty;
+                try
+                {
+                    ManagedSplitLocalReview reply = await ModelDownloadClient.ReadManagedSplitLocalAsync(peer, exact, lifetime.Token);
+                    if (!OwnsActiveCheck() || lifetime.IsCancellationRequested) return;
+                    status.Text = LocalWholeSplitReviewText(reply);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (OwnsActiveCheck())
+                        status.Text = T("Local check cancelled or timed out. No models were changed.",
+                            "Verifica locale annullata o scaduta. Nessun modello è stato modificato.");
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (OwnsActiveCheck())
+                        status.Text = T("The same Core could not confirm this local set. Refresh Update Manager to check again.",
+                            "Lo stesso Core non ha potuto confermare questo set locale. Aggiorna il Gestore aggiornamenti per riprovare.");
+                }
+                finally
+                {
+                    review.Unloaded -= Stop;
+                    cancel.Click -= Stop;
+                    cancel.Visibility = Visibility.Collapsed;
+                    if (ReferenceEquals(_wholeSplitReview, lifetime)) _wholeSplitReview = null;
+                }
+            });
+        }
+
+        private static string LocalWholeSplitReviewText(ManagedSplitLocalReview reply) => reply.Status switch
+        {
+            "local_verified" when reply.VerifiedUtc is { } verified =>
+                T("All local shards matched the recorded hashes at ", "Tutte le parti locali corrispondevano agli hash registrati alle ")
+                + verified.ToLocalTime().ToString("g")
+                + T(". This does not check the current publisher revision or whether the runtime can load the model.",
+                    ". Non verifica la revisione attuale dell’editore né se il runtime possa caricare il modello."),
+            "gaming" => T("Local checks are unavailable in Gaming Mode.", "Verifiche locali non disponibili in Modalità gioco."),
+            "busy" => T("The check did not run or finish while Core was busy. Try again when generation and transfers are idle.",
+                "La verifica non è partita o non è terminata perché Core era occupato. Riprova senza generazioni o trasferimenti attivi."),
+            "review_budget" => T("The local check exceeded its size or time limit. No whole-set match was confirmed.",
+                "La verifica locale ha superato il limite di dimensione o di tempo. Corrispondenza del set non confermata."),
+            _ => T("The exact local set could not be verified.", "Impossibile verificare il set locale esatto.")
+        };
 
         private static string WholeSplitReviewText(ManagedSplitUpdateReview reply)
         {

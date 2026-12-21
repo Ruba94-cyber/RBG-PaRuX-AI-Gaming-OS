@@ -1,3 +1,9 @@
+## 2026-12-21 — Verify installed model shards against their existing pin without Internet
+
+The explicit local Update Manager check uses the exact current bound owner connection and held local split-set roster. All ordinary shards must match the recorded reviewed immutable pin and retain that identity through the check. It shares the existing serialized review gate, is cancellable and yields to observed Gaming, generation and transfer activity. No provider, repair, write, model start or AUTO is granted. Replayed 80 actual-source cases with disposable tiny fixture bytes and inert view transport, including all 41 exact inherited cases. Native Windows, production held-file paths, live weights, full-size responsiveness and GPU: NOT RUN.
+
+Integration parent 0a7cbe31.
+
 ## 2026-12-21 — Bind the 4B busy VRAM window to the retained assistant
 
 The existing passive native observer now joins each qualifying busy whole-adapter sample to the same already-held assistant PID and start instant at both existing endpoint reads. A later or replaced assistant cannot establish the earlier busy observation. No probes, stop logic, scheduling or runtime authority were added. Replayed 158 actual extracted PowerShell loop checks (149 prior, nine new red previously). Native Windows, real GPU readings and assistant retirement: NOT RUN.

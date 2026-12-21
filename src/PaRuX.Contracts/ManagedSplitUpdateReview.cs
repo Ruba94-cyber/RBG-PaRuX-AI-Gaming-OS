@@ -8,3 +8,10 @@ public sealed record ManagedSplitUpdateReviewRequest(string FileName, string Rep
 public sealed record ManagedSplitUpdateReview(ManagedSplitUpdateReviewRequest Reviewed, string Status,
     string? PublisherRevision = null, string? PublisherLicense = null, long? PublisherTotalBytes = null,
     int? ChangedParts = null);
+
+/// <summary>One read-only observation of local shards against their existing recorded pins, not publisher or runtime evidence.</summary>
+public sealed record ManagedSplitLocalReview(ManagedSplitUpdateReviewRequest Reviewed, string Status,
+    DateTimeOffset? VerifiedUtc = null)
+{
+    public const long MaximumReviewBytes = 32L << 30;
+}

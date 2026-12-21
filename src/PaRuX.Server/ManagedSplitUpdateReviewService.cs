@@ -8,10 +8,12 @@ namespace PaRuX.Server;
 internal sealed class ManagedSplitUpdateReviewService(
     string managedDirectory, InternetSettingsService internet,
     Func<string, string, string, int, RuntimeDependencyInternetAdmission, CancellationToken, Task<ModelDownloadPlan>> readPublisher,
-    Func<bool> gamingActive)
+    Func<bool> gamingActive, Func<bool>? transferBusy = null, GenerationActivityTracker? generation = null)
 {
     internal const string Route = "/api/v1/updates/models/review-split";
     private const long MaximumReviewBytes = 512L << 30;
+    internal const string LocalRoute = "/api/v1/updates/models/review-split-local";
+    private const long MaximumLocalReviewBytes = ManagedSplitLocalReview.MaximumReviewBytes;
     private readonly SemaphoreSlim _readGate = new(1, 1);
 
     internal async Task<ManagedSplitUpdateReview> ReadAsync(ManagedSplitUpdateReviewRequest request, CancellationToken cancellationToken)
@@ -19,15 +21,7 @@ internal sealed class ManagedSplitUpdateReviewService(
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
         ManagedSplitUpdateReview Refuse(string status) => new(request, status);
-        if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(request.FileName)
-            || !GgufFileNaming.TryParseSplitPart(request.FileName, out var first)
-            || first.Index != 1 || first.Total != request.PartCount || first.Total is < 2 or > 120
-            || !ModelDiscoveryIdentity.IsSafeRepoId(request.RepoId)
-            || ModelRevisionIdentity.Normalize(request.InstalledRevision) is not { } expectedRevision
-            || expectedRevision != request.InstalledRevision || request.InstalledTotalBytes > MaximumReviewBytes
-            || !CandidateUtilityReviewedPublisherPin.IsCanonical(request.FirstPartSha256, request.InstalledTotalBytes)
-            || !ModelDiscoveryIdentity.IsSafeKey(request.InstalledSetFingerprint)
-            || request.InstalledLicense is null || !ModelLicenseReviewRules.IsConservativePermissiveSpdx(request.InstalledLicense))
+        if (!TryValidateSelection(request, out var first))
             return Refuse("selection_unavailable");
 
         if (gamingActive()) return Refuse("gaming");
@@ -80,6 +74,78 @@ internal sealed class ManagedSplitUpdateReviewService(
             { return Refuse(!epoch.IsCurrent ? "internet_unavailable" : "publisher_unavailable"); }
         }
         finally { _readGate.Release(); }
+    }
+
+    /// <summary>Explicit local check only. It never consults Internet settings, contacts a publisher or
+    /// releases a held observation for runtime admission.</summary>
+    internal async Task<ManagedSplitLocalReview> ReadLocalAsync(ManagedSplitUpdateReviewRequest request, CancellationToken caller)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        caller.ThrowIfCancellationRequested();
+        ManagedSplitLocalReview Refuse(string status) => new(request, status);
+        if (!TryValidateSelection(request, out _)) return Refuse("selection_unavailable");
+        if (request.InstalledTotalBytes > MaximumLocalReviewBytes) return Refuse("review_budget");
+        bool CompetingWork() => transferBusy?.Invoke() == true || generation?.IsIdle(TimeSpan.Zero) == false;
+        if (gamingActive()) return Refuse("gaming");
+        if (CompetingWork() || !_readGate.Wait(0, caller)) return Refuse("busy");
+        try
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(caller);
+            budget.CancelAfter(TimeSpan.FromSeconds(40));
+            using var gaming = new GamingHardOffWatch(gamingActive, budget.Token);
+            // Yield to new generation promptly, and to active transfer work on
+            // the existing bounded monitor cadence. Never reserve or delay either.
+            using var contention = new GamingHardOffWatch(CompetingWork, gaming.Token);
+            using var generationStop = CancellationTokenSource.CreateLinkedTokenSource(contention.Token);
+            void YieldToGeneration() { try { generationStop.Cancel(); } catch (ObjectDisposedException) { } }
+            if (generation is not null) generation.Started += YieldToGeneration;
+            CancellationToken ct = generationStop.Token;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                if (gamingActive()) return Refuse("gaming");
+                if (CompetingWork()) return Refuse("busy");
+                string path = Path.Combine(managedDirectory, request.FileName);
+                ManagedModelUpdateInstallJobService.RequireOrdinaryLocalModelPath(path);
+                var result = await ManagedSplitSetAdmission.OpenAsync(managedDirectory, path, ct,
+                    maximumAggregateBytes: MaximumLocalReviewBytes,
+                    beforeHash: admission => !gamingActive() && !CompetingWork()
+                        && MatchesSelection(request, admission.CaptureUpdateReview(ct))).ConfigureAwait(false);
+                using ManagedSplitSetAdmission? held = result.Admission;
+                ct.ThrowIfCancellationRequested();
+                if (gamingActive()) return Refuse("gaming");
+                if (CompetingWork()) return Refuse("busy");
+                if (held is null || !MatchesSelection(request, held.CaptureUpdateReview(ct)) || !held.RequireCurrent(ct))
+                    return Refuse("selection_unavailable");
+                ct.ThrowIfCancellationRequested();
+                return gamingActive() ? Refuse("gaming") : CompetingWork() ? Refuse("busy")
+                    : new(request, "local_verified", DateTimeOffset.UtcNow);
+            }
+            catch (OperationCanceledException) when (!caller.IsCancellationRequested)
+            {
+                return Refuse(gaming.Triggered || gamingActive() ? "gaming"
+                    : contention.Triggered || CompetingWork() || !budget.IsCancellationRequested ? "busy" : "review_budget");
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                or InvalidOperationException or ArgumentException or NotSupportedException or OverflowException)
+            { return Refuse("selection_unavailable"); }
+            finally { if (generation is not null) generation.Started -= YieldToGeneration; }
+        }
+        finally { _readGate.Release(); }
+    }
+
+    private static bool TryValidateSelection(ManagedSplitUpdateReviewRequest request, out GgufFileNaming.SplitPart first)
+    {
+        first = default;
+        return ModelDownloadProvenanceManifestStore.IsSafeFileName(request.FileName)
+        && GgufFileNaming.TryParseSplitPart(request.FileName, out first)
+        && first.Index == 1 && first.Total == request.PartCount && first.Total is >= 2 and <= 120
+        && ModelDiscoveryIdentity.IsSafeRepoId(request.RepoId)
+        && ModelRevisionIdentity.Normalize(request.InstalledRevision) is { } revision && revision == request.InstalledRevision
+        && request.InstalledTotalBytes <= MaximumReviewBytes
+        && CandidateUtilityReviewedPublisherPin.IsCanonical(request.FirstPartSha256, request.InstalledTotalBytes)
+        && ModelDiscoveryIdentity.IsSafeKey(request.InstalledSetFingerprint)
+        && request.InstalledLicense is not null && ModelLicenseReviewRules.IsConservativePermissiveSpdx(request.InstalledLicense);
     }
 
     private static bool MatchesSelection(ManagedSplitUpdateReviewRequest request, ManagedSplitSetAdmission.ReviewSnapshot? local) =>

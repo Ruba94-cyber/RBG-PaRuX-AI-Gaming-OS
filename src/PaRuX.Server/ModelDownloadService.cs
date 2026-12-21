@@ -2878,6 +2878,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     }
 
     public IReadOnlyList<ModelDownloadStatus> List() => _jobs.Values.Select(Snapshot).OrderByDescending(s => s.CreatedUtc).ToList();
+
+    internal bool HasActiveManagedTransferWork => _downloadSlots.CurrentCount != MaxConcurrentDownloads
+        || _jobs.Any(job => job.Value.Status.Status is "queued" or "downloading" or "retrying");
+
     public ModelDownloadStatus? Get(string id) => _jobs.TryGetValue(id, out Entry? entry) ? Snapshot(entry) : null;
 
     internal IReadOnlyList<ModelDownloadStatus> ListForPrincipal(bool desktopOwner) => _jobs.Values

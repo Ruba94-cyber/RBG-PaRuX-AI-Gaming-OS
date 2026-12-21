@@ -679,6 +679,28 @@ namespace PaRuX.Services
                 : throw new LocalAiException("Core did not confirm the exact reviewed split model.");
         }
 
+        internal static async Task<ManagedSplitLocalReview> ReadManagedSplitLocalAsync(
+            WorkflowQueueIdentity reviewedCore, ManagedSplitUpdateReviewRequest review, CancellationToken ct)
+        {
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            const int maximumReplyBytes = 8 * 1024;
+            using HttpClient client = CreateRecommendationPeerClient(reviewedCore, TimeSpan.FromSeconds(45), maximumReplyBytes);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(reviewedCore.Endpoint, "/api/v1/updates/models/review-split-local"))
+            {
+                Content = JsonContent.Create(review)
+            };
+            request.Headers.Add("X-PaRuX-Token", reviewedCore.OwnerToken);
+            DateTimeOffset requested = DateTimeOffset.UtcNow;
+            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.Headers.CacheControl is not { NoStore: true })
+                throw new LocalAiException("Core did not confirm a current local split-set review.");
+            var reply = await CandidateManualChatReview.ReadWholeReviewedReplyAsync<ManagedSplitLocalReview>(
+                response, maximumReplyBytes, "Core did not return a local split-set review.", ct).ConfigureAwait(false);
+            RequireReviewedRecommendationCore(reviewedCore, ct);
+            return ReviewedSplitUpdatePolicy.Matches(review, reply, requested, DateTimeOffset.UtcNow) ? reply
+                : throw new LocalAiException("Core did not confirm the exact reviewed local split set.");
+        }
+
         // Explicit Chat picker refresh observes the already-running local
         // inventory only. Never start Core or retry on a replacement process.
         internal async Task<List<ManagedModelInfo>> ReadReviewedManagedModelsAsync(

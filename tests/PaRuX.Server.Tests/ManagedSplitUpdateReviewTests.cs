@@ -24,6 +24,183 @@ public sealed class ManagedSplitUpdateReviewTests
     private static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     [Theory]
+    [InlineData("ordinary-offline", "local_verified")]
+    [InlineData("ordinary-online", "local_verified")]
+    [InlineData("corrupt-second", "selection_unavailable")]
+    [InlineData("missing-second", "selection_unavailable")]
+    [InlineData("rebound-second", "selection_unavailable")]
+    [InlineData("unknown-manifest", "selection_unavailable")]
+    [InlineData("wrong-first-digest", "selection_unavailable")]
+    [InlineData("wrong-revision", "selection_unavailable")]
+    [InlineData("wrong-entry", "selection_unavailable")]
+    [InlineData("wrong-roster", "selection_unavailable")]
+    [InlineData("too-large", "review_budget")]
+    [InlineData("gaming", "gaming")]
+    [InlineData("busy-transfer", "busy")]
+    [InlineData("new-transfer", "busy")]
+    [InlineData("busy-generation", "busy")]
+    [InlineData("new-generation", "busy")]
+    [InlineData("shared-online-review", "busy")]
+    public async Task Local_split_verification_reads_existing_held_bytes_without_a_publisher(
+        string scenario, string expected)
+    {
+        using var root = new Scratch();
+        Publish(root.Path, First, FirstBody);
+        Publish(root.Path, Next, NextBody);
+        using var scoped = ModelDownloadService.UseModelsDirectoryForTests(root.Path);
+        ModelDownloadService.ImportRepoIdsForBackup(new() { [First] = Repo, [Next] = Repo }, root.Path);
+        using var noRequests = new HttpClient(new Handler((_, _) => throw new InvalidOperationException("Unexpected publisher read.")));
+        var inventory = new ModelDownloadService(noRequests, noRequests);
+        ManagedSplitUpdateReviewRequest exact = Assert.IsType<ManagedSplitUpdateReviewRequest>(
+            ReviewedSplitUpdatePolicy.Capture(Assert.Single(inventory.ListManagedModelsForSplitUpdateReview())));
+        var internet = new InternetSettingsService(System.IO.Path.Combine(root.Path, "test-internet"));
+        internet.SetEnabled(scenario is "ordinary-online" or "shared-online-review");
+
+        string nextPath = System.IO.Path.Combine(root.Path, Next);
+        DateTime stamp = File.GetLastWriteTimeUtc(nextPath);
+        if (scenario == "corrupt-second")
+        {
+            File.WriteAllBytes(nextPath, [9, 9, 9, 9]);
+            File.SetLastWriteTimeUtc(nextPath, stamp);
+        }
+        if (scenario == "rebound-second")
+        {
+            Publish(root.Path, Next, [9, 9, 9, 9]);
+            File.SetLastWriteTimeUtc(nextPath, stamp);
+            var rebound = ModelDownloadProvenanceManifestStore.Get(root.Path, Next)!;
+            rebound.FileLastWriteUtc = stamp;
+            ModelDownloadProvenanceManifestStore.Upsert(root.Path, Next, rebound);
+        }
+        if (scenario == "missing-second") File.Delete(nextPath);
+        if (scenario == "unknown-manifest") ModelDownloadProvenanceManifestStore.Remove(root.Path, Next);
+        exact = scenario switch
+        {
+            "wrong-first-digest" => exact with { FirstPartSha256 = new('d',64) },
+            "wrong-revision" => exact with { InstalledRevision = Newer },
+            "wrong-entry" => exact with { FileName = Next },
+            "wrong-roster" => exact with { InstalledSetFingerprint = new('d',64) },
+            "too-large" => exact with { InstalledTotalBytes = ManagedSplitLocalReview.MaximumReviewBytes + 1 },
+            _ => exact
+        };
+        var tracker = new GenerationActivityTracker();
+        using var activeInference = scenario == "busy-generation" ? tracker.Begin() : null;
+        IDisposable? newInference = null;
+        int reads = 0, publisherCalls = 0;
+        var publisherEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<ModelDownloadPlan> Publisher(string repo, string stem, string folder, int parts,
+            RuntimeDependencyInternetAdmission epoch, CancellationToken token)
+        {
+            Interlocked.Increment(ref publisherCalls);
+            if (scenario != "shared-online-review") throw new InvalidOperationException("Never fetch metadata from a local check.");
+            publisherEntered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("fixture must cancel");
+        }
+        bool Transfer()
+        {
+            int read = Interlocked.Increment(ref reads);
+            if (scenario == "new-generation" && read == 4) newInference = tracker.Begin();
+            return scenario == "busy-transfer" || scenario == "new-transfer" && read >= 4;
+        }
+        var service = new ManagedSplitUpdateReviewService(root.Path, internet, Publisher,
+            () => scenario == "gaming", Transfer, tracker);
+        using var stopOnline = new CancellationTokenSource();
+        Task<ManagedSplitUpdateReview>? online = null;
+        if (scenario == "shared-online-review")
+        {
+            online = service.ReadAsync(exact, stopOnline.Token);
+            await publisherEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        string[] FileSnapshot() => Directory.EnumerateFiles(root.Path, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).Select(path => System.IO.Path.GetRelativePath(root.Path,path)
+                + ":" + Convert.ToHexString(File.ReadAllBytes(path))).ToArray();
+        string[] before = FileSnapshot();
+        var requested = DateTimeOffset.UtcNow;
+        ManagedSplitLocalReview local = await service.ReadLocalAsync(exact, CancellationToken.None);
+        var received = DateTimeOffset.UtcNow;
+        try
+        {
+            Assert.Equal(expected, local.Status);
+            Assert.Equal(exact, local.Reviewed);
+            Assert.Equal(expected == "local_verified", local.VerifiedUtc is not null);
+            Assert.True(ReviewedSplitUpdatePolicy.Matches(exact, local, requested, received));
+            Assert.Equal(online is null ? 0 : 1, publisherCalls);
+            Assert.Equal(before, FileSnapshot());
+        }
+        finally
+        {
+            newInference?.Dispose();
+            if (online is not null)
+            {
+                stopOnline.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => online);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("valid", true)]
+    [InlineData("unavailable", true)]
+    [InlineData("budget", true)]
+    [InlineData("stale", false)]
+    [InlineData("future", false)]
+    [InlineData("non-utc", false)]
+    [InlineData("wrong-roster", false)]
+    [InlineData("no-observation", false)]
+    [InlineData("publisher-status", false)]
+    [InlineData("refusal-with-observation", false)]
+    [InlineData("inconsistent-clock", false)]
+    public void Local_status_is_bounded_to_the_exact_request_and_the_current_read_window(string scenario, bool accepted)
+    {
+        var request = new ManagedSplitUpdateReviewRequest(First, Repo, Older, Sha(FirstBody), License,
+            FirstBody.Length + NextBody.Length, 2, new string('b', 64));
+        var now = new DateTimeOffset(2026, 12, 12, 11, 0, 0, TimeSpan.Zero);
+        ManagedSplitLocalReview response = scenario switch
+        {
+            "unavailable" => new(request, "selection_unavailable"),
+            "budget" => new(request, "review_budget"),
+            "stale" => new(request, "local_verified", now.AddSeconds(-2)),
+            "future" => new(request, "local_verified", now.AddSeconds(2)),
+            "non-utc" => new(request, "local_verified", now.ToOffset(TimeSpan.FromHours(1))),
+            "wrong-roster" => new(request with { InstalledSetFingerprint = new string('d', 64) }, "local_verified", now),
+            "no-observation" => new(request, "local_verified"),
+            "publisher-status" => new(request, "unchanged"),
+            "refusal-with-observation" => new(request, "selection_unavailable", now),
+            _ => new(request, "local_verified", now)
+        };
+        Assert.Equal(accepted, ReviewedSplitUpdatePolicy.Matches(request, response,
+            now.AddSeconds(-1), now.AddSeconds(scenario == "inconsistent-clock" ? -2 : 1)));
+    }
+
+    [Fact]
+    public void Local_read_uses_the_same_owner_and_reviewed_core_fences_without_retry_or_mutation()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(System.IO.Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string Source(params string[] path) => File.ReadAllText(System.IO.Path.Combine([root.FullName, "src", .. path]));
+        string endpoints = Source("PaRuX.Server", "RuntimeHardwareEndpointExtensions.cs");
+        int start = endpoints.IndexOf("app.MapPost(ManagedSplitUpdateReviewService.LocalRoute", StringComparison.Ordinal);
+        int finish = endpoints.IndexOf("app.MapPost(\"/api/v1/updates/models/install\"", start, StringComparison.Ordinal);
+        string route = endpoints[start..finish];
+        Assert.Contains("if (!IsDesktopOwner(context)) return DesktopOnly();", route);
+        Assert.Contains("context.Response.Headers.CacheControl = \"no-store\";", route);
+        Assert.Contains("await splitReview.ReadLocalAsync(request, ct)", route);
+        Assert.DoesNotContain("splitReview.ReadAsync", route);
+        string client = Source("PaRuX.App", "Services", "ModelDownloadClient.cs");
+        int readStart = client.IndexOf("Task<ManagedSplitLocalReview> ReadManagedSplitLocalAsync(", StringComparison.Ordinal);
+        int readEnd = client.IndexOf("// Explicit Chat picker refresh", readStart, StringComparison.Ordinal);
+        string read = client[readStart..readEnd];
+        int dispatch = read.IndexOf("client.SendAsync(request, ct)", StringComparison.Ordinal);
+        int first = read.IndexOf("RequireReviewedRecommendationCore(reviewedCore, ct)", StringComparison.Ordinal);
+        int last = read.LastIndexOf("RequireReviewedRecommendationCore(reviewedCore, ct)", StringComparison.Ordinal);
+        Assert.True(first >= 0 && first < dispatch && dispatch < last);
+        Assert.Contains("ReadWholeReviewedReplyAsync<ManagedSplitLocalReview>", read);
+        Assert.DoesNotContain("EnsureStarted", read);
+        Assert.DoesNotContain("ReadManagedSplitUpdateAsync", read);
+    }
+
+    [Theory]
     [InlineData("changed", "changed", 2)]
     [InlineData("revision-only", "unchanged", 2)]
     [InlineData("same", "unchanged", 2)]

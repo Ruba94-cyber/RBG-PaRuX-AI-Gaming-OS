@@ -601,13 +601,22 @@ public static class RuntimeHardwareEndpointExtensions
 
         var splitReview = new ManagedSplitUpdateReviewService(ModelDownloadService.ModelsDirectory,
             app.Services.GetRequiredService<InternetSettingsService>(),
-            modelDownloads.ReadVerifiedManagedSplitPublisherAsync, GamingHardOffWatch.MarkerActive);
+            modelDownloads.ReadVerifiedManagedSplitPublisherAsync, GamingHardOffWatch.MarkerActive,
+            () => modelDownloads.HasActiveManagedTransferWork, app.Services.GetRequiredService<GenerationActivityTracker>());
         app.MapPost(ManagedSplitUpdateReviewService.Route, async (ManagedSplitUpdateReviewRequest request,
             HttpContext context, CancellationToken ct) =>
         {
             if (!IsDesktopOwner(context)) return DesktopOnly();
             context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(await splitReview.ReadAsync(request, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost(ManagedSplitUpdateReviewService.LocalRoute, async (ManagedSplitUpdateReviewRequest request,
+            HttpContext context, CancellationToken ct) =>
+        {
+            if (!IsDesktopOwner(context)) return DesktopOnly();
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await splitReview.ReadLocalAsync(request, ct).ConfigureAwait(false));
         });
 
         app.MapPost("/api/v1/updates/models/install", (
