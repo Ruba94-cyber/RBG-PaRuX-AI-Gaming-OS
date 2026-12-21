@@ -1,3 +1,9 @@
+## 2026-12-21 — Review exact current workflow prerequisites from the confirming Android phone
+
+Portable Kotlin and extracted Compose/VM checks passed 16/16, with 11/12 on the exact baseline where the Italian Workflows chip showed the wrong section. The current read-only review uses exact step ordinals and statuses; stale or unknown state refuses. No API additions, physical phone, Windows pair, workflow dispatch or native lifecycle was run.
+
+Integration parent f7f8fa54.
+
 ## 2026-12-21 — Refuse a definitely unrelated ZIP before requesting backup restore
 
 Portable verification passed 35/35 using held synthetic ZIP and digest plus extracted EN/IT Settings callbacks. The exact predecessor passed 27/29 and reached restore confirmation for the same unrelated ZIP. Four sources parsed. No restore, extraction, upload, real user file or Windows was run; BIC-15 stays PARTIAL.

@@ -142,4 +142,69 @@ class PcStudioWorkflowReceiptTest {
         for (index in 0..2) assertNull(finished.stepLabel(index))
         assertEquals("x".repeat(79) + "…", finished.stepLabel(3))
     }
+
+    @Test
+    fun current_phone_run_reviews_only_exact_direct_ordinals_and_current_status() {
+        val third = "d".repeat(32)
+        val steps = graph.steps + WorkflowStepTemplate(goal = "never render this body", dependsOnStepIndexes = listOf(1, 0))
+        val receipt = checkNotNull(PcStudioWorkflowReview(client, epoch, graph.copy(steps = steps))
+            .confirm(WorkflowRunResult(graph.id, listOf(first, second, third))))
+        val ticket = PcStudioPrerequisiteReview(receipt, epoch, 2)
+        val snapshot = PcStudioWorkflowReadback(receipt, PcStudioWorkflowObservation.Observed)
+        val tasks = listOf(
+            AgentTaskDto(id = third, status = "waiting", dependsOnTaskIds = listOf(second, first)),
+            AgentTaskDto(id = first, status = "completed", worktreePath = "unrelated path"),
+            AgentTaskDto(id = second, status = "blocked", goal = "do not show this body"),
+            AgentTaskDto(id = "e".repeat(32), status = "failed", error = "unrelated task"))
+        val order = listOf(PcStudioPrerequisite(2, "blocked"), PcStudioPrerequisite(1, "completed"))
+        assertTrue(receipt.hasPrerequisites(2))
+        assertFalse(receipt.hasPrerequisites(0))
+        assertEquals(order, snapshot.prerequisites(ticket, epoch, tasks))
+        assertEquals(order, snapshot.prerequisites(ticket, epoch, tasks.reversed()))
+        assertNull(snapshot.prerequisites(ticket, Any(), tasks))
+        assertNull(snapshot.prerequisites(ticket.copy(step = 0), epoch, tasks))
+        assertNull(snapshot.prerequisites(ticket.copy(step = 3), epoch, tasks))
+        assertNull(snapshot.copy(observation = PcStudioWorkflowObservation.Unavailable).prerequisites(ticket, epoch, tasks))
+        assertNull(snapshot.copy(observation = PcStudioWorkflowObservation.Awaiting).prerequisites(ticket, epoch, tasks))
+        assertNull(snapshot.copy(receipt = null).prerequisites(ticket, epoch, tasks))
+    }
+
+    @Test
+    fun dependency_review_requires_the_exact_observed_target_and_every_unique_prerequisite() {
+        val confirmed = checkNotNull(review.confirm(WorkflowRunResult(graph.id, listOf(first, second))))
+        val snapshot = PcStudioWorkflowReadback(confirmed, PcStudioWorkflowObservation.Observed)
+        val ticket = PcStudioPrerequisiteReview(confirmed, epoch, 1)
+        val target = AgentTaskDto(id = second, status = "waiting", dependsOnTaskIds = listOf(first))
+        val prerequisite = AgentTaskDto(id = first, status = "running")
+        assertEquals(listOf(PcStudioPrerequisite(1, "running")), snapshot.prerequisites(ticket, epoch, listOf(target, prerequisite)))
+        for (invalid in listOf(
+            listOf(target), listOf(prerequisite), listOf(target, prerequisite, target),
+            listOf(target, prerequisite, prerequisite), listOf(target, prerequisite.copy(status = "unknown")),
+            listOf(target.copy(dependsOnTaskIds = emptyList()), prerequisite),
+            listOf(target.copy(dependsOnTaskIds = listOf(first, first)), prerequisite),
+            listOf(target.copy(dependsOnTaskIds = listOf(second)), prerequisite),
+            listOf(target.copy(status = "unknown"), prerequisite)))
+            assertNull(snapshot.prerequisites(ticket, epoch, invalid))
+        assertNull(snapshot.afterRefresh(confirmed, PcStudioWorkflowRefresh.AccessDenied)
+            .prerequisites(ticket, epoch, listOf(target, prerequisite)))
+        val successor = checkNotNull(review.confirm(WorkflowRunResult(graph.id, listOf(first, second))))
+        assertNull(snapshot.copy(receipt = successor).prerequisites(ticket, epoch, listOf(target, prerequisite)))
+    }
+
+    @Test
+    fun unclear_saved_graph_is_never_an_actionable_prerequisite_view() {
+        for (inputs in listOf(listOf(0, 0), listOf(-1), listOf(1), listOf(99))) {
+            val invalid = graph.copy(steps = listOf(graph.steps[0], graph.steps[1].copy(dependsOnStepIndexes = inputs)))
+            val receipt = checkNotNull(PcStudioWorkflowReview(client, epoch, invalid)
+                .confirm(WorkflowRunResult(graph.id, listOf(first, second))))
+            assertFalse(receipt.hasPrerequisites(1))
+        }
+        val originalInputs = mutableListOf(0)
+        val mutable = graph.copy(steps = listOf(graph.steps[0], graph.steps[1].copy(dependsOnStepIndexes = originalInputs)))
+        val frozen = PcStudioWorkflowReview(client, epoch, mutable)
+        originalInputs.clear()
+        val receipt = checkNotNull(frozen.confirm(WorkflowRunResult(graph.id, listOf(first, second))))
+        assertTrue(receipt.hasPrerequisites(1))
+    }
+
 }

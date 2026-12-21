@@ -183,8 +183,9 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
                         createDocument.launch(suggestedArtifactFileName(artifact))
                     }
                 )
-                stringResource(R.string.studio_workflows_title) -> WorkflowSection(state,
-                    onRun = { workflowToRun = viewModel.reviewWorkflow(it) })
+                "Workflows" -> WorkflowSection(state,
+                    onRun = { workflowToRun = viewModel.reviewWorkflow(it) },
+                    onReviewPrerequisites = viewModel::reviewWorkflowPrerequisites)
                 "Activity" -> ActivitySection(state.timeline)
                 else -> WorkSection(
                     state = state,
@@ -677,8 +678,13 @@ private fun TaskCard(
 }
 
 @Composable
-private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit) {
+private fun WorkflowSection(
+    state: PcStudioUiState,
+    onRun: (WorkflowDto) -> Unit,
+    onReviewPrerequisites: (PcStudioConfirmedWorkflow, Any, Int) -> PcStudioPrerequisiteReview?,
+) {
     val confirmed = state.confirmedWorkflow
+    var prerequisites by remember(confirmed, state.workflowEpoch) { mutableStateOf<PcStudioPrerequisiteReview?>(null) }
     val observed = remember(confirmed, state.tasks, state.confirmedWorkflowObservation) {
         PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation).steps(state.tasks)
     }
@@ -705,22 +711,19 @@ private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit
                 }
             }
             items(observed.withIndex().toList(), key = { "confirmed-step-${it.index}" }) { row ->
-                val status = when (row.value) {
-                    "queued" -> R.string.goals_task_status_queued
-                    "waiting" -> R.string.goals_task_status_waiting
-                    "running" -> R.string.goals_task_status_running
-                    "verifying" -> R.string.goals_task_status_verifying
-                    "blocked" -> R.string.goals_task_status_blocked
-                    "failed" -> R.string.goals_task_status_failed
-                    "completed" -> R.string.goals_task_status_completed
-                    "cancelled" -> R.string.goals_task_status_cancelled
-                    else -> R.string.studio_workflow_step_unobserved
-                }
+                val status = workflowStepStatus(row.value)
                 Column(Modifier.padding(vertical = 3.dp)) {
                     Text(stringResource(R.string.studio_workflow_step_status, row.index + 1, stringResource(status)),
                         style = MaterialTheme.typography.bodySmall)
                     run.stepLabel(row.index)?.let { label ->
                         Text(label, style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (run.hasPrerequisites(row.index)) {
+                        TextButton(onClick = {
+                            prerequisites = onReviewPrerequisites(run, state.workflowEpoch, row.index)
+                        }) {
+                            Text(stringResource(R.string.studio_workflow_review_prerequisites, row.index + 1))
+                        }
                     }
                 }
             }
@@ -741,6 +744,41 @@ private fun WorkflowSection(state: PcStudioUiState, onRun: (WorkflowDto) -> Unit
             }
         }
     }
+    prerequisites?.takeIf { it.belongsTo(confirmed, state.workflowEpoch) }?.let { review ->
+        val rows = remember(review, state.workflowEpoch, state.confirmedWorkflowObservation, state.tasks) {
+            PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation)
+                .prerequisites(review, state.workflowEpoch, state.tasks)
+        }
+        AlertDialog(
+            onDismissRequest = { prerequisites = null },
+            title = { Text(stringResource(R.string.studio_workflow_review_prerequisites, review.step + 1)) },
+            text = {
+                if (rows == null) Text(stringResource(R.string.studio_workflow_prerequisites_unconfirmed))
+                else LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    item { Text(stringResource(R.string.studio_workflow_prerequisites_caption)) }
+                    items(rows, key = { it.ordinal }) { row ->
+                        Text(stringResource(R.string.studio_workflow_step_status, row.ordinal,
+                            stringResource(workflowStepStatus(row.status))))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { prerequisites = null }) { Text(stringResource(R.string.common_dismiss)) }
+            }
+        )
+    }
+}
+
+private fun workflowStepStatus(value: String?): Int = when (value) {
+    "queued" -> R.string.goals_task_status_queued
+    "waiting" -> R.string.goals_task_status_waiting
+    "running" -> R.string.goals_task_status_running
+    "verifying" -> R.string.goals_task_status_verifying
+    "blocked" -> R.string.goals_task_status_blocked
+    "failed" -> R.string.goals_task_status_failed
+    "completed" -> R.string.goals_task_status_completed
+    "cancelled" -> R.string.goals_task_status_cancelled
+    else -> R.string.studio_workflow_step_unobserved
 }
 
 @Composable

@@ -35,7 +35,18 @@ internal class PcStudioWorkflowReview<Client : Any>(
             return null
         return PcStudioConfirmedWorkflow(workflow.name, workflow.versionNumber,
             Collections.unmodifiableList(result.createdTaskIds.toList()),
-            Collections.unmodifiableList(workflow.steps.map { reviewedStepLabel(it.name) }))
+            Collections.unmodifiableList(workflow.steps.map { reviewedStepLabel(it.name) }),
+            canonicalPrerequisites())
+    }
+
+    private fun canonicalPrerequisites(): List<List<Int>>? {
+        val frozen = workflow.steps.mapIndexed { index, step ->
+            val inputs = step.dependsOnStepIndexes
+            if (inputs.size > index || inputs.any { it !in 0 until index } || inputs.distinct().size != inputs.size)
+                return null
+            Collections.unmodifiableList(inputs.toList())
+        }
+        return Collections.unmodifiableList(frozen)
     }
 
     // A display label only. Never copy a step goal, substituted input or a later task payload.
@@ -57,6 +68,7 @@ class PcStudioConfirmedWorkflow internal constructor(
     val versionNumber: Int,
     internal val orderedIds: List<String>,
     private val reviewedStepLabels: List<String?> = emptyList(),
+    private val reviewedPrerequisites: List<List<Int>>? = null,
 ) {
     internal fun stepLabel(index: Int): String? = reviewedStepLabels.getOrNull(index)
 
@@ -71,9 +83,36 @@ class PcStudioConfirmedWorkflow internal constructor(
         return orderedIds.map { observed[it] }
     }
 
+    internal fun hasPrerequisites(index: Int): Boolean = reviewedPrerequisites?.getOrNull(index)?.isNotEmpty() == true
+
+    internal fun observedPrerequisites(index: Int, byPc: List<AgentTaskDto>): List<PcStudioPrerequisite>? {
+        val targetId = orderedIds.getOrNull(index) ?: return null
+        val expected = reviewedPrerequisites?.getOrNull(index)?.takeIf { it.isNotEmpty() } ?: return null
+        val expectedIds = expected.map { orderedIds.getOrNull(it) ?: return null }
+        val needed = expectedIds.toSet() + targetId
+        val exact = mutableMapOf<String, AgentTaskDto>()
+        for (row in byPc) {
+            if (row.id !in needed) continue
+            if (exact.put(row.id, row) != null) return null
+        }
+        val target = exact[targetId] ?: return null
+        if (target.status !in acceptedStatuses || target.dependsOnTaskIds != expectedIds) return null
+        return expected.mapIndexed { ordinal, predecessor ->
+            val status = exact[expectedIds[ordinal]]?.status?.takeIf { it in acceptedStatuses } ?: return null
+            PcStudioPrerequisite(predecessor + 1, status)
+        }
+    }
+
     private companion object {
         val acceptedStatuses = setOf("queued", "waiting", "running", "verifying", "blocked", "failed", "completed", "cancelled")
     }
+}
+
+/** Renderable local readback: ordinal and enumerated status only. */
+internal data class PcStudioPrerequisite(val ordinal: Int, val status: String)
+internal data class PcStudioPrerequisiteReview(val receipt: PcStudioConfirmedWorkflow, val epoch: Any, val step: Int) {
+    fun belongsTo(current: PcStudioConfirmedWorkflow?, currentEpoch: Any) =
+        receipt === current && epoch === currentEpoch
 }
 
 enum class PcStudioWorkflowObservation { Awaiting, Observed, Unavailable }
@@ -92,6 +131,11 @@ internal data class PcStudioWorkflowReadback(
             PcStudioWorkflowRefresh.AccessDenied -> PcStudioWorkflowReadback(null, PcStudioWorkflowObservation.Awaiting)
         }
     }
+
+    fun prerequisites(review: PcStudioPrerequisiteReview, epoch: Any, tasks: List<AgentTaskDto>): List<PcStudioPrerequisite>? =
+        if (observation == PcStudioWorkflowObservation.Observed && review.belongsTo(receipt, epoch))
+            receipt?.observedPrerequisites(review.step, tasks)
+        else null
 
     fun steps(tasks: List<AgentTaskDto>): List<String?> =
         receipt?.observations(if (observation == PcStudioWorkflowObservation.Observed) tasks else emptyList()).orEmpty()

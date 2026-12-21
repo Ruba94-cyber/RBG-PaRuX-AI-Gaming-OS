@@ -542,6 +542,9 @@
     <string name="studio_workflow_status_unavailable">The latest step statuses are unavailable. The earlier queue confirmation is unchanged.</string>
     <string name="studio_workflow_status_denied">This pairing could not read the confirmed workflow status. Check its access on the PC.</string>
     <string name="studio_workflow_step_status">Step %1$d: %2$s</string>
+    <string name="studio_workflow_review_prerequisites">Review prerequisites for step %1$d</string>
+    <string name="studio_workflow_prerequisites_caption">These are direct prerequisites from the confirmed run. A status does not establish why a step is waiting.</string>
+    <string name="studio_workflow_prerequisites_unconfirmed">Prerequisite status is unconfirmed for this run. Refresh its status and review again.</string>
     <string name="studio_workflow_step_unobserved">Not observed</string>
     <string name="studio_workflow_changed">This saved workflow or pairing changed. Reopen it before running; nothing was requested.</string>
     <string name="studio_workflow_unconfirmed">Queueing could not be confirmed. Check Work on this PC before trying again to avoid duplicate tasks.</string>

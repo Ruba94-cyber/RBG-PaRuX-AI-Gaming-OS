@@ -635,6 +635,18 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun dismissTaskResult() { _state.value = _state.value.copy(taskResult = null) }
 
+    internal fun reviewWorkflowPrerequisites(
+        receipt: PcStudioConfirmedWorkflow,
+        epoch: Any,
+        step: Int,
+    ): PcStudioPrerequisiteReview? {
+        val client = container.client.value ?: return null
+        val current = _state.value
+        val review = PcStudioPrerequisiteReview(receipt, epoch, step)
+        return review.takeIf { observedClient === client && container.ownsCurrentClient(client)
+            && it.belongsTo(current.confirmedWorkflow, current.workflowEpoch) && receipt.hasPrerequisites(step) }
+    }
+
     internal fun reviewWorkflow(workflow: WorkflowDto): PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>? {
         val client = container.client.value ?: return null
         val state = _state.value

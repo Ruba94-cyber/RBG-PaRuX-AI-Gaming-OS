@@ -537,6 +537,9 @@
     <string name="studio_workflow_status_unavailable">Gli stati aggiornati dei passaggi non sono disponibili. La conferma di accodamento precedente resta valida.</string>
     <string name="studio_workflow_status_denied">Questa associazione non ha potuto leggere lo stato del workflow confermato. Controlla l’accesso sul PC.</string>
     <string name="studio_workflow_step_status">Passaggio %1$d: %2$s</string>
+    <string name="studio_workflow_review_prerequisites">Controlla i prerequisiti del passaggio %1$d</string>
+    <string name="studio_workflow_prerequisites_caption">Questi sono i prerequisiti diretti dell’esecuzione confermata. Lo stato non indica perché un passaggio è in attesa.</string>
+    <string name="studio_workflow_prerequisites_unconfirmed">Lo stato dei prerequisiti non è confermato per questa esecuzione. Aggiorna lo stato e riprova.</string>
     <string name="studio_workflow_step_unobserved">Non osservato</string>
     <string name="studio_workflow_changed">Il workflow salvato o l’associazione è cambiato. Riaprilo prima di eseguirlo: non è stato richiesto nulla.</string>
     <string name="studio_workflow_unconfirmed">Accodamento non confermato. Controlla Lavoro su questo PC prima di riprovare per evitare attività duplicate.</string>
