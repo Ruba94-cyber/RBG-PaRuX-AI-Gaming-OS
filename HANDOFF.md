@@ -1,3 +1,9 @@
+## 2026-12-21 — Request cancellation only for the exact in-flight MiniLM item
+
+The existing cancellable single/batch MiniLM route allocates private per-item RunOptions and asks only that in-flight native operation to terminate, without releasing admission early or returning partial/cancelled output. Noncancellable runs and other sessions/providers retain prior behavior. Real linked prompt/inference helper paths over inert controls 24/24 versus exact prior comparable 16/17, pinned managed assembly API via reflection and three C# sources parse. Native ONNX/model, Windows and actual cancellation latency/full suite NOT RUN.
+
+Integration parent db8af3ba.
+
 ## 2026-12-21 — Withhold unconfirmed selected NVIDIA advisory data
 
 Runtime Advisor, Managed Models and Desktop Diagnostics share one conservative read-only selected NVIDIA check for explicit DXGI CUDA/Vulkan profiles using the existing complete current inventory. Missing, detached, ambiguous or contradictory rows withhold selected metrics and tuning without hiding other inventory. AMD/Intel and implicit legacy semantics unchanged. Actual linked replay 187/187 vs 179/187 exact baseline; four changed sources parse. Windows driver, real eGPU attach/detach, hardware and full suite NOT RUN.

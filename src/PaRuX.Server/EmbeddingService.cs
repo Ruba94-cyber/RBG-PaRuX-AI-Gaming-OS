@@ -337,7 +337,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             if (ids.Count > MaxTokens) ids = ids.Take(MaxTokens).ToList();
 
             ct.ThrowIfCancellationRequested();
-            float[] pooled = EmbedTokens(ids);
+            float[] pooled = EmbedTokens(ids, ct);
             ct.ThrowIfCancellationRequested();
             encodedTokenCount = ids.Count;
             return pooled;
@@ -384,7 +384,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             foreach (IReadOnlyList<int> ids in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                result.Add((EmbedTokens(ids), ids.Count));
+                result.Add((EmbedTokens(ids, ct), ids.Count));
             }
             ct.ThrowIfCancellationRequested();
             return result;
@@ -424,7 +424,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         return batch;
     }
 
-    private float[] EmbedTokens(IReadOnlyList<int> ids)
+    private float[] EmbedTokens(IReadOnlyList<int> ids, CancellationToken ct)
     {
         int n = ids.Count;
         var inputIds = new DenseTensor<long>(new[] { 1, n });
@@ -444,7 +444,12 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             NamedOnnxValue.CreateFromTensor("token_type_ids", tokenTypeIds)
         };
 
-        using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = _session!.Run(inputs);
+        InferenceSession session = _session!;
+        using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = ct.CanBeCanceled
+            ? MiniLmRunCancellation.Run(ct, static () => new RunOptions(), static options => options.Terminate = true,
+                options => session.Run(inputs, session.OutputNames, options))
+            : session.Run(inputs);
+        ct.ThrowIfCancellationRequested();
         Tensor<float> tokenEmbeddings = outputs.First(o => o.Name == "last_hidden_state").AsTensor<float>();
 
         // Mean-pool over the real (non-padding) tokens, then L2-normalize - the standard
