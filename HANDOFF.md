@@ -1,3 +1,9 @@
+## 2026-12-21 — Refuse incompatible explicit Wan start-image canvases before submission
+
+The full isolated managed source compiled and the actual linked plan, existing HTTP response, queue, direct runner and recovery controls passed 121/121 versus 115/121 exact prior. Compatible 640x352, 1280x720 and 352x640 reached the original graph unchanged; historical outputs and the text-only preset remain unchanged. Actual ComfyUI, model rendering, native Windows, GPU and full suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent d58863ad.
+
 ## 2026-12-21 — Preserve the exact revocation receipt across a definite refusal
 
 Actual linked SQLite and existing route delegates passed 7/7 versus 5/7 exact prior and three C# sources parsed. Positive historical recovery, expiry, failure nonce, ambiguous SQL abort and existing supersession/retirement behavior were covered. Native sockets, WinUI, Windows vault and full suite were NOT RUN.

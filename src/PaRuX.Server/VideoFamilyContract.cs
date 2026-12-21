@@ -82,6 +82,7 @@ internal sealed record VideoFamilyContract(
             || frames > (long)MediaJobStore.MaximumVideoClips * MaxClipFrames)
             throw new InvalidDataException("The requested video frame count or frame rate is outside the supported plan.");
         (width, height) = FitSize(width, height);
+        if (hasStartImage) RequireExplicitStartImageCanvas(width, height);
         int[] clipFrames = PlanClipFrameCounts((int)frames);
         ComfyWorkflowRunner.EnsureClipPlanRunnable(this, clipFrames, hasStartImage, fps);
         if (clipFrames.Length > MediaJobStore.MaximumVideoClips)
@@ -108,7 +109,26 @@ internal sealed record VideoFamilyContract(
         if (expected.Length > MediaJobStore.MaximumVideoClips
             || !expected.SequenceEqual(intent.VideoClips.Select(clip => clip.FrameCount)))
             throw new InvalidDataException("The saved video frame plan no longer matches this workflow. No remaining clips were submitted.");
+        if (intent.HasSourceImage) RequireExplicitStartImageCanvas(intent.Width, intent.Height);
         ComfyWorkflowRunner.EnsureClipPlanRunnable(this, expected, intent.HasSourceImage, intent.Fps);
+    }
+
+    // Wan22ImageToVideoLatent allocates spatial axes with integer division by 16,
+    // but resizes and encodes the supplied start image at the requested size.
+    // Ask for a new review rather than silently changing the selected canvas.
+    private void RequireExplicitStartImageCanvas(int width, int height)
+    {
+        const int latentStride = 16;
+        if (FamilyId != VideoFamilyContracts.Wan.FamilyId
+            || (width % latentStride == 0 && height % latentStride == 0))
+            return;
+
+        int compatibleWidth = width - width % latentStride;
+        int compatibleHeight = height - height % latentStride;
+        throw new InvalidDataException(
+            $"The Wan 2.2 5B start-image workflow requires video dimensions divisible by 16. "
+            + $"The requested {width}x{height} is not compatible. Review {compatibleWidth}x{compatibleHeight} "
+            + "and an image with matching proportions, or choose another compatible size. No new clip was submitted.");
     }
 
     /// <summary>Clip lengths for a video of <paramref name="requestedFrames"/> unique frames. Clips after the first repeat the
