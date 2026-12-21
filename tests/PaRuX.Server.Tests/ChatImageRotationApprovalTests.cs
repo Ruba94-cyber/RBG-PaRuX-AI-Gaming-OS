@@ -40,16 +40,39 @@ public sealed class ChatImageRotationApprovalTests
         string view = ReadRotationSource();
         Assert.Contains("showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
         Assert.Contains("showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
-        Assert.Contains("bool StillReviewed() => StillAllowed() && showOriginal.IsChecked != true && review.CanSave(ReadChoice());", view);
-        Assert.Contains("showOriginal.IsChecked == true || !StillAllowed() || !review.TryConfirm(ReadChoice())", view);
+        Assert.Contains("bool StillReviewed() => StillAllowed() && !IsComparing() && review.CanSave(ReadChoice());", view);
+        Assert.Contains("IsComparing() || !StillAllowed() || !review.TryConfirm(ReadChoice())", view);
         int start = view.IndexOf("void Refresh()", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string render = view[start..];
-        Assert.Contains("var displayed = comparing ? new ChatImageQuarterTurn.Choice(0, false, false, false,", render);
-        Assert.Contains("PreviewBgra(original, width, height, displayed, ct)", render);
+        Assert.Contains("var displayed = showingOriginal ? originalChoice : next;", render);
+        Assert.Contains("PreviewBgra(original, width, height, displayed, ct)", view);
+        Assert.Contains("if (originalPreview is null || (sideBySide && editedPreview?.Choice != next)) return;", render);
         Assert.Contains("review.MarkRendered(displayed);", render);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;", render);
         Assert.DoesNotContain("SaveTransformedImageCopyAsync", render);
+    }
+
+    [Fact]
+    public void Side_by_side_is_ordinary_only_and_reuses_the_exact_current_bounded_previews()
+    {
+        string view = ReadRotationSource();
+        Assert.Contains("bool IsSideBySide() => storyboard is null && compare.IsChecked == true;", view);
+        Assert.Contains("bool IsComparing() => showOriginal.IsChecked == true || IsSideBySide();", view);
+        Assert.Contains("if (storyboard is null) content.Children.Add(comparison);", view);
+        Assert.Contains("if (storyboard is null) content.Children.Add(compare);", view);
+        string refresh = view[view.IndexOf("void Refresh()", StringComparison.Ordinal)..];
+        int compare = refresh.IndexOf("if (comparing)", StringComparison.Ordinal);
+        int noMiss = refresh.IndexOf("if (originalPreview is null || (sideBySide && editedPreview?.Choice != next)) return;", StringComparison.Ordinal);
+        int reuse = refresh.IndexOf("cached.Choice == next", StringComparison.Ordinal);
+        int transform = refresh.IndexOf("RenderPreview(displayed)", StringComparison.Ordinal);
+        int allowed = refresh.IndexOf("if (!StillAllowed() || ReadChoice() != next", StringComparison.Ordinal);
+        int paint = refresh.IndexOf("originalThumbnail.Source = originalPreview;", StringComparison.Ordinal);
+        Assert.True(compare >= 0 && noMiss > compare && reuse > noMiss && transform > reuse
+            && allowed > transform && paint > allowed);
+        Assert.Contains("editedThumbnail.Source = editedPreview?.Bitmap;", refresh);
+        Assert.Contains("AutomationProperties.SetName(originalThumbnail, originalLabel.Text);", refresh);
+        Assert.Contains("AutomationProperties.SetName(editedThumbnail, editedLabel.Text);", refresh);
     }
 
     [Fact]
@@ -214,7 +237,7 @@ public sealed class ChatImageRotationApprovalTests
         int end = view.IndexOf("void ResetPendingEdits()", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         string apply = view[start..end];
-        Assert.Contains("!StillAllowed() || showOriginal.IsChecked == true || review.Accepted is not null", apply);
+        Assert.Contains("!StillAllowed() || IsComparing() || review.Accepted is not null", apply);
         Assert.Contains("if (StillAllowed()) Refresh();", apply);
         Assert.DoesNotContain("Save", apply);
         Assert.DoesNotContain("BitmapEncoder", apply);
@@ -225,17 +248,17 @@ public sealed class ChatImageRotationApprovalTests
         string view = ReadRotationSource();
         Assert.Contains("showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
         Assert.Contains("showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };", view);
-        Assert.Contains("if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();", view);
-        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;", view);
+        Assert.Contains("if (!resetting && StillAllowed() && !IsComparing()) Refresh();", view);
+        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || IsComparing()) return;", view);
         int step = view.IndexOf("void Step(", StringComparison.Ordinal);
         int refresh = view.IndexOf("void RefreshFromControl()", StringComparison.Ordinal);
         Assert.True(step >= 0 && refresh > step);
-        Assert.Contains("if (!StillAllowed() || showOriginal.IsChecked == true) return;", view[step..refresh]);
+        Assert.Contains("if (!StillAllowed() || IsComparing()) return;", view[step..refresh]);
         Assert.Contains("left.IsEnabled = right.IsEnabled = mirror.IsEnabled = verticalMirror.IsEnabled = grayscale.IsEnabled =", view);
         Assert.Contains("brightness.IsEnabled = contrast.IsEnabled = midtones.IsEnabled = !comparing;", view);
         Assert.Contains("saturation.IsEnabled = !comparing && !next.Grayscale;", view);
         Assert.Contains("warmth.IsEnabled = !comparing && !next.Grayscale && next.Saturation != 0;", view);
-        Assert.Contains("if (!comparing) history.Record(next);", view);
+        Assert.Contains("if (!comparing)\n                {\n                    review.MarkRendered(displayed);\n                    history.Record(next);", view.ReplaceLineEndings("\n"));
         Assert.Contains("reset.IsEnabled = !comparing && (next.Turns", view);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;", view);
     }

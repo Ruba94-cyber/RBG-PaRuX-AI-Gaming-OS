@@ -1,3 +1,9 @@
+## 2026-12-21 — Compare the exact original photo and pending ordinary Chat edit side by side
+
+The ordinary image editor now optionally shows labeled original and current-edit previews together. The same bounded decoded source and exact latest edited bitmap are reused, without resampling on comparison or touching the original. Existing Show original and undo are preserved; the exact scope and edited preview must still be current for the existing separate-copy save. Storyboard controls are not expanded. Actual linked BGRA/cache/provenance checks and five extracted inert WinUI action cases: 83 passed with the separate fixture repair, versus 78/82 comparable on the repaired original. Native WinUI, screen-reader/keyboard behavior, WIC and actual Windows save: NOT RUN.
+
+Integration parent 5deb0299.
+
 ## 2026-12-21 — Repair inherited image-copy scope assertions without changing production
 
 The inherited source fixtures still expected the old single cancellation token and inline save predicate. The revised checks require the actual linked scope/storyboard tokens and cancellation registration, the exact save options and a direct final review guard before the ordinary copy branch. No production behavior changed. Exact original 73/77, with only the test correction 77/77. Native Windows and real save: NOT RUN.

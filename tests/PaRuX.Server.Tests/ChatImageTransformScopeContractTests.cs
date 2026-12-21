@@ -81,12 +81,12 @@ public sealed class ChatImageTransformScopeContractTests
         string source = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
         Assert.Contains("Chat_ImageRotation_Reset", source);
         Assert.Contains("reset.Click += (_, _) => ResetPendingEdits();", source);
-        Assert.Contains("if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();", source);
+        Assert.Contains("if (!resetting && StillAllowed() && !IsComparing()) Refresh();", source);
         int start = source.IndexOf("void ResetPendingEdits()", StringComparison.Ordinal);
         int end = source.IndexOf("void Refresh()", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         string reset = source[start..end];
-        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;", reset);
+        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed() || IsComparing()) return;", reset);
         Assert.Contains("turns = 0;", reset);
         Assert.Contains("mirror.IsChecked = false;", reset);
         Assert.Contains("verticalMirror.IsChecked = false;", reset);

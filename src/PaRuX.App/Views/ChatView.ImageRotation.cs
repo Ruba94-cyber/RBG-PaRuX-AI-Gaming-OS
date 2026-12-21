@@ -129,10 +129,40 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(showOriginal, "Chat_ImageRotation_ShowOriginal");
             AutomationProperties.SetHelpText(showOriginal, T("Compare without clearing any edits. Return to the edited preview before saving.",
                 "Confronta senza cancellare le modifiche. Torna all’anteprima modificata prima di salvare."));
+            var compare = new CheckBox { Content = T("Compare side by side", "Confronta affiancate"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(compare, "Chat_ImageRotation_SideBySide");
+            AutomationProperties.SetHelpText(compare, T("View the original and the edited preview together. Return to the edited preview before saving.",
+                "Mostra insieme l’originale e l’anteprima modificata. Torna all’anteprima modificata prima di salvare."));
+            var comparison = new Grid { ColumnSpacing = 10, RowSpacing = 4, Visibility = Visibility.Collapsed };
+            comparison.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            comparison.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            comparison.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            comparison.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var originalLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var editedLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var originalThumbnail = new Image { Stretch = Stretch.Uniform, MaxHeight = 210 };
+            var editedThumbnail = new Image { Stretch = Stretch.Uniform, MaxHeight = 210 };
+            AutomationProperties.SetAutomationId(originalThumbnail, "Chat_ImageRotation_ComparisonOriginal");
+            AutomationProperties.SetAutomationId(editedThumbnail, "Chat_ImageRotation_ComparisonEdited");
+            Grid.SetColumn(editedLabel, 1);
+            Grid.SetColumn(editedThumbnail, 1);
+            Grid.SetRow(originalThumbnail, 1);
+            Grid.SetRow(editedThumbnail, 1);
+            comparison.Children.Add(originalLabel);
+            comparison.Children.Add(editedLabel);
+            comparison.Children.Add(originalThumbnail);
+            comparison.Children.Add(editedThumbnail);
+            var originalChoice = new ChatImageQuarterTurn.Choice(0, false, false, false, ChatImageQuarterTurn.NeutralBrightness);
+            WriteableBitmap? originalPreview = null;
+            (ChatImageQuarterTurn.Choice Choice, WriteableBitmap Bitmap)? editedPreview = null;
+            bool IsSideBySide() => storyboard is null && compare.IsChecked == true;
+            bool IsComparing() => showOriginal.IsChecked == true || IsSideBySide();
             bool resetting = false;
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
+            if (storyboard is null) content.Children.Add(comparison);
             content.Children.Add(showOriginal);
+            if (storyboard is null) content.Children.Add(compare);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
             content.Children.Add(mirror);
             content.Children.Add(verticalMirror);
@@ -160,7 +190,7 @@ public sealed partial class ChatView
             ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
                 verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value),
                 (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value), (int)Math.Round(midtones.Value), (int)Math.Round(warmth.Value));
-            bool StillReviewed() => StillAllowed() && showOriginal.IsChecked != true && review.CanSave(ReadChoice());
+            bool StillReviewed() => StillAllowed() && !IsComparing() && review.CanSave(ReadChoice());
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
             right.Click += (_, _) => Step(1);
@@ -177,12 +207,14 @@ public sealed partial class ChatView
             warmth.ValueChanged += (_, _) => RefreshFromControl();
             showOriginal.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
             showOriginal.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
+            compare.Checked += (_, _) => { if (storyboard is null && StillAllowed()) Refresh(); };
+            compare.Unchecked += (_, _) => { if (storyboard is null && StillAllowed()) Refresh(); };
             reset.Click += (_, _) => ResetPendingEdits();
             undo.Click += (_, _) => ApplyHistory(moveBack: true);
             redo.Click += (_, _) => ApplyHistory(moveBack: false);
             dialog.PrimaryButtonClick += (_, args) =>
             {
-                if (resetting || showOriginal.IsChecked == true || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
+                if (resetting || IsComparing() || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
             };
             Refresh();
             if (!StillAllowed()) return;
@@ -252,19 +284,19 @@ public sealed partial class ChatView
 
             void Step(int delta)
             {
-                if (!StillAllowed() || showOriginal.IsChecked == true) return;
+                if (!StillAllowed() || IsComparing()) return;
                 turns = (turns + delta) % 4;
                 Refresh();
             }
 
             void RefreshFromControl()
             {
-                if (!resetting && StillAllowed() && showOriginal.IsChecked != true) Refresh();
+                if (!resetting && StillAllowed() && !IsComparing()) Refresh();
             }
 
             void ApplyHistory(bool moveBack)
             {
-                if (resetting || !StillAllowed() || showOriginal.IsChecked == true || review.Accepted is not null) return;
+                if (resetting || !StillAllowed() || IsComparing() || review.Accepted is not null) return;
                 if ((moveBack ? history.Undo() : history.Redo()) is not { } settings) return;
                 resetting = true;
                 try
@@ -285,7 +317,7 @@ public sealed partial class ChatView
 
             void ResetPendingEdits()
             {
-                if (resetting || !reset.IsEnabled || !StillAllowed() || showOriginal.IsChecked == true) return;
+                if (resetting || !reset.IsEnabled || !StillAllowed() || IsComparing()) return;
                 resetting = true;
                 try
                 {
@@ -303,8 +335,19 @@ public sealed partial class ChatView
                 if (StillAllowed()) Refresh();
             }
 
+            WriteableBitmap RenderPreview(ChatImageQuarterTurn.Choice displayed)
+            {
+                var preview = ChatImageQuarterTurn.PreviewBgra(original, width, height, displayed, ct);
+                var bitmap = new WriteableBitmap(preview.Width, preview.Height);
+                using (Stream pixels = bitmap.PixelBuffer.AsStream())
+                    pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
+                bitmap.Invalidate();
+                return bitmap;
+            }
+
             void Refresh()
             {
+                if (!StillAllowed()) return;
                 dialog.IsPrimaryButtonEnabled = false;
                 undo.IsEnabled = redo.IsEnabled = false;
                 if (!review.BeginPreview())
@@ -314,17 +357,55 @@ public sealed partial class ChatView
                 }
                 var next = ReadChoice();
                 if (!next.IsValid) return;
-                bool comparing = showOriginal.IsChecked == true;
-                var displayed = comparing ? new ChatImageQuarterTurn.Choice(0, false, false, false,
-                    ChatImageQuarterTurn.NeutralBrightness) : next;
-                var preview = ChatImageQuarterTurn.PreviewBgra(original, width, height, displayed, ct);
-                var bitmap = new WriteableBitmap(preview.Width, preview.Height);
-                using (Stream pixels = bitmap.PixelBuffer.AsStream())
-                    pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
-                bitmap.Invalidate();
-                image.Source = bitmap;
+                bool sideBySide = IsSideBySide();
+                bool showingOriginal = showOriginal.IsChecked == true;
+                bool comparing = sideBySide || showingOriginal;
+                var displayed = showingOriginal ? originalChoice : next;
+                WriteableBitmap bitmap;
+                if (comparing)
+                {
+                    // Comparing is read-only: both bounded thumbnails already belong
+                    // to the current decoded image, and the edited one to this exact draft.
+                    if (originalPreview is null || (sideBySide && editedPreview?.Choice != next)) return;
+                    bitmap = originalPreview;
+                }
+                else if (editedPreview is { } cached && cached.Choice == next)
+                {
+                    bitmap = cached.Bitmap;
+                }
+                else
+                {
+                    bitmap = displayed == originalChoice && originalPreview is not null ? originalPreview : RenderPreview(displayed);
+                }
+                if (!StillAllowed() || ReadChoice() != next || IsSideBySide() != sideBySide
+                    || (showOriginal.IsChecked == true) != showingOriginal) return;
+                if (!comparing)
+                {
+                    if (next == originalChoice) originalPreview = bitmap;
+                    editedPreview = (next, bitmap);
+                }
                 int outputWidth = (next.Turns & 1) == 0 ? width : height;
                 int outputHeight = (next.Turns & 1) == 0 ? height : width;
+                image.Visibility = sideBySide ? Visibility.Collapsed : Visibility.Visible;
+                comparison.Visibility = sideBySide ? Visibility.Visible : Visibility.Collapsed;
+                if (sideBySide)
+                {
+                    originalLabel.Text = T($"Original · {width} × {height} px", $"Originale · {width} × {height} px");
+                    editedLabel.Text = T($"Edited preview · {outputWidth} × {outputHeight} px",
+                        $"Anteprima modificata · {outputWidth} × {outputHeight} px");
+                    AutomationProperties.SetName(originalThumbnail, originalLabel.Text);
+                    AutomationProperties.SetName(editedThumbnail, editedLabel.Text);
+                    originalThumbnail.Source = originalPreview;
+                    editedThumbnail.Source = editedPreview?.Bitmap;
+                }
+                else
+                {
+                    originalThumbnail.Source = null;
+                    editedThumbnail.Source = null;
+                    image.Source = bitmap;
+                }
+                showOriginal.IsEnabled = !sideBySide;
+                compare.IsEnabled = storyboard is null && !showingOriginal && (sideBySide || !next.IsIdentity);
                 details.Text = T($"{next.Turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{next.Turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
                 left.IsEnabled = right.IsEnabled = mirror.IsEnabled = verticalMirror.IsEnabled = grayscale.IsEnabled =
@@ -347,12 +428,19 @@ public sealed partial class ChatView
                 if (next.IsIdentity && next.Turns != 0)
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
-                if (comparing)
+                if (sideBySide)
+                    details.Text = T("Both previews use this image and your current edits. Turn off Compare side by side before saving.",
+                        "Le anteprime usano questa immagine e le modifiche correnti. Disattiva Confronta affiancate prima di salvare.");
+                else if (showingOriginal)
                     details.Text = T($"Original preview · {width} × {height} px. Edits are kept. Uncheck Show original to review and save the edited copy.",
                         $"Anteprima originale · {width} × {height} px. Le modifiche restano. Disattiva Mostra originale per rivedere e salvare la copia modificata.");
-                if (!StillAllowed() || ReadChoice() != next || (showOriginal.IsChecked == true) != comparing) return;
-                review.MarkRendered(displayed);
-                if (!comparing) history.Record(next);
+                if (!StillAllowed() || ReadChoice() != next || IsSideBySide() != sideBySide
+                    || (showOriginal.IsChecked == true) != showingOriginal) return;
+                if (!comparing)
+                {
+                    review.MarkRendered(displayed);
+                    history.Record(next);
+                }
                 undo.IsEnabled = !comparing && history.CanUndo;
                 redo.IsEnabled = !comparing && history.CanRedo;
                 dialog.IsPrimaryButtonEnabled = !comparing && !next.IsIdentity;
