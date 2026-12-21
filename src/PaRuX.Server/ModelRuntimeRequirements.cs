@@ -15,6 +15,9 @@ public sealed record InstalledRuntime(string? BuildTag, ComponentOwnership Owner
 {
     internal bool UniqueManagedAdvicePackage { get; init; }
     internal bool AmbiguousAdvicePackage { get; init; }
+    // Private inventory witness for a narrow family-listing consensus only.
+    // It does not choose a backend or publish local paths in the advice.
+    internal IReadOnlyList<string>? UnselectedManagedAdviceExecutables { get; init; }
 }
 
 public enum RuntimeRequirementVerdict
@@ -90,14 +93,22 @@ public static class ModelRuntimeRequirements
     // Only the default starter recommendation uses this stricter assessment.
     // The string scan is an observation, never negative native loader proof.
     internal static ModelRuntimeAssessment EvaluateForStarter(string? repoId, string? architecture, InstalledRuntime? runtime,
-        bool exactDeclaredArchitecture)
+        bool exactDeclaredArchitecture, RuntimeStarterPackageConsensus? starterConsensus = null)
     {
         ModelRuntimeRequirement? requirement = Find(repoId, architecture);
         bool hasExactArchitecture = exactDeclaredArchitecture && LlamaRuntimeArchitectureSupport.IsCanonicalArchitecture(architecture);
         ModelRuntimeAssessment Unverified(string message) => new(RuntimeRequirementVerdict.Unverified, message, false);
         if (runtime is { AmbiguousAdvicePackage: true })
+        {
+            // The product can legitimately install CUDA and Vulkan together.
+            // Do not guess which one the future exact load will choose. Only
+            // unanimous package-level family evidence can aid a pinned text offer.
+            if (hasExactArchitecture && starterConsensus?.AllList(architecture!) == true)
+                return new(RuntimeRequirementVerdict.Satisfied, string.Empty, false, requirement?.MinimumBuild,
+                    "all detected managed runtime packages list the reported text architecture; exact load not verified");
             return requirement is null && !hasExactArchitecture ? new(RuntimeRequirementVerdict.NotApplicable, string.Empty, false)
                 : Unverified("More than one text runtime was detected. Compatibility for the selected package has not been verified.");
+        }
 
         // Do not scan support DLLs, sibling backends or unbound paths in starter advice.
         RuntimeArchitectureSupport observed = runtime is { UniqueManagedAdvicePackage: true }

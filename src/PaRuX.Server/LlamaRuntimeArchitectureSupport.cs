@@ -142,11 +142,29 @@ public static class LlamaRuntimeArchitectureSupport
         try
         {
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
-            var buffer = new byte[ChunkBytes + needle.Length + 2];
+            return ContainsName(stream, needle);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    internal static bool? ContainsHeldStarterFamily(FileStream stream, string architecture, Func<int, bool> admitRead)
+    {
+        stream.Position = 0;
+        return ContainsName(stream, Encoding.ASCII.GetBytes(architecture), admitRead, standalone: true);
+    }
+
+    private static bool? ContainsName(Stream stream, byte[] needle, Func<int, bool>? admitRead = null, bool standalone = false)
+    {
+        const int bufferExtras = 2;
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(ChunkBytes + needle.Length + bufferExtras);
+        try
+        {
             int carry = 0;
             while (true)
             {
-                int read = stream.Read(buffer, carry, ChunkBytes);
+                int count = admitRead is null ? ChunkBytes : (int)Math.Min(ChunkBytes, stream.Length - stream.Position);
+                if (count < 0 || admitRead?.Invoke(count) == false) return null;
+                int read = stream.Read(buffer, carry, count);
                 if (read <= 0) return false;
                 int length = carry + read;
                 ReadOnlySpan<byte> span = buffer.AsSpan(0, length);
@@ -156,8 +174,9 @@ public static class LlamaRuntimeArchitectureSupport
                     int index = span[from..].IndexOf(needle);
                     if (index < 0) break;
                     int at = from + index;
-                    bool leftOk = at == 0 || !IsNameByte(buffer[at - 1]);
-                    bool rightOk = at + needle.Length >= length || !IsNameByte(buffer[at + needle.Length]);
+                    bool leftOk = standalone ? at > 0 && buffer[at - 1] == 0 : at == 0 || !IsNameByte(buffer[at - 1]);
+                    bool rightOk = standalone ? at + needle.Length < length && buffer[at + needle.Length] == 0
+                        : at + needle.Length >= length || !IsNameByte(buffer[at + needle.Length]);
                     // At a chunk edge the neighbour byte may not be loaded yet: re-examine it with the next chunk.
                     if (at + needle.Length >= length && read == ChunkBytes) break;
                     if (leftOk && rightOk) return true;
@@ -169,6 +188,6 @@ public static class LlamaRuntimeArchitectureSupport
                 carry = keep;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
     }
 }

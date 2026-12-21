@@ -12,6 +12,8 @@ internal sealed class FirstModelAdvisorContext
     public IEnumerable<ManagedModelInfo>? LocalModels { get; init; }
     internal IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? RecordedInstalledSplitAdvice { get; init; }
     public InstalledRuntime? Runtime { get; init; }
+    internal Func<FileStream, string, ExactCandidateFileId?>? RuntimeStarterFileIdentity { get; init; }
+    internal Func<long>? RuntimeStarterClock { get; init; }
     public IReadOnlyList<RecommendedModel>? Catalog { get; init; }
     public ModelDiscoveryCatalog? DiscoveryCatalog { get; init; }
     /// <summary>Desktop setup recommends installed models or current publisher-pinned text files.
@@ -286,6 +288,11 @@ public static class FirstModelAdvisor
 
         // 2. Legacy seeds only supplement non-desktop callers or first-offline browsing.
         bool discoveryFirst = context?.DiscoveryFirst == true;
+        using RuntimeStarterPackageConsensus? starterConsensus = discoveryFirst && !offline && freshness == "live"
+            && context is { DiscoveryCatalog.Candidates.Count: > 0,
+                Status: { GamingActive: false, GamingShutdownPending: false } }
+            ? RuntimeStarterPackageConsensus.Capture(context.Runtime?.UnselectedManagedAdviceExecutables,
+                context.RuntimeStarterFileIdentity, context.RuntimeStarterClock) : null;
         bool hasDiscovery = context?.DiscoveryCatalog?.LastSuccessUtc.HasValue == true;
         var ambiguousManagedDestinations = new HashSet<string>(StringComparer.Ordinal);
         IEnumerable<ModelDiscoveryCandidate> observations = discoveryFirst
@@ -394,11 +401,21 @@ public static class FirstModelAdvisor
 
                 candidates.Add(BuildCandidate(
                     rec, vram, ram, gpuName, sharedMemoryPrimary, usableSystemRamOverride,
-                    context.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
+                    context?.Runtime, storage, isStore, isInstalled: false, isAssigned: false, assignedRole: null,
                     isLocalFile: false, context, deployableFiles,
-                    discoveryFirst && freshness == "live" && lane == ModelContentProfileIds.Standard ? guidedHeadroom : null));
+                    discoveryFirst && freshness == "live" && lane == ModelContentProfileIds.Standard ? guidedHeadroom : null,
+                    starterConsensus));
             }
         }
+
+        // A later inspection can retire the held package set. Do not rank
+        // earlier matches from the same observation once it is no longer current.
+        if (starterConsensus is not null && !starterConsensus.IsCurrent())
+            foreach (var candidate in candidates.Where(candidate => candidate is
+                { RuntimeRequirementState: "Satisfied", Model.SourceKind: "discovered" }))
+                ApplyRuntimeAssessment(candidate, new(RuntimeRequirementVerdict.Unverified,
+                    "The detected runtime package observation changed or expired. Text compatibility has not been verified.",
+                    false), isStore);
 
         bool CanRecommendDownload(FirstModelCandidate candidate) =>
             !offline && candidate.Model.SourceKind == "discovered" && candidate.LicenseStatus == "permissive"
@@ -508,7 +525,7 @@ public static class FirstModelAdvisor
         bool isLocalFile,
         FirstModelAdvisorContext? context,
         IReadOnlyList<ModelDiscoveryCandidate>? discoveryFiles = null,
-        RuntimeDedicatedVramHeadroom? guidedHeadroom = null)
+        RuntimeDedicatedVramHeadroom? guidedHeadroom = null, RuntimeStarterPackageConsensus? starterConsensus = null)
     {
         long? observedBudget = !sharedMemoryPrimary && guidedHeadroom is { RemainingBudgetBytes: >= 0 } observed
             && observed.RemainingBudgetBytes <= vram ? observed.RemainingBudgetBytes : null;
@@ -584,7 +601,7 @@ public static class FirstModelAdvisor
             AssignedRole = assignedRole
         };
 
-        return ApplyRuntimeRequirement(candidate, runtime, isStoreEdition);
+        return ApplyRuntimeRequirement(candidate, runtime, isStoreEdition, starterConsensus);
     }
 
     private static (string Confidence, string Basis, string Reason) EstimateReliability(
@@ -703,14 +720,22 @@ public static class FirstModelAdvisor
     }
 
     private static FirstModelCandidate ApplyRuntimeRequirement(
-        FirstModelCandidate candidate, InstalledRuntime? runtime, bool isStoreEdition)
+        FirstModelCandidate candidate, InstalledRuntime? runtime, bool isStoreEdition,
+        RuntimeStarterPackageConsensus? starterConsensus)
     {
         ModelRuntimeAssessment a = ModelRuntimeRequirements.EvaluateForStarter(
             candidate.Model.HuggingFaceRepoId, candidate.Model.Architecture, runtime,
             exactDeclaredArchitecture: candidate.Model is
             {
                 SourceKind: "discovered", PublicUngatedVerified: true, ProviderRevision: not null, ProviderFiles.Count: > 0
-            });
+            }, starterConsensus: starterConsensus);
+        if (a.Verdict == RuntimeRequirementVerdict.Satisfied && runtime?.AmbiguousAdvicePackage == true)
+            candidate.RuntimeRequirementMessage = "All detected managed packages list this text family; exact execution is not verified.";
+        return ApplyRuntimeAssessment(candidate, a, isStoreEdition);
+    }
+
+    private static FirstModelCandidate ApplyRuntimeAssessment(FirstModelCandidate candidate, ModelRuntimeAssessment a, bool isStoreEdition)
+    {
         if (a.Verdict == RuntimeRequirementVerdict.NotApplicable) return candidate;
 
         candidate.RuntimeRequirementState = a.Verdict.ToString();

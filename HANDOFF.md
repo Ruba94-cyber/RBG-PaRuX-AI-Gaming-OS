@@ -1,3 +1,9 @@
+## 2026-12-21 — Use unanimous held managed package family evidence for starter advice
+
+Source-linked Advisor, Start, Onboarding and package scanner replay passed 207/207 versus 200/202 comparable exact prior. Both dual and triple managed configurations lacked the positive exact-family advice on the prior, and all 185 inherited cases passed. Scope, custody, bounds and withdrawal were covered using synthetic local binaries and injected object identity. Six sources parsed. Native Windows custody, load, signed-binary membership, RTX fit, speed, Vision and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.
+
+Integration parent 428dd0a6.
+
 ## 2026-12-21 — Keep oversized task results out of workflow status checks
 
 Actual linked SQLite TaskStore, ASP.NET JSON results and Desktop receipt reader passed 68/68 versus 47/68 exact prior. One synthetic result produced 307846 ordinary response bytes and 62 negotiated status bytes; the old review could not read beyond its 256 KiB cap. Headerless body parity, owner restrictions, cancellation, strict framing and privacy omission were covered. Six sources parsed. Native WinUI, sockets, workflow execution and full suite were NOT RUN. PRX-AUTO remains PARTIAL.

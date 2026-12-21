@@ -34,10 +34,14 @@ internal static class InstalledRuntimeResolver
     internal static InstalledRuntime? ResolveForStarter(IReadOnlyList<ComponentStatus> components, Func<string, string?> activeTag)
     {
         var detected = components.Where(x => x.Detected && x.Id is
-            "llama-server-cuda" or "llama-server-vulkan" or "llama-server-cpu").Take(2).ToArray();
+            "llama-server-cuda" or "llama-server-vulkan" or "llama-server-cpu").Take(4).ToArray();
         if (detected.Length == 0) return null;
         if (detected.Length > 1)
-            return new(null, ComponentOwnership.SYSTEM_DETECTED) { AmbiguousAdvicePackage = true };
+            return new(null, ComponentOwnership.SYSTEM_DETECTED)
+            {
+                AmbiguousAdvicePackage = true,
+                UnselectedManagedAdviceExecutables = CaptureDistinctManagedAdvicePackages(detected)
+            };
         ComponentStatus component = detected[0];
         string? backend = component.Id switch
         {
@@ -48,6 +52,33 @@ internal static class InstalledRuntimeResolver
         bool managed = component.Ownership == ComponentOwnership.PARUX_MANAGED;
         return new(managed && backend is not null ? activeTag(backend) : null, component.Ownership, component.Path)
         { UniqueManagedAdvicePackage = managed };
+    }
+
+    private static IReadOnlyList<string>? CaptureDistinctManagedAdvicePackages(IReadOnlyList<ComponentStatus> detected)
+    {
+        if (detected.Count > 3) return null;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var executables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var packages = new List<string>(detected.Count);
+        foreach (ComponentStatus item in detected)
+        {
+            // The companion scan is limited to already detected PaRuX-managed
+            // packages. An external runtime or partial inventory is still ambiguous.
+            if (item.Ownership != ComponentOwnership.PARUX_MANAGED || !ids.Add(item.Id)
+                || string.IsNullOrWhiteSpace(item.Path)) return null;
+            string? local;
+            try { local = CorporateModelImportPolicy.GetApprovedLocalPath(item.Path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or System.Security.SecurityException or NotSupportedException) { return null; }
+            if (local is null
+                || !string.Equals(Path.GetFileName(local), "llama-server.exe", StringComparison.OrdinalIgnoreCase)
+                || Path.GetDirectoryName(local) is not { } directory
+                || !executables.Add(local) || !directories.Add(directory)) return null;
+            packages.Add(local);
+        }
+
+        return packages.AsReadOnly();
     }
 }
 
