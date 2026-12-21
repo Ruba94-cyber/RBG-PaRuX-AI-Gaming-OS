@@ -637,6 +637,8 @@ public sealed class OpenAiCompatibleProviderService
             }
 
             using var responseBody = body;
+            string? promptOnlyModel = response.StatusCode == HttpStatusCode.OK
+                && !response.Content.Headers.Contains("Content-Range") ? target.Model : null;
             var bounded = new ExternalChatSseUtf8Reader(responseBody);
             var dispatch = new ExternalChatSseDispatch();
             int total = 0;
@@ -743,7 +745,8 @@ public sealed class OpenAiCompatibleProviderService
                 {
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
-                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: relayedContent);
+                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadExternalFinalReport(
+                        data, relayedReasoning, relayedOutput: relayedContent, promptOnlyModel: promptOnlyModel);
                     usageSeen = true;
                 }
 

@@ -12,6 +12,87 @@ public sealed class ExternalChatTokenUsageTests
         + detail + "}}";
 
     [Theory]
+    [InlineData("", null)]
+    [InlineData(""", "completion_tokens":null,"total_tokens":null""", null)]
+    [InlineData(""", "completion_tokens_details":{}, "prompt_tokens_details":{"cached_tokens":0}""", 0)]
+    [InlineData(""", "completion_tokens_details":null, "prompt_tokens_details":{"cached_tokens":5}""", 5)]
+    [InlineData(""", "prompt_tokens_details":{"cached_tokens":99}""", null)]
+    public async Task Isolated_terminal_prompt_reaches_the_actual_reply_reader_without_inventing_output_or_total(string tail, int? cached)
+    {
+        string data = PromptOnlyReport(tail);
+        var report = Assert.IsType<ExternalChatTokenUsage>(ExternalChatTokenUsage.ReadExternalFinalReport(data,
+            relayedReasoning: true, relayedOutput: true, promptOnlyModel: "fixture"));
+        Assert.Null(report.Completion);
+        Assert.Equal(cached, report.CachedPrompt);
+        Assert.Null(ExternalChatTokenUsage.ReadFinalReport(data, relayedOutput: true)); // strict shared gateway
+        string wire = report.ToUsageFrame();
+        Assert.DoesNotContain("completion_tokens", wire);
+        Assert.DoesNotContain("total_tokens", wire);
+        var reader = new ChatReplyStreamReader(new StringReader(wire + "data: [DONE]\n\n"));
+        Assert.NotNull(await reader.ReadPayloadAsync(default));
+        Assert.Null(reader.CompletedUsage);
+        Assert.Null(await reader.ReadPayloadAsync(default));
+        Assert.Equal(24, reader.CompletedUsage!.PromptTokens);
+        Assert.Equal(cached, reader.CompletedUsage.CachedPromptTokens);
+        Assert.Null(reader.CompletedUsage.CompletionTokens);
+        Assert.Null(reader.CompletedUsage.TotalTokens);
+    }
+
+    [Theory]
+    [InlineData(""", "completion_tokens":0""")]
+    [InlineData(""", "completion_tokens":-1""")]
+    [InlineData(""", "completion_tokens":"2" """)]
+    [InlineData(""", "completion_tokens":null, "Completion_Tokens":2""")]
+    [InlineData(""", "completion_tokens":null, "completion_tokens":null""")]
+    [InlineData(""", "total_tokens":24""")]
+    [InlineData(""", "total_tokens":null, "TOTAL_TOKENS":24""")]
+    [InlineData(""", "total_tokens":"24" """)]
+    [InlineData(""", "completion_tokens":12, "total_tokens":35""")]
+    [InlineData(""", "completion_tokens_details":{"reasoning_tokens":1}""")]
+    [InlineData(""", "completion_tokens_details":{"audio_tokens":0}""")]
+    [InlineData(""", "completion_tokens_details":[]""")]
+    [InlineData(""", "Completion_Tokens_Details":null""")]
+    public void Contradictory_or_explicitly_unusable_counts_do_not_fall_back_to_prompt_only(string tail)
+    {
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(PromptOnlyReport(tail), false, true, "fixture"));
+    }
+
+    [Fact]
+    public void Partial_terminal_report_needs_the_explicit_current_model_and_a_reply_id()
+    {
+        string report = PromptOnlyReport(string.Empty);
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(report, false, true, null));
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(report, false, true, "old-model"));
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(
+            report.Replace("\"id\":\"turn\",", string.Empty, StringComparison.Ordinal), false, true, "fixture"));
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(
+            report.Replace("\"prompt_tokens\":24", "\"prompt_tokens\":0", StringComparison.Ordinal), false, true, "fixture"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_separate_responses_gateway_still_requires_a_complete_usage_report(bool complete)
+    {
+        var witness = new ResponsesGatewayUsageWitness();
+        foreach (string data in new[]
+        {
+            """{"id":"turn","model":"fixture","choices":[{"index":0,"delta":{"content":"visible"}}]}""",
+            """{"id":"turn","model":"fixture","choices":[{"index":0,"finish_reason":"stop","delta":{}}]}""",
+            PromptOnlyReport(complete ? """, "completion_tokens":4,"total_tokens":28""" : string.Empty),
+            "[DONE]"
+        })
+        {
+            witness.ObserveLine("data: "+data);
+            witness.ObserveLine(string.Empty);
+        }
+        Assert.Equal(complete, witness.TakeUsage() is not null);
+    }
+
+    private static string PromptOnlyReport(string tail) =>
+        """{"id":"turn","model":"fixture","choices":[],"usage":{"prompt_tokens":24""" + tail + "}}";
+
+    [Theory]
     [InlineData(0)]
     [InlineData(7)]
     [InlineData(24)]
@@ -681,7 +762,10 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Contains("bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
-        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: relayedContent)", provider, StringComparison.Ordinal);
+        Assert.Contains("response.StatusCode == HttpStatusCode.OK", provider, StringComparison.Ordinal);
+        Assert.Contains("!response.Content.Headers.Contains(\"Content-Range\") ? target.Model : null", provider, StringComparison.Ordinal);
+        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadExternalFinalReport(", provider, StringComparison.Ordinal);
+        Assert.Contains("data, relayedReasoning, relayedOutput: relayedContent, promptOnlyModel: promptOnlyModel", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         Assert.Contains("string? content = StringOf(delta?[\"content\"]);", provider, StringComparison.Ordinal);
         Assert.Contains("StringOf(delta?[\"reasoning_content\"]) ?? StringOf(delta?[\"reasoning\"])", provider, StringComparison.Ordinal);

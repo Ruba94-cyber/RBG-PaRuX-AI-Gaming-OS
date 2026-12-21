@@ -78,6 +78,74 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
             }
         }, model);
 
+    [Theory]
+    [InlineData("matched", true)]
+    [InlineData("matched-eof", true)]
+    [InlineData("wrong-id", false)]
+    [InlineData("missing-model", false)]
+    [InlineData("late-output", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("range", false)]
+    public async Task Direct_stream_relays_only_the_exact_observed_prompt_on_a_clean_matching_completed_turn(string scenario, bool expected)
+    {
+        int generations = 0;
+        var server = Start(async context =>
+        {
+            if (context.Request.Url!.AbsolutePath == "/v1/models") { await Json(context, 200, ModelList); return; }
+            Assert.Equal("/v1/chat/completions", context.Request.Url.AbsolutePath);
+            Assert.Null(context.Request.Headers["Authorization"]);
+            Interlocked.Increment(ref generations);
+            string terminal = """data: {"id":"external-turn","model":"alpha-7b","choices":[],"usage":{"prompt_tokens":17,"completion_tokens":null,"prompt_tokens_details":{"cached_tokens":2}}}""";
+            if (scenario == "wrong-id") terminal = terminal.Replace("external-turn", "other-turn", StringComparison.Ordinal);
+            if (scenario == "missing-model") terminal = terminal.Replace("\"model\":\"alpha-7b\",", string.Empty, StringComparison.Ordinal);
+            List<string> frames =
+            [
+                """data: {"id":"external-turn","model":"alpha-7b","choices":[{"index":0,"delta":{"content":"Visible answer"}}]}""",
+                """data: {"id":"external-turn","model":"alpha-7b","choices":[{"index":0,"finish_reason":"stop","delta":{}}]}""",
+                terminal
+            ];
+            if (scenario == "duplicate") frames.Add(terminal);
+            if (scenario == "late-output") frames.Add(
+                """data: {"id":"external-turn","model":"alpha-7b","choices":[{"index":0,"delta":{"content":" still visible"}}]}""");
+            if (scenario != "matched-eof") frames.Add("data: [DONE]");
+            if (scenario == "range")
+            {
+                context.Response.StatusCode = 206;
+                context.Response.ContentType = "text/event-stream";
+                byte[] body = Encoding.UTF8.GetBytes(string.Join("\n\n", frames) + "\n\n");
+                context.Response.Headers["Content-Range"] = $"bytes 0-{body.Length - 1}/{body.Length + 100}";
+                await context.Response.OutputStream.WriteAsync(body);
+                context.Response.Close();
+            }
+            else await Sse(context, frames.ToArray());
+        });
+        var service = NewService();
+        service.Save(Request(server.Url, model: "alpha-7b"));
+        var target = await service.ResolveChatTargetAsync(default);
+        var downstream = new DefaultHttpContext().Response;
+        using var buffer = new MemoryStream();
+        downstream.Body = buffer;
+        var outcome = await LocalInferenceChatBridge.StreamExternalProviderAsync(
+            service.CreateEngine(target), FixtureChat(target.Model), downstream, default);
+        Assert.True(outcome.Completed);
+        string wire = Encoding.UTF8.GetString(buffer.ToArray());
+        Assert.Contains("Visible answer", wire);
+        if (scenario == "late-output") Assert.Contains("still visible", wire);
+        Assert.Equal(1, generations);
+        var reader = new ChatReplyStreamReader(new StringReader(wire));
+        while (await reader.ReadPayloadAsync(default) is not null) { }
+        if (!expected)
+        {
+            Assert.Null(reader.CompletedUsage);
+            return;
+        }
+        var usage = Assert.IsType<ChatTokenUsage>(reader.CompletedUsage);
+        Assert.Equal(17, usage.PromptTokens);
+        Assert.Equal(2, usage.CachedPromptTokens);
+        Assert.Null(usage.CompletionTokens);
+        Assert.Null(usage.TotalTokens);
+    }
+
     [Fact]
     public async Task Opted_in_vllm_renders_the_exact_generation_payload_without_extra_inference()
     {

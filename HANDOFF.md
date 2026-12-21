@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve exact prompt-only usage from selected external Chat
+
+Only the existing fully framed, same exact compatible terminal reply can publish a positive provider-measured prompt count and independently valid cache subset, with absent/null aggregate and completion or details, without estimating missing metrics or cost. Strict full Responses and prior text/routing retain their behavior. Actual selected reply and scoped owned loopback SSE: 235/235; same seven exact old controls 5/7, both new positives absent. Existing buffered regressions 49/49 and four syntax-clean. Real provider/credentials/inference/native Windows: NOT RUN.
+
+Integration parent 91cdf3c9.
+
 ## 2026-12-21 — Review newly discovered recommended files without a generic search fallback
 
 Model Hub derives a strict immutable reviewed roster from the already displayed discovery recommendation, validating license, revision, full normalized paths, canonical GGUF structure and every exact size and hash. Generic search/details fallback was removed only for this explicit guided path; same peer, source, terms, independent plan, drift refusal and owner consent still apply. Raw focused replay 123 PASS plus two inherited stale checks vs prior 94 PASS/9 FAIL; the seven targeted actual callback failures are fixed, 22 new policy/planner and all eight new callback controls pass; the separate updated inherited contracts are 15/15 exact old and new. Three sources parse. Live HF, downloads, native WinUI/runtime and RTX: NOT RUN.

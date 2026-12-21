@@ -4,9 +4,18 @@ using System.Text.Json;
 namespace PaRuX.Server;
 
 /// <summary>Exact provider counters from one external terminal report, never derived from timings.</summary>
-internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? CachedPrompt = null)
+internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? CachedPrompt = null)
 {
-    internal static ExternalChatTokenUsage? ReadFinalReport(string data, bool relayedReasoning = false, bool relayedOutput = false)
+    internal static ExternalChatTokenUsage? ReadFinalReport(string data, bool relayedReasoning = false, bool relayedOutput = false) =>
+        ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel: null);
+
+    // Direct external Chat can publish its separately observed input count.
+    // Other consumers of the shared parser still require complete accounting.
+    internal static ExternalChatTokenUsage? ReadExternalFinalReport(string data, bool relayedReasoning, bool relayedOutput,
+        string? promptOnlyModel) => ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel);
+
+    private static ExternalChatTokenUsage? ReadFinalReportCore(string data, bool relayedReasoning, bool relayedOutput,
+        string? promptOnlyModel)
     {
         if (data.Length > 4096) return null;
         try
@@ -21,12 +30,23 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 || !root.TryGetProperty("usage", out var usage)
                 || usage.ValueKind != JsonValueKind.Object
                 || HasCaseAlias(usage, "prompt_tokens", "completion_tokens", "total_tokens")
-                || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0
-                || !Count(usage, "completion_tokens", out int completion)
+                || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0) return null;
+
+            int? completion = null;
+            if (Count(usage, "completion_tokens", out int measuredCompletion))
+            {
                 // Zero is legitimate for an empty reply, not when the bridge already relayed output.
-                || (completion == 0 && (relayedOutput || relayedReasoning))
-                || !Count(usage, "total_tokens", out int total)
-                || (long)prompt + completion != total) return null;
+                if (measuredCompletion == 0 && (relayedOutput || relayedReasoning)
+                    || !Count(usage, "total_tokens", out int total)
+                    || (long)prompt + measuredCompletion != total) return null;
+                completion = measuredCompletion;
+            }
+            else if (promptOnlyModel is null || !AbsentOrNull(usage, "completion_tokens")
+                || !AbsentOrNull(usage, "total_tokens")
+                || !root.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
+                || id.GetString() is not { Length: > 0 }
+                || !root.TryGetProperty("model", out var model) || model.ValueKind != JsonValueKind.String
+                || !string.Equals(model.GetString(), promptOnlyModel, StringComparison.Ordinal)) return null;
 
             // A provider can include tokens for output this text bridge did
             // not relay, even without sending the corresponding output delta.
@@ -35,6 +55,7 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 && completionDetails.ValueKind != JsonValueKind.Null)
             {
                 if (completionDetails.ValueKind != JsonValueKind.Object
+                    || (completion is null && completionDetails.EnumerateObject().Any())
                     || HasCaseAlias(completionDetails, "reasoning_tokens", "audio_tokens", "rejected_prediction_tokens")
                     || HasUnrelayedSubset(completionDetails, "audio_tokens")
                     || HasUnrelayedSubset(completionDetails, "rejected_prediction_tokens")) return null;
@@ -65,6 +86,9 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             && value.ValueKind != JsonValueKind.Null
             && (!Count(details, name, out int count) || count != 0);
 
+        static bool AbsentOrNull(JsonElement usage, string name) =>
+            !usage.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null;
+
         static bool Count(JsonElement usage, string name, out int value)
         {
             value = 0;
@@ -90,12 +114,12 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
 
     internal string ToUsageFrame()
     {
-        var usage = new Dictionary<string, object>
+        var usage = new Dictionary<string, object> { ["prompt_tokens"] = Prompt };
+        if (Completion is int completion)
         {
-            ["prompt_tokens"] = Prompt,
-            ["completion_tokens"] = Completion,
-            ["total_tokens"] = (long)Prompt + Completion
-        };
+            usage["completion_tokens"] = completion;
+            usage["total_tokens"] = (long)Prompt + completion;
+        }
         if (CachedPrompt is >= 0 and int count && count <= Prompt)
             usage["prompt_tokens_details"] = new { cached_tokens = count };
         return "data: " + JsonSerializer.Serialize(new { choices = Array.Empty<object>(), usage }) + "\n\n";
