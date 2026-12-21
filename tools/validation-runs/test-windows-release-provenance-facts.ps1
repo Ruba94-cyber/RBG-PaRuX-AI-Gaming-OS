@@ -9,6 +9,13 @@ $tokens = $null; $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Verifier, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -ne 0) { throw 'The release verifier did not parse.' }
 $items = @($ast.EndBlock.Statements)
+. (Join-Path (Split-Path $Verifier -Parent) 'pre-signing-receipt.ps1')
+$byteHelpers = @('Read-WindowsReleaseAssetBytes', 'Assert-WindowsSignedReleaseByteJoin')
+foreach ($definition in $items | Where-Object {
+    $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -cin $byteHelpers
+}) { . ([scriptblock]::Create($definition.Extent.Text)) }
+$maximumSignedWindowsEnvelopeBytes = 128KB
+
 $begin = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-CanonicalHash' })
 $end = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Test-EmbeddedCommit' })
 if ($begin.Count -ne 1 -or $end.Count -ne 1) { throw 'The verifier provenance section no longer has the expected boundaries.' }
@@ -17,8 +24,8 @@ $body = [scriptblock]::Create($ast.Extent.Text.Substring($offset, $end[0].Extent
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('parux-release-provenance-facts-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
-$msi = Join-Path $root 'candidate.fixture'
-$envelope = Join-Path $root 'envelope.fixture'
+$msi = Join-Path $root 'candidate.msi'
+$envelope = Join-Path $root 'envelope.json'
 $provenancePath = Join-Path $root 'receipt.json'
 $payloadRoot = Join-Path $root 'neutral-payload'
 $Version = '1.9.4'
@@ -82,6 +89,14 @@ function Check([string]$Label, [bool]$Expected, [scriptblock]$Change, [switch]$V
 try {
     [IO.File]::WriteAllBytes($msi, [byte[]](1, 2, 3, 4, 5, 6))
     [IO.File]::WriteAllBytes($envelope, [byte[]](7, 8, 9))
+    # This fixture records independent inert bytes as though returned by the
+    # already-completed verifier. Provenance mutations cannot alter this input.
+    $signedWindowsReceipt = [pscustomobject]@{
+        MsiSizeBytes = (Get-Item -LiteralPath $msi).Length
+        MsiSha256 = (Get-FileHash -LiteralPath $msi).Hash.ToLowerInvariant()
+        EnvelopeSha256 = (Get-FileHash -LiteralPath $envelope).Hash.ToLowerInvariant()
+    }
+
     foreach ($path in @('PaRuX.exe', 'PaRuX.Server/PaRuX.Server.exe', 'Cli/parux.exe', 'UpdateHelper/PaRuX.UpdateHelper.exe', 'empty.fixture')) {
         $file = Join-Path $payloadRoot $path
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file)
@@ -127,6 +142,14 @@ try {
     Check 'artifact exact size alias' $false { param($d) $d.artifacts[0].Remove('sizeBytes'); $d.artifacts[0]['SizeBytes'] = 6 }
     Check 'artifact singleton hash array' $false { param($d) $d.artifacts[0].sha256 = @($d.artifacts[0].sha256) }
     Check 'artifact known hash mismatch' $false { param($d) $d.artifacts[0].sha256 = 'a' * 64 }
+    $priorMsiFixture = [IO.File]::ReadAllBytes($msi)
+    try {
+        # The producer provenance is freshly consistent with the currently
+        # selected neutral file, but the prior verifier observed different bytes.
+        [IO.File]::WriteAllBytes($msi, [byte[]](6, 5, 4, 3, 2, 1))
+        Check 'fresh provenance cannot substitute different verifier bytes' $false {} -ExpectedError 'do not match the signed verifier receipt'
+    } finally { [IO.File]::WriteAllBytes($msi, $priorMsiFixture) }
+
     Check 'payload key alias' $false { param($d) $x = $d.payloadFiles[0].path; $d.payloadFiles[0].Remove('path'); $d.payloadFiles[0]['Path'] = $x }
     Check 'payload false hash type' $false { param($d) $d.payloadFiles[0].sha256 = $true }
     Check 'payload uppercase digest' $false { param($d) $d.payloadFiles[0].sha256 = 'A' * 64 }

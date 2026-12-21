@@ -1,3 +1,9 @@
+## 2026-12-21 — Join Windows release observations to the exact verifier receipt
+
+The existing local Windows verifier's exit result now requires its exact bounded JSON receipt, and the separately observed selected MSI size/digest and envelope digest must agree with the receipt and matching provenance. The existing extraction boundary rechecks metadata, then exact byte identity is re-observed before any pass or manifest; no atomic extraction/loaded code claim, no signing or native execution here. Actual inert receipt boundary 21/21, provenance 53/53 vs prior 52/53 and inherited manifest and 17 Android parser checks green. Native verifier/extraction/UAC/full suite NOT RUN.
+
+Integration parent 8ec585ef.
+
 ## 2026-12-21 — Withhold reviewed Standard measurements after observed AC loss
 
 The existing publisher-pinned Standard General Chat run reuses its established power observation before/after each repetition and inside the positive ledger publication fence. Observed battery/unknown or changed scope withholds positive output; no uninterrupted intersample claim, new launch, retry, promotion or previous-ledger mutation. Actual linked runner and disposable durable ledger 31/31; exact prior comparable 20/21 and writes the stale positive record. Six C# sources parse. Native power/hardware, model runtime and full suite NOT RUN.

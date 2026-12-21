@@ -104,13 +104,96 @@ foreach ($required in @($msi, $envelope, $provenancePath)) {
     if (-not (Test-Path $required -PathType Leaf)) { throw "Required release artifact is missing: $required" }
 }
 
+function Read-WindowsSignedUpdateReceipt([object[]]$Lines, [string]$ExpectedVersion, [string]$ExpectedCommit) {
+    # Normal dotnet build messages may accompany the single machine output.
+    # Never accept a missing, duplicated, oversized or ambiguous JSON receipt.
+    if ($Lines.Count -gt 4096) { throw 'Windows signed update verification emitted too much output.' }
+    $jsonLines = @($Lines | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_.StartsWith('{') })
+    if ($jsonLines.Count -ne 1 -or $jsonLines[0].Length -gt 4096) {
+        throw 'Windows signed update verification did not provide one bounded byte receipt.'
+    }
+    $document = $null
+    try {
+        $document = [Text.Json.JsonDocument]::Parse($jsonLines[0])
+        if ($document.RootElement.ValueKind -ne [Text.Json.JsonValueKind]::Object) { throw 'object' }
+        $fields = [Collections.Generic.Dictionary[string,Text.Json.JsonElement]]::new([StringComparer]::Ordinal)
+        foreach ($member in $document.RootElement.EnumerateObject()) {
+            if (!$fields.TryAdd($member.Name, $member.Value)) { throw 'duplicate' }
+        }
+        $required = @('schemaVersion','scope','status','version','sourceCommit','envelopeSha256','msiSha256','msiSizeBytes')
+        if ($fields.Count -ne $required.Count -or @($required | Where-Object { !$fields.ContainsKey($_) }).Count -ne 0) {
+            throw 'shape'
+        }
+        [long]$size = 0
+        if ($fields['schemaVersion'].ValueKind -ne [Text.Json.JsonValueKind]::Number -or
+            $fields['schemaVersion'].GetRawText() -cne '1' -or
+            $fields['scope'].GetString() -cne 'signed update envelope and MSI byte identity only' -or
+            $fields['status'].GetString() -cne 'PASS' -or
+            $fields['version'].GetString() -cne $ExpectedVersion -or
+            $fields['sourceCommit'].GetString() -cne $ExpectedCommit -or
+            !$fields['msiSizeBytes'].TryGetInt64([ref]$size) -or $size -le 0 -or
+            $fields['msiSizeBytes'].GetRawText() -cnotmatch '\A[1-9][0-9]{0,18}\z') {
+            throw 'invalid release or size'
+        }
+        $msiHash = $fields['msiSha256'].GetString()
+        $envelopeHash = $fields['envelopeSha256'].GetString()
+        if ($msiHash -cnotmatch '\A[0-9a-f]{64}\z' -or $envelopeHash -cnotmatch '\A[0-9a-f]{64}\z') {
+            throw 'invalid hash'
+        }
+        return [pscustomobject]@{ MsiSizeBytes = $size; MsiSha256 = $msiHash; EnvelopeSha256 = $envelopeHash }
+    } catch { throw 'Windows signed update verification returned an invalid release byte receipt.' }
+    finally { if ($null -ne $document) { $document.Dispose() } }
+}
+
+function Read-WindowsReleaseAssetBytes([string]$Path, [string]$Extension, [long]$MaximumBytes = [long]::MaxValue) {
+    $file = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension $Extension
+    $beforeLength = $file.Length
+    $beforeWrite = $file.LastWriteTimeUtc
+    $beforeCreation = $file.CreationTimeUtc
+    $held = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $size = $held.Length
+        if ($size -le 0 -or $size -gt $MaximumBytes -or $size -ne $beforeLength) { throw 'Windows release input size is unconfirmed.' }
+        $sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($held)).ToLowerInvariant()
+        $observed = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension $Extension
+        if ($held.Position -ne $size -or $held.Length -ne $size -or $observed.Length -ne $size -or
+            $observed.LastWriteTimeUtc -ne $beforeWrite -or $observed.CreationTimeUtc -ne $beforeCreation) {
+            throw 'Windows release input changed during byte observation.'
+        }
+        return [pscustomobject]@{ SizeBytes = $size; Sha256 = $sha256; LastWriteTimeUtc = $observed.LastWriteTimeUtc;
+            CreationTimeUtc = $observed.CreationTimeUtc }
+    } finally { $held.Dispose() }
+}
+
+function Assert-WindowsReleaseAssetObservation([string]$Path, [string]$Extension, $Expected) {
+    $current = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension $Extension
+    if ($current.Length -ne $Expected.SizeBytes -or $current.LastWriteTimeUtc -ne $Expected.LastWriteTimeUtc -or
+        $current.CreationTimeUtc -ne $Expected.CreationTimeUtc) {
+        throw 'Windows release input changed before MSI payload review.'
+    }
+}
+
+function Assert-WindowsSignedReleaseByteJoin($Receipt, $Msi, $Envelope) {
+    if ($Msi.SizeBytes -ne $Receipt.MsiSizeBytes -or $Msi.Sha256 -cne $Receipt.MsiSha256 -or
+        $Envelope.Sha256 -cne $Receipt.EnvelopeSha256) {
+        throw 'Current Windows release bytes do not match the signed verifier receipt.'
+    }
+}
+
+. (Join-Path $PSScriptRoot 'pre-signing-receipt.ps1')
+# Validate the selected ordinary leaves before handing them to the existing verifier.
+$null = Get-PaRuXResidentCandidateFile -ArtifactPath $msi -Extension '.msi'
+$null = Get-PaRuXResidentCandidateFile -ArtifactPath $envelope -Extension '.json'
+$maximumSignedWindowsEnvelopeBytes = 128KB # SignedAppUpdateVerifier.MaximumEnvelopeBytes
 Write-Host "[release verify] authenticating signed Windows update + MSI bytes"
-& dotnet run --project (Join-Path $root "tools\PaRuX.ReleaseVerifier\PaRuX.ReleaseVerifier.csproj") -c Release -- `
+$signedWindowsLines = @(& dotnet run --project (Join-Path $root "tools\PaRuX.ReleaseVerifier\PaRuX.ReleaseVerifier.csproj") -c Release -- `
     --msi $msi `
     --envelope $envelope `
     --version $Version `
-    --source-commit $SourceCommit
+    --source-commit $SourceCommit `
+    --format json)
 if ($LASTEXITCODE -ne 0) { throw "PaRuX.ReleaseVerifier rejected the Windows release candidate." }
+$signedWindowsReceipt = Read-WindowsSignedUpdateReceipt $signedWindowsLines $Version $SourceCommit
 
 function Get-CanonicalHash([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -202,14 +285,18 @@ foreach ($artifactRow in $winArtifacts) {
 }
 $manifestAssets = @()
 $androidVersionReport = $null
+$windowsMsi = Read-WindowsReleaseAssetBytes $msi '.msi'
+$windowsEnvelope = Read-WindowsReleaseAssetBytes $envelope '.json' $maximumSignedWindowsEnvelopeBytes
+Assert-WindowsSignedReleaseByteJoin $signedWindowsReceipt $windowsMsi $windowsEnvelope
 foreach ($path in @($msi, $envelope)) {
     $name = [IO.Path]::GetFileName($path)
     $entry = @($winArtifacts | Where-Object { $_.fileName -ceq $name })
     if ($entry.Count -ne 1) { throw "Windows provenance must contain exactly one entry for $name." }
     $artifact = $entry[0]
     $keys = @($artifact.PSObject.Properties.Name)
-    $actualSize = (Get-Item -LiteralPath $path).Length
-    $actualHash = Get-CanonicalHash $path
+    $observed = if ($path -ceq $msi) { $windowsMsi } else { $windowsEnvelope }
+    $actualSize = $observed.SizeBytes
+    $actualHash = $observed.Sha256
     if ($keys -cnotcontains 'sizeBytes' -or ($artifact.sizeBytes -isnot [int] -and $artifact.sizeBytes -isnot [long]) -or
         $artifact.sizeBytes -le 0 -or $artifact.sizeBytes -ne $actualSize) { throw "Windows provenance size mismatch for $name." }
     if ($keys -cnotcontains 'sha256' -or $artifact.sha256 -isnot [string] -or $artifact.sha256 -cne $actualHash) {
@@ -460,6 +547,8 @@ $extractRoot = Join-Path ([IO.Path]::GetTempPath()) ("parux-msi-payload-" + [Gui
 $embeddedCommitReport = @()
 try {
     New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+    Assert-WindowsReleaseAssetObservation $msi '.msi' $windowsMsi
+    Assert-WindowsReleaseAssetObservation $envelope '.json' $windowsEnvelope
     $process = Start-Process -FilePath $msiexec.Source -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$extractRoot`"") -Wait -PassThru -NoNewWindow
     if ($process.ExitCode -ne 0) { throw "msiexec administrative extraction of the MSI failed with exit code $($process.ExitCode)." }
     $primaryHits = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -File -Filter "PaRuX.exe" | Where-Object { $_.Name -ceq "PaRuX.exe" })
@@ -730,6 +819,11 @@ if ($RequireAndroid) {
 # All sources share one output namespace even when they were verified in
 # separate directories. Do not bless an ambiguous handoff without a manifest either.
 Assert-UniqueReleaseAssetNames $manifestAssets
+
+# Re-observe the two exact signed byte inputs even when no manifest was
+# requested. This is a second observation, not an atomic path/loader binding.
+Assert-WindowsSignedReleaseByteJoin $signedWindowsReceipt (Read-WindowsReleaseAssetBytes $msi '.msi') `
+    (Read-WindowsReleaseAssetBytes $envelope '.json' $maximumSignedWindowsEnvelopeBytes)
 
 if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
     $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_].sha256)" }) -join "`n"
