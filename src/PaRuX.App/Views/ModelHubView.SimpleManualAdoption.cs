@@ -128,12 +128,15 @@ public sealed partial class ModelHubView
         _simpleEvaluationOperation = operation;
         int visit = _refreshGeneration;
         bool ownsDispatch = false;
-        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
+        SimpleTrendingEvaluationCohort? capturedBatch = _simpleCohort;
+        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation)
+            && ReferenceEquals(capturedBatch, _simpleCohort) && OwnsSimpleEvaluation(source, root);
         bool Current() => CanShow() && !_refreshBusy && !_catalogStale && visit == _refreshGeneration
             && (!_recommendationTransitionInFlight || ownsDispatch)
             && ReferenceEquals(completed, CurrentSimpleManualAdoption())
             && TryGetShortlistInventoryPeer() == completed.Receipt.Peer
-            && (_simpleCohort is not { } batch || batch.Review.Peer == completed.Receipt.Peer
+            && (capturedBatch is not { } batch || batch.Review.Peer == completed.Receipt.Peer
+                && (ownsDispatch || batch.OwnsFreshRecommendation(completed, DateTime.UtcNow))
                 && batch.Review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview))
             && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, completed.Receipt.Peer,
                 completed.File, GetCandidateManualChatReview) is not null;
@@ -154,15 +157,38 @@ public sealed partial class ModelHubView
                 finally { _recommendationTransitionInFlight = false; }
             }, client.ReadPreviouslyConfirmedStoredRecommendationAsync, () => DateTimeOffset.UtcNow);
         var workflow = new SimpleManualAdoptionReview(completed);
+        async Task<bool> ConfirmCurrentCohortAsync()
+        {
+            if (capturedBatch is null) return true;
+            var reads = new SimpleTrendingEvaluationCohort.Ports(PaRuXServerController.TryReadReviewedCoreIdentity,
+                static (_, _) => throw new InvalidOperationException("The recommendation review cannot request evaluation capability."),
+                static (_, _, _, _) => throw new InvalidOperationException("The recommendation review cannot start an evaluation."),
+                ReadSimpleEvaluationStatusAsync,
+                (peer, requests, ct) => client.ReadMeasuredShortlistAsync(requests, peer, ct, trending: true),
+                () => DateTime.UtcNow);
+            if (await capturedBatch.ReconfirmRecommendationAsync(completed, reads, Current, operation.Token)) return true;
+            capturedBatch.WithdrawRecommendation(completed);
+            if (CanShow()) result.Text = DescribeSimpleAdoptionGate("cohort_changed");
+            return false;
+        }
         try
         {
             result.Text = T("Checking the exact candidate against the active reference…",
                 "Controllo del candidato esatto rispetto al modello di riferimento attivo…");
+            if (!await ConfirmCurrentCohortAsync()) return;
             var prepared = await workflow.PrepareAsync(ports, Current, operation.Token);
             if (!CanShow()) return;
             if (prepared.Match is not { } review)
             {
                 result.Text = DescribeSimpleAdoptionGate(prepared.Reason);
+                return;
+            }
+
+            if (capturedBatch is { } compared
+                && !compared.PairMatchesRecommendation(completed, review.Witness.ReferenceCandidateKey, review.Speed, DateTime.UtcNow))
+            {
+                compared.WithdrawRecommendation(completed);
+                result.Text = DescribeSimpleAdoptionGate("cohort_changed");
                 return;
             }
 
@@ -230,6 +256,7 @@ public sealed partial class ModelHubView
             if (!CanShow()) return;
             result.Text = T("Rechecking the exact comparison before requesting the change…",
                 "Nuova verifica del confronto esatto prima di richiedere la modifica…");
+            if (!await ConfirmCurrentCohortAsync()) return;
             var outcome = await workflow.ConfirmAsync(review, true, ports, Current, operation.Token);
             if (outcome.State is "committed" or "refused" or "restored")
             {
@@ -265,6 +292,8 @@ public sealed partial class ModelHubView
             "Il confronto non ha trovato un vincitore idoneo. Nessuna raccomandazione richiesta."),
         "unsupported" => T("The reviewed Core did not confirm the dedicated recommendation capability. Nothing was requested.",
             "Il Core esaminato non ha confermato la funzione dedicata di raccomandazione. Nessuna richiesta inviata."),
+        "cohort_changed" => T("The exact shortlist result changed, expired or could not be verified. Review the current shortlist again. No recommendation requested.",
+            "Il risultato esatto della rosa di modelli è cambiato, è scaduto o non è verificabile. Esamina di nuovo la rosa attuale. Nessuna raccomandazione richiesta."),
         "review_changed" or "review_expired" => T("The exact review changed or expired. Nothing was requested.",
             "La verifica esatta è cambiata o è scaduta. Nessuna richiesta inviata."),
         _ => T("A complete verified recommendation proof and paired measurements are unavailable. Nothing was requested.",

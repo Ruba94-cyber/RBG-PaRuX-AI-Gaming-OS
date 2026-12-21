@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -18,6 +19,25 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         Func<WorkflowQueueIdentity, IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> Compare,
         Func<DateTime> NowUtc);
     internal sealed record RecoveryOption(int Index, GeneralChatCandidateReview Reviewed, string Need);
+    private sealed record RecommendationObservation(string Key, DateTimeOffset VerifiedUtc,
+        CandidateMeasuredShortlistRow[] Rows, JsonElement? Runtime)
+    {
+        internal static RecommendationObservation? Capture(string key, CandidateMeasuredShortlistRead? observed) =>
+            observed is { Disposition: "ReviewOnly", VerifiedUtc: { } utc, Items: { Count: 3 } rows }
+            && observed.ReviewCandidateKey == key ? new(key, utc,
+                rows.Select(row => row with { MatchedLatency = row.MatchedLatency?.Clone() }).ToArray(),
+                observed.HistoricalRuntime?.Clone()) : null;
+
+        internal bool SameMeasurements(RecommendationObservation other) => Key == other.Key
+            && VerifiedUtc <= other.VerifiedUtc && Rows.Length == other.Rows.Length
+            && Rows.Zip(other.Rows, (a, b) => (a with { MatchedLatency = null }) == (b with { MatchedLatency = null })
+                && SameJson(a.MatchedLatency, b.MatchedLatency)).All(match => match)
+            && SameJson(Runtime, other.Runtime);
+
+        private static bool SameJson(JsonElement? a, JsonElement? b) =>
+            a is { } left ? b is { } right && JsonElement.DeepEquals(left, right) : b is null;
+    }
+    private RecommendationObservation? _recommendationObservation;
     private sealed record RecoveryPlan(DateTimeOffset VerifiedUtc, CandidateShortlistEvidenceGap[] Gaps,
         IReadOnlyList<RecoveryOption> Options);
     private readonly List<SimpleEvaluationComparison> _completed = [];
@@ -313,10 +333,13 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             CandidateShortlistEvidenceGap[]? recoveryGaps = null;
             string? candidateKey = null;
             DateTimeOffset? verifiedUtc = null;
+            RecommendationObservation? measured = null;
             string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
                 async (requests, token) =>
                 {
                     var response = await ports.Compare(Review.Peer, requests, token);
+                    if (FileCount == 2 && response.ReviewCandidateKey is { } offered)
+                        measured = RecommendationObservation.Capture(offered, response);
                     timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
                     verifiedUtc = response.VerifiedUtc;
                     if (response is { ReasonCode: CandidateShortlistEvidenceGap.CohortReason,
@@ -354,11 +377,78 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             // This receipt only opens the existing independent manual proof
             // review. It does not choose, schedule or promote anything.
             if (candidateKey is not null)
-                RecommendationReview = _completed.FindLast(job => job.File.File.CandidateKey == candidateKey);
+            {
+                _recommendationObservation = measured?.Key == candidateKey ? measured : null;
+                if (FileCount == 1 || _recommendationObservation is not null)
+                    RecommendationReview = _completed.FindLast(job => job.File.File.CandidateKey == candidateKey);
+            }
             return summary;
         }
         catch (Exception) { return null; }
         finally { Volatile.Write(ref _busy, 0); }
+    }
+
+    internal bool OwnsFreshRecommendation(SimpleEvaluationComparison displayed, DateTime now) =>
+        ReferenceEquals(displayed, RecommendationReview)
+        && (FileCount == 1 || _recommendationObservation is { } expected && RecoveryFresh(expected.VerifiedUtc, now));
+
+    internal bool PairMatchesRecommendation(SimpleEvaluationComparison displayed, string referenceKey,
+        CandidateDecodeSpeedComparison speed, DateTime now)
+    {
+        if (!OwnsFreshRecommendation(displayed, now)) return false;
+        if (FileCount == 1) return true;
+        var expected = _recommendationObservation!;
+        CandidateMeasuredShortlistRow winner = expected.Rows[0];
+        CandidateMeasuredShortlistRow reference = expected.Rows.Single(row => row.Reference);
+        return winner.CandidateKey == displayed.File.File.CandidateKey && reference.CandidateKey == referenceKey
+            && winner.DecodeTokensPerSecond == speed.CandidateTokensPerSecond
+            && reference.DecodeTokensPerSecond == speed.ReferenceTokensPerSecond
+            && winner.MeasuredUtc == speed.CandidateRecordedUtc && reference.MeasuredUtc == speed.ReferenceRecordedUtc;
+    }
+
+    internal async Task<bool> ReconfirmRecommendationAsync(SimpleEvaluationComparison displayed, Ports ports,
+        Func<bool> owns, CancellationToken ct)
+    {
+        if (!ReferenceEquals(displayed, RecommendationReview) || !Current(ports, owns, ct)) return false;
+        // A single selection already has its original independent exact pair review.
+        if (FileCount == 1) return true;
+        if (_recommendationObservation is not { } expected || Interlocked.Exchange(ref _busy, 1) != 0) return false;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            bool IsCurrent() => !_blocked && Current(ports, owns, budget.Token)
+                && ReferenceEquals(displayed, RecommendationReview) && ReferenceEquals(expected, _recommendationObservation)
+                && RecoveryFresh(expected.VerifiedUtc, ports.NowUtc());
+            if (!IsCurrent() || await RecheckCompletedReceiptsAsync(ports, owns, budget.Token) is not null
+                || !IsCurrent() || Review.Select([0, 1]) is not { } review) return false;
+            RecommendationObservation? returned = null;
+            string? knownKey = null;
+            string? evidence = await review.CompareAsync(true, IsCurrent, async (requests, token) =>
+            {
+                var response = await ports.Compare(Review.Peer, requests, token);
+                returned = RecommendationObservation.Capture(expected.Key, response);
+                return response;
+            }, italian: false, budget.Token, key => knownKey = key, requireAdmittedResult: true, utcNow: ports.NowUtc);
+            if (evidence is null || knownKey != expected.Key
+                || returned is null || !expected.SameMeasurements(returned) || !IsCurrent()
+                || await RecheckCompletedReceiptsAsync(ports, owns, budget.Token) is not null || !IsCurrent())
+                return false;
+            // Do not renew the original two-challenger action window.
+            return true;
+        }
+        catch (Exception) { return false; }
+        finally
+        {
+            Volatile.Write(ref _busy, 0);
+        }
+    }
+
+    internal void WithdrawRecommendation(SimpleEvaluationComparison displayed)
+    {
+        if (FileCount != 2 || !ReferenceEquals(RecommendationReview, displayed)) return;
+        RecommendationReview = null;
+        _recommendationObservation = null;
     }
 
     private bool Current(Ports ports, Func<bool> owns, CancellationToken ct) =>

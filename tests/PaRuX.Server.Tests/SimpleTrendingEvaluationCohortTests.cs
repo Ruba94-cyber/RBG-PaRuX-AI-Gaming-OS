@@ -1238,6 +1238,111 @@ public sealed class SimpleTrendingEvaluationCohortTests
         return f;
     }
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("changed reference")]
+    [InlineData("changed rates")]
+    [InlineData("different leader")]
+    [InlineData("co-qualified")]
+    [InlineData("changed digest")]
+    [InlineData("changed job")]
+    [InlineData("changed peer")]
+    [InlineData("retired")]
+    [InlineData("expired")]
+    [InlineData("expires during read")]
+    public async Task Original_two_file_winner_cannot_inherit_a_changed_or_expired_handoff(string state)
+    {
+        var f = await TwoCompletedRuns();
+        string first = new('a', 64), second = new('b', 64), reference = new('c', 64);
+        var at = new DateTimeOffset(f.ObservedUtc);
+        var winner = new CandidateMeasuredShortlistRow(second, false, 32, at, true)
+            { ReviewedPublisherPin = new(second, 1024) };
+        var baseline = new CandidateMeasuredShortlistRow(reference, true, 20, at, false);
+        var other = new CandidateMeasuredShortlistRow(first, false, 12, at, false)
+            { ReviewedPublisherPin = new(first, 1024), UnmetLatencyMargin = "completion" };
+        var original = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [winner, baseline, other], at, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, second);
+        f.Comparison = original;
+        Assert.NotNull(await f.Compare());
+        var displayed = Assert.IsType<SimpleEvaluationComparison>(f.Batch.RecommendationReview);
+        var pair = new CandidateDecodeSpeedComparison("HigherCandidateMeasuredThroughput", 32, 20, at, at, at);
+        Assert.True(f.Batch.PairMatchesRecommendation(displayed, reference, pair, f.ObservedUtc));
+        Assert.False(f.Batch.PairMatchesRecommendation(displayed, first, pair, f.ObservedUtc));
+        Assert.False(f.Batch.PairMatchesRecommendation(displayed, reference,
+            pair with { ReferenceTokensPerSecond = 21 }, f.ObservedUtc));
+        Assert.False(f.Batch.PairMatchesRecommendation(displayed, reference,
+            pair with { CandidateRecordedUtc = at.AddSeconds(1) }, f.ObservedUtc));
+
+        f.ObservedUtc = f.ObservedUtc.AddSeconds(20);
+        f.Comparison = original with { VerifiedUtc = f.ObservedUtc };
+        switch (state)
+        {
+            case "changed reference":
+                f.Comparison = f.Comparison with { Items = [winner, baseline with { CandidateKey = new string('d', 64) }, other] };
+                break;
+            case "changed rates":
+                f.Comparison = f.Comparison with { Items = [winner, baseline, other with { DecodeTokensPerSecond = 13 }] };
+                break;
+            case "different leader":
+                f.Comparison = f.Comparison with { Items = [
+                    other with { DecodeTokensPerSecond = 40, MeetsPolicyMargin = true, UnmetLatencyMargin = null },
+                    winner with { MeetsPolicyMargin = false, UnmetLatencyMargin = "completion" }, baseline
+                ], ReviewCandidateKey = first };
+                break;
+            case "co-qualified":
+                f.Comparison = f.Comparison with { Disposition = "NoWinner", ReasonCode = "multiple_policy_qualified",
+                    Items = [winner, baseline, other with { MeetsPolicyMargin = true, UnmetLatencyMargin = null }], ReviewCandidateKey = null };
+                break;
+            case "changed digest":
+                f.Comparison = f.Comparison with { Items = [winner, baseline, other with { ReviewedPublisherPin = new(new string('e', 64), 1024) }] };
+                break;
+            case "changed job": f.ChangeFirstReceiptDuringComparison = true; break;
+            case "changed peer": f.Observed = Peer with { BootstrapUtcTicks = 42 }; break;
+            case "retired": f.RetireDuringComparison = true; break;
+            case "expired": f.ObservedUtc = at.UtcDateTime.AddMinutes(2).AddTicks(1); break;
+            case "expires during read":
+                f.ClockAfterComparison = at.UtcDateTime.AddMinutes(2).AddTicks(1);
+                break;
+        }
+        bool admitted = await f.Batch.ReconfirmRecommendationAsync(displayed, f.Ports, () => f.Owned, default);
+        Assert.Equal(state == "same", admitted);
+        Assert.Equal(2, f.Starts.Count);
+        if (!admitted)
+        {
+            f.Batch.WithdrawRecommendation(displayed);
+            Assert.Null(f.Batch.RecommendationReview);
+        }
+        else
+        {
+            Assert.Same(displayed, f.Batch.RecommendationReview);
+            Assert.Equal(2, f.CompareCount);
+            Assert.False(f.Batch.OwnsFreshRecommendation(displayed, at.UtcDateTime.AddMinutes(2).AddTicks(1)));
+        }
+    }
+
+    [Fact]
+    public void The_existing_manual_UI_rechecks_the_exact_shortlist_before_pair_read_and_before_confirmation()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.SimpleManualAdoption.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        const string gate = "if (!await ConfirmCurrentCohortAsync()) return;";
+        int readGate = view.IndexOf(gate, StringComparison.Ordinal);
+        int pairRead = view.IndexOf("await workflow.PrepareAsync", StringComparison.Ordinal);
+        int pairScope = view.IndexOf("compared.PairMatchesRecommendation", StringComparison.Ordinal);
+        int show = view.IndexOf("await dialog.ShowAsync() != ContentDialogResult.Primary", StringComparison.Ordinal);
+        int confirmGate = view.LastIndexOf(gate, StringComparison.Ordinal);
+        int confirm = view.IndexOf("await workflow.ConfirmAsync", StringComparison.Ordinal);
+        Assert.True(readGate >= 0 && readGate < pairRead && pairRead < pairScope
+            && pairScope < show && show < confirmGate && confirmGate < confirm);
+        Assert.Contains("ReferenceEquals(capturedBatch, _simpleCohort)", view);
+        Assert.Contains("capturedBatch.WithdrawRecommendation(completed)", view);
+        Assert.Contains("requests, peer, ct, trending: true", view);
+    }
+
     private static async Task<Fixture> TwoCompletedRuns()
     {
         var f = new Fixture(0, 1);

@@ -1,3 +1,9 @@
+## 2026-12-21 — Recheck the exact two-challenger recommendation before handoff
+
+Portable coverage passed 131/131, including 11 new intent scenarios and the exact extracted UI fence compiled with inert dependencies. The preceding implementation passed 119/120 and lacks the new UI gate. Three C# sources parsed. No real model load, provider, GPU inference, Windows UI or full native suite was run. BIC-16 stays P0 PARTIAL.
+
+Integration parent fe65919d.
+
 ## 2026-12-21 — Keep MCP token totals tied to interpreted completion
 
 Portable checks passed 407/407 across the in-memory MCP loop and direct-provider parser and route regressions versus 397/407 on the exact prior. Ten new cases distinguish recognized opaque output in either completed round from ordinary modern tool calls, preserving attributable prompt and cache evidence. Three source syntax checks passed. No live provider, model loading, credentials or native Windows suite was run.
