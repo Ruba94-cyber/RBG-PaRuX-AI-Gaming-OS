@@ -1,3 +1,9 @@
+## 2026-12-21 — Use elapsed time for existing media recovery watches
+
+Existing reattach timeout and poll now follow TimeProvider monotonic elapsed time; the final exact status probe still decides completion before timeout settlement. No new cancellation targets or calls. Six source-linked reattach/real recovery logic cases passed over controlled HTTP; exact prior failed the new injected elapsed-clock cases. Added two repository controlled-clock cases; both changed C# files parsed, full Windows test class and real ComfyUI/video NOT RUN.
+
+Integration parent 02005e65.
+
 ## 2026-12-21 — Require the named Corporate offline Chat check in native acceptance
 
 Added one mandatory exact case in the existing throttled Corporate synthetic lane, not another runner. Its native fixture exercises the product route and real held-file observer, refuses Viewer and a MiniLM review receipt, distinguishes missing and incomplete from the synthetic header, and refuses a revoked session. Portable PowerShell selection and exact no-skip TRX proof 12/12; exact earlier runner refuses the sixth required case; Roslyn syntax zero errors. Native Windows case, actual model load and live Corporate acceptance NOT RUN.

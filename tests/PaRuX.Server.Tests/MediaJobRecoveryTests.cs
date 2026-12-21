@@ -123,6 +123,84 @@ public sealed class MediaJobRecoveryTests : IDisposable
         Assert.Equal(0, comfy.CountRequests("POST /interrupt"));
     }
 
+    [Theory]
+    [InlineData(365, true)]
+    [InlineData(-365, false)]
+    public async Task Reattach_watch_follows_elapsed_time_and_rechecks_at_the_exact_boundary(
+        int utcJumpDays, bool finishesAtBoundary)
+    {
+        await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true);
+        const string client = "parux-reattach-clock-owner";
+        string recovered = await PostRawPromptAsync(comfy.BaseUrl, client);
+        WriteFakeOutput(recovered);
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { Record("job-clock", "running", DateTime.UtcNow, client, recovered) });
+        ComfyWorkflowRunner runner = NewRunner(comfy.BaseUrl);
+        var clock = new ReattachClock();
+        var jobs = new MediaJobService(new MediaGenerationService(null!, runner), store,
+            reattachPollInterval: TimeSpan.FromMilliseconds(400)) { ReattachTimeProvider = clock };
+
+        await jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromMilliseconds(650));
+        var first = await clock.TakeTimerAsync();
+        Assert.Equal(TimeSpan.FromMilliseconds(400), first.Delay);
+        comfy.StartRunning = false;
+        string unrelated = await PostRawPromptAsync(comfy.BaseUrl, "new-foreign-queued-client");
+        clock.MoveUtc(utcJumpDays);
+        clock.Advance(600, first);
+
+        var last = await clock.TakeTimerAsync();
+        Assert.Equal(TimeSpan.FromMilliseconds(50), last.Delay);
+        Assert.Equal("running", jobs.Get("job-clock")!.Status);
+        Assert.Equal(0, comfy.CountRequests("POST /interrupt"));
+        Assert.Equal(0, comfy.CountRequests("POST /queue"));
+        if (finishesAtBoundary) comfy.Complete(recovered);
+        clock.Advance(50, last);
+
+        var terminal = await WaitForTerminalAsync(jobs, "job-clock");
+        Assert.Equal(finishesAtBoundary ? "completed" : "failed", terminal.Status);
+        Assert.Equal(finishesAtBoundary ? 0 : 1, comfy.CountRequests("POST /interrupt"));
+        Assert.Equal(0, comfy.CountRequests("POST /queue"));
+        Assert.Equal(unrelated, Assert.Single(comfy.OpenPrompts()).PromptId);
+    }
+
+    private sealed class ReattachClock : TimeProvider
+    {
+        private long _ticks;
+        private long _utcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        private readonly System.Threading.Channels.Channel<Timer> _timers =
+            System.Threading.Channels.Channel.CreateUnbounded<Timer>();
+
+        public override long TimestampFrequency => 1_000;
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
+        public void MoveUtc(int days) => Interlocked.Add(ref _utcTicks, TimeSpan.FromDays(days).Ticks);
+        public void Advance(long milliseconds, Timer timer)
+        {
+            Interlocked.Add(ref _ticks, milliseconds);
+            timer.Fire();
+        }
+        public async Task<Timer> TakeTimerAsync() => await _timers.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Timer(callback, state, dueTime);
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            Assert.True(_timers.Writer.TryWrite(timer));
+            return timer;
+        }
+        public sealed class Timer(TimerCallback callback, object? state, TimeSpan delay) : ITimer
+        {
+            private int _disposed;
+            public TimeSpan Delay => delay;
+            public void Fire()
+            {
+                if (Volatile.Read(ref _disposed) == 0) callback(state);
+            }
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
     [Fact]
     public async Task An_unreachable_reattach_yields_the_execution_gate_and_can_resume_when_comfyui_returns()
     {

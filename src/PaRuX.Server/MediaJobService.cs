@@ -213,6 +213,8 @@ public sealed class MediaJobService
             throw new ArgumentOutOfRangeException(nameof(reattachPollInterval), "The reattach poll interval must be positive.");
     }
 
+    internal TimeProvider ReattachTimeProvider { get; init; } = TimeProvider.System;
+
     internal Func<MediaCheckpointEffective>? VideoStartImageCheckpointOverride { get; init; }
 
     /// <summary>Set at startup by Character Studio: resolves a character id (or "active") for jobs that ask for a character's look.</summary>
@@ -1209,7 +1211,8 @@ public sealed class MediaJobService
             ThrowIfStopped(entry);
             await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
             gateHeld = true;
-            DateTime deadline = DateTime.UtcNow + bound;
+            TimeProvider clock = ReattachTimeProvider;
+            long started = clock.GetTimestamp();
             bool video = entry.Status.Type == "video";
             while (true)
             {
@@ -1261,7 +1264,10 @@ public sealed class MediaJobService
                     Fail(entry, probe.Detail ?? "ComfyUI no longer holds the prompt.");
                     return;
                 }
-                if (DateTime.UtcNow >= deadline)
+                // A wall-clock correction must neither interrupt a valid watch early nor
+                // indefinitely postpone settlement. Keep one final exact probe at the boundary.
+                TimeSpan remaining = bound - clock.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
                 {
                     ComfyCancelReport stop = await comfy
                         .SettleForCancelAsync(clientIds, new[] { promptId })
@@ -1270,16 +1276,17 @@ public sealed class MediaJobService
                         + (StopNotice(stop) ?? "It was stopped."));
                     return;
                 }
+                TimeSpan delay = remaining < _reattachPollInterval ? remaining : _reattachPollInterval;
                 if (probe.State == ComfyPromptRecovery.State.Unreachable)
                 {
                     _executionGate.Release();
                     gateHeld = false;
-                    await Task.Delay(_reattachPollInterval, entry.Cancellation.Token).ConfigureAwait(false);
+                    await Task.Delay(delay, clock, entry.Cancellation.Token).ConfigureAwait(false);
                     await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
                     gateHeld = true;
                     continue;
                 }
-                await Task.Delay(_reattachPollInterval, entry.Cancellation.Token).ConfigureAwait(false);
+                await Task.Delay(delay, clock, entry.Cancellation.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
