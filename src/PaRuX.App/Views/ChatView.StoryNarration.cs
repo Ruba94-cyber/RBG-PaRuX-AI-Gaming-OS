@@ -128,6 +128,14 @@ public sealed partial class ChatView
         AutomationProperties.SetAutomationId(range, "StoryNarrationRangePreview");
         range.Click += async (_, _) => await PreviewStoryNarrationRangeAsync(range, owner, marker, receipt, visit, revision);
         row.Children.Add(range);
+        if (owner.ParentConversationId is null && owner.ParentMessageId is null
+            && ChatCharacterReferencePolicy.CaptureDisplayedNarrationVerification(owner, marker, receipt) is not null)
+        {
+            var copy = BuildActionButton("", T("Save full narration WAV copy", "Salva una copia WAV della narrazione completa"));
+            AutomationProperties.SetAutomationId(copy, "StoryNarrationSaveFullCopy");
+            copy.Click += async (_, _) => await SaveFullStoryNarrationAsync(copy, owner, marker, receipt, visit, revision);
+            row.Children.Add(copy);
+        }
         if (StoryNarrationWav.SupportsValidationSample(receipt))
         {
             var sample = BuildActionButton("", T("Save speech validation sample", "Salva campione vocale di collaudo"));

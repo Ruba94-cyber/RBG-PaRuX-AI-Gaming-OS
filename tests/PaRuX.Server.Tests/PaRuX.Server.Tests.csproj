@@ -177,6 +177,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ComicPanelJournal.cs" Link="Chat\ComicPanelJournal.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ProtectedComicPanelArchive.cs" Link="Chat\ProtectedComicPanelArchive.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatWavNarrationHandoff.cs" Link="Media\ChatWavNarrationHandoff.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatFullStoryNarrationCopy.cs" Link="Chat\ChatFullStoryNarrationCopy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryNarrationWav.cs" Link="Chat\StoryNarrationWav.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatReadAloudCompletion.cs" Link="Chat\ChatReadAloudCompletion.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatRenderWindowPolicy.cs" Link="Chat\ChatRenderWindowPolicy.cs" />

@@ -1,3 +1,9 @@
+## 2026-12-21 — Save the complete exact reviewed storyboard narration as a separate WAV
+
+The new explicit local folder action only copies the exact current ordinary root scene's held canonical WAV with confirmed byte length, digest, frames, rate and channels, reserving current durable history at publish and replacing nothing. No synth, trim, resample, story/history mutation or PaRuX sync. Actual linked PCM/current scope and SQLite 31/31, extracted modal 12/12, semantic Session/source and seven syntax checks green. Wider 90/91 vs 59/60 inherited with the same prior unrelated literal. Windows picker/handles/playback and full suite NOT RUN.
+
+Integration parent 94188075.
+
 ## 2026-12-21 — Bind Trending recommendations to the exact discovered publisher revision
 
 Same existing discovery calls and repository detail admission; current Trending rank and comparison/projection use a canonical listing SHA only when it matches the exact reviewed immutable revision. Old and missing-SHA rows remain browseable but are not current positive evidence; no candidate authority, automatic promotion or download added. Actual linked provider/store/Core and existing advice paths 660/660 vs exact 644/660 with the same final fixtures. Source checks parse 23 linked files. Actual live HTTP, Windows, model runtime and full suite NOT RUN.

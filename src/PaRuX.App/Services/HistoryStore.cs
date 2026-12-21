@@ -649,6 +649,35 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
+        internal static bool PublishReviewedFullStoryNarration(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatFullStoryNarrationCopy.Exact exact, Func<bool> ownsReview, Func<bool> publish)
+        {
+            bool Matches(Conversation history) => ChatFullStoryNarrationCopy.Capture(history, exact.Number) == exact;
+            if (!ownsReview() || !Matches(owner) || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    if (!ownsReview()) return false;
+                    using var connection = OpenExistingHistory(SqliteOpenMode.ReadWrite);
+                    using var reserved = connection.BeginTransaction(deferred: false);
+                    var current = ReadNamedStoryboardCheckpoint(connection, owner.Id, reserved);
+                    if (current is null || current.Identity != checkpoint.Identity || !Matches(current.Conversation)
+                        || !MatchesStoryboardEditableHistory(owner, current.Conversation)
+                        || !LocalStoryboardRenderArchive.ProvesNoResumeRow(connection, reserved, owner.Id)
+                        || !Matches(owner) || !ownsReview()) return false;
+                    // Reserve the exact existing row until the synchronous
+                    // create-only local publication. Do not write to history or sync.
+                    return publish();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException
+                or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
         internal static bool PublishMissingStoryboardStill(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.MissingStoryboardStill exact, long limit, Func<bool> ownsReview, Func<bool> publish)
         {

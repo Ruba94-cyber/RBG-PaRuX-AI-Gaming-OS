@@ -3028,6 +3028,14 @@ internal static class ChatCharacterReferencePolicy
         selection.MarkerAction == StoryNarration && StoryNarrationWav.IsReceipt(selection.Receipt)
         && !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, selection);
 
+    internal static bool HasExactCurrentNarrationCopyEvidence(Conversation chat, NarrationPickerSelection selection) =>
+        !chat.IsIncognito && chat.ParentConversationId is null && chat.ParentMessageId is null
+        && chat.Messages.Count <= 10_000 && MatchesNarrationVerification(chat, selection)
+        && HasExactOrderedNarrationEvidence(chat, selection.Target, selection.Marker)
+        && !chat.Messages.Any(row => string.Equals(row.CharacterStorySceneId, selection.Target.RevisionId,
+            StringComparison.OrdinalIgnoreCase) && row.CharacterStoryScopeId != selection.Target.ScopeId
+            && (row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear));
+
     internal sealed record NarrationRestore(NarrationPickerSelection Selection, ChatMessage Current,
         ChatMessage Prior, StoryNarrationReceipt Receipt, bool Replacing)
     {
