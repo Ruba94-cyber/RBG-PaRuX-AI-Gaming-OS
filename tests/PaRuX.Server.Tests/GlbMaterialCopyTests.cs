@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Numerics;
+using System.Text.Json;
 using System.Text;
 using System.Threading;
 using PaRuX.Services;
@@ -20,6 +22,120 @@ public sealed class GlbMaterialCopyTests
         "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]},
                   {"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
         """;
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(2, 0)]
+    [InlineData(3, 1)]
+    [InlineData(4, 0)]
+    [InlineData(5, 1)]
+    public void Quarter_turn_uses_the_selected_axis_and_origin_and_preserves_every_sibling(int choice, int selected)
+    {
+        const string scene = """ "scenes":[{"nodes":[0,1]}], """;
+        const string nodes = """
+            "nodes":[{"mesh":0,"translation":[3,1,2],"rotation":[0,0,0,1],"scale":[1,1,1]},
+            {"mesh":1,"translation":[0,7,-4]}],
+            """;
+        byte[] source = MakeGlb(scene, nodes, TwoParts), original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        var turn = Assert.IsType<LocalGlbMaterialCopy.PartQuarterTurn>(LocalGlbMaterialCopy.PartQuarterTurn.FromChoice(choice));
+        var rotated = LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, before.PreviewParts[selected], turn, default);
+        var after = LocalGlbPreview.ReadMesh(rotated.Bytes, true, true);
+        Assert.Equal(2, rotated.View.TriangleCount);
+        Assert.Equal(original, source);
+        Assert.Equal(before.PreviewParts, after.PreviewParts);
+        Assert.Equal(before.TriangleIndices, after.TriangleIndices);
+        var pivot = selected == 0 ? new Vector3(3, 1, 2) : new Vector3(0, 7, -4);
+        for (int i = 0; i < before.TriangleIndices.Length; i++)
+        {
+            int v = before.TriangleIndices[i];
+            if (i / 3 != selected)
+            {
+                Assert.Equal(before.Positions[v], after.Positions[v]);
+                Assert.Equal(before.Normals[v], after.Normals[v]);
+                continue;
+            }
+
+            var expected = pivot + Expected(before.Positions[v] - pivot);
+            Assert.InRange(Vector3.Distance(expected, after.Positions[v]), 0, .00001f);
+            Assert.InRange(Vector3.Distance(Expected(before.Normals[v]), after.Normals[v]), 0, .00001f);
+        }
+        int oldSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        int newSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(rotated.Bytes.AsSpan(12));
+        using var oldJson = JsonDocument.Parse(source.AsMemory(20, oldSize));
+        using var newJson = JsonDocument.Parse(rotated.Bytes.AsMemory(20, newSize));
+        var oldNodes = oldJson.RootElement.GetProperty("nodes");
+        var newNodes = newJson.RootElement.GetProperty("nodes");
+        Assert.Equal(oldNodes[1 - selected].GetRawText(), newNodes[1 - selected].GetRawText());
+        Assert.Equal(oldNodes[selected].GetProperty("translation").GetRawText(),
+            newNodes[selected].GetProperty("translation").GetRawText());
+        Assert.Equal(source.AsSpan(20 + oldSize).ToArray(), rotated.Bytes.AsSpan(20 + newSize).ToArray());
+
+        Vector3 Expected(Vector3 v) => choice switch
+        {
+            0 => new(v.X, -v.Z, v.Y),
+            1 => new(v.X, v.Z, -v.Y),
+            2 => new(v.Z, v.Y, -v.X),
+            3 => new(-v.Z, v.Y, v.X),
+            4 => new(-v.Y, v.X, v.Z),
+            5 => new(v.Y, -v.X, v.Z),
+            _ => throw new InvalidOperationException()
+        };
+    }
+
+    [Theory]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"children":[1]},{"mesh":0}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0},{"mesh":0}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]},{"nodes":[0]}], """, """ "nodes":[{"mesh":0}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0,"scale":[1,-1,1]}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0,"scale":[1,2,1]}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], """, """ "nodes":[{"mesh":0,"rotation":[0,0,1,0]}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], "animations":[], """, """ "nodes":[{"mesh":0}], """)]
+    [InlineData(""" "scenes":[{"nodes":[0]}], "skins":[], """, """ "nodes":[{"mesh":0}], """)]
+    public void Quarter_turn_refuses_parented_shared_or_unsupported_nodes(string scene, string nodes)
+    {
+        byte[] source = MakeGlb(scene, nodes, TwoParts), original = source.ToArray();
+        var before = LocalGlbPreview.ReadMesh(source, true, true);
+        Assert.Throws<InvalidDataException>(() =>
+            LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, before.PreviewParts[0], new(2, false), default));
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Quarter_turn_refuses_unselected_invalid_or_retired_requests()
+    {
+        byte[] source = MakeGlb(Scene, Nodes, Model);
+        var shape = LocalGlbPreview.ReadMesh(source, true, true).PreviewParts[0];
+        Assert.Null(LocalGlbMaterialCopy.PartQuarterTurn.FromChoice(-1));
+        Assert.Null(LocalGlbMaterialCopy.PartQuarterTurn.FromChoice(6));
+        Assert.Throws<InvalidDataException>(() => LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, shape, new(3, false), default));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, shape, new(1, false), canceled.Token));
+    }
+
+    [Fact]
+    public void Quarter_turn_view_requires_the_exact_part_axis_and_same_separate_copy_review()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.Glb.cs"));
+        int begin = view.IndexOf("partTurn.Click += async", StringComparison.Ordinal);
+        int end = view.IndexOf("review.Click += async", Math.Max(0, begin), StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string action = view[begin..end];
+        int prepare = action.IndexOf("LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, selected, turn, editToken)", StringComparison.Ordinal);
+        int gate = action.IndexOf("!InputsMatch() || !session.CanSaveGlbCopy(owner)", StringComparison.Ordinal);
+        int admit = action.IndexOf("matchesReview = InputsMatch;", StringComparison.Ordinal);
+        Assert.True(prepare >= 0 && gate > prepare && admit > gate);
+        Assert.Contains("requested == reviewVersion && SelectedMovePart() == selected && SelectedPartTurn() == turn", action);
+        Assert.Contains("partTurnChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartQuarterTurn(); }", view);
+        Assert.Contains("matchesReview?.Invoke() != true", view);
+        Assert.Contains("TryLeaseReviewedGlb(path, originalDigest, ct)", view);
+    }
 
     [Theory]
     [InlineData(false, 0)]

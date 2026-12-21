@@ -1,3 +1,9 @@
+## 2026-12-21 — Review a single independent GLB part quarter-turn
+
+Portable checks passed 189/189: 173 inherited geometry cases and 16 new cases, plus 9/9 with the actual extracted command and inert WinUI. The exact prior lacks the new command contract (0/1 versus 1/1). Native WinUI, actual file saving, collision/physical validation and the full Windows suite were NOT RUN.
+
+Integration parent 555e1137.
+
 ## 2026-12-21 — Verify exact duplicate document pins in the local workspace
 
 Portable verification passed 47/47: 40 comparable cases with real SQLite and mapped in-memory Core routes plus seven picker and downgrade controls. Exact prior passed 28/40, with the twelve new cases absent. No user corpus, live listener, Windows picker, paired phone, or physical acceptance was run. BIC-08 stays PARTIAL.

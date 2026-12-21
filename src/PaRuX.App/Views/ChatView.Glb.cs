@@ -509,6 +509,81 @@ public sealed partial class ChatView
                     }
                 }
             };
+            var partTurnChoice = new ComboBox
+            {
+                Header = T("Selected part: local axis and quarter-turn", "Parte selezionata: asse locale e quarto di giro")
+            };
+            AutomationProperties.SetAutomationId(partTurnChoice, "Chat_GLB_PartQuarterTurn_Axis");
+            foreach (string axis in new[] { "X", "Y", "Z" })
+            {
+                partTurnChoice.Items.Add(axis + " +90°");
+                partTurnChoice.Items.Add(axis + " −90°");
+            }
+            var partTurn = new Button
+            {
+                Content = T("Review quarter-turn on selected part only", "Verifica quarto di giro solo sulla parte selezionata"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(partTurn, "Chat_GLB_ReviewPartQuarterTurn");
+            AutomationProperties.SetHelpText(partTurn, T(
+                "Turns the independent part around its own node origin and local axis. No model or offset draft changes are included.",
+                "Ruota la parte indipendente attorno all’origine del suo nodo e al suo asse locale. Non applica altre modifiche al modello o agli spostamenti."));
+            if (partChoice is not null)
+            {
+                int afterMove = content.Children.IndexOf(partMove) + 1;
+                content.Children.Insert(afterMove, partTurnChoice);
+                content.Children.Insert(afterMove + 1, partTurn);
+                partChoice.SelectionChanged += (_, _) => UpdatePartQuarterTurn();
+                partTurnChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartQuarterTurn(); };
+            }
+
+            LocalGlbMaterialCopy.PartQuarterTurn? SelectedPartTurn() =>
+                LocalGlbMaterialCopy.PartQuarterTurn.FromChoice(partTurnChoice.SelectedIndex);
+            void UpdatePartQuarterTurn() => partTurn.IsEnabled = !closed && !busy && StillHere()
+                && SelectedMovePart() is not null && SelectedPartTurn() is not null;
+
+            partTurn.Click += async (_, _) =>
+            {
+                if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner) || SelectedMovePart() is not { } selected
+                    || SelectedPartTurn() is not { } turn) return;
+                Invalidate();
+                long requested = reviewVersion;
+                bool InputsMatch() => requested == reviewVersion && SelectedMovePart() == selected && SelectedPartTurn() == turn;
+                busy = true;
+                SetEditControlsEnabled(false);
+                review.IsEnabled = false;
+                try
+                {
+                    var candidate = await Task.Run(() => LocalGlbMaterialCopy.ReviewPartQuarterTurn(source, selected, turn, editToken), editToken);
+                    if (closed || !StillHere() || !InputsMatch() || !session.CanSaveGlbCopy(owner)) return;
+                    var next = LocalGlbPreviewPanel.CreateInteractive(candidate.View, T, "Chat_GLB_Local",
+                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere);
+                    viewportHolder.Children.Clear();
+                    viewportHolder.Children.Add(next.Panel);
+                    activePreview = next;
+                    revised = candidate.Bytes;
+                    matchesReview = InputsMatch;
+                    dialog.IsPrimaryButtonEnabled = true;
+                    status.Text = T($"Only this part turned {turn.AngleLabel} around its local {turn.AxisLabel} axis at its node origin. No other draft changes are included.",
+                        $"È ruotata solo questa parte di {turn.AngleLabel} attorno al suo asse locale {turn.AxisLabel} presso l’origine del nodo. Nessun’altra modifica della bozza è inclusa.");
+                }
+                catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
+                catch (Exception ex) when (GlbError(ex))
+                {
+                    if (!closed && StillHere() && InputsMatch())
+                        status.Text = T("This part cannot be quarter-turned independently with this pivot. No copy was prepared.",
+                            "Impossibile ruotare di un quarto di giro questa parte in modo indipendente su questo perno. Nessuna copia preparata.");
+                }
+                finally
+                {
+                    busy = false;
+                    if (!closed && StillHere())
+                    {
+                        SetEditControlsEnabled(true);
+                        review.IsEnabled = HasChanges();
+                    }
+                }
+            };
             review.Click += async (_, _) =>
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)) return;
@@ -824,6 +899,8 @@ public sealed partial class ChatView
                 colorChoice.IsEnabled = enabled;
                 UpdateColorControls();
                 UpdatePartMove();
+                partTurnChoice.IsEnabled = enabled;
+                UpdatePartQuarterTurn();
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 restoreDraft.IsEnabled = enabled && CanRestoreDraft();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
