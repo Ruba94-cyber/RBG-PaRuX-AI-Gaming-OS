@@ -1144,7 +1144,10 @@ public static class FirstModelAdvisor
         ISet<string> ambiguousManagedDestinations)
     {
         if (catalog?.LastSuccessUtc is not { } lastSuccess) yield break;
-        foreach (var repository in catalog.Candidates.Where(c => c is { Disposition: "active", Lifecycle: "Candidate" })
+        // A freshly observed ignored file still witnesses the publisher revision
+        // and a conflicting flat destination. It cannot itself be recommended.
+        foreach (var repository in catalog.Candidates.Where(c => c is { Lifecycle: "Candidate" }
+                     && (c.Disposition == "active" || IsIgnoredPublisherObservation(c)))
                      .GroupBy(c => c.RepoId, StringComparer.OrdinalIgnoreCase))
         {
             DateTime latest = repository.Max(c => c.LastSeenUtc);
@@ -1166,7 +1169,7 @@ public static class FirstModelAdvisor
                         ambiguousManagedDestinations.Add(file.Key);
 
             foreach (ModelDiscoveryCandidate file in roster)
-                if (file.Provider == "huggingface"
+                if (file.Disposition == "active" && file.Provider == "huggingface"
                     && ModelDiscoveryIdentity.IsSafeRepoFilePath(file.RepoFilePath)
                     && file.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
                     && file.DeclaredSizeBytes is > 0
@@ -1176,6 +1179,16 @@ public static class FirstModelAdvisor
                     && ModelLaneClassifier.Assign(file.RepoId, file.RepoFilePath, file.DeclaredTags).Lane == ModelContentProfileIds.Standard)
                     yield return file;
         }
+
+        bool IsIgnoredPublisherObservation(ModelDiscoveryCandidate row) =>
+            row is { Disposition: "ignored", Provider: ModelDiscoveryIdentity.Provider, LastSeenUtc.Kind: DateTimeKind.Utc }
+            && row.LastSeenUtc != default && row.LastSeenUtc <= lastSuccess
+            && ModelDiscoveryIdentity.IsSafeRepoId(row.RepoId)
+            && ModelRevisionIdentity.Normalize(row.Revision) == row.Revision
+            && ModelDiscoveryIdentity.IsSafeRepoFilePath(row.RepoFilePath)
+            && row.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+            && row.Key == ModelDiscoveryIdentity.Key(row.RepoId, row.Revision, row.RepoFilePath)
+            && row.PinnedUrl == ModelDiscoveryIdentity.PinnedUrl(row.RepoId, row.Revision, row.RepoFilePath);
     }
 
     private static bool HasExactNonStandardPublisherHint(ManagedModelInfo local,

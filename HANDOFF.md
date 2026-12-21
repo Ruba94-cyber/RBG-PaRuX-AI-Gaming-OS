@@ -1,3 +1,9 @@
+## 2026-12-21 — Ignored current publisher evidence cannot resurrect a stale recommendation
+
+Current canonical ignored Hugging Face rows now participate only as negative exact-revision or flat-destination evidence. Ignored rows cannot enter the active recommended roster, an older or untrustworthy ignored row does not block distinct fresh choices, and installed-model handling stays unchanged. Replayed 220 of 220 real Core and linked desktop policy tests using disposable catalogue metadata (215 on the exact prior advisor). Native Windows, live Hugging Face, GPU, downloads, inference and AUTO: NOT RUN.
+
+Integration parent b213d316.
+
 ## 2026-12-21 — Open the exact saved hunk containing a reviewed source line
 
 From a confirmed saved source location, the existing Coding Editor hunk review can open the same immutable file, hunk and row page and show the exact highlighted record. Stale input visits, retired controls and mismatched snapshots cannot hand off. Normal expand and navigation are unchanged; no Git, working-tree reads, clipboard or Apply is used. Replayed 159 focused policy and extracted inert callback checks, including old and new sides and multi-file saved diffs. Native WinUI, Windows and Apply: NOT RUN.

@@ -838,6 +838,75 @@ public sealed class FirstModelAdvisorTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("case-alias", false)]
+    [InlineData("other-directory", false)]
+    [InlineData("distinct-destination", true)]
+    [InlineData("other-repository", true)]
+    [InlineData("prior-observation", true)]
+    [InlineData("future-observation", true)]
+    [InlineData("same-time-contradictory-revision", false)]
+    [InlineData("latest-ignored-revision", false)]
+    [InlineData("stale-revision", true)]
+    [InlineData("ignored-only", false)]
+    [InlineData("ignored-newer-with-installed", true)]
+    public void Current_ignored_publisher_evidence_only_prevents_ambiguous_starter_recommendations(
+        string scenario, bool recommends)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-ignored-publisher-");
+        try
+        {
+            var active = PublishedRow("fixture/llama-8b", 'a');
+            active.RepoFilePath = "first/" + active.RepoFilePath;
+            var excluded = PublishedRow(active.RepoId,
+                scenario is "same-time-contradictory-revision" or "latest-ignored-revision" or "stale-revision"
+                    or "ignored-newer-with-installed" ? 'b' : 'a');
+            excluded.RepoFilePath = scenario switch
+            {
+                "case-alias" => active.RepoFilePath.ToUpperInvariant(),
+                "distinct-destination" => "other/llama-8b.Q5_K_M.gguf",
+                _ => "other/" + active.RepoFilePath.Split('/')[^1]
+            };
+            excluded.Disposition = scenario == "stale-revision" ? "stale" : "ignored";
+            excluded.IgnoredUtc = excluded.Disposition == "ignored" ? PublishedDate : null;
+            if (scenario == "other-repository") excluded.RepoId = "fixture/other-8b";
+            if (scenario == "prior-observation") excluded.FirstSeenUtc = excluded.LastSeenUtc = PublishedDate.AddHours(-1);
+            if (scenario == "future-observation") excluded.FirstSeenUtc = excluded.LastSeenUtc = PublishedDate.AddHours(1);
+            if (scenario is "latest-ignored-revision" or "ignored-newer-with-installed")
+                active.FirstSeenUtc = active.LastSeenUtc = PublishedDate.AddHours(-1);
+            foreach (var row in new[] { active, excluded })
+            {
+                row.Key = ModelDiscoveryIdentity.Key(row.RepoId, row.Revision, row.RepoFilePath);
+                row.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(row.RepoId, row.Revision, row.RepoFilePath);
+            }
+            var store = new ModelDiscoveryCatalogStore(root.FullName);
+            store.Save(scenario == "ignored-only" ? PublishedCatalog(excluded) : PublishedCatalog(active, excluded));
+
+            ManagedModelInfo[]? installed = scenario == "ignored-newer-with-installed"
+                ? [new() { FileName = "local-8b.Q4_K_M.gguf", FilePath = "local-8b.Q4_K_M.gguf",
+                    RepoId = active.RepoId, SizeBytes = 2 * Gb, LastWriteTimeUtc = PublishedDate.AddDays(-1) }] : null;
+            FirstModelAdvice online = DiscoveryFirstAdvice(false, store.Load(), installed);
+            Assert.Equal(recommends, online.RecommendedId is not null);
+            var proposed = online.Candidates.SelectMany(candidate => candidate.Model.ProviderFiles).ToArray();
+            Assert.DoesNotContain(proposed, file => file.Path == excluded.RepoFilePath);
+            if (installed is not null)
+            {
+                Assert.Single(online.Candidates);
+                Assert.True(Assert.Single(online.Candidates).IsInstalled);
+                Assert.Empty(proposed);
+            }
+            else if (recommends)
+                Assert.Equal(active.RepoFilePath, Assert.Single(proposed).Path);
+            else Assert.Empty(proposed);
+
+            var cached = DiscoveryFirstAdvice(true, store.Load(), installed);
+            Assert.Empty(cached.Candidates.SelectMany(candidate => candidate.Model.ProviderFiles));
+            if (installed is null) Assert.Null(cached.RecommendedId);
+            Assert.Equal(excluded.Disposition, store.Load().Candidates.Single(candidate => candidate.Key == excluded.Key).Disposition);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Fact]
     public void Missing_or_unpinned_split_parts_cannot_produce_a_recommendation()
     {
