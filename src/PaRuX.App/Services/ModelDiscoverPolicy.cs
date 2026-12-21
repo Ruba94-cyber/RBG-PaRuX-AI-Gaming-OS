@@ -1345,12 +1345,15 @@ public static class ModelDiscoverPolicy
     /// Builds browse suggestions from local size and hardware estimates. The tier names are
     /// stable identifiers, not performance or quality findings.
     /// </summary>
+    internal static bool IsDiscoveredVisionTextOnly(DiscoverEntry entry) =>
+        entry is { Task: DiscoverTask.Vision, SourceKind: "discovered", HasVisionProjector: false };
+
     public static IReadOnlyList<DiscoverTierPick> RecommendTiers(
         IEnumerable<DiscoverEntry>? entries, DiscoverTask task, bool italian)
     {
         var result = new List<DiscoverTierPick>();
         List<DiscoverEntry> pool = (entries ?? Enumerable.Empty<DiscoverEntry>())
-            .Where(e => e != null && e.Task == task && IsRunnable(e.Fit))
+            .Where(e => e != null && e.Task == task && IsRunnable(e.Fit) && !IsDiscoveredVisionTextOnly(e))
             .ToList();
         if (pool.Count == 0) return result;
 

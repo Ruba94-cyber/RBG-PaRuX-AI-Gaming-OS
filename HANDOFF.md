@@ -1,3 +1,9 @@
+## 2026-12-21 — Separate discovered text fit from Vision recommendations
+
+Core and Discover omit discovered text-only cards from Vision tiers while ordinary browsing and explicit text-weight review remain. Onboarding shows localized text-only estimate and omits the role handoff for that exact panel row. Existing Chat, installed/curated choices and capabilities are unchanged. Actual portable Core and Discover 562/562 versus 558/562 exact baseline; actual extracted UI callback 7/7 versus 4/7; six changed C# sources parse. Native WinUI, downloads, projector/runtime and actual inference NOT RUN.
+
+Integration parent 25c8a126.
+
 ## 2026-12-21 — Keep a controller sample on its exact Playnite interaction surface
 
 Existing Raw and XInput dispatch binds one sample to the exact launcher, page visit, XamlRoot and foremost control root/popup. Once that surface changes, remaining same-sample events are discarded, not retargeted. Re-prime only under the current visit, without extra polling or new native actions. Source-linked dispatch and real translator focused 62/62 versus 50/62 baseline, four files parse. WinUI, physical controller, game and Playnite NOT RUN.

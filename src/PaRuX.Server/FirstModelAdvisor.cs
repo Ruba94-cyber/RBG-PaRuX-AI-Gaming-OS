@@ -778,7 +778,7 @@ public static class FirstModelAdvisor
                     : "Code-specialist candidates require passing the same tests and patch tasks as the incumbent."));
             groups.Add(BuildDocumentsRagGroup(candidates, context, lane, canOfferAlternative));
             groups.Add(BuildTextGroup(ModelCapabilityIds.Vision, "Image understanding (vision)" + suffix, lane,
-                "Vision-language candidates require a paired mmproj projector; visual quality is not measured here."));
+                "A discovered text-only fit is not a Vision recommendation without a verified projector pairing. Vision runtime fit and quality are not measured here."));
             groups.Add(BuildMediaGroup(ModelCapabilityIds.ImageGenerate, "Image generation" + suffix, lane,
                 "Workflow-compatible checkpoint candidates; same-prompt image quality and generation time are not yet compared.", context));
             groups.Add(BuildMediaGroup(ModelCapabilityIds.ImageEdit, "Image editing" + suffix, lane,
@@ -805,7 +805,14 @@ public static class FirstModelAdvisor
                 .ThenByDescending(candidate => candidate.Model.EstimatedSizeBytes)
                 .ToList();
 
-            List<FirstModelTierAlternative> alternatives = BuildAlternatives(groupCandidates, context?.IsStoreEdition ?? false, canOfferAlternative);
+            // The text GGUF discovery feed deliberately excludes projector companions.
+            // Keep its candidates browsable but never count text-only fit as a Vision tier.
+            Func<FirstModelCandidate, bool>? canOfferTaskAlternative = canOfferAlternative;
+            if (capabilityId == ModelCapabilityIds.Vision)
+                canOfferTaskAlternative = c => (c.Model.SourceKind != "discovered" || c.Model.HasVisionProjector)
+                    && (canOfferAlternative?.Invoke(c) ?? true);
+            List<FirstModelTierAlternative> alternatives = BuildAlternatives(
+                groupCandidates, context?.IsStoreEdition ?? false, canOfferTaskAlternative);
             return new FirstModelCapabilityGroup
             {
                 CapabilityId = capabilityId,

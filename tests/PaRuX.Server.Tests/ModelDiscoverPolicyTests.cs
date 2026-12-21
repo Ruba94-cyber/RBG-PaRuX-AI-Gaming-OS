@@ -2355,6 +2355,23 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Discovered_text_weights_remain_browsable_but_are_not_vision_tier_suggestions(bool italian)
+    {
+        DiscoverEntry discovered = E("discovered-text", task: DiscoverTask.Vision, fit: DiscoverFit.RunsFast, curated: false)
+            with { SourceKind = "discovered", HasVisionProjector = false };
+        DiscoverEntry paired = E("existing-pair", task: DiscoverTask.Vision, fit: DiscoverFit.RunsFast, installed: true)
+            with { SourceKind = "installed", HasVisionProjector = true };
+        DiscoverEntry text = discovered with { Task = DiscoverTask.Chat };
+        Assert.Same(paired, Assert.Single(ModelDiscoverPolicy.RecommendTiers([discovered, paired], DiscoverTask.Vision, italian)).Entry);
+        Assert.Empty(ModelDiscoverPolicy.RecommendTiers([discovered], DiscoverTask.Vision, italian));
+        Assert.Same(text, Assert.Single(ModelDiscoverPolicy.RecommendTiers([text], DiscoverTask.Chat, italian)).Entry);
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(discovered, null, online: true, disk: null, italian).Primary);
+    }
+
+    [Theory]
     [InlineData(false, "startup is not verified", "speed is not verified", "headroom is not measured", "not a quality assessment", "Hardware estimate")]
     [InlineData(true, "avvio non è verificato", "velocità non verificata", "margine di memoria non è misurato", "non è una valutazione di qualità", "Stima hardware")]
     public void Tier_browse_distinguishes_size_estimates_from_measurement_and_readiness(bool italian,

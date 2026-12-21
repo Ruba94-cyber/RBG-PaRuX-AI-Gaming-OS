@@ -893,7 +893,9 @@ namespace PaRuX.Views
                 ModelDiscoverPolicy.CardAction.ConfigureSpeech => (ModelDiscoverPolicy.SpeechSettingsActionLabel(e, it), true),
                 _ => (state.IsProblem ? T("Unavailable", "Non disponibile") : T("Not available", "Non disponibile"), false)
             };
-            if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
+            if (ModelDiscoverPolicy.IsDiscoveredVisionTextOnly(e) && state.Primary == ModelDiscoverPolicy.CardAction.Download)
+                label = T("Review text weight download", "Verifica il download dei pesi di testo");
+            else if (e.Task == DiscoverTask.Uncensored && state.Primary == ModelDiscoverPolicy.CardAction.Download)
                 label = T("Download (unfiltered)", "Scarica (senza filtri)") + (e.SizeBytes > 0 ? " · " + ModelDiscoverPolicy.FormatSize(e.SizeBytes) : string.Empty);
             v.PrimaryLabel.Text = label;
             AutomationProperties.SetName(v.Primary, label + " " + e.Title);

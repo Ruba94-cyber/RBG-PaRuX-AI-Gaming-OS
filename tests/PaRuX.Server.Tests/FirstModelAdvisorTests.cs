@@ -1292,6 +1292,55 @@ public sealed class FirstModelAdvisorTests
         Assert.Contains("mmproj projector not verified", candidate.RequirementsSummary, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Discovered_text_fit_is_not_a_vision_tier_without_a_projector(bool hasInstalledVisionPair)
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/paired-capability-8b-GGUF", 'c');
+        file.DeclaredPipelineTag = "image-text-to-text";
+        file.DeclaredTags = ["image-text-to-text"];
+        file.RepoFilePath = "candidate-8b.Q4_K_M.gguf";
+        file.Key = ModelDiscoveryIdentity.Key(file.RepoId, file.Revision, file.RepoFilePath);
+        file.PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(file.RepoId, file.Revision, file.RepoFilePath);
+        IReadOnlyList<ManagedModelInfo>? installed = hasInstalledVisionPair ? [new()
+        {
+            FileName = "local-vision-3b.Q4_K_M.gguf",
+            FilePath = Path.Combine("fixture", "local-vision-3b.Q4_K_M.gguf"),
+            SizeBytes = Gb,
+            ProjectorFileName = "mmproj-local-vision.gguf"
+        }] : null;
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(file), installed);
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates, c => c.Model.SourceKind == "discovered");
+        Assert.True(candidate.Rank > 0);
+        Assert.False(candidate.Model.HasVisionProjector);
+        Assert.Single(candidate.Model.ProviderFiles);
+        Assert.Equal("live", advice.CatalogFreshness);
+
+        FirstModelCapabilityGroup VisionOrChat(string id) => advice.CapabilityGroups.Single(
+            g => g.CapabilityId == id && g.ContentProfileId == ModelContentProfileIds.Standard);
+        FirstModelCapabilityGroup vision = VisionOrChat(ModelCapabilityIds.Vision);
+        FirstModelCapabilityGroup chat = VisionOrChat(ModelCapabilityIds.GeneralChat);
+        Assert.Contains(candidate, vision.TextCandidates);
+        Assert.Contains(candidate, chat.TextCandidates);
+        Assert.Contains(chat.Alternatives, option => option.CandidateId == candidate.Model.Id);
+        Assert.DoesNotContain(vision.Alternatives, option => option.CandidateId == candidate.Model.Id);
+        Assert.Contains("not measured", vision.EvidenceNote, StringComparison.Ordinal);
+
+        if (hasInstalledVisionPair)
+        {
+            FirstModelCandidate local = Assert.Single(vision.TextCandidates, c => c.IsInstalled);
+            Assert.True(local.Model.HasVisionProjector);
+            FirstModelTierAlternative option = Assert.Single(vision.Alternatives);
+            Assert.Equal(local.Model.Id, option.CandidateId);
+            Assert.Equal("installed", option.Tier);
+        }
+        else
+        {
+            Assert.Empty(vision.Alternatives);
+        }
+    }
+
     [Fact]
     public void Every_candidate_explains_itself_in_a_sentence()
     {

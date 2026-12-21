@@ -597,6 +597,8 @@ namespace PaRuX.Views
 
                 foreach (FirstModelCandidate candidate in group.TextCandidates)
                 {
+                    bool IsReadOnlyVisionCandidate() => group.CapabilityId == ModelCapabilityIds.Vision
+                        && candidate.Model is { SourceKind: "discovered", HasVisionProjector: false };
                     bool canSelect = candidate.Suitability is "FitsOnGpu" or "SplitWithRam" or "CpuOnly";
                     bool isStandardGeneralChat = group.CapabilityId == ModelCapabilityIds.GeneralChat
                         && group.ContentProfileId == ModelContentProfileIds.Standard;
@@ -610,9 +612,12 @@ namespace PaRuX.Views
                             _ => "standard"
                         };
                     var entry = new StackPanel { Spacing = 3, Margin = new Thickness(8, 2, 0, 7) };
+                    bool readOnlyVision = IsReadOnlyVisionCandidate();
                     entry.Children.Add(new TextBlock
                     {
-                        Text = candidate.Model.Title + "  ·  " + DescribeSuitability(candidate.Suitability),
+                        Text = candidate.Model.Title + "  ·  " + (readOnlyVision
+                            ? T("Text fit only; projector not verified", "Stima solo per il testo; proiettore non verificato")
+                            : DescribeSuitability(candidate.Suitability)),
                         TextWrapping = TextWrapping.Wrap,
                         Style = (Style)Application.Current.Resources["PaRuXBodyStrongTextStyle"]
                     });
@@ -630,6 +635,12 @@ namespace PaRuX.Views
                         TextWrapping = TextWrapping.Wrap,
                         Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
                     });
+
+                    if (readOnlyVision)
+                    {
+                        section.Children.Add(entry);
+                        continue;
+                    }
 
                     var choose = new Button
                     {
@@ -650,7 +661,7 @@ namespace PaRuX.Views
                     {
                         // This callback can arrive from a replaced advice panel,
                         // even when a new candidate reuses the same model ID.
-                        if (retired || !IsLoaded || !ReferenceEquals(XamlRoot, adviceRoot)
+                        if (IsReadOnlyVisionCandidate() || retired || !IsLoaded || !ReferenceEquals(XamlRoot, adviceRoot)
                             || adviceEpoch != _firstModelAdviceEpoch || !ReferenceEquals(_modelAdvice, advice))
                             return;
                         retired = true;
