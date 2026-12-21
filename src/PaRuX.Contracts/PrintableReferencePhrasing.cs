@@ -95,5 +95,21 @@ public static partial class PrintableReferencePhrasing
         return true;
     }
 
+    [GeneratedRegex(@"^(?:fit this stand to a phone (?<width>[0-9]{2,3}(?:[.,][0-9])?) mm wide|adatta questo supporto a un telefono largo (?<width>[0-9]{2,3}(?:[.,][0-9])?) mm)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StandWidthInstruction();
+
+    public static bool TryStandWidthRefit(string? instruction, out double width)
+    {
+        width = 0;
+        if (instruction is not { Length: > 0 and <= 80 } || instruction.Any(char.IsControl)) return false;
+        Match match = StandWidthInstruction().Match(instruction.Trim().TrimEnd('.', '!').Trim());
+        if (!match.Success) return false;
+        double parsed = Number(match.Groups["width"].Value);
+        if (parsed is < 55 or > 100) return false;
+        width = parsed;
+        return true;
+    }
+
     private static double Number(string value) => double.Parse(value.Replace(',', '.'), CultureInfo.InvariantCulture);
 }

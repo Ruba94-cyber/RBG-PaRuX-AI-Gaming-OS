@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Security.Cryptography;
 using PaRuX.Contracts;
@@ -151,6 +152,127 @@ public sealed class PrintableStandRefitTests
             target.Attachments[0] = new ChatAttachment { LocalPath = "synthetic.stl", MediaType = "model/stl" };
             return Task.FromResult(true);
         }, default));
+    }
+
+    [Theory]
+    [InlineData("Fit this stand to a phone 55 mm wide", 55)]
+    [InlineData("Adatta questo supporto a un telefono largo 72,1 mm", 72.1)]
+    public async Task Width_only_refit_changes_centered_widths_and_retains_prior_raised_opening(string command, double width)
+    {
+        var service = NoModel();
+        var original = await service.DesignAsync("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick", default);
+        var refitted = await service.ReviseBoundAsync(Refit, original.RecipeJson!, Digest(original), default);
+        Assert.True(string.IsNullOrEmpty(refitted.ErrorCode), refitted.Error);
+        var raised = await service.ReviseBoundAsync("Make it taller", refitted.RecipeJson!, Digest(refitted), default);
+        Assert.True(string.IsNullOrEmpty(raised.ErrorCode), raised.Error);
+        var result = await service.ReviseBoundAsync(command, raised.RecipeJson!, Digest(raised), default);
+        Assert.True(string.IsNullOrEmpty(result.ErrorCode), result.Error);
+        var prior = Assert.IsType<PrintableRecipe>(PrintableRecipe.Read(raised.RecipeJson!));
+        var after = Assert.IsType<PrintableRecipe>(PrintableRecipe.Read(result.RecipeJson!));
+        Assert.Equal(prior with { Parts = after.Parts }, after);
+        Assert.Equal(new[] { width + 10, width, width - 8 }, after.Parts.Select(part => part.Width));
+        for (int i = 0; i < 3; i++) Assert.Equal(prior.Parts[i] with { Width = after.Parts[i].Width }, after.Parts[i]);
+        Assert.Equal(width + 10, result.WidthMm);
+        Assert.Equal(raised.DepthMm, result.DepthMm);
+        // Width changes grid pitch. The proof uses unrounded heights; the
+        // displayed tenth-mm height may differ by one rounding step.
+        Assert.InRange(Math.Abs(raised.HeightMm - result.HeightMm), 0, 0.100001);
+        Assert.Equal("deterministic_revision", result.GenerationKind);
+        Assert.NotEqual(Digest(raised), Digest(result));
+        if (width == 55)
+        {
+            // Both measurements use the actual serialized vertices. Raw
+            // witness rejection is distinct from builder/topology validation.
+            var oldMesh = Inspectable(raised);
+            var newMesh = Inspectable(result);
+            float priorTop = PeakZ(oldMesh.Stl);
+            Assert.InRange(Math.Abs(priorTop - PeakZ(newMesh.Stl)), 0.001f, 0.15f);
+            Assert.True(PrintableBoreEvidence.ObservesReferenceStandWidth(oldMesh, WithTop(newMesh, priorTop + 0.149f),
+                prior.Parts, after.Parts, after.HeightScale, default));
+            Assert.False(PrintableBoreEvidence.ObservesReferenceStandWidth(oldMesh, WithTop(newMesh, priorTop + 0.151f),
+                prior.Parts, after.Parts, after.HeightScale, default));
+
+            // Do not fall back or emit any bytes for a plausible request whose
+            // raised neighboring canonical mesh fails the existing topology gate.
+            var rejected = await service.ReviseBoundAsync("Fit this stand to a phone 100 mm wide",
+                raised.RecipeJson!, Digest(raised), default);
+            Assert.Equal("stand_width_unverified", rejected.ErrorCode);
+            Assert.Empty(rejected.StlBase64);
+        }
+        var reversed = await service.ReviseBoundAsync("Fit this stand to a phone 72 mm wide", result.RecipeJson!, Digest(result), default);
+        Assert.True(string.IsNullOrEmpty(reversed.ErrorCode), reversed.Error);
+        Assert.Equal(raised.StlBase64, reversed.StlBase64);
+    }
+
+    [Fact]
+    public async Task Width_edit_never_regenerates_without_exact_prior_or_accepts_extra_geometry()
+    {
+        const string widthEdit = "Fit this stand to a phone 73 mm wide";
+        var service = NoModel();
+        Assert.Equal("revision_target_required", (await service.DesignAsync(widthEdit, default)).ErrorCode);
+        var source = await service.DesignAsync("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick", default);
+        string receipt = Digest(source);
+        var previous = Assert.IsType<PrintableRecipe>(PrintableRecipe.Read(source.RecipeJson!));
+        var cutter = Assert.IsType<PrintablePart>(PrintableStlBuilder.PlanThroughHole(previous.Parts, new Vector2(0, -29), 5));
+        var extra = previous with { Parts = [..previous.Parts, cutter] };
+        foreach (var trial in new[]
+        {
+            (widthEdit, source.RecipeJson!, (string?)null, "revision_receipt_required"),
+            (widthEdit, source.RecipeJson!, new string('a',64), "revision_receipt_changed"),
+            (widthEdit, extra.Serialize(), receipt, "stand_refit_unavailable"),
+            ("Fit this stand to a phone 72 mm wide", source.RecipeJson!, receipt, "stand_width_unchanged"),
+        })
+        {
+            var refused = await service.ReviseBoundAsync(trial.Item1, trial.Item2, trial.Item3, default);
+            Assert.Equal(trial.Item4, refused.ErrorCode);
+            Assert.Null(refused.RecipeJson);
+            Assert.Empty(refused.StlBase64);
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ReviseBoundAsync(
+            widthEdit, source.RecipeJson!, receipt, new CancellationToken(true)));
+    }
+
+    [Theory]
+    [InlineData("Fit this stand to a phone 55 mm wide", true)]
+    [InlineData("Adatta questo supporto a un telefono largo 100 mm", true)]
+    [InlineData("Fit this stand to a phone 54.9 mm wide", false)]
+    [InlineData("Fit this stand to a phone 100.1 mm wide", false)]
+    [InlineData("Fit this stand to a phone 83.03 mm wide", false)]
+    [InlineData("Fit this stand to a phone 75 mm wide and 10 mm thick", false)]
+    [InlineData("Fit this stand to a phone 75 mm wide?", false)]
+    public void Same_chat_width_route_is_exact_and_uses_existing_ordinary_source_policy(string text, bool admitted) =>
+        Ordinary_chat_selects_only_the_immediate_unambiguous_reference(text, admitted);
+
+    private static PrintableMesh Inspectable(PrintableModelResponse result)
+    {
+        var stl = Convert.FromBase64String(result.StlBase64);
+        int faces = BinaryPrimitives.ReadInt32LittleEndian(stl.AsSpan(80, 4));
+        return new(stl, result.WidthMm, result.DepthMm, result.HeightMm, 0, faces, false,
+            0, new Vector2(0, -4), 0);
+    }
+
+    private static float PeakZ(byte[] bytes)
+    {
+        float peak = float.NegativeInfinity;
+        for (int face = 0; face < (bytes.Length - 84) / 50; face++)
+            for (int vertex = 0; vertex < 3; vertex++)
+                peak = Math.Max(peak, BinaryPrimitives.ReadSingleLittleEndian(
+                    bytes.AsSpan(84 + 50 * face + 20 + 12 * vertex, 4)));
+        return peak;
+    }
+
+    private static PrintableMesh WithTop(PrintableMesh original, float nextTop)
+    {
+        byte[] bytes = original.Stl.ToArray();
+        float priorTop = PeakZ(bytes);
+        for (int face = 0; face < original.Triangles; face++)
+            for (int vertex = 0; vertex < 3; vertex++)
+            {
+                var cell = bytes.AsSpan(84 + 50 * face + 20 + 12 * vertex, 4);
+                if (BinaryPrimitives.ReadSingleLittleEndian(cell) == priorTop)
+                    BinaryPrimitives.WriteSingleLittleEndian(cell, nextTop);
+            }
+        return original with { Stl = bytes };
     }
 
     private static string Digest(PrintableModelResponse result) =>

@@ -157,6 +157,9 @@ internal static class ChatPrintableRevisionPolicy
 
     internal static string DescribeCompletedRevision(string instruction, Func<string, string, string> translate)
     {
+        if (PrintableReferencePhrasing.TryStandWidthRefit(instruction, out double width))
+            return translate($"This separate stand copy was checked for a nominal {width:g} mm phone width. Depth and the retained opening and height were checked on the new mesh; physical fit was not verified.",
+                $"Ho verificato questa copia separata per una larghezza nominale del telefono di {width:g} mm. Ho controllato profondità, apertura e altezza sulla nuova mesh; non ho verificato la vestibilità reale.");
         if (PrintableReferencePhrasing.TryStandRefit(instruction, out double thickness))
             return translate($"The front lip moved for a nominal {thickness:g} mm phone thickness. The saved stand bounds and sampled opening were checked; physical fit was not verified.",
                 $"Il fermo frontale è stato riposizionato per uno spessore nominale di {thickness:g} mm. Ho verificato l’ingombro e campionato l’apertura, non la vestibilità reale.");

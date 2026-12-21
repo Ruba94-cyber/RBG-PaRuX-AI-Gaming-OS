@@ -333,7 +333,8 @@ public static partial class PrintableHoleRevision
         PrintableHeightRevision.IsSupported(instruction) || IsRemoveLatestBore(instruction) || TryResizeLatestBore(instruction, out _)
             || TryMoveLatestBore(instruction, out _, out _) || TryMoveResizeLatestBore(instruction, out _) || TryParse(instruction, out _)
             || PrintableReferencePhrasing.TryClipRefit(instruction, out _)
-            || PrintableReferencePhrasing.TryStandRefit(instruction, out _);
+            || PrintableReferencePhrasing.TryStandRefit(instruction, out _)
+            || PrintableReferencePhrasing.TryStandWidthRefit(instruction, out _);
 }
 
 public sealed class ThreedExportResponse

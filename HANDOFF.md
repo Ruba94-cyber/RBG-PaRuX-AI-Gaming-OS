@@ -1,3 +1,9 @@
+## 2026-12-21 — Refit the exact supported same-chat phone stand width
+
+Portable geometry and ordinary Chat checks passed 40/40. Actual raised and thickness-refitted synthetic stands at 72 to 55 and 72 to 72.1 mm retained exact other recipe parameters, bilateral material and opening evidence, and exact inverse STL bytes. The exact predecessor refused both new intents and the old actual Core responded with thickness-only guidance. The boundary fixture admits a 0.149 mm serialized difference and refuses 0.151 mm; 100 mm in the tested held recipe remains refused. Seven source and isolation checks passed. No native Windows, slicer, printer, physical fit or whole-range guarantee.
+
+Integration parent f1ea812c.
+
 ## 2026-12-21 — Skip cache reclamation when media admission is not RAM-only
 
 Portable checks passed 11/11 vs 5/11 with actual ExecutionResourceGuard and extracted reclaim flow using inert runtime operations. The exact predecessor could perform an unnecessary cache release and settle and then readmit a thermally refused request; the candidate performs neither. No process, actual GPU temperature, Comfy, model or native Windows run. BIC-04 remains PARTIAL.

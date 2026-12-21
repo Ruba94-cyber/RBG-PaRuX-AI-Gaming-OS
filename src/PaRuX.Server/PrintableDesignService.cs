@@ -50,7 +50,7 @@ public sealed class PrintableDesignService
         string text = (request ?? string.Empty).Trim();
         if (text.Length is 0 or > 4000) return Fail("invalid_request", "Describe the object in up to 4,000 characters.");
         if (PrintableReferencePhrasing.IsStandRefitIntent(text))
-            return Fail("revision_target_required", "Select the existing editable reference phone stand before changing its opening.");
+            return Fail("revision_target_required", "Select the existing editable reference phone stand before changing its width or opening.");
         if (PrintableReferencePhrasing.IsClipRefitIntent(text))
             return Fail("revision_target_required", "Select the existing editable reference cable clip before adjusting its fit.");
         if (PrintableHoleRevision.IsRemoveLatestBore(text))
@@ -129,7 +129,9 @@ public sealed class PrintableDesignService
         string? previousStlSha256 = null)
     {
         if (PrintableReferencePhrasing.IsStandRefitIntent(instruction))
-            return RefitReferenceStandAsync(instruction, previousRecipeJson, previousStlSha256, ct);
+            return PrintableReferencePhrasing.TryStandWidthRefit(instruction, out double width)
+                ? ResizeReferenceStandWidthAsync(width, previousRecipeJson, previousStlSha256, ct)
+                : RefitReferenceStandAsync(instruction, previousRecipeJson, previousStlSha256, ct);
         if (PrintableReferencePhrasing.IsClipRefitIntent(instruction))
             return RefitReferenceClipAsync(instruction, previousRecipeJson, previousStlSha256, ct);
         if (PrintableHoleRevision.IsRemoveLatestBore(instruction))
@@ -155,12 +157,46 @@ public sealed class PrintableDesignService
             : ReviseHeightAsync(instruction, previousRecipeJson, ct, previousStlSha256);
     }
 
+    private async Task<PrintableModelResponse> ResizeReferenceStandWidthAsync(double width, string previousRecipeJson,
+        string? previousStlSha256, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!IsStlReceipt(previousStlSha256))
+            return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
+        if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)
+            return Fail("invalid_recipe", "This STL has no supported editable geometry recipe.");
+
+        return await Task.Run(() =>
+        {
+            if (recipe.Parts is not [var stock, { Shape: "box" } back, var lip] || !IsReferenceGeometry(recipe))
+                return Fail("stand_refit_unavailable", "Only the reference phone stand without holes or other added features can be adjusted. No copy was created.");
+            var (before, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
+            if (before is null || !ReproducesStl(before, previousStlSha256!)) return ChangedSource();
+            if (back.Width == width)
+                return Fail("stand_width_unchanged", "This reference stand already has that nominal width setting. No copy was created.");
+
+            PrintableRecipe revised = recipe with
+            {
+                Parts = [stock with { Width = width + 10 }, back with { Width = width }, lip with { Width = width - 8 }]
+            };
+            if (!IsReferenceGeometry(revised))
+                return Fail("stand_width_unverified", "The requested reference stand width could not be verified. No copy was created.");
+            var (after, _) = PrintableStlBuilder.Build(revised.Parts, ct, revised.HeightScale);
+            if (after is null || !PrintableBoreEvidence.ObservesReferenceStandWidth(before, after,
+                    recipe.Parts, revised.Parts, revised.HeightScale, ct))
+                return Fail("stand_width_unverified", "The changed width or preserved stand geometry could not be verified. No copy was created.");
+
+            ct.ThrowIfCancellationRequested();
+            return Complete(revised, after, string.Empty, ct, "deterministic_revision");
+        }, ct).ConfigureAwait(false);
+    }
+
     private async Task<PrintableModelResponse> RefitReferenceStandAsync(string instruction, string previousRecipeJson,
         string? previousStlSha256, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!PrintableReferencePhrasing.TryStandRefit(instruction, out double thickness))
-            return Fail("stand_refit_invalid_thickness", "Use a phone thickness from 5 to 18 mm with at most one decimal place.");
+            return Fail("stand_refit_invalid_thickness", "Use an exact phone width of 55–100 mm or thickness of 5–18 mm with at most one decimal place.");
         if (!IsStlReceipt(previousStlSha256))
             return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
         if (PrintableRecipe.Read(previousRecipeJson) is not { } recipe)

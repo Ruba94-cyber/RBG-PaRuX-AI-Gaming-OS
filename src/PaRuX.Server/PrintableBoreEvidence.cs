@@ -189,6 +189,73 @@ internal static class PrintableBoreEvidence
         static bool Near(double x, double y) => Math.Abs(x - y) <= .15;
     }
 
+    // Check both sides in the serialized mesh, independently of rounded
+    // response dimensions. These are geometric samples, not a physical fit test.
+    internal static bool ObservesReferenceStandWidth(PrintableMesh before, PrintableMesh after,
+        IReadOnlyList<PrintablePart> oldParts, IReadOnlyList<PrintablePart> newParts, double scale, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (oldParts.Count != 3 || newParts.Count != 3 || !double.IsFinite(scale) || scale < 1
+            || before.WorldCenter != after.WorldCenter || before.WorldCenter.X != 0
+            || oldParts[1].Width == newParts[1].Width) return false;
+        for (int i = 0; i < oldParts.Count; i++)
+            if ((oldParts[i] with { Width = newParts[i].Width }) != newParts[i]) return false;
+
+        var (oldMin, oldMax) = Bounds(before, ct);
+        var (newMin, newMax) = Bounds(after, ct);
+        if (!NearX(oldMin.X, -oldParts[0].Width / 2) || !NearX(oldMax.X, oldParts[0].Width / 2)
+            || !NearX(newMin.X, -newParts[0].Width / 2) || !NearX(newMax.X, newParts[0].Width / 2)
+            || oldMin.Y != newMin.Y || oldMax.Y != newMax.Y || oldMin.Z != 0 || newMin.Z != 0 || !Near(oldMax.Z, newMax.Z))
+            return false;
+
+        double stockTop = (oldParts[0].Z + oldParts[0].Height) * scale;
+        double lipTop = (oldParts[2].Z + oldParts[2].Height) * scale;
+        double lipY = oldParts[2].Y + 0.137;
+        double innerLip = oldParts[2].Y + oldParts[2].Depth / 2;
+        double[] planes = [28.173, 9.137, lipY, innerLip - 0.30, innerLip + 0.30];
+        List<Vector2> points = [];
+        foreach (double y in planes) points.Add(Point(0.113, y));
+        // At the halfway point of the old and new side boundaries, each
+        // width-specific material strip must change on *both* left and right.
+        // Include a point within both prior widths to anchor the surface.
+        for (int i = 0; i < 3; i++)
+        {
+            double mid = (oldParts[i].Width + newParts[i].Width) / 4;
+            points.Add(Point(-mid, planes[i]));
+            points.Add(Point(mid, planes[i]));
+        }
+
+        double[] a = HighestSurface(before, points, ct), b = HighestSurface(after, points, ct);
+        if (!(a[1] > lipTop + 1) || !Near(a[0], stockTop) || !Near(a[2], lipTop)
+            || !Near(a[3], lipTop) || !Near(a[4], stockTop)) return false;
+        for (int i = 0; i < planes.Length; i++)
+            if (!Near(a[i], b[i])) return false;
+
+        for (int part = 0; part < 3; part++)
+        {
+            bool grows = newParts[part].Width > oldParts[part].Width;
+            // Width changes the mesher sampling pitch. Side facets close to the
+            // boundary need not reach the full center height. Independently
+            // distinguish each raised surface from its floor/absence at a
+            // fixed half-height threshold; the exact bed/base edges and center
+            // height samples have tighter checks above.
+            double split = part == 0 ? stockTop / 2 : (stockTop + a[part]) / 2;
+            for (int index = planes.Length + 2 * part; index < planes.Length + 2 * part + 2; index++)
+            {
+                double high = grows ? b[index] : a[index], low = grows ? a[index] : b[index];
+                if (!double.IsFinite(high) || !(high > split) || !(low < split)) return false;
+                if (part == 0 && !double.IsNegativeInfinity(low)) return false;
+            }
+        }
+        return true;
+
+        Vector2 Point(double x, double y) => new Vector2((float)x, (float)y) - before.WorldCenter;
+        static bool NearX(double observed, double expected) => Math.Abs(observed - expected) <= .01;
+        // Absolute bound on the resampled top and retained inner surfaces, not
+        // physical fit or permission to change recipe Z/Y coordinates.
+        static bool Near(double observed, double expected) => observed == expected || Math.Abs(observed - expected) <= .15;
+    }
+
     private static double[] HighestSurface(PrintableMesh mesh, List<Vector2> points, CancellationToken ct)
     {
         var result = new double[points.Count];

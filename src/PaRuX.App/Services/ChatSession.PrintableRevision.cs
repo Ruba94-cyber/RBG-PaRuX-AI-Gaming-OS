@@ -17,7 +17,8 @@ public sealed partial class ChatSession
         bool standRefit = PrintableReferencePhrasing.IsStandRefitIntent(text);
         bool moveResize = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text);
         if (target == null || (refit && (incompatibleInput || !PrintableReferencePhrasing.TryClipRefit(text, out _)))
-            || (standRefit && (incompatibleInput || !PrintableReferencePhrasing.TryStandRefit(text, out _)))
+            || (standRefit && (incompatibleInput || !PrintableReferencePhrasing.TryStandRefit(text, out _)
+                && !PrintableReferencePhrasing.TryStandWidthRefit(text, out _)))
             || (moveResize && (incompatibleInput || !PrintableHoleRevision.TryMoveResizeLatestBore(text, out _))))
         {
             bool resize = PrintableHoleRevision.IsLatestBoreResizeIntent(text);
@@ -32,8 +33,8 @@ public sealed partial class ChatSession
                     ? T("Use the immediate editable reference clip and a cable diameter from 4 to 14 mm with at most one decimal place. Send the edit by itself, without attachments or another tool. No change was made.",
                         "Usa l’ultima clip di riferimento modificabile e un diametro da 4 a 14 mm con al massimo una cifra decimale. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
                     : standRefit
-                    ? T("Use the immediate editable reference phone stand and give a phone thickness between 5 and 18 mm. Send the edit by itself, without attachments or another tool. No change was made.",
-                        "Usa l’ultimo supporto per telefono di riferimento modificabile e indica uno spessore da 5 a 18 mm. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
+                    ? T("Use the immediate editable reference phone stand and give either a phone width of 55–100 mm or a thickness of 5–18 mm. Send the edit by itself, without attachments or another tool. No change was made.",
+                        "Usa l’ultimo supporto per telefono di riferimento modificabile e indica solo una larghezza di 55–100 mm o uno spessore di 5–18 mm. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
                     : moveResize
                     ? T("Use the immediate editable phone stand. Enter X and Y in mm from the bounding box center and a 4–20 mm diameter. Send the edit by itself, without attachments or another tool. No change was made.",
                         "Usa l’ultimo supporto per telefono modificabile. Indica X e Y in mm dal centro dell’ingombro e un diametro da 4 a 20 mm. Invia la modifica da sola, senza allegati o altri strumenti. Non ho modificato nulla.")
@@ -147,7 +148,9 @@ public sealed partial class ChatSession
             source.Recipe, source.Sha256).ConfigureAwait(false);
         result.Error = result.ErrorCode switch
         {
-            "stand_refit_invalid_thickness" => T(result.Error, "Indica uno spessore da 5 a 18 mm con al massimo una cifra decimale."),
+            "stand_width_unchanged" => T(result.Error, "La larghezza nominale è già quella richiesta. Non ho creato copie."),
+            "stand_width_unverified" => T(result.Error, "Non ho potuto verificare la nuova larghezza e la geometria conservata. Non ho creato copie."),
+            "stand_refit_invalid_thickness" => T(result.Error, "Indica una larghezza da 55 a 100 mm o uno spessore da 5 a 18 mm con al massimo una cifra decimale."),
             "stand_refit_unavailable" => T(result.Error, "Posso adattare solo un supporto di riferimento senza fori o altri elementi aggiunti. Non ho creato copie."),
             "stand_refit_unchanged" => T(result.Error, "Lo spessore nominale è già quello richiesto. Non ho creato copie."),
             "stand_refit_unverified" => T(result.Error, "Non ho potuto verificare l’apertura modificata e le dimensioni originali. Non ho creato copie."),
