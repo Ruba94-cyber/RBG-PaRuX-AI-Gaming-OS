@@ -28,7 +28,9 @@ namespace PaRuX.Services
         Failed,
         /// <summary>The user cancelled, or declined the licence review. Nothing is marked ready.</summary>
         Cancelled,
-        Skipped
+        Skipped,
+        /// <summary>An exact already-landed split job is awaiting explicitly requested local verification.</summary>
+        ReviewExistingFiles
     }
 
     public enum AutoSetupFit { Fits, Tight, TooBig, Unknown }
@@ -738,6 +740,10 @@ namespace PaRuX.Services
             "The original Core for this reviewed transfer could not be confirmed. "
             + "No replacement was requested and this step did not confirm role assignment. Check Model Hub > Downloads.";
 
+        internal const string ExactLandedVerificationRequiredMessage =
+            "Open Model Hub > Downloads and choose Verify existing files for the paused model set. "
+            + "Setup did not request verification or assign roles. Nothing is marked ready.";
+
         internal const string ExactAdmissionUnconfirmedMessage =
             "PaRuX could not confirm whether Core accepted the reviewed transfer. Setup will not send it again. "
             + "Check Model Hub > Downloads before choosing a manual recovery.";
@@ -1132,6 +1138,12 @@ namespace PaRuX.Services
             return true;
         }
 
+        private bool IsAwaitingExactLandedVerification(ModelDownloadStatus job) =>
+            job.Status == "paused" && !job.SplitVerificationChecking && job.BytesDownloaded == job.TotalBytes
+            && LandedSplitVerificationRequest.Observe(job) is { } intent
+            && PaRuX.Intelligence.GgufFileNaming.TryParseSplitPart(intent.FileName, out var part)
+            && part.Total == _state.PartCount;
+
         private async Task DownloadAsync(CancellationToken ct)
         {
             if (!TryReadDistinctDownloadIds(_state.DownloadIds, out HashSet<string> expected)
@@ -1210,6 +1222,18 @@ namespace PaRuX.Services
                     throw new InvalidOperationException(mine.All(s => s.Status == "completed")
                         ? "The completed download does not match the reviewed publisher file. Check Model Hub > Downloads before retrying."
                         : "Download progress does not match the reviewed publisher file. Check Model Hub > Downloads before retrying.");
+
+                // The exact guided set has no runnable sibling and its final job is
+                // waiting for an explicit read-only action in Downloads. Do not stay
+                // busy forever (paused byte transfers legitimately keep waiting).
+                if (reviewed && _state.PartCount >= 2 && mine.Count == expected.Count
+                    && mine.Count(IsAwaitingExactLandedVerification) == 1
+                    && mine.All(s => s.Status == "completed" || IsAwaitingExactLandedVerification(s)))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Move(AutoSetupPhase.ReviewExistingFiles, ExactLandedVerificationRequiredMessage);
+                    return;
+                }
 
                 if (mine.Count == expected.Count && mine.All(s => s.Status == "completed"))
                 {

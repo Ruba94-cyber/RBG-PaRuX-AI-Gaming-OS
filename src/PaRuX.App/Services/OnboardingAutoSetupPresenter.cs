@@ -19,6 +19,13 @@ namespace PaRuX.Services
         public static AutoSetupViewModel Present(AutoSetupState state, bool italian)
         {
             if (state == null) throw new ArgumentNullException(nameof(state));
+            if (state.Phase == AutoSetupPhase.ReviewExistingFiles)
+                return new AutoSetupViewModel(
+                    italian ? "Il set locale attende la verifica" : "The local model set needs verification",
+                    italian
+                        ? "Apri Model Hub > Download e scegli Verifica i file esistenti per il set in pausa. La configurazione non ha richiesto la verifica né assegnato ruoli. Nulla è contrassegnato come pronto."
+                        : OnboardingAutoSetupService.ExactLandedVerificationRequiredMessage,
+                    italian ? "Configura automaticamente" : "Set up automatically", false, false, false, false, false);
             if (state.DownloadCancellationPending)
                 return new AutoSetupViewModel(
                     italian ? "Stop dei download non confermato" : "Download stop not confirmed",

@@ -93,7 +93,7 @@ namespace PaRuX.Views
                 && !_componentsBusy && _verifyLocalChatCts == null;
             // When guidance cannot complete, surface the recovery path without requiring
             // users to discover a second technical workspace or a hidden settings option.
-            if (snapshot.State.Phase is AutoSetupPhase.Failed or AutoSetupPhase.NoModelFits ||
+            if (snapshot.State.Phase is AutoSetupPhase.Failed or AutoSetupPhase.NoModelFits or AutoSetupPhase.ReviewExistingFiles ||
                 snapshot.State.DownloadCancellationPending)
                 ManualSetupExpander.IsExpanded = true;
 
@@ -178,11 +178,15 @@ namespace PaRuX.Views
                 _autoSetupCts = null;
                 cts.Dispose();
                 ApplyAutoSetup(new AutoSetupSnapshot { State = _autoSetup.State });
-                // Reflect whatever the run changed: components, roles, downloads and readiness.
-                await RefreshComponentsAsync();
-                await RefreshFirstModelAdviceAsync();
-                await RefreshModelDownloadsAsync();
-                await RefreshReadyCheckAsync();
+                // An owner instruction to review paused local files is not a
+                // reason to restart Core or begin unrelated inventory/role reads.
+                if (_autoSetup.State.Phase != AutoSetupPhase.ReviewExistingFiles)
+                {
+                    await RefreshComponentsAsync();
+                    await RefreshFirstModelAdviceAsync();
+                    await RefreshModelDownloadsAsync();
+                    await RefreshReadyCheckAsync();
+                }
             }
         }
 

@@ -1899,6 +1899,50 @@ namespace PaRuX.Server.Tests
             Assert.Empty(result.DownloadIds);
         }
 
+        [Fact]
+        public async Task Exact_paused_landed_set_leaves_setup_busy_polling_for_explicit_local_review()
+        {
+            const string firstId = "9764c0cdc05e4a9982b55e64ca6151a5";
+            const string nextId = "6521537e28b1492290f29da801d69b7a";
+            const string firstName = "fixture-Q4_K_M-00001-of-00002.gguf";
+            const string nextName = "fixture-Q4_K_M-00002-of-00002.gguf";
+            var store = new InMemoryAutoSetupStateStore();
+            var host = new FakeHost();
+            var owner = new AutoSetupDownloadOwner(7, 11, 13);
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, RepoId = "fixture/previous", Revision = Rev,
+                PartCount = 2, ReviewedDownloadFiles = [new(firstName, 2 * Gb, Hash), new(nextName, 2 * Gb, Hash)],
+                TotalBytes = 4 * Gb, DownloadIds = [firstId, nextId], DownloadOwner = owner
+            });
+            host.Polls.Enqueue([
+                new() { Id = firstId, FileName = firstName, Revision = Rev, TotalBytes = 2 * Gb, BytesDownloaded = 2 * Gb,
+                    Status = "completed", Sha256 = Hash, VerificationStatus = "verified" },
+                new() { Id = nextId, FileName = nextName, Revision = Rev, TotalBytes = 2 * Gb, BytesDownloaded = 2 * Gb,
+                    Status = "paused", Sha256 = Hash, VerificationOnly = true, SplitVerificationAttempt = 0 }]);
+            host.OnPoll = _ => host.ReviewedPolls > 1
+                ? throw new InvalidOperationException("The read-only guidance should not continue polling.") : Task.CompletedTask;
+            var setup = Make(host, store);
+            var outcome = await setup.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.ReviewExistingFiles, outcome.Phase);
+            Assert.False(setup.IsResumable);
+            Assert.False(setup.TryPrepareRetry());
+            Assert.Equal(new[] { firstId, nextId }, outcome.DownloadIds);
+            Assert.Equal(owner, outcome.DownloadOwner);
+            Assert.Equal(AutoSetupPhase.NotStarted, outcome.FailedPhase);
+            Assert.Equal(1, host.ReviewedPolls);
+            Assert.Equal(0, host.AdmissionCalls + host.CancelCalls + host.AssignCalls + host.VerifyCalls);
+            var english = OnboardingAutoSetupPresenter.Present(outcome, false);
+            var italian = OnboardingAutoSetupPresenter.Present(outcome, true);
+            Assert.Contains("Verify existing files", english.Detail, StringComparison.Ordinal);
+            Assert.Contains("Verifica i file esistenti", italian.Detail, StringComparison.Ordinal);
+            Assert.False(italian.ShowCancel || italian.ShowRetry || italian.ShowProgress || italian.PrimaryEnabled);
+            var reopened = Make(host, store);
+            await reopened.RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.ReviewExistingFiles, reopened.State.Phase);
+            Assert.Equal(1, host.ReviewedPolls);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

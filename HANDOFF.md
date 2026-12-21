@@ -1,3 +1,9 @@
+## 2026-12-21 — Leave guided setup polling when an exact landed set awaits owner verification
+
+Portable linked state-machine and presenter/view fixtures passed 12/12 versus 8/12 exact prior, plus one permanent xUnit case. Existing job IDs and the exact reviewed reference are kept. No network, runtime start, activation, real downloads, native WinUI or full suite were run.
+
+Integration parent 50f64042.
+
 ## 2026-12-21 — Reserve the actual direct reply budget for WinML and ExLlama
 
 Portable verification passed 40/40 vs 30/40 on the exact prior using the actual linked builder, fitter and both worker serializers. The previous direct wire could carry 4224 tokens for an explicit cap of 24. Exact boundary, normalization, cancellation and original fallback headroom were covered. Three C# files parsed; workers, real tokenization/model inference and native Windows were NOT RUN. BIC-11 stays PARTIAL.
