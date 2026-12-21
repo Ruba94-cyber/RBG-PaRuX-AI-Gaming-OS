@@ -30,7 +30,8 @@ internal static class CorporateNamedAccountReviewEndpoints
         app.MapPost(CorporateNamedOwnerActivity.Route, (Func<HttpContext, Task<IResult>>)access.ReadOwnerActivityAsync)
             .RequireDesktopOwner()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CorporateNamedOwnerActivity.MaximumRequestBytes));
-        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp, clock, observeEmbedding, observeChatStarter);
+        if (mapHumanSignIn) app.MapCorporateNamedHumanSignIn(corporate, bootstrap, access.NamedSignInStamp,
+            access.WhileNamedSignInReviewed, clock, observeEmbedding, observeChatStarter);
     }
 
     private static IResult Read(HttpContext context, Func<bool> corporate,

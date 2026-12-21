@@ -213,6 +213,37 @@ internal sealed class CorporateHumanAccountVault
     internal bool IsCurrentNamedHuman(HttpContext owner, CorporateHumanCredentialWitness identity, CorporateHumanReviewStamp? shown = null) =>
         ReadCurrentNamedHuman(owner, identity, shown) is not null;
 
+    // The short immediate transaction protects the already-reviewed vault
+    // revision against a concurrent durable write during in-memory issuance.
+    // It neither changes the vault nor holds the writer slot while hashing a password.
+    internal string? WithReviewedDesktopSessionIssue(HttpContext owner, CorporateHumanCredentialWitness identity,
+        CorporateHumanReviewStamp shown, Func<string?> issue)
+    {
+        if (!Authorized(owner) || identity.Installation != _installationId || shown.InstallationId != _installationId)
+            return null;
+        string? published = null;
+        try
+        {
+            using var db = OpenExisting(busyTimeoutSeconds: 1);
+            using var admission = db.BeginTransaction(deferred: false);
+            var registry = ReadState(db, admission).Registry;
+            if (registry.Revision != shown.RegistryRevision || !registry.Accounts.TryGetValue(identity.AccountId, out var account)
+                || !account.Enabled || account.Role != identity.Role || account.SessionGeneration != identity.Generation
+                || !Authorized(owner))
+                return null;
+            // Deliberately no SQLite commit: only the caller's short,
+            // process-local publication occurs under the exact snapshot.
+            published = issue();
+            return published;
+        }
+        catch (Exception ex) when (Unavailable(ex))
+        {
+            // If read-only transaction teardown failed after exact in-memory
+            // issuance, do not misreport a committed current handle as absent.
+            return published;
+        }
+    }
+
     internal CorporateNamedHumanOwnAccess? ReadNamedOwnAccess(HttpContext owner, CorporateHumanCredentialWitness identity)
     {
         if (ReadCurrentNamedHuman(owner, identity) is not { } account
@@ -542,7 +573,7 @@ internal sealed class CorporateHumanAccountVault
         return true;
     }
 
-    private SqliteConnection OpenExisting(string? stagedPath = null)
+    private SqliteConnection OpenExisting(string? stagedPath = null, int busyTimeoutSeconds = 2)
     {
         string path = stagedPath ?? _path;
         DemandPrivateDirectory();
@@ -550,7 +581,7 @@ internal sealed class CorporateHumanAccountVault
         foreach (string suffix in new[] { "-journal", "-wal", "-shm" }) _ = ObserveFile(path + suffix);
         var db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 2
+            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = busyTimeoutSeconds
         }.ToString());
         try
         {

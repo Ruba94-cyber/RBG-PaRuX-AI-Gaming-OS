@@ -246,6 +246,140 @@ public sealed class CorporateHumanSessionAuthorityTests
         Assert.All(handles.Skip(1), handle => Assert.True(authority.MayUse(owner, handle, CorporateHumanRole.Viewer)));
     }
 
+    [Theory]
+    [InlineData("retired")]
+    [InlineData("cancelled")]
+    [InlineData("signed-out")]
+    [InlineData("role-change")]
+    [InlineData("disabled")]
+    [InlineData("credential-reset")]
+    [InlineData("vault-busy")]
+    [InlineData("parallel")]
+    [InlineData("success")]
+    public void Desktop_reauthentication_replaces_only_at_exact_issue_and_does_not_revive_an_intervening_end(string mode)
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var account = sandbox.Enroll("First Fixture", CorporateHumanRole.Operator, enabled: true);
+        _ = sandbox.Enroll("Other Fixture", CorporateHumanRole.Viewer, enabled: true);
+        var clock = new SessionClock();
+        var authority = new CorporateHumanSessionAuthority(() => true, () => sandbox.Open(), clock);
+        var shown = sandbox.Review();
+        string original = Assert.IsType<string>(authority.BeginDesktopTransport(owner, "First Fixture", Initial, shown, () => true));
+        string sibling = Assert.IsType<string>(authority.BeginDesktopTransport(owner, "Other Fixture", Initial, shown, () => true));
+        Assert.True(authority.IsDesktopTransportActive(owner, original));
+        Assert.True(authority.IsDesktopTransportActive(owner, sibling));
+
+        // An independent handle counts the unchanged credential-verification
+        // callbacks so the race has the same exact boundary in both replays.
+        int untilVerified = 0;
+        var probe = sandbox.NewAuthority();
+        Assert.NotNull(probe.Begin(owner, "First Fixture", Initial, shown, () => { untilVerified++; return true; }));
+        Assert.True(untilVerified > 0);
+
+        clock.Advance(TimeSpan.FromMinutes(4));
+        int observations = 0, boundaries = 0;
+        string? competing = null;
+        Microsoft.Data.Sqlite.SqliteConnection? otherWriter = null;
+        Microsoft.Data.Sqlite.SqliteTransaction? heldWrite = null;
+        using var cancelled = new CancellationTokenSource();
+        var reauth = Principal("desktop");
+        reauth.RequestAborted = cancelled.Token;
+        bool Review()
+        {
+            if (++observations != untilVerified + 1) return mode != "retired" || boundaries == 0;
+            boundaries++;
+            switch (mode)
+            {
+                case "retired": return false;
+                case "cancelled": cancelled.Cancel(); break;
+                case "signed-out": authority.EndDesktopTransport(owner, original); break;
+                case "role-change":
+                    Assert.Equal(CorporateHumanVaultOutcome.Applied, sandbox.Vault().ChangeAccess(owner,
+                        sandbox.Review(), account.Id, account.SessionGeneration, CorporateHumanRole.Viewer, true).Outcome);
+                    break;
+                case "disabled":
+                    Assert.Equal(CorporateHumanVaultOutcome.Applied, sandbox.Vault().ChangeAccess(owner,
+                        sandbox.Review(), account.Id, account.SessionGeneration, account.Role, false).Outcome);
+                    break;
+                case "credential-reset":
+                    Assert.Equal(CorporateHumanVaultOutcome.Applied, sandbox.Vault().ResetCredential(owner,
+                        sandbox.Review(), account.Id, account.SessionGeneration, Replacement).Outcome);
+                    break;
+                case "vault-busy":
+                    otherWriter = new(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                    {
+                        DataSource = Path.Combine(sandbox.VaultPath, CorporateHumanAccountVault.FileName),
+                        Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite, Pooling = false
+                    }.ToString());
+                    otherWriter.Open();
+                    heldWrite = otherWriter.BeginTransaction(deferred: false);
+                    break;
+                case "parallel":
+                    competing = authority.BeginDesktopTransport(owner, "First Fixture", Initial, shown, () => true);
+                    break;
+            }
+            return true;
+        }
+
+        string? issued;
+        try { issued = authority.BeginDesktopTransport(reauth, "First Fixture", Initial, shown, Review); }
+        finally { heldWrite?.Dispose(); otherWriter?.Dispose(); }
+        Assert.Equal(1, boundaries);
+        Assert.True(authority.IsDesktopTransportActive(owner, sibling));
+        if (mode is "parallel" or "success")
+        {
+            Assert.Null(competing);
+            string current = Assert.IsType<string>(issued);
+            Assert.NotEqual(original, current);
+            Assert.False(authority.IsDesktopTransportActive(owner, original));
+            authority.EndDesktopTransport(owner, original);
+            Assert.True(authority.IsDesktopTransportActive(owner, current));
+            Assert.True(authority.IsDesktopTransportActive(owner, sibling));
+            clock.Advance(TimeSpan.FromMinutes(6));
+            Assert.True(authority.IsDesktopTransportActive(owner, current));
+            Assert.False(authority.IsDesktopTransportActive(owner, sibling));
+            return;
+        }
+        Assert.Null(issued);
+        bool originalPermitted = mode is "retired" or "cancelled" or "vault-busy";
+        Assert.Equal(originalPermitted, authority.IsDesktopTransportActive(owner, original));
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.False(authority.IsDesktopTransportActive(owner, original));
+    }
+
+    [Fact]
+    public async Task Busy_exact_review_slot_refuses_issuance_without_waiting_or_invoking_the_callback()
+    {
+        using var sandbox = new Sandbox();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var owner = Principal("desktop");
+        var expected = sandbox.Review();
+        var actual = new CorporateNamedAccountAccessActions(() => true, () =>
+        {
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            return sandbox.Open();
+        }, TimeProvider.System);
+        var method = typeof(CorporateNamedAccountAccessActions).GetMethod("WhileNamedSignInReviewed",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        var read = Task.Run(() => actual.Read(owner));
+        int calls = 0;
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            Func<string?> issue = () => { calls++; return "fixture-should-not-issue"; };
+            var result = await Task.Run(() => method.Invoke(actual, [owner, "retired-review", expected, issue]))
+                .WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Null(result);
+            Assert.Equal(0, calls);
+        }
+        finally { release.Set(); }
+        await read;
+    }
+
     [Fact]
     public void Named_human_authority_is_not_registered_as_a_general_permission_or_portable_setting()
     {

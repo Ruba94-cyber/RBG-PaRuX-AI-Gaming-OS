@@ -90,6 +90,19 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         }
     }
 
+    internal string? WhileNamedSignInReviewed(HttpContext context, string selected, CorporateHumanReviewStamp expected,
+        Func<string?> issue)
+    {
+        // Follow the existing review->vault order. The access action never
+        // waits for a new review slot while an earlier operation holds it.
+        if (!Monitor.TryEnter(_gate)) return null;
+        try
+        {
+            return NamedSignInStamp(context, selected) == expected ? issue() : null;
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
     internal async Task<IResult> ReadOwnerHistoryAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";

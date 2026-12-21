@@ -8,6 +8,7 @@ internal static class CorporateNamedHumanSignInEndpoints
 {
     internal static void MapCorporateNamedHumanSignIn(this WebApplication app, Func<bool> corporate,
         Func<CorporateHumanInstallationBootstrap?> bootstrap, Func<HttpContext, string, CorporateHumanReviewStamp?> selection,
+        Func<HttpContext, string, CorporateHumanReviewStamp, Func<string?>, string?> whileReviewed,
         TimeProvider? clock = null, Func<string, CancellationToken, string>? observeEmbedding = null,
         Func<string, CancellationToken, string>? observeChatStarter = null)
     {
@@ -17,7 +18,7 @@ internal static class CorporateNamedHumanSignInEndpoints
             authority.ObserveOwnerTransportScope(context) ? Reply(CorporateNamedHumanSignIn.Ready)
                 : Results.StatusCode(StatusCodes.Status403Forbidden))));
         MarkPrivate(app.MapPost(CorporateNamedHumanSignIn.Route,
-            (Func<HttpContext, Task<IResult>>)(context => RunAsync(context, authority, selection))));
+            (Func<HttpContext, Task<IResult>>)(context => RunAsync(context, authority, selection, whileReviewed))));
         MarkPrivate(app.MapPost(CorporateNamedHumanOwnAccess.Route,
             (Func<HttpContext, Task<IResult>>)(context => ReadOwnAccessAsync(context, authority))));
 
@@ -59,7 +60,8 @@ internal static class CorporateNamedHumanSignInEndpoints
         });
 
     private static async Task<IResult> RunAsync(HttpContext context, CorporateHumanSessionAuthority authority,
-        Func<HttpContext, string, CorporateHumanReviewStamp?> selection)
+        Func<HttpContext, string, CorporateHumanReviewStamp?> selection,
+        Func<HttpContext, string, CorporateHumanReviewStamp, Func<string?>, string?> whileReviewed)
     {
         context.Response.Headers.CacheControl = "no-store";
         if (!Allowed()) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -71,7 +73,8 @@ internal static class CorporateNamedHumanSignInEndpoints
             case CorporateNamedHumanSignInRequest begin:
                 var shown = selection(context, begin.Selection);
                 string? capability = shown is null ? null : authority.BeginDesktopTransport(context, begin.DisplayName,
-                    begin.Password, shown, () => selection(context, begin.Selection) == shown);
+                    begin.Password, shown, () => selection(context, begin.Selection) == shown,
+                    issue => whileReviewed(context, begin.Selection, shown, issue));
                 if (!Allowed()) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 return capability is not null ? Reply(CorporateNamedHumanSignIn.SignedIn, capability)
                     : Reply(CorporateNamedHumanSignIn.Unavailable);

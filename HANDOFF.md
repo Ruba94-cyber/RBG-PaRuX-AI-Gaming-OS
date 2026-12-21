@@ -1,3 +1,9 @@
+## 2026-12-21 — Issue a named desktop session before replacing its predecessor
+
+Portable verification passed 182/182 vs 173/182 on the exact prior, including deterministic synthetic SQLite vault and reviewed ownership cases for cancellation, sign-out, role/credential/disable changes, writer contention and competing issuance. Existing limiter, cooldown and private/redacted responses pass. Seven C# files parsed. The configured one-second SQLite busy limit is not an end-to-end timing guarantee. Windows ACL, DPAPI, actual named accounts and native WinUI were NOT RUN.
+
+Integration parent aa1a1db8.
+
 ## 2026-12-21 — Withhold disputed AMD and Intel Vulkan capacity in Model Hub
 
 Portable verification passed 202/202. The exact predecessor passed 196 inherited controls and failed both extracted UI comparators by presenting RunsFast on an empty complete inventory. Five source syntax checks passed. Native DXGI, WinUI, dedicated budget on hardware and the complete server suite were NOT RUN. BIC-04 remains PARTIAL.

@@ -308,6 +308,13 @@ internal sealed class CorporateHumanInstallationBootstrap
         catch (Exception ex) when (Unavailable(ex)) { return false; }
     }
 
+    internal string? WithReviewedDesktopSessionIssue(HttpContext owner, CorporateHumanCredentialWitness identity,
+        CorporateHumanReviewStamp shown, Func<bool> stillConfigured, Func<string?> issue)
+    {
+        try { return BindNamedVault(owner, stillConfigured)?.Vault.WithReviewedDesktopSessionIssue(owner, identity, shown, issue); }
+        catch (Exception ex) when (Unavailable(ex)) { return null; }
+    }
+
     internal CorporateNamedHumanOwnAccess? ReadNamedOwnAccess(HttpContext owner, CorporateHumanCredentialWitness identity,
         Func<bool> stillConfigured)
     {

@@ -34,12 +34,22 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         internal byte[]? DesktopCapabilityDigest { get; set; }
     }
 
+    private sealed record VerifiedAdmission(CorporateHumanInstallationBootstrap Issuer, CorporateHumanCredentialWitness Identity,
+        long Scope, long StartedAt, Func<bool> Current, IReadOnlyDictionary<SessionHandle, Entry>? Incumbents);
+
     internal SessionHandle? Begin(HttpContext host, string displayName, string password,
-        CorporateHumanReviewStamp? shown = null, Func<bool>? stillReviewed = null)
+        CorporateHumanReviewStamp? shown = null, Func<bool>? stillReviewed = null) =>
+        BeginVerified(host, displayName, password, shown, stillReviewed, captureIncumbents: false,
+            admission => Publish(host, admission, desktopDigest: null));
+
+    private T? BeginVerified<T>(HttpContext host, string displayName, string password,
+        CorporateHumanReviewStamp? shown, Func<bool>? stillReviewed, bool captureIncumbents,
+        Func<VerifiedAdmission, T?> publish) where T : class
     {
         if (!Allowed(host) || !CorporateNamedAccountReview.IsDisplayNameSafe(displayName)
             || password is not { Length: >= 15 and <= 128 }) return null;
         long scope, startedAt;
+        Dictionary<SessionHandle, Entry>? incumbents;
         lock (_gate)
         {
             if (_verifying || !ObserveTime(out long now)) return null;
@@ -50,6 +60,7 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
             _attempts.Enqueue(now);
             _verifying = true;
             scope = _scope;
+            incumbents = captureIncumbents ? new(_sessions) : null;
         }
         try
         {
@@ -66,26 +77,47 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
             var identity = issuer.VerifyNamedHuman(host, displayName, password, Current, shown);
             if (identity is null || !issuer.IsCurrentNamedHuman(host, identity, Current, shown) || !Current()) return null;
 
-            lock (_gate)
-            {
-                if (scope != _scope || host.RequestAborted.IsCancellationRequested || !ObserveTime(out long now)
-                    || _clock.GetElapsedTime(startedAt, now) >= VerificationBudget) return null;
-                // One live handle per exact account on this authority. Successful
-                // reauthentication can replace that handle but cannot evict other people.
-                foreach (var existing in _sessions.Where(pair => pair.Value.Identity.Installation == identity.Installation
-                             && pair.Value.Identity.AccountId == identity.AccountId).ToArray())
-                    _sessions.Remove(existing.Key);
-                if (_sessions.Count >= MaximumSessions) return null;
-                var handle = new SessionHandle();
-                _sessions.Add(handle, new(identity, now));
-                return handle;
-            }
+            // Desktop stays provisional and non-addressable until its exact
+            // reviewed local transport and durable vault revision permit issuance.
+            return publish(new(issuer, identity, scope, startedAt, Current, incumbents));
         }
         finally
         {
             lock (_gate) _verifying = false;
         }
     }
+
+    private SessionHandle? Publish(HttpContext host, VerifiedAdmission admission, byte[]? desktopDigest)
+    {
+        lock (_gate)
+        {
+            if (admission.Scope != _scope || host.RequestAborted.IsCancellationRequested || !ObserveTime(out long now)
+                || _clock.GetElapsedTime(admission.StartedAt, now) >= VerificationBudget) return null;
+
+            var exact = _sessions.Where(pair => SameAccount(pair.Value.Identity, admission.Identity)).ToArray();
+            if (admission.Incumbents is { } before)
+            {
+                // In particular, a logout of the exact former handle must
+                // win over a reauthentication begun before that logout.
+                var reviewed = before.Where(pair => SameAccount(pair.Value.Identity, admission.Identity)).ToArray();
+                if (exact.Length != reviewed.Length || exact.Any(pair =>
+                    !before.TryGetValue(pair.Key, out var previous) || !ReferenceEquals(pair.Value, previous)))
+                    return null;
+            }
+            if (_sessions.Count - exact.Length >= MaximumSessions) return null;
+
+            // Create the complete replacement first. Never make an
+            // intermediate, not-yet-issued session the current account handle.
+            var handle = new SessionHandle();
+            var entry = new Entry(admission.Identity, now) { DesktopCapabilityDigest = desktopDigest };
+            _sessions.Add(handle, entry);
+            foreach (var existing in exact) _sessions.Remove(existing.Key);
+            return handle;
+        }
+    }
+
+    private static bool SameAccount(CorporateHumanCredentialWitness left, CorporateHumanCredentialWitness right) =>
+        left.Installation == right.Installation && left.AccountId == right.AccountId;
 
     /// <summary>Checks an exact current human grant for immediate admission only. A durable action
     /// must revalidate at its own commit boundary; no existing route trusts this as a transport role.</summary>
@@ -159,35 +191,33 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
     }
 
     internal string? BeginDesktopTransport(HttpContext host, string displayName, string password, CorporateHumanReviewStamp shown,
-        Func<bool> stillReviewed)
-    {
-        if (Begin(host, displayName, password, shown, stillReviewed) is not { } handle) return null;
-        if (!MayUse(host, handle, CorporateHumanRole.Viewer) || !stillReviewed())
+        Func<bool> stillReviewed, Func<Func<string?>, string?>? whileReviewed = null) =>
+        BeginVerified(host, displayName, password, shown, stillReviewed, captureIncumbents: true, admission =>
         {
-            lock (_gate) _sessions.Remove(handle);
-            return null;
-        }
+            string? CommitReviewed() => admission.Issuer.WithReviewedDesktopSessionIssue(host, admission.Identity,
+                shown, admission.Current, () => IssueDesktopCapability(host, admission));
+            return whileReviewed is null ? CommitReviewed() : whileReviewed(CommitReviewed);
+        });
+
+    private string? IssueDesktopCapability(HttpContext host, VerifiedAdmission admission)
+    {
+        if (!admission.Current()) return null;
         Span<byte> capability = stackalloc byte[32];
+        byte[]? digest = null;
         bool issued = false;
         try
         {
             RandomNumberGenerator.Fill(capability);
-            lock (_gate)
-            {
-                if (host.RequestAborted.IsCancellationRequested || !ObserveTime(out long now)
-                    || !_sessions.TryGetValue(handle, out var entry) || !IsLive(entry, now)
-                    || entry.DesktopCapabilityDigest is not null)
-                    return null;
-                entry.DesktopCapabilityDigest = SHA256.HashData(capability);
-                issued = true;
-                return Convert.ToHexString(capability);
-            }
+            digest = SHA256.HashData(capability);
+            string encoded = Convert.ToHexString(capability);
+            if (!admission.Current() || Publish(host, admission, digest) is null) return null;
+            issued = true;
+            return encoded;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(capability);
-            if (!issued)
-                lock (_gate) _sessions.Remove(handle);
+            if (!issued && digest is not null) CryptographicOperations.ZeroMemory(digest);
         }
     }
 
