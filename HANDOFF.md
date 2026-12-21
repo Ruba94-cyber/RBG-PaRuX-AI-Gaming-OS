@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve the exact revocation receipt across a definite refusal
+
+Actual linked SQLite and existing route delegates passed 7/7 versus 5/7 exact prior and three C# sources parsed. Positive historical recovery, expiry, failure nonce, ambiguous SQL abort and existing supersession/retirement behavior were covered. Native sockets, WinUI, Windows vault and full suite were NOT RUN.
+
+Integration parent 38f40a47.
+
 ## 2026-12-21 — Overlap bounded broad publisher metadata without changing authority
 
 The actual Start refresh state machine, publisher adapter, Core discovery and persisted catalogue passed 160/160 with linked inert transport versus 156/160 exact prior; all 153 inherited controls remained green. On the same eight details and four feed calls, three versus one held requests overlapped. Multiple rate limits use the largest observed Retry-After, and cancellation never publishes partial rows. Two sources parsed. Live Hugging Face latency, WinUI, downloads, model use, hardware fit and full suite were NOT RUN. BIC-16 remains P0 PARTIAL.

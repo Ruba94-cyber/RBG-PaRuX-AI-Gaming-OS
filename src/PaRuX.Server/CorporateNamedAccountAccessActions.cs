@@ -14,11 +14,12 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
     private Snapshot? _snapshot;
     private AppliedReceipt? _receipt;
     private sealed class AppliedReceipt(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
-        Func<HttpContext, bool> binding)
+        string installationId, Func<HttpContext, bool> binding)
     {
         internal string Nonce { get; } = nonce;
         internal long ReviewedAt { get; } = reviewedAt;
         internal CorporateHumanInstallationBootstrap Issuer { get; } = issuer;
+        internal string InstallationId { get; } = installationId;
         internal Func<HttpContext, bool> Binding { get; } = binding;
     }
     private sealed class Snapshot(string nonce, long reviewedAt, CorporateHumanInstallationBootstrap issuer,
@@ -244,6 +245,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
         }
 
         Pending pending;
+        AppliedReceipt? prior;
         lock (_gate)
         {
             if (!Allowed(context)) return Denied();
@@ -254,6 +256,7 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             pending = latest;
             _pending = null;
             _snapshot = null;
+            prior = _receipt;
             _receipt = null;
             _committing = true;
             _retired = false;
@@ -274,7 +277,18 @@ internal sealed class CorporateNamedAccountAccessActions(Func<bool> corporate,
             if (outcome == CorporateHumanVaultOutcome.Applied)
                 lock (_gate)
                     if (!_retired && Fresh(pending.ReviewedAt))
-                        _receipt = new(pending.Nonce, pending.ReviewedAt, pending.Access.Issuer, pending.Access.Binding);
+                        _receipt = new(pending.Nonce, pending.ReviewedAt, pending.Access.Issuer,
+                            pending.Access.Stamp.InstallationId, pending.Access.Binding);
+            // A definite refusal on the same live vault did not supersede the
+            // earlier historical result. Keep its exact nonce and original clock;
+            // ambiguous writes, successful supersession and changed custody retire it.
+            if (outcome is CorporateHumanVaultOutcome.InvalidCredential or CorporateHumanVaultOutcome.ReviewChanged
+                && prior is not null && prior.InstallationId == pending.Access.Stamp.InstallationId
+                && Fresh(prior.ReviewedAt) && Current() && prior.Issuer.SameConfiguredRoots(bootstrap())
+                && prior.Issuer.IsCurrentAccessReceiptBinding(context, prior.Binding) && Current())
+                lock (_gate)
+                    if (!_retired && Fresh(prior.ReviewedAt))
+                        _receipt = prior;
             if (!Allowed(context)) return Denied();
             return Reply(outcome switch
             {

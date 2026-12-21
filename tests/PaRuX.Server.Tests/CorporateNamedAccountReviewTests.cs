@@ -428,7 +428,8 @@ public sealed partial class CorporateNamedAccountReviewTests
         private long _time;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _time;
-        internal void Advance() => _time += TimeSpan.FromMinutes(3).Ticks;
+        internal void Advance() => Advance(TimeSpan.FromMinutes(3));
+        internal void Advance(TimeSpan by) => _time += by.Ticks;
     }
 
     private static string Command(string step, string? review) => JsonSerializer.Serialize(new { step, review });
@@ -1240,6 +1241,71 @@ public sealed partial class CorporateNamedAccountReviewTests
         Assert.DoesNotContain("Exact Fixture", result.Body);
         Assert.DoesNotContain(nonce, result.Body);
         Assert.Equal(2, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
+
+    [Theory]
+    [InlineData("invalid-credential", "invalid-password", true)]
+    [InlineData("stale-revision", "review-changed", true)]
+    [InlineData("indeterminate-write", "unavailable", false)]
+    public async Task Named_access_receipt_keeps_exact_earlier_revocation_only_across_definite_same_vault_refusal(
+        string outcome, string expected, bool preserved)
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        string installation = sandbox.InstallationId();
+        _ = vault.Enroll(owner, new(installation, 0), "Exact Fixture", CorporateHumanRole.Viewer, "synthetic fixture secret");
+        var sibling = vault.Enroll(owner, new(installation, 1), "Sibling Fixture", CorporateHumanRole.Viewer,
+            "synthetic sibling secret").Account!;
+        var clock = new SetupClock();
+        await using var core = WebApplication.CreateBuilder().Build();
+        core.MapCorporateNamedAccountReview(() => true, sandbox.Open, clock);
+
+        var earlier = await Act(core, AccessProposal(await AccessSelection(core), revoke: true));
+        Assert.Equal("ready", earlier.State);
+        await Assert.ThrowsAsync<IOException>(() => Post(core, CorporateNamedAccountAccess.Route,
+            AccessConfirm(earlier.Review!), Principal("desktop"), dropReply: true));
+
+        clock.Advance(TimeSpan.FromSeconds(90));
+        var later = await Act(core, JsonSerializer.Serialize(new
+        {
+            selection = await AccessSelection(core), name = "Sibling Fixture", currentRole = "viewer",
+            currentEnabled = false, action = CorporateNamedAccountAccess.Recover, newRole = (string?)null, newEnabled = (bool?)null
+        }));
+        Assert.Equal("ready", later.State);
+        if (outcome == "stale-revision")
+            Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner, new(installation, 3),
+                sibling.Id, sibling.SessionGeneration).Outcome);
+        if (outcome == "indeterminate-write")
+        {
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = sandbox.Database, Pooling = false }.ConnectionString);
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                CREATE TRIGGER synthetic_refuse_change BEFORE INSERT ON owner_audit
+                BEGIN SELECT RAISE(ABORT, 'fixture refuses commit'); END;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        string submitted = RecoveryConfirm(later.Review!, outcome == "invalid-credential" ? "short" : "synthetic fixture replacement");
+        Assert.Equal(expected, (await Act(core, submitted)).State);
+        Assert.Equal("review-changed", (await Act(core, submitted)).State);
+        Assert.Equal("unavailable", (await Act(core, Receipt(later.Review!))).State);
+        var receiptContext = Principal("desktop");
+        var recovered = await Post(core, CorporateNamedAccountAccess.Route, Receipt(earlier.Review!), receiptContext);
+        Assert.Equal("no-store", receiptContext.Response.Headers.CacheControl.ToString());
+        Assert.Equal(preserved ? "applied" : "unavailable", Parse(recovered).State);
+        Assert.DoesNotContain("Exact Fixture", recovered.Body);
+        Assert.DoesNotContain("Sibling Fixture", recovered.Body);
+        Assert.DoesNotContain(earlier.Review!, recovered.Body);
+
+        clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal("unavailable", (await Act(core, Receipt(earlier.Review!))).State);
+        Assert.Equal(outcome == "stale-revision" ? 4 : 3, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+
+        static string Receipt(string nonce) => JsonSerializer.Serialize(new { checkReceipt = nonce });
     }
 
     [Fact]

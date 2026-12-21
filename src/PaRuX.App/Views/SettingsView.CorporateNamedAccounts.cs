@@ -1184,7 +1184,9 @@ public sealed partial class SettingsView
                 try
                 {
                     bool applied = await OwnerRecordsClient.Current.ReadNamedCorporateAccessReceiptAtPeerAsync(peer, exact, visit.Token);
-                    if (Current()) status.Text = applied ? AppliedMessage() : UnconfirmedMessage();
+                    if (Current()) status.Text = applied
+                        ? T("Earlier request confirmed: ", "Richiesta precedente confermata: ") + AppliedMessage()
+                        : UnconfirmedMessage();
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
