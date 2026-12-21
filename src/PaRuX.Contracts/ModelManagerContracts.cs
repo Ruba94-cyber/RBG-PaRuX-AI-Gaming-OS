@@ -279,6 +279,14 @@ public sealed record ManualGgufDownloadReceipt(Guid ReviewId, IReadOnlyList<Mode
 /// <summary>Owner-scoped text weights were admitted; this does not certify transfer completion or runtime readiness.</summary>
 public sealed record GuidedTextWeightsDownloadReceipt(bool TextWeightsOnly, string Revision, IReadOnlyList<ModelDownloadStatus> Jobs);
 
+/// <summary>Exact explicit Guided Text request refused before queuing by the shared AI storage limit.
+/// No information about previous requests or existing jobs is conveyed.</summary>
+public sealed record GuidedTextWeightsQuotaRefusal(string Code, string Revision, Guid RequestId)
+{
+    public const string HeaderName = "X-PaRuX-Guided-Admission";
+    public const string QuotaExceeded = "quota_exceeded";
+}
+
 /// <summary>Body for POST /api/v1/models/download-plan/start. Carries no URLs: the server plans the
 /// set from the repository itself, so a client cannot inject a source.</summary>
 public sealed class ModelDownloadPlanRequest

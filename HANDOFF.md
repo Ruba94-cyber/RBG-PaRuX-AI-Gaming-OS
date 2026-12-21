@@ -1,3 +1,9 @@
+## 2026-12-21 — Explain a positively confirmed Guided Text quota refusal
+
+The authoritative existing sample raises only the pre-dispatch shared quota refusal. The exact existing route can return a bounded nonce/revision/current Internet witness; the whole attested response and same live review must agree. Legacy/unknown/stale replies remain unconfirmed, existing physical/per-file policy, permissions and queue behavior stay, and no new scan, download, or assertion about another job. Actual extracted server decision/routes and strict client: 41/41 vs 32/41 exact old. Ten sources parse; full Core suite, live provider, native WinUI and RTX: NOT RUN.
+
+Integration parent 1490a16e.
+
 ## 2026-12-21 — Open exact connected cards from an unsent workflow draft
 
 The local connected-step inspector shows typed existing input/consumer entries from the exact current ordered graph and can focus the already rendered current card only on explicit request. Changes, save or retirement revoke previous choices. No model or server operation/goal sampling, dispatch, permissions or mutation. Source-linked graph/controls 136/136 plus actual extracted priority/focus callbacks 14/14 versus prior 2/14; four sources parse. WinUI/FlaUI/native/live automation: NOT RUN.

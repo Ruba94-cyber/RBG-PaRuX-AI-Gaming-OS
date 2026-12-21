@@ -1043,6 +1043,13 @@ namespace PaRuX.Services
                     }
                 }, ct).ConfigureAwait(false);
             }
+            catch (GuidedTextWeightsQuotaRefusedException) when (advice.DiscoveryFirst && !ct.IsCancellationRequested)
+            {
+                // Only this explicit POST was refused before queuing. This is not a statement about previous jobs.
+                _state.DownloadAdmissionUnconfirmed = false;
+                Move(AutoSetupPhase.NoModelFits, GuidedTextWeightsQuotaRefusedException.English);
+                return;
+            }
             catch (DiscoveryAdmissionException ex)
             {
                 // The guard ran before the host issued any admission request.

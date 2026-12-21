@@ -9,6 +9,11 @@ using PaRuX.Intelligence;
 
 namespace PaRuX.Server;
 
+internal sealed class GuidedTextWeightsQuotaExceededException(string revision, string message) : InvalidOperationException(message)
+{
+    internal string Revision { get; } = revision;
+}
+
 /// <summary>
 /// In-app Model Manager's search+download half. Downloads land in PaRuX's managed model directory
 /// and are constrained to Hugging Face model resolve URLs before any network or filesystem work.
@@ -1391,10 +1396,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             CheckPlanInternet(planInternet, ct);
         }
         else budget = await AiStorageBudget.GetStatusAsync(additionalBytes);
-        if (!budget.WithinBudget)
-            throw new InvalidOperationException(
-                "Downloading this model (" + AiStorageBudget.FormatBytes(additionalBytes) + ") would exceed the 700 GB AI storage budget "
-                + "(currently using " + AiStorageBudget.FormatBytes(budget.UsedBytes) + "). Free up space or choose a smaller model.");
+        RequirePlanStorageBudget(budget, additionalBytes, plan.TextWeightsOnly && planInternet is not null,
+            plan.Revision);
 
         // A contradiction on the last shard or projector must be caught before the first
         // weight transfer is queued. Missing optional HEAD fields do not erase the API pins.
@@ -1447,6 +1450,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
         _planDownloadJobs[planKey] = started.Select(status => status.Id).ToArray();
         return started;
+    }
+
+    internal static void RequirePlanStorageBudget(AiStorageBudgetStatus budget, long additionalBytes,
+        bool exactGuidedText, string? revision)
+    {
+        if (budget.WithinBudget) return;
+        string message = "Downloading this model (" + AiStorageBudget.FormatBytes(additionalBytes)
+            + ") would exceed the 700 GB AI storage budget (currently using "
+            + AiStorageBudget.FormatBytes(budget.UsedBytes) + "). Free up space or choose a smaller model.";
+        if (exactGuidedText && ModelRevisionIdentity.Normalize(revision) == revision && revision is not null)
+            throw new GuidedTextWeightsQuotaExceededException(revision, message);
+        throw new InvalidOperationException(message);
     }
 
     internal static async Task<(AiStorageBudgetStatus Budget, long AdditionalBytes)> ReadGuidedPlanQuotaAsync(

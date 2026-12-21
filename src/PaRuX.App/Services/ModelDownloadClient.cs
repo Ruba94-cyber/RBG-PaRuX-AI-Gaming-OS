@@ -129,7 +129,7 @@ namespace PaRuX.Services
                 throw new LocalAiException("An exact text-weight plan is required.");
             GuidedTextWeightsDownloadReceipt receipt = await SendManualGgufAsync<GuidedTextWeightsDownloadReceipt>(
                 peer, HttpMethod.Post, "/api/v1/models/download-plan/start-publisher-pinned-text-weights",
-                request, ct, requireWholeReply: true).ConfigureAwait(false);
+                request, ct, requireWholeReply: true, guidedQuotaRevision: revision).ConfigureAwait(false);
             if (!receipt.TextWeightsOnly || receipt.Revision != revision
                 || !ModelHubSplitSetPresentation.MatchesPinnedJobs(receipt.Jobs, revision, pins))
                 throw new LocalAiException("Core did not confirm the admitted text-weight request.");
@@ -145,15 +145,25 @@ namespace PaRuX.Services
 
         private static async Task<T> SendManualGgufAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
             string path, object? body, CancellationToken ct, int maximumResponseBytes = 512 * 1024,
-            bool requireWholeReply = false) where T : class
+            bool requireWholeReply = false, string? guidedQuotaRevision = null) where T : class
         {
             RequireReviewedRecommendationCore(peer, ct);
             using HttpClient client = CreateRecommendationPeerClient(peer, TimeSpan.FromSeconds(30), maximumResponseBytes);
             using var request = new HttpRequestMessage(method, new Uri(peer.Endpoint, path));
             if (body is not null) request.Content = JsonContent.Create(body);
             request.Headers.Add("X-PaRuX-Token", peer.OwnerToken);
+            Guid admissionId = guidedQuotaRevision is null ? Guid.Empty : Guid.NewGuid();
+            if (admissionId != Guid.Empty)
+                request.Headers.Add(GuidedTextWeightsQuotaRefusal.HeaderName, admissionId.ToString("N"));
             // No reconnect or alternate route. The response is both byte-bounded and bound to the reviewed process.
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            if (guidedQuotaRevision is not null && response.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity)
+            {
+                bool exactRefusal = await CandidateManualChatReview.ReadGuidedQuotaRefusalAsync(response, guidedQuotaRevision, admissionId, ct)
+                    .ConfigureAwait(false);
+                RequireReviewedRecommendationCore(peer, ct);
+                if (exactRefusal) throw new GuidedTextWeightsQuotaRefusedException();
+            }
             if (!response.IsSuccessStatusCode)
                 throw new LocalAiException("Core did not confirm the exact GGUF request (HTTP " + (int)response.StatusCode + ").");
             T? value = requireWholeReply

@@ -64,6 +64,7 @@ namespace PaRuX.Views
             AutoSetupDetailText.Text = italian && snapshot.State.Phase == AutoSetupPhase.NoModelFits
                 ? snapshot.State.Message switch
                 {
+                    GuidedTextWeightsQuotaRefusedException.English => GuidedTextWeightsQuotaRefusedException.Italian,
                     OnboardingAutoSetupService.DiscoveryEvidenceUnavailableMessage =>
                         "Nessun modello pubblico è idoneo con i metadati attuali. Nessun download tentato. Aggiorna i metadati o scegli un modello nel Model Hub.",
                     OnboardingAutoSetupService.DiscoveryPinUnsupportedMessage =>
@@ -416,10 +417,22 @@ namespace PaRuX.Views
                                 LicenseEvidence = evidence
                             };
                             ModelDownloadClient client = ModelDownloadClient.Current;
-                            IReadOnlyList<ModelDownloadStatus> started = expectedPublisherFiles is not null
-                                ? await client.StartReviewedTextWeightsPlanAsync(RequireTextWeightsReview(plan), request, ct)
-                                : peer is null ? await client.StartDownloadPlanAsync(request, ct)
-                                    : await client.StartReviewedOnboardingPlanAsync(peer, request, ct);
+                            IReadOnlyList<ModelDownloadStatus> started;
+                            try
+                            {
+                                started = expectedPublisherFiles is not null
+                                    ? await client.StartReviewedTextWeightsPlanAsync(RequireTextWeightsReview(plan), request, ct)
+                                    : peer is null ? await client.StartDownloadPlanAsync(request, ct)
+                                        : await client.StartReviewedOnboardingPlanAsync(peer, request, ct);
+                            }
+                            catch (GuidedTextWeightsQuotaRefusedException)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                if (_reviewedTextWeights is not { } current || !ReferenceEquals(current.Plan, plan)
+                                    || current.Peer != peer || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                                    throw new System.IO.InvalidDataException("The guided quota result no longer matches this review.");
+                                throw;
+                            }
                             AdmittedDownloadOwner = peer is null ? null : OwnerOf(peer);
                             ids.AddRange(started.Select(s => s.Id));
                         }, guidedTextWeights: expectedPublisherFiles);

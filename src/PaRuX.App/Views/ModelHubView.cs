@@ -6181,12 +6181,17 @@ namespace PaRuX.Views
                                 manualCore!, startRequest, CancellationToken.None)).Count;
                             RequireVisibleManualReview();
                         }
+                        catch (GuidedTextWeightsQuotaRefusedException)
+                        {
+                            try { _ = ReadReviewedRecommendationPins(); }
+                            catch (InvalidOperationException) { throw UnconfirmedTextWeights(); }
+                            throw new InvalidOperationException(T(GuidedTextWeightsQuotaRefusedException.English,
+                                GuidedTextWeightsQuotaRefusedException.Italian));
+                        }
                         catch (Exception ex) when (ex is HttpRequestException or LocalAiException or OperationCanceledException
                             or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException)
                         {
-                            throw new InvalidOperationException(T(
-                                "The text-weight request could not be confirmed. Check Downloads before trying again.",
-                                "La richiesta dei pesi testuali non è stata confermata. Controlla i download prima di riprovare."));
+                            throw UnconfirmedTextWeights();
                         }
                     }
                     else if (exact is null)
@@ -6233,6 +6238,10 @@ namespace PaRuX.Views
                     || manualCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() != manualCore)
                     throw ManualReviewUnavailable();
             }
+
+            InvalidOperationException UnconfirmedTextWeights() => new(T(
+                "The text-weight request could not be confirmed. Check Downloads before trying again.",
+                "La richiesta dei pesi testuali non è stata confermata. Controlla i download prima di riprovare."));
 
             InvalidOperationException ManualReviewUnavailable() => new(T(
                 "Core could not prepare the exact review from public publisher metadata. Refresh and review again. No download was requested.",

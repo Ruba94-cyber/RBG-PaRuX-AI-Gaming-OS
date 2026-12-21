@@ -67,12 +67,12 @@ internal static class CandidateManualChatReview
         ReadWholeReviewedReplyAsync<T>(response, maximumBytes, "Core did not confirm the reviewed Chat selection intent.", ct);
 
     internal static async Task<T> ReadWholeReviewedReplyAsync<T>(HttpResponseMessage response, int maximumBytes,
-        string message, CancellationToken ct) where T : class
+        string message, CancellationToken ct, HttpStatusCode expectedStatus = HttpStatusCode.OK) where T : class
     {
         InvalidDataException Unconfirmed() => new(message);
         ct.ThrowIfCancellationRequested();
         HttpContent content = response.Content;
-        if (response.StatusCode != HttpStatusCode.OK
+        if (response.StatusCode != expectedStatus
             || response.Headers.NonValidated.Contains("Content-Range")
             || response.Headers.NonValidated.Contains("Content-Length")
             || content.Headers.NonValidated.Contains("Content-Range")
@@ -98,6 +98,18 @@ internal static class CandidateManualChatReview
         T result = JsonSerializer.Deserialize<T>(bytes.AsSpan(0, actual), IntentWire) ?? throw Unconfirmed();
         ct.ThrowIfCancellationRequested();
         return result;
+    }
+
+    internal static async Task<bool> ReadGuidedQuotaRefusalAsync(HttpResponseMessage response, string revision,
+        Guid requestId, CancellationToken ct)
+    {
+        GuidedTextWeightsQuotaRefusal refusal =
+            await ReadWholeReviewedReplyAsync<GuidedTextWeightsQuotaRefusal>(
+                response, 512, "Core did not return a whole guided quota refusal.", ct,
+                System.Net.HttpStatusCode.UnprocessableEntity).ConfigureAwait(false);
+        return requestId != Guid.Empty && refusal.RequestId == requestId
+            && ModelRevisionIdentity.Normalize(revision) == revision && refusal.Revision == revision
+            && refusal.Code == GuidedTextWeightsQuotaRefusal.QuotaExceeded;
     }
 
     internal const int MaximumFileCheckResponseBytes = 128;

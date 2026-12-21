@@ -3988,7 +3988,14 @@ foreach ((string route, bool requirePublisherPins, bool textWeightsOnly) in new[
     RouteHandlerBuilder startPlan = app.MapPost(route, async (ModelDownloadPlanRequest request,
         ModelDownloadService models, InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
     {
-        if (textWeightsOnly) context.Response.Headers.CacheControl = "no-store";
+        Guid guidedRequestId = Guid.Empty;
+        if (textWeightsOnly)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (context.Request.Headers.TryGetValue(GuidedTextWeightsQuotaRefusal.HeaderName, out var ids)
+                && (ids.Count != 1 || !Guid.TryParseExact(ids[0], "N", out guidedRequestId) || guidedRequestId == Guid.Empty))
+                return Results.BadRequest();
+        }
         if (request.ManualReviewId is not null)
             return Results.BadRequest(new { error = "Use the exact reviewed GGUF start route for this review." });
         RuntimeDependencyInternetAdmission? transferInternet = requirePublisherPins
@@ -4009,6 +4016,15 @@ foreach ((string route, bool requirePublisherPins, bool textWeightsOnly) in new[
             if (textWeightsOnly)
                 return Results.Ok(new GuidedTextWeightsDownloadReceipt(true, ModelRevisionIdentity.Normalize(request.Revision)!, jobs));
             return Results.Ok(jobs);
+        }
+        catch (GuidedTextWeightsQuotaExceededException refusal) when (textWeightsOnly && guidedRequestId != Guid.Empty)
+        {
+            if (ct.IsCancellationRequested || transferInternet?.IsCurrent != true
+                || refusal.Revision != ModelRevisionIdentity.Normalize(request.Revision))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Json(new GuidedTextWeightsQuotaRefusal(
+                GuidedTextWeightsQuotaRefusal.QuotaExceeded, refusal.Revision, guidedRequestId),
+                statusCode: StatusCodes.Status422UnprocessableEntity);
         }
         catch (OperationCanceledException) when (transferInternet?.IsCurrent == false && !ct.IsCancellationRequested)
         { return Results.StatusCode(StatusCodes.Status403Forbidden); }
