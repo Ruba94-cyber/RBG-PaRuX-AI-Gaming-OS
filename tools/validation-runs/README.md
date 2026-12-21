@@ -368,6 +368,22 @@ A zero with confirmed outbound visibility is reported only as
 `NONE_DETECTED_IN_SCOPED_WINDOW` and never as an isolation pass. Keep all raw
 material private; do not include addresses, hosts, ports, PIDs, or payloads.
 
+### Dedicated AMD or Intel adapter memory
+
+On the authorized native Windows AMD64 host, select only the installed
+discrete vendor and do not run a second heavy suite in parallel:
+
+```powershell
+pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -DedicatedGpuMemory AMD
+```
+
+Use `Intel` for the corresponding Intel lane. The passing TRX must carry
+two contemporaneous, redacted observations in the exact selected test result.
+A passing method name or counters alone, missing/contradictory samples or a
+different vendor do not certify the check. This checks dedicated DXGI/PDH
+memory only: not UMA, runtime residency, game performance, release readiness
+or NVIDIA. Keep raw TRX local.
+
 ### One 50,000-file indexing benchmark
 
 From a clean native Windows x64 checkout, run one cohort at a time:

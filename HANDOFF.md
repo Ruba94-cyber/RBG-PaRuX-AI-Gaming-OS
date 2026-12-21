@@ -1,3 +1,9 @@
+## 2026-12-21 — Require the captured native dedicated memory sample rows
+
+The Windows AMD/Intel acceptance report now needs the exact passed no-skip result and both existing emitted sample rows from one bounded TRX read that also supplies the report digest. It rejects missing or ambiguous rows and inconsistent times, capacities or use, retaining valid zero. No probe, test producer or runtime telemetry was changed. Replayed 55 actual PowerShell reader cases and the existing throttled runner proof fixtures. Native Windows DXGI/PDH, AMD, Intel, eGPU and memory measurements: NOT RUN.
+
+Integration parent b7c287d9.
+
 ## 2026-12-21 — Inspect the exact previous and candidate MSI pair before installation tests
 
 The existing Windows MSI harness now offers a separate pinned read-only pair inspection. It rejects mixed installer or repair options, requires exact independent file lengths and digests on two distinct materialized local files, and holds both inputs while checking known metadata. Windows may reuse the existing read-only Property-table reader; portable pins-only does not infer a Windows upgrade decision. Replayed 18 new portable CLI and inert property checks plus existing install and repair evidence guards. Native Property-table read, installation, repair, UAC, signing and deployment: NOT RUN.
