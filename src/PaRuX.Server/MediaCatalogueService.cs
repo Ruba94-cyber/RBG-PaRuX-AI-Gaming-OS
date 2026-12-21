@@ -109,6 +109,7 @@ internal static class MediaCatalogueView
                     BundledVideoGraphAcceptsStartImage = BundledVideoGraphAcceptsStartImage(cap.Id, v.Family.RegistryFamily,
                         cap.Id == "video.generate" && v.Family.IsSupported && !unsupportedGguf && (disc is null
                             || MediaDiscoveryPolicy.LiveExecutionBlock(v.Variant.Path ?? v.Variant.FileName, v.Variant.Precision) is null)),
+                    WorkflowRequirements = MediaBundledWorkflowRequirements.Capture(v.Family, v.Variant, offerCurrent, downloadUrl),
                     Installed = v.Installed, Downloadable = downloadable,
                     IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),

@@ -238,8 +238,7 @@ internal static class MediaDiscoveryLive
         IsCurrentDiscovery(status.LastSuccess, status.Error, nowUtc);
 
     internal static bool IsCurrentDiscovery(DateTime? lastSuccess, string? error, DateTime nowUtc) =>
-        error is null && ObservedAtOrBefore(lastSuccess, nowUtc) is { } last
-        && nowUtc - last <= TimeSpan.FromHours(24);
+        error is null && MediaCatalogueObservation.IsCurrent(lastSuccess, nowUtc);
 
     private static DateTime? ObservedAtOrBefore(DateTime? observed, DateTime nowUtc) =>
         nowUtc.Kind == DateTimeKind.Utc && observed is { Kind: DateTimeKind.Utc } date

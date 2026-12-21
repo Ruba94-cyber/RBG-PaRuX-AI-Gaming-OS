@@ -25,6 +25,22 @@ public sealed class MediaCatalogueCapabilityDto
     public List<MediaCatalogueEntryDto> Entries { get; set; } = new();
 }
 
+public sealed record MediaWorkflowCompanionRequirement(string Role, string FileName, long? ListedBytes);
+
+public sealed record MediaWorkflowRequirements(string VariantId, string FamilyId, string CapabilityId, string Repository,
+    string PublisherPath, string FileName, string Revision, long SizeBytes, string Sha256, string License,
+    DateTime PublisherObservedUtc, string Input, string Output, IReadOnlyList<MediaWorkflowCompanionRequirement> Companions);
+
+/// <summary>Time-only half of discovery freshness. Does not certify a successful refresh or network access.</summary>
+public static class MediaCatalogueObservation
+{
+    private static readonly TimeSpan Window = TimeSpan.FromHours(24);
+
+    public static bool IsCurrent(DateTime? observed, DateTime nowUtc) =>
+        nowUtc.Kind == DateTimeKind.Utc && observed is { Kind: DateTimeKind.Utc } date
+        && date != default && date <= nowUtc && nowUtc - date <= Window;
+}
+
 public sealed class MediaCatalogueEntryDto
 {
     public string VariantId { get; set; } = string.Empty;
@@ -60,6 +76,9 @@ public sealed class MediaCatalogueEntryDto
     /// Null when unavailable, blocked or not a supported video family.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? BundledVideoGraphAcceptsStartImage { get; set; }
+    /// <summary>Embedded graph prerequisites for this exact public listing, not local runtime or installation evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MediaWorkflowRequirements? WorkflowRequirements { get; set; }
     public bool Installed { get; set; }
     public bool Downloadable { get; set; }
     public bool IsRecommended { get; set; }

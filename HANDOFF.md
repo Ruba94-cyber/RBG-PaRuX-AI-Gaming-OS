@@ -1,3 +1,9 @@
+## 2026-12-21 — Review exact bundled Media requirements before download
+
+An exact current Standard publisher listing can preview the verified embedded task graph requirements and declared companion roles from its existing bounded snapshot. The bundled graph must actually connect the admitted inputs and loaders to its output, with no cycle or unsupported variant. Read-only card review joins the immutable candidate and inclusive 24-hour snapshot age without starting Core, transfer, installs or reading local weights. Declared sizes are not download totals or proof of readiness. Replayed 117 source-linked embedded graph and inert view cases, including all 70 exact inherited cases. Native Windows, live publisher, weights, renderer and GPU: NOT RUN.
+
+Integration parent e1faec4f.
+
 ## 2026-12-21 — Check the app-local runtime roster before Corporate clean-machine acceptance
 
 The strict fresh archive check now validates the same seven app-local CRT files that the existing producer stages beside Desktop, Core, bundled CPU and canonical Vulkan runtimes. Required canonical members must have nonempty matched content and the same per-name digest. Identity-only historical checks remain unchanged. Replayed 93 actual PowerShell and inert ZIP cases and 25 producer guards with no real runtime load. Native clean Windows first boot, dependency ABI, signatures and release: NOT RUN.

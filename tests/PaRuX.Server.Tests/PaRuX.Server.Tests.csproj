@@ -306,6 +306,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ModelLicenseConsentPolicy.cs" Link="ModelHub\ModelLicenseConsentPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubSimpleModePresenter.cs" Link="ModelHub\ModelHubSimpleModePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaHubPresenter.cs" Link="ModelHub\MediaHubPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\MediaBundledWorkflowReview.cs" Link="ModelHub\MediaBundledWorkflowReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelSuggestionPresenter.cs" Link="ModelHub\ModelSuggestionPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ReviewedCandidateCardTransfer.cs" Link="ModelHub\ReviewedCandidateCardTransfer.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelSuggestionLanePresenter.cs" Link="ModelHub\ModelSuggestionLanePresenter.cs" />

@@ -506,7 +506,7 @@ internal static class MediaSetupPlanner
     private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value) =>
         FitsGuidedSetup(value) && HasGuidedDiscoveryMetadata(value.Family, value.Variant);
 
-    private static bool HasGuidedDiscoveryMetadata(MediaCatalogueFamily catalogueFamily, MediaCatalogueVariant v) =>
+    internal static bool HasGuidedDiscoveryMetadata(MediaCatalogueFamily catalogueFamily, MediaCatalogueVariant v) =>
         v.IsDiscovered && v.Lane == "standard" && catalogueFamily.AutoSelect
             && v.ListingVerified && !v.Bundled && v.SizeBasis == "exact_listing"
             && v.SizeBytes is >= MediaDiscoveryPolicy.MinFileBytes and <= MediaDiscoveryPolicy.MaxFileBytes

@@ -355,6 +355,8 @@ namespace PaRuX.Views
                 panel.Children.Add(details);
             }
 
+            AddBundledWorkflowRequirementsReview(panel, card, OwnsListing);
+
             MediaSelectionModel selection = MediaSelectionPresenter.ForCard(card.Entry, current);
             if (selection.ShowUse)
             {
