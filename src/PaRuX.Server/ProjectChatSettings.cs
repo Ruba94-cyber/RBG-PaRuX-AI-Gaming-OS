@@ -68,13 +68,27 @@ public sealed class ProjectChatSettingsStore
         var pins = new List<PinnedDocumentRef>();
         foreach (PinnedDocumentRef pin in s.PinnedDocuments ?? new())
         {
-            string name = (pin.Name ?? string.Empty).Trim();
+            string rawName = pin.Name ?? string.Empty;
+            string name = rawName.Trim();
             string source = (pin.SourceId ?? string.Empty).Trim();
-            if (name.Length is 0 or > 260 || name.Any(char.IsControl) || name.IndexOfAny(new[] { '/', '\\' }) >= 0)
-                throw new InvalidDataException("A pinned document needs a plain file name.");
             if (source.Length is 0 or > 200 || source.Any(char.IsControl))
                 throw new InvalidDataException("A pinned document needs its source id.");
-            if (pins.Any(p => p.SourceId == source && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+            bool exact = WorkspaceIndexedPinIdentity.TryRead(rawName, out _, out _);
+            if (exact)
+            {
+                if (!WorkspaceIndexedPinIdentity.IsPlainName(pin.ExactDisplayName) || pin.SourceId != source)
+                    throw new InvalidDataException("An exact indexed copy needs its reviewed display name and source.");
+                if (pins.Any(p => p.SourceId == source && p.Name == rawName)) continue;
+                pins.Add(new() { Name = rawName, SourceId = source, ExactDisplayName = pin.ExactDisplayName });
+                continue;
+            }
+
+            // An exact-only field or a malformed token cannot degrade to a
+            // different named file. Preserve existing legacy validation.
+            if (pin.ExactDisplayName is not null || !WorkspaceIndexedPinIdentity.IsPlainName(name))
+                throw new InvalidDataException("A pinned document needs a plain file name or an exact indexed copy.");
+            if (pins.Any(p => p.SourceId == source && p.ExactDisplayName is null
+                && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
             pins.Add(new PinnedDocumentRef { Name = name, SourceId = source });
         }
         if (pins.Count > DocumentPinPolicy.MaxPins)
@@ -120,6 +134,8 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
 
     public PinCandidate Resolve(PinnedDocumentRef pin)
     {
+        if (RequestsExactPin(pin))
+            return ReadReviewedBatch(resolve => resolve(pin), requiresExactProjection: true) ?? Unconfirmed(pin);
         try
         {
             return _knowledge.WithPinnedDocumentSource(pin.SourceId,
@@ -131,11 +147,18 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
         }
     }
 
-    internal T? ReadReviewedBatch<T>(Func<Func<PinnedDocumentRef, PinCandidate>, T> read) where T : class
+    internal T? ReadReviewedBatch<T>(Func<Func<PinnedDocumentRef, PinCandidate>, T> read,
+        bool requiresExactProjection) where T : class
     {
         try
         {
-            return _knowledge.WithPinnedDocumentBatch((isEnabledSource, isCurrent) =>
+            return _knowledge.WithPinnedDocumentBatch((registered, registryIsCurrent) =>
+                requiresExactProjection
+                    ? _knowledge.Index.WithExactWorkspacePinRead(indexIsCurrent =>
+                        ReadRegistered(registered, () => registryIsCurrent() && indexIsCurrent()))
+                    : ReadRegistered(registered, registryIsCurrent));
+
+            T? ReadRegistered(IReadOnlyDictionary<string, WorkspacePinRegistration> registered, Func<bool> isCurrent)
             {
                 bool retired = false;
 
@@ -144,19 +167,21 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
                     if (retired || !isCurrent())
                     {
                         retired = true;
-                        return new(pin.Name, null, false);
+                        return Unconfirmed(pin);
                     }
-                    var exact = Resolve(_knowledge.Index, pin, isEnabledSource);
+                    var exact = RequestsExactPin(pin)
+                        ? ResolveExact(pin, registered)
+                        : Resolve(_knowledge.Index, pin, registered.ContainsKey);
                     if (isCurrent()) return exact;
                     retired = true;
-                    return new(pin.Name, null, false);
+                    return Unconfirmed(pin);
                 }
 
                 T result = read(ReadPin);
                 // The caller shapes and bounds the complete pin result inside
                 // this read. No accepted earlier pin outlives a retired registry.
                 return !retired && isCurrent() ? result : null;
-            });
+            }
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
         {
@@ -164,11 +189,31 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
         }
     }
 
+    internal static bool RequestsExactPin(PinnedDocumentRef pin) =>
+        pin.ExactDisplayName is not null || !WorkspaceIndexedPinIdentity.IsPlainName(pin.Name);
+
+    internal static PinCandidate Unconfirmed(PinnedDocumentRef pin) =>
+        new(WorkspaceIndexedPinIdentity.DisplayName(pin), null, false) { ScopeUnconfirmed = true };
+
+    private PinCandidate ResolveExact(PinnedDocumentRef pin, IReadOnlyDictionary<string, WorkspacePinRegistration> registered)
+    {
+        string display = WorkspaceIndexedPinIdentity.DisplayName(pin);
+        if (!registered.TryGetValue(pin.SourceId, out var source))
+            return new(display, null, false) { ExactPinRetired = true };
+        var passages = _knowledge.Index.ReadExactWorkspacePin(source, pin, out bool previous,
+            out bool clipped, out bool conflicting);
+        if (passages is null)
+            return new(display, null, false)
+            { PreviousIndexedVersion = previous, ConflictingIndex = conflicting, ExactPinRetired = !previous && !conflicting };
+        return new(display, string.Join("\n\n", passages.Select(p => p.Text)), true) { IndexedPrefixClipped = clipped };
+    }
+
     internal static PinCandidate Resolve(KnowledgeIndex index, PinnedDocumentRef pin, Func<string, bool> isEnabledSource)
     {
         try
         {
             // Persisting a pin does not override the registry's retrieval scope.
+            if (RequestsExactPin(pin)) return new(WorkspaceIndexedPinIdentity.DisplayName(pin), null, false) { ExactPinRetired = true };
             if (!isEnabledSource(pin.SourceId)) return new PinCandidate(pin.Name, null, false);
             var passages = index.ReadPinnedPassages(pin.SourceId, pin.Name,
                 out bool ambiguous, out bool previous, out bool clipped, out bool conflicting);
@@ -193,9 +238,13 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
     public IReadOnlyList<PinnableDocumentDto> Search(string query)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 200) return Array.Empty<PinnableDocumentDto>();
-        return _knowledge.Index.FindFiles(query, _knowledge.EnabledSourceIds(), 20)
-            .Select(f => new PinnableDocumentDto { Name = f.Name, SourceId = f.SourceId, SizeBytes = f.Size })
-            .ToList();
+        return _knowledge.WithPinnedDocumentBatch<IReadOnlyList<PinnableDocumentDto>>((registered, isCurrent) =>
+        {
+            if (!isCurrent()) return null;
+            var files = _knowledge.Index.FindFiles(query, registered.Keys.ToArray(), 20);
+            if (!isCurrent()) return null;
+            return _knowledge.Index.DescribeWorkspacePinCopies(files, registered);
+        }) ?? Array.Empty<PinnableDocumentDto>();
     }
 }
 
@@ -213,9 +262,11 @@ public static class ProjectChatContext
             settings.SystemPromptTemplate, new PromptVariableContext(workspaceName, now, language));
 
         if (settings.PinnedDocuments.Count > 0 && documents is KnowledgePinnedDocumentSource reviewed)
-            return reviewed.ReadReviewedBatch(Build)
-                ?? Build(pin => new PinCandidate(pin.Name, null, false) { ScopeUnconfirmed = true });
-        return Build(pin => documents?.Resolve(pin) ?? new PinCandidate(pin.Name, null, false));
+            return reviewed.ReadReviewedBatch(Build, settings.PinnedDocuments
+                    .Take(DocumentPinPolicy.MaxPins).Any(KnowledgePinnedDocumentSource.RequestsExactPin))
+                ?? Build(KnowledgePinnedDocumentSource.Unconfirmed);
+        return Build(pin => documents?.Resolve(pin) ?? new PinCandidate(
+            WorkspaceIndexedPinIdentity.DisplayName(pin), null, false));
 
         Result Build(Func<PinnedDocumentRef, PinCandidate> resolve)
         {
@@ -257,6 +308,17 @@ public static class ProjectChatContext
         }
     }
 
+    // Existing paired/browser/tunnel readers keep their legacy content. The
+    // exact pin title and opaque value are excluded before any index lookup.
+    internal static ProjectChatSettingsDto WithoutExactPins(ProjectChatSettingsDto settings) => new()
+    {
+        ProjectId = settings.ProjectId,
+        SystemPromptTemplate = settings.SystemPromptTemplate,
+        PinnedDocuments = settings.PinnedDocuments.Where(pin => !KnowledgePinnedDocumentSource.RequestsExactPin(pin)).ToList(),
+        PinBudgetTokens = settings.PinBudgetTokens,
+        UpdatedUtc = settings.UpdatedUtc
+    };
+
     private static string FirstLine(string? goal)
     {
         string g = (goal ?? string.Empty).Trim();
@@ -277,35 +339,52 @@ public static class ProjectChatEndpoints
     public static void MapProjectChatEndpoints(this WebApplication app)
     {
         // The Project context pack the desktop chat resolves before inference (system prompt + pinned documents + project work).
-        app.MapGet("/api/v1/projects/{projectId}/knowledge", (string projectId, string? lang, ProjectKnowledgeService knowledge) =>
+        app.MapGet("/api/v1/projects/{projectId}/knowledge", (
+            string projectId, string? lang, ProjectKnowledgeService knowledge, HttpContext context) =>
         {
-            try { return Results.Ok(knowledge.Build(projectId, ProjectKnowledgeService.DefaultMaxCharacters, NormalizeLang(lang))); }
+            try
+            {
+                return Results.Ok(knowledge.Build(projectId, ProjectKnowledgeService.DefaultMaxCharacters, NormalizeLang(lang),
+                    includeExactWorkspacePins: CanReadExactPins(context)));
+            }
             catch (InvalidDataException ex) { return Results.NotFound(new { error = ex.Message }); }
         });
 
         app.MapGet("/api/v1/projects/{projectId}/chat-settings", (
-            string projectId, string? lang, ProjectManagerService projects, ProjectChatSettingsStore store, IPinnedDocumentSource docs) =>
+            string projectId, string? lang, ProjectManagerService projects, ProjectChatSettingsStore store,
+            IPinnedDocumentSource docs, HttpContext context) =>
         {
             ProjectDto? project = projects.GetProject(projectId);
-            return project == null ? Results.NotFound(new { error = "Project not found." }) : Results.Ok(Respond(project, store.Get(projectId), docs, lang));
+            if (project is null) return Results.NotFound(new { error = "Project not found." });
+            var settings = store.Get(projectId);
+            if (!CanReadExactPins(context)) settings = ProjectChatContext.WithoutExactPins(settings);
+            return Results.Ok(Respond(project, settings, docs, lang));
         }).RequireDesktopOwner();
 
         app.MapPut("/api/v1/projects/{projectId}/chat-settings", (
             string projectId, string? lang, ProjectChatSettingsDto body,
-            ProjectManagerService projects, ProjectChatSettingsStore store, IPinnedDocumentSource docs) =>
+            ProjectManagerService projects, ProjectChatSettingsStore store, IPinnedDocumentSource docs, HttpContext context) =>
         {
             ProjectDto? project = projects.GetProject(projectId);
             if (project == null) return Results.NotFound(new { error = "Project not found." });
+            if (!CanReadExactPins(context)
+                && ((body.PinnedDocuments?.Any(KnowledgePinnedDocumentSource.RequestsExactPin) ?? false)
+                    || store.Get(projectId).PinnedDocuments.Any(KnowledgePinnedDocumentSource.RequestsExactPin)))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             try { return Results.Ok(Respond(project, store.Save(projectId, body), docs, lang)); }
             catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
         }).RequireDesktopOwner();
 
         app.MapGet("/api/v1/projects/{projectId}/chat-settings/documents", (
-            string projectId, string? q, ProjectManagerService projects, IPinnedDocumentSource docs) =>
+            string projectId, string? q, ProjectManagerService projects, IPinnedDocumentSource docs, HttpContext context) =>
             projects.GetProject(projectId) == null
                 ? Results.NotFound(new { error = "Project not found." })
-                : Results.Ok(docs.Search(q ?? string.Empty))).RequireDesktopOwner();
+                : CanReadExactPins(context) ? Results.Ok(docs.Search(q ?? string.Empty))
+                    : Results.Ok(Array.Empty<PinnableDocumentDto>())).RequireDesktopOwner();
     }
+
+    internal static bool CanReadExactPins(HttpContext context) =>
+        !Tunnel.TunnelBoundaryMiddleware.IsTunnel(context) && DesktopOwnerRouteExtensions.IsDesktopOwner(context);
 
     private static ProjectChatSettingsResponse Respond(ProjectDto project, ProjectChatSettingsDto settings, IPinnedDocumentSource docs, string? lang) =>
         new()

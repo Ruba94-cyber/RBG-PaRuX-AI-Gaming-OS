@@ -1,10 +1,45 @@
 namespace PaRuX.Contracts;
 
-/// <summary>An indexed document the owner pinned into a workspace's prompt. Identified by name inside a knowledge source, never by path.</summary>
+/// <summary>An indexed document the owner pinned into a workspace's prompt.</summary>
 public sealed class PinnedDocumentRef
 {
+    // Exact pins only store an opaque non-basename Name. Legacy Core cannot
+    // save it as a named pin or find it in an ordinary basename lookup.
     public string Name { get; set; } = string.Empty;
     public string SourceId { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExactDisplayName { get; set; }
+}
+
+public static class WorkspaceIndexedPinIdentity
+{
+    private const string Prefix = "/@parux-indexed-pin/v1/";
+    public static bool IsPlainName(string? name) =>
+        name is { Length: > 0 and <= 260 } && !name.Any(char.IsControl) && name.IndexOfAny(['/', '\\']) < 0;
+
+    public static string Build(long fileId, string fingerprint) =>
+        Prefix + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + fingerprint;
+
+    public static bool TryRead(string? key, out long fileId, out string? fingerprint)
+    {
+        fileId = 0;
+        fingerprint = null;
+        if (key is null || key.Length > Prefix.Length + 84 || !key.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+        int separator = key.IndexOf('/', Prefix.Length);
+        if (separator <= Prefix.Length || key.Length - separator != 65
+            || !long.TryParse(key.AsSpan(Prefix.Length, separator - Prefix.Length), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long id) || id <= 0
+            || key[Prefix.Length] == '0') return false;
+        string digest = key[(separator + 1)..];
+        if (!digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+        fileId = id;
+        fingerprint = digest;
+        return true;
+    }
+
+    public static string DisplayName(PinnedDocumentRef pin) =>
+        pin.ExactDisplayName is { } display && IsPlainName(display) ? display
+        : IsPlainName(pin.Name) ? pin.Name : "Indexed document";
 }
 
 /// <summary>Per-workspace (Project) chat settings: a system prompt template with safe variables and pinned documents under a token budget.</summary>
@@ -24,7 +59,7 @@ public sealed class PinnedDocumentStatusDto
     public bool Included { get; set; }
     public bool Truncated { get; set; }
     public int Tokens { get; set; }
-    /// <summary>null, "truncated", "over_budget", "not_found", "ambiguous_name", "previous_indexed_version" or "empty".</summary>
+    /// <summary>Null for a complete included pin, otherwise a bounded problem or truncation code.</summary>
     public string? Problem { get; set; }
 }
 
@@ -53,4 +88,8 @@ public sealed class PinnableDocumentDto
     public string Name { get; set; } = string.Empty;
     public string SourceId { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
+    /// <summary>Opaque exact index reference. Never use as a display name.</summary>
+    public string? ExactPinName { get; set; }
+    /// <summary>Bounded owner-only transient picker label; do not persist or inject into prompts.</summary>
+    public string? PickerLabel { get; set; }
 }

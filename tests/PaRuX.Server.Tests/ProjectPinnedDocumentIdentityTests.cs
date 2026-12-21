@@ -451,6 +451,218 @@ UPDATE kn_chunks SET text='Competing retained text.';";
         Assert.Contains("fuori dall’estratto non è stato verificato", DocumentPinPolicy.FormatWarning(plan, true));
     }
 
+    [Theory]
+    [InlineData("stable")]
+    [InlineData("digest-changed")]
+    [InlineData("same-digest-retarget")]
+    [InlineData("deleted")]
+    [InlineData("registration-replaced")]
+    [InlineData("malformed")]
+    [InlineData("downgrade-read")]
+    [InlineData("other-connection-during-read")]
+    [InlineData("other-connection-final-plan")]
+    public void Owner_can_pin_one_exact_duplicate_without_path_leaks_or_stale_name_fallback(string mode)
+    {
+        const string leaf = "manual.md";
+        const string chosenText = "Chosen indexed fixture.";
+        const string otherText = "Different indexed fixture.";
+        using var index = Open();
+        var rag = new RagStore(new EmbeddingService(Path.Combine(_root.FullName, "embedding")),
+            Path.Combine(_root.FullName, "rag"));
+        var source = rag.AddSource(_root.CreateSubdirectory("chosen-root").FullName);
+        var outside = _root.CreateSubdirectory("outside").FullName;
+        Seed(source.Id, Path.Combine(source.FolderPath, "left-side", leaf), leaf, otherText);
+        Seed(source.Id, Path.Combine(source.FolderPath, "right-side", leaf), leaf, chosenText);
+        Seed(source.Id, Path.Combine(outside, leaf), leaf, "Foreign projection must not offer a pin.");
+        using var knowledge = new KnowledgeJobService(rag,
+            new KnowledgeSettingsStore(Path.Combine(_root.FullName, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture"));
+        var docs = new KnowledgePinnedDocumentSource(knowledge);
+
+        Assert.True(docs.Resolve(new() { SourceId = source.Id, Name = leaf }).Ambiguous);
+        var choices = docs.Search(leaf);
+        Assert.Equal(2, choices.Count);
+        Assert.All(choices, row => Assert.Equal(leaf, row.Name));
+        var option = Assert.Single(choices, row => row.PickerLabel == Path.Combine("right-side", leaf));
+        var sibling = Assert.Single(choices, row => row.PickerLabel == Path.Combine("left-side", leaf));
+        Assert.NotEqual(option.ExactPinName, sibling.ExactPinName);
+        Assert.True(WorkspaceIndexedPinIdentity.TryRead(option.ExactPinName, out long key, out _));
+
+        var pin = new PinnedDocumentRef { Name = option.ExactPinName!, SourceId = source.Id, ExactDisplayName = leaf };
+        var settings = ProjectChatSettingsStore.Validate("fixture", new() { PinnedDocuments = [pin] });
+        string json = System.Text.Json.JsonSerializer.Serialize(settings);
+        Assert.DoesNotContain(_root.FullName, json);
+        Assert.DoesNotContain("right-side", json);
+        settings = System.Text.Json.JsonSerializer.Deserialize<ProjectChatSettingsDto>(json)!;
+        Assert.Equal(pin.Name, Assert.Single(settings.PinnedDocuments).Name);
+        Assert.Equal(leaf, Assert.Single(settings.PinnedDocuments).ExactDisplayName);
+
+        if (mode == "digest-changed") Change("UPDATE kn_files SET hash=$hash WHERE id=$id;", key);
+        if (mode == "same-digest-retarget") Change("UPDATE kn_files SET path=$path WHERE id=$id;", key);
+        if (mode == "deleted") Change("DELETE FROM kn_files WHERE id=$id;", key);
+        if (mode == "registration-replaced")
+            rag.ReplaceSources([new RagSourceDto { Id = source.Id, FolderPath = source.FolderPath,
+                AddedUtc = source.AddedUtc.AddSeconds(1), Enabled = true }]);
+        if (mode == "malformed")
+        {
+            Assert.Throws<InvalidDataException>(() => ProjectChatSettingsStore.Validate("fixture",
+                new() { PinnedDocuments = [new() { Name = pin.Name + "x", SourceId = source.Id, ExactDisplayName = leaf }] }));
+            settings.PinnedDocuments[0].Name = pin.Name + "x"; // Corrupt local saved reference cannot use a name fallback.
+        }
+        if (mode == "downgrade-read")
+        {
+            LegacyProjectPinValidator.MustReject(pin.Name, source.Id);
+            // The old production SQLite path compares this literal Name against
+            // basename, with no path/string normalization.
+            Assert.Null(index.ReadPinnedPassages(source.Id, pin.Name, out bool ambiguous));
+            Assert.False(ambiguous);
+            settings.PinnedDocuments[0].ExactDisplayName = null;
+        }
+        int openings = 0, writes = 0;
+        if (mode == "other-connection-during-read")
+            index.ConfigureConnectionForTests = _ =>
+            {
+                if (++openings == 2) { writes++; Change("UPDATE kn_files SET hash=$hash WHERE id=$id;", key); }
+            };
+        int Count(string text)
+        {
+            if (mode == "other-connection-final-plan" && writes++ == 0)
+                Change("UPDATE kn_files SET hash=$hash WHERE id=$id;", key);
+            return text.Length;
+        }
+
+        var composed = ProjectChatContext.Compose(new ProjectDto(), settings, docs, DateTimeOffset.UnixEpoch, "en", Count);
+        Assert.DoesNotContain(_root.FullName, composed.PinnedText);
+        Assert.DoesNotContain("right-side", composed.PinnedText);
+        Assert.DoesNotContain("/@parux-indexed-pin", composed.PinnedText);
+        if (mode == "stable")
+        {
+            Assert.Contains(chosenText, composed.PinnedText);
+            Assert.DoesNotContain(otherText, composed.PinnedText);
+            Assert.True(Assert.Single(composed.Preview.Pins).Included);
+            return;
+        }
+        Assert.Empty(composed.PinnedText);
+        var withheld = Assert.Single(composed.Preview.Pins);
+        Assert.False(withheld.Included);
+        if (mode.StartsWith("other-connection", StringComparison.Ordinal))
+        {
+            Assert.Equal(1, writes);
+            Assert.Equal("pin_scope_unconfirmed", withheld.Problem);
+        }
+        else
+        {
+            Assert.Equal("exact_pin_retired", withheld.Problem);
+            Assert.Contains("select it again", composed.Preview.PinWarning);
+        }
+
+        void Change(string sql, long id)
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Database, Pooling = false }.ToString());
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$hash", new string('B', 64));
+            cmd.Parameters.AddWithValue("$path", Path.Combine(source.FolderPath, "retargeted", leaf));
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+    }
+
+    [Theory]
+    [InlineData("desktop", true)]
+    [InlineData("paired", false)]
+    [InlineData("tunnel", false)]
+    public async Task Existing_workspace_context_route_excludes_exact_pins_before_any_non_owner_index_read(
+        string mode, bool owner)
+    {
+        const string exactLeaf = "exact-owner-leaf.md";
+        const string exactBody = "Exact owner synthetic document.";
+        const string legacyLeaf = "legacy-visible-leaf.md";
+        const string legacyBody = "Ordinary legacy synthetic pin.";
+        using var index = Open();
+        var rag = new RagStore(new EmbeddingService(Path.Combine(_root.FullName, "embedding")),
+            Path.Combine(_root.FullName, "rag"));
+        var source = rag.AddSource(_root.CreateSubdirectory("route-root").FullName);
+        Seed(source.Id, Path.Combine(source.FolderPath, "exact-owner-path", exactLeaf), exactLeaf, exactBody);
+        Seed(source.Id, Path.Combine(source.FolderPath, legacyLeaf), legacyLeaf, legacyBody);
+        using var knowledge = new KnowledgeJobService(rag,
+            new KnowledgeSettingsStore(Path.Combine(_root.FullName, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture"));
+        var docs = new KnowledgePinnedDocumentSource(knowledge);
+        var selected = Assert.Single(docs.Search(exactLeaf));
+        Assert.NotNull(selected.ExactPinName);
+        var store = new ProjectChatSettingsStore(Path.Combine(_root.FullName, "project-settings.json"));
+        var graph = new PaRuX.Server.ContextGraph.ContextGraphStore(_root.FullName);
+        var tasks = new PaRuX.Server.Orchestration.TaskStore(_root.FullName);
+        var artifacts = new PaRuX.Server.ArtifactWorkspace.ArtifactStore(_root.FullName);
+        var manager = new PaRuX.Server.ProjectManager.ProjectManagerService(new FakeLocalCompletionClient(), tasks, graph);
+        var project = graph.CreateEntity(new CreateContextEntityRequest
+        {
+            EntityType = "project", Name = "Reviewed fixture", Source = "project-manager",
+            MetadataJson = """{"schemaVersion":1,"goal":"Reviewed fixture"}"""
+        });
+        store.Save(project.Id, new()
+        {
+            SystemPromptTemplate = "Preserved legacy template.",
+            PinnedDocuments = [
+                new() { Name = selected.ExactPinName!, ExactDisplayName = exactLeaf, SourceId = source.Id },
+                new() { Name = legacyLeaf, SourceId = source.Id }
+            ]
+        });
+        var projectKnowledge = new ProjectKnowledgeService(manager, graph, tasks, artifacts, store, docs);
+        var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder();
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(builder.Services, projectKnowledge);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(builder.Services, manager);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(builder.Services, store);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<IPinnedDocumentSource>(builder.Services, docs);
+        await using var app = builder.Build();
+        ProjectChatEndpoints.MapProjectChatEndpoints(app);
+        var routeBuilder = (Microsoft.AspNetCore.Routing.IEndpointRouteBuilder)app;
+        var endpoint = Assert.Single(routeBuilder.DataSources.SelectMany(s => s.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>(),
+            e => e.RoutePattern.RawText == "/api/v1/projects/{projectId}/knowledge");
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = app.Services };
+        context.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
+        context.Request.Method = "GET";
+        context.Request.RouteValues["projectId"] = project.Id;
+        if (mode is "desktop" or "tunnel") context.Items["PaRuXOwner"] = "desktop";
+        if (mode == "tunnel") context.Items["PaRuXViaTunnel"] = true;
+        await using var body = new MemoryStream();
+        context.Response.Body = body;
+        int reads = 0;
+        index.ConfigureConnectionForTests = _ => reads++;
+
+        await endpoint.RequestDelegate!(context);
+        string json = System.Text.Encoding.UTF8.GetString(body.ToArray());
+
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Contains("Preserved legacy template.", json);
+        Assert.Contains(legacyBody, json);
+        Assert.DoesNotContain("exact-owner-path", json);
+        Assert.DoesNotContain("/@parux-indexed-pin", json);
+        Assert.Equal(owner, json.Contains(exactBody, StringComparison.Ordinal));
+        Assert.Equal(owner, json.Contains(exactLeaf, StringComparison.Ordinal));
+        Assert.Equal(owner ? 3 : 1, reads);
+    }
+
+    private static class LegacyProjectPinValidator
+    {
+        internal static void MustReject(string name, string source)
+        {
+            // Frozen downgrade validator of the name-only settings format.
+            // The slash-bearing opaque reference is not a valid basename.
+            string legacy = (name ?? string.Empty).Trim();
+            if (legacy.Length is 0 or > 260 || legacy.Any(char.IsControl) || legacy.IndexOfAny(new[] { '/', '\\' }) >= 0)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(source));
+                return;
+            }
+            Assert.Fail("Legacy validation accepted the exact token as a basename.");
+        }
+    }
+
     private void SetProducerLimit(string source, int? declared)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());

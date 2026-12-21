@@ -3,6 +3,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
+internal sealed record WorkspacePinRegistration(string Id, string Folder, string AddedUtc);
+
 public sealed partial class RagStore
 {
     // The production Core uses a singleton RagStore. Update only on committed source
@@ -13,9 +15,9 @@ public sealed partial class RagStore
     internal T? WithEnabledDocumentSources<T>(Func<IReadOnlyList<string>, T> search, CancellationToken ct) where T : class
         => WithEnabledRegistrations(rows => search(rows.Select(source => source.Id).ToArray()), ct);
 
-    internal T? WithEnabledDocumentPinBatch<T>(Func<IReadOnlyList<string>, Func<bool>, T?> read, CancellationToken ct)
-        where T : class => WithEnabledRegistrations(
-            (rows, isCurrent) => read(rows.Select(source => source.Id).ToArray(), isCurrent), ct);
+    internal T? WithEnabledDocumentPinBatch<T>(Func<IReadOnlyList<WorkspacePinRegistration>, Func<bool>, T?> read, CancellationToken ct)
+        where T : class => WithEnabledRegistrations((rows, isCurrent) => read(rows.Select(
+            source => new WorkspacePinRegistration(source.Id, source.Folder, source.AddedUtc)).ToArray(), isCurrent), ct);
 
     internal IReadOnlyList<Knowledge.KnowledgeHit>? WithEnabledDocumentSearch(
         Func<IReadOnlyList<string>, IReadOnlyList<Knowledge.KnowledgeHit>> search, CancellationToken ct, IReadOnlySet<string>? selected = null)

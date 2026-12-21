@@ -63,12 +63,13 @@ namespace PaRuX.Views
                 pinsPanel.Children.Clear();
                 foreach (PinnedDocumentRef pin in settings.PinnedDocuments.ToList())
                 {
+                    string displayName = WorkspaceIndexedPinIdentity.DisplayName(pin);
                     var row = new Grid { ColumnSpacing = 8 };
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    row.Children.Add(new TextBlock { Text = pin.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                    row.Children.Add(new TextBlock { Text = displayName, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                     var remove = new Button { Content = T("Unpin", "Rimuovi") };
-                    AutomationProperties.SetName(remove, T("Unpin ", "Rimuovi ") + pin.Name);
+                    AutomationProperties.SetName(remove, T("Unpin ", "Rimuovi ") + displayName);
                     remove.Click += (_, _) => { settings.PinnedDocuments.Remove(pin); RenderPins(); };
                     Grid.SetColumn(remove, 1); row.Children.Add(remove);
                     pinsPanel.Children.Add(row);
@@ -97,28 +98,51 @@ namespace PaRuX.Views
             }
             ShowPreview(loaded.Preview);
 
+            bool pickerOpen = true;
+            int searchGeneration = 0;
+            search.TextChanged += (_, _) => { searchGeneration++; results.Children.Clear(); };
             findButton.Click += async (_, _) =>
             {
+                int observed = ++searchGeneration;
+                string requested = search.Text;
+                bool Current() => pickerOpen && searchGeneration == observed && search.Text == requested;
                 results.Children.Clear();
                 try
                 {
-                    List<PinnableDocumentDto> found = await ProjectKnowledgeClient.Current.SearchPinnableDocumentsAsync(project.Id, search.Text, CancellationToken.None);
-                    if (found.Count == 0) results.Children.Add(new TextBlock { Text = T("No indexed document matches.", "Nessun documento indicizzato corrisponde."), Opacity = 0.7 });
+                    List<PinnableDocumentDto> found = await ProjectKnowledgeClient.Current.SearchPinnableDocumentsAsync(
+                        project.Id, requested, CancellationToken.None);
+                    if (!Current()) return;
                     foreach (PinnableDocumentDto doc in found)
                     {
-                        var pinButton = new Button { Content = T("Pin ", "Fissa ") + doc.Name, HorizontalAlignment = HorizontalAlignment.Left };
-                        pinButton.IsEnabled = settings.PinnedDocuments.Count < DocumentPinPolicy.MaxPins
-                            && !settings.PinnedDocuments.Any(p => p.SourceId == doc.SourceId && p.Name.Equals(doc.Name, StringComparison.OrdinalIgnoreCase));
+                        if (CaptureExactWorkspacePinPick(doc) is not { } exact) continue;
+                        var pinButton = new Button
+                        {
+                            Content = T("Pin this indexed copy: ", "Fissa questa copia indicizzata: ") + doc.PickerLabel,
+                            HorizontalAlignment = HorizontalAlignment.Left
+                        };
+                        bool CanAdd() => settings.PinnedDocuments.Count < DocumentPinPolicy.MaxPins
+                            && !settings.PinnedDocuments.Any(pin => pin.SourceId == exact.SourceId && pin.Name == exact.Name);
+                        pinButton.IsEnabled = CanAdd();
                         pinButton.Click += (_, _) =>
                         {
-                            settings.PinnedDocuments.Add(new PinnedDocumentRef { Name = doc.Name, SourceId = doc.SourceId });
+                            if (!Current() || !CanAdd()) return;
+                            settings.PinnedDocuments.Add(exact);
                             RenderPins();
                             pinButton.IsEnabled = false;
                         };
                         results.Children.Add(pinButton);
                     }
+                    if (results.Children.Count == 0)
+                        results.Children.Add(new TextBlock
+                        {
+                            Text = T("No current indexed copy is available to pin.", "Nessuna copia indicizzata corrente è disponibile da fissare."),
+                            Opacity = 0.7
+                        });
                 }
-                catch (Exception ex) { results.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap }); }
+                catch (Exception ex)
+                {
+                    if (Current()) results.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap });
+                }
             };
 
             var content = new StackPanel { Spacing = 8, MinWidth = 520 };
@@ -153,7 +177,21 @@ namespace PaRuX.Views
                 }
                 catch (Exception ex) { preview.Text = T("Not saved: ", "Non salvato: ") + ex.Message; }
             };
+            dialog.Closed += (_, _) => { pickerOpen = false; searchGeneration++; };
             await dialog.ShowAsync();
+        }
+
+        internal static PinnedDocumentRef? CaptureExactWorkspacePinPick(PinnableDocumentDto doc)
+        {
+            if (!WorkspaceIndexedPinIdentity.TryRead(doc.ExactPinName, out _, out _)
+                || !WorkspaceIndexedPinIdentity.IsPlainName(doc.Name)
+                || doc.SourceId is not { Length: > 0 and <= 200 } || doc.SourceId.Any(char.IsControl)
+                || doc.PickerLabel is not { Length: > 0 and <= 300 } label
+                || label[0] is '/' or '\\' || label.Contains(':', StringComparison.Ordinal)
+                || label.Split(['/', '\\']).Any(segment => segment is "" or "." or "..")
+                || label.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+                return null;
+            return new() { Name = doc.ExactPinName!, SourceId = doc.SourceId, ExactDisplayName = doc.Name };
         }
     }
 }

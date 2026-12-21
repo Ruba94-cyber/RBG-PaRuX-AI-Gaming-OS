@@ -241,11 +241,11 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     // Existing pins still name one exact selected source each. The shared
     // snapshot is a withdrawal fence, not authority to search other folders.
-    internal T? WithPinnedDocumentBatch<T>(Func<Func<string, bool>, Func<bool>, T?> read) where T : class =>
-        _sources.WithEnabledDocumentPinBatch((ids, isCurrent) =>
+    internal T? WithPinnedDocumentBatch<T>(Func<IReadOnlyDictionary<string, WorkspacePinRegistration>, Func<bool>, T?> read) where T : class =>
+        _sources.WithEnabledDocumentPinBatch((rows, isCurrent) =>
         {
-            var enabled = ids.ToHashSet(StringComparer.Ordinal);
-            return read(sourceId => IsExplicitSearchSourceId(sourceId) && enabled.Contains(sourceId), isCurrent);
+            var enabled = rows.Where(row => IsExplicitSearchSourceId(row.Id)).ToDictionary(row => row.Id, StringComparer.Ordinal);
+            return read(enabled, isCurrent);
         }, CancellationToken.None);
 
     /// <summary>The chosen sources that exist and are enabled; every enabled source when none are chosen.</summary>

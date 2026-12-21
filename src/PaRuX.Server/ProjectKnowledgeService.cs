@@ -47,7 +47,8 @@ public sealed class ProjectKnowledgeService
         _artifacts = artifacts;
     }
 
-    public ProjectKnowledgePackDto Build(string projectId, int maxCharacters = DefaultMaxCharacters, string language = "en")
+    public ProjectKnowledgePackDto Build(string projectId, int maxCharacters = DefaultMaxCharacters, string language = "en",
+        bool includeExactWorkspacePins = false)
     {
         if (string.IsNullOrWhiteSpace(projectId))
             throw new InvalidDataException("A Project id is required.");
@@ -99,6 +100,7 @@ public sealed class ProjectKnowledgeService
         if (_chatSettings != null)
         {
             ProjectChatSettingsDto settings = _chatSettings.Get(project.Id);
+            if (!includeExactWorkspacePins) settings = ProjectChatContext.WithoutExactPins(settings);
             if (settings.SystemPromptTemplate.Length > 0 || settings.PinnedDocuments.Count > 0)
             {
                 ProjectChatContext.Result chat = ProjectChatContext.Compose(project, settings, _pinnedDocuments, DateTimeOffset.Now, language);

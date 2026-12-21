@@ -9,6 +9,7 @@ public sealed record PinCandidate(string Name, string? Text, bool Found)
     public bool IndexedPrefixClipped { get; init; }
     public bool ConflictingIndex { get; init; }
     public bool ScopeUnconfirmed { get; init; }
+    public bool ExactPinRetired { get; init; }
 }
 
 public sealed record PinnedDocumentPlan(string Name, bool Included, bool Truncated, int Tokens, string Text, string? Problem);
@@ -42,10 +43,10 @@ public static class DocumentPinPolicy
         bool exceeds = pins.Count > MaxPins;
         foreach (PinCandidate pin in pins.Take(MaxPins))
         {
-            if (pin.ScopeUnconfirmed || pin.Ambiguous || pin.PreviousIndexedVersion || pin.ConflictingIndex || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
+            if (pin.ScopeUnconfirmed || pin.ExactPinRetired || pin.Ambiguous || pin.PreviousIndexedVersion || pin.ConflictingIndex || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
             {
                 docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty,
-                    pin.ScopeUnconfirmed ? "pin_scope_unconfirmed" : pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
+                    pin.ScopeUnconfirmed ? "pin_scope_unconfirmed" : pin.ExactPinRetired ? "exact_pin_retired" : pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
                         : pin.ConflictingIndex ? "conflicting_index" : pin.Found ? "empty" : "not_found"));
                 continue;
             }
@@ -112,6 +113,9 @@ public static class DocumentPinPolicy
                 case "indexed_excerpt_and_token_limit": notes.Add(italian
                     ? d.Name + ": estratto dell’indice ridotto per il budget di token; il testo fuori dall’estratto non è stato verificato"
                     : d.Name + ": bounded indexed excerpt shortened to fit the token budget; text outside the excerpt was not checked"); break;
+                case "exact_pin_retired": notes.Add(italian
+                    ? d.Name + " escluso: la copia indicizzata non coincide più con quella selezionata; selezionala di nuovo"
+                    : d.Name + " left out: the indexed copy no longer matches the selected copy; select it again"); break;
                 case "conflicting_index": notes.Add(italian
                     ? d.Name + " escluso: i passaggi indicizzati non concordano; ripeti la scansione della fonte"
                     : d.Name + " left out: indexed passages disagree; rescan the source"); break;

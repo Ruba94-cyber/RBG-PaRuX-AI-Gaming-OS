@@ -1,3 +1,9 @@
+## 2026-12-21 — Verify exact duplicate document pins in the local workspace
+
+Portable verification passed 47/47: 40 comparable cases with real SQLite and mapped in-memory Core routes plus seven picker and downgrade controls. Exact prior passed 28/40, with the twelve new cases absent. No user corpus, live listener, Windows picker, paired phone, or physical acceptance was run. BIC-08 stays PARTIAL.
+
+Integration parent efdda946.
+
 ## 2026-12-21 — Check the layered Portable Desktop prerequisites before launch
 
 The current app-shell root launcher checks the exact produced Desktop companion names alongside app/PaRuX.exe before existing dispatch. Missing/directory reports the fixed missing relative leaf; offline/redirected retains prior unavailable behavior, launcher args and origin unchanged. Same metadata-only product seam, no trust/loaded code claim. Actual linked producer and inert LauncherCore 51/51 vs exact old 44/51, two syntax. No actual child or native Windows/first launch/build/full suite.
