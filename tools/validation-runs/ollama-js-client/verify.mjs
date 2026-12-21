@@ -86,6 +86,24 @@ async function expectStatus(work, ...statuses) {
     throw new Error('Unexpected success');
 }
 
+function requireLiveFrame(frame) {
+    // The logical model alias is a wire receipt, not proof of loaded weights.
+    if (frame?.model !== model || typeof frame.done !== 'boolean')
+        throw new Error('Unexpected SDK model alias or lifecycle');
+}
+
+function requireTextCompletion(frame) {
+    // Older bridges omit the reason; a token cap still completes the turn.
+    if (frame.done !== true || (frame.done_reason != null && !['stop', 'length'].includes(frame.done_reason)))
+        throw new Error('Unsuccessful SDK text completion');
+}
+
+function assistantContent(frame) {
+    if (frame.message?.role !== 'assistant' || typeof frame.message.content !== 'string')
+        throw new Error('Invalid SDK assistant message');
+    return frame.message.content;
+}
+
 async function main() {
     const { values } = parseArgs({ options: { host: { type: 'string' }, 'live-chat': { type: 'boolean' } } });
     const origin = numericLoopback(values.host);
@@ -129,6 +147,13 @@ async function main() {
             if (![401, 403].includes(denied.status)) throw new Error('Scope was not enforced');
         });
         if (values['live-chat'] && cases.every(row => row.status === 'PASS')) {
+            await check('buffered_chat', async () => {
+                const frame = await client.chat({ model, stream: false, options: { num_predict: 32 },
+                    messages: [{ role: 'user', content: prompt }] });
+                requireLiveFrame(frame);
+                requireTextCompletion(frame);
+                if (!assistantContent(frame).trim()) throw new Error('No buffered assistant text');
+            });
             await check('complete_stream', async () => {
                 const stream = await client.generate({ model, prompt, stream: true, options: { num_predict: 32 } });
                 let done = false;
@@ -137,14 +162,11 @@ async function main() {
                 try {
                     for await (const chunk of stream) {
                         if (done || ++count > 128) throw new Error('Invalid stream framing');
-                        text ||= typeof chunk.response === 'string' && chunk.response.trim().length > 0;
-                        done = chunk.done === true;
-                        // Token-capped replies still complete the requested
-                        // stream. An explicit error or other non-text outcome
-                        // must not certify completion, even after visible text.
-                        const reason = chunk.done_reason;
-                        if (done && reason != null && reason !== 'stop' && reason !== 'length')
-                            throw new Error('Unsuccessful stream termination');
+                        requireLiveFrame(chunk);
+                        if (typeof chunk.response !== 'string') throw new Error('Invalid SDK generated text');
+                        text ||= chunk.response.trim().length > 0;
+                        done = chunk.done;
+                        if (done) requireTextCompletion(chunk);
                     }
                     if (!done || !text) throw new Error('Stream did not complete');
                 } finally { client.abort(); }
@@ -157,9 +179,10 @@ async function main() {
                 try {
                     for (let count = 0; count < 128; count++) {
                         const next = await iterator.next();
-                        if (next.done || next.value?.done === true) break;
-                        const content = next.value?.message?.content;
-                        if (!requestedAbort && next.value?.done === false && typeof content === 'string' && content.trim()) {
+                        if (next.done) break;
+                        requireLiveFrame(next.value);
+                        if (next.value.done) break;
+                        if (!requestedAbort && assistantContent(next.value).trim()) {
                             requestedAbort = true;
                             client.abort();
                         }
@@ -175,7 +198,8 @@ async function main() {
             });
         } else {
             const status = values['live-chat'] ? 'BLOCKED' : 'NOT RUN';
-            cases.push({ check: 'complete_stream', status }, { check: 'client_cancels_stream', status });
+            cases.push({ check: 'buffered_chat', status }, { check: 'complete_stream', status },
+                { check: 'client_cancels_stream', status });
         }
         report({ sdk, checks: cases });
         return cases.some(row => row.status === 'FAIL' || row.status === 'BLOCKED') ? 1 : 0;

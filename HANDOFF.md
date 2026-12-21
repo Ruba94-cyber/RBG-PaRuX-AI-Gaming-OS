@@ -1,3 +1,9 @@
+## 2026-12-21 — Pinned Ollama JavaScript acceptance observes exact reply identity
+
+The existing opt-in pinned SDK now checks buffered Chat plus the returned logical alias and boolean lifecycle on each yielded Generate and cancellable Chat frame. Natural early termination does not certify cancellation; unobserved trailers and server work are not inferred. Metadata-only stays the default. Replayed 21 of 21 tests with the genuine locked JavaScript SDK on an owned synthetic IPv4 localhost (four before). No real Core, provider, inference or Windows acceptance was exercised.
+
+Integration parent 95b84b6e.
+
 ## 2026-12-21 — Compare two verified revisions of one ordinary storyboard still
 
 The localized ordinary Chat command compares the current and immediately previous saved image for one scene, using existing read-only review and exact scoped revision receipts. Both held PNGs are checked and the same ordinary saved conversation is reobserved before reads and display. No protected files, fixed Chat button, generation or modification. Replayed 181 source-linked checks: 98 linked still policies, 77 existing clip cases and six real read-only SQLite checks. View sequencing is a source contract, not native UI proof. Windows held-file adapter, WIC, WinUI and GPU rendering: NOT RUN.
