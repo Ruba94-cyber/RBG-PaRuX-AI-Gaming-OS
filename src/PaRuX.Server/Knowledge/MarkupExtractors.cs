@@ -10,8 +10,11 @@ internal sealed class MarkdownExtractor : StreamExtractor
 {
     private static readonly IReadOnlySet<string> Exts = Set(".md", ".markdown", ".mdx", ".mkd");
 
-    public override string Name => "markdown";
+    internal const string PriorName = "markdown";
+    internal const string CurrentName = "markdown-setext-v2";
+    public override string Name => CurrentName;
     protected override IReadOnlySet<string> Extensions => Exts;
+    internal static bool IsPath(string path) => Exts.Contains(Path.GetExtension(path));
 
     public override void Read(Stream stream, string fileName, ExtractionSink sink)
     {
@@ -22,6 +25,9 @@ internal sealed class MarkdownExtractor : StreamExtractor
         char fenceChar = '`';
         long fenceLength = 0;
         FragmentedFence? fragmentedFence = null;
+        string? setextCandidate = null;
+        bool atParagraphStart = true;
+        bool opaqueMarkupSeen = false;
         string? pending = lines.ReadLine(out bool starts, out bool ends);
 
         List<(string Text, bool Starts, bool Ends)>? replay = null;
@@ -72,11 +78,33 @@ internal sealed class MarkdownExtractor : StreamExtractor
         for (string? line = pending; line != null && !sink.Exhausted; line = ReadNext(out starts, out ends))
         {
             sink.Ct.ThrowIfCancellationRequested();
+            if (setextCandidate is { } candidate)
+            {
+                setextCandidate = null;
+                if (starts && ends && TryReadSetextUnderline(line, out int headingLevel))
+                {
+                    sink.Section(stack.Push(headingLevel, candidate));
+                    sink.Line(candidate);
+                    atParagraphStart = true;
+                    continue;
+                }
+                sink.Line(candidate);
+                if (sink.Exhausted) break;
+            }
+
+            // This lightweight extractor does not identify the end of every
+            // CommonMark HTML block (some span blank lines). Once it could
+            // have entered one, decline optional Setext evidence rather than
+            // guessing its boundary. In-fence examples do not affect this.
+            if (fenceLength == 0 && starts && line.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal))
+                opaqueMarkupSeen = true;
+
             if (!starts || !ends)
             {
                 // Recognize an oversized delimiter by streaming its run width and
                 // suffix properties. Never concatenate its pieces or adopt a
                 // standalone heading/fence from a continuation fragment.
+                atParagraphStart = false;
                 if (starts)
                 {
                     int marker = FenceMarkerStart(line);
@@ -127,10 +155,27 @@ internal sealed class MarkdownExtractor : StreamExtractor
             {
                 sink.Section(stack.Push(level, title!));
                 sink.Line(title!);
+                atParagraphStart = true;
                 continue;
             }
-            if (line.Trim().Length > 0) sink.Line(line);
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                atParagraphStart = true;
+                continue;
+            }
+            if (atParagraphStart && !opaqueMarkupSeen && IsPlainSetextTitle(line))
+            {
+                // Buffer one bounded, complete physical line only. A second
+                // paragraph line does not become a new heading candidate.
+                setextCandidate = line.TrimEnd(' ', '\t');
+                atParagraphStart = false;
+                continue;
+            }
+            sink.Line(line);
+            atParagraphStart = IsThematicBreak(line);
         }
+        if (setextCandidate is { } last && !sink.Exhausted) sink.Line(last);
+
         void OpenFence(char mark, long length, string label)
         {
             fenceChar = mark;
@@ -141,8 +186,51 @@ internal sealed class MarkdownExtractor : StreamExtractor
         void CloseFence()
         {
             fenceLength = 0;
+            atParagraphStart = true;
             sink.Section(stack.Path);
         }
+    }
+
+    private static bool IsPlainSetextTitle(string line)
+    {
+        if (line.Length is < 1 or > 240 || !char.IsLetter(line[0])) return false;
+        // An unindented, letter-led ordinary paragraph is a deliberately
+        // narrow subset; no list markers, inline HTML or container syntax.
+        foreach (char character in line)
+            if (character is '<' or '>' or '\\' || char.IsControl(character) && character != '\t') return false;
+        return true;
+    }
+
+    private static bool TryReadSetextUnderline(string line, out int level)
+    {
+        level = 0;
+        ReadOnlySpan<char> marker = UnindentedMarker(line);
+        if (marker.IsEmpty || marker[0] is not ('=' or '-')) return false;
+        char first = marker[0];
+        foreach (char character in marker)
+            if (character != first) return false;
+        level = first == '=' ? 1 : 2;
+        return true;
+    }
+
+    private static bool IsThematicBreak(string line)
+    {
+        ReadOnlySpan<char> marker = UnindentedMarker(line);
+        if (marker.Length < 3 || marker[0] is not ('-' or '*' or '_')) return false;
+        int count = 0;
+        foreach (char character in marker)
+        {
+            if (character == marker[0]) count++;
+            else if (character is not (' ' or '\t')) return false;
+        }
+        return count >= 3;
+    }
+
+    private static ReadOnlySpan<char> UnindentedMarker(string line)
+    {
+        int start = 0;
+        while (start < line.Length && start < 4 && line[start] == ' ') start++;
+        return start == 4 ? default : line.AsSpan(start).TrimEnd(" \t");
     }
 
     private static bool TryReadAtxHeading(string line, out int level, out string? title)

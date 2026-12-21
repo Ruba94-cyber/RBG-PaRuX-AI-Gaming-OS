@@ -1,3 +1,9 @@
+## 2026-12-21 — Document citations recognize supported standalone Setext headings
+
+The bounded Markdown reader now recognizes complete standalone single-line Setext headings, while opaque HTML, lists, quotes, fences, thematic breaks and unsupported fragments do not become citation evidence. Existing same-path standalone projections refresh only in the normal source scan; incomplete rebuilds keep the prior text, marked previous only when different bytes were observed. Replayed 191 actual SQLite and extraction tests including existing RTF coverage. Native Windows, WinUI and a real user corpus: NOT RUN.
+
+Integration parent 55810cf5.
+
 ## 2026-12-21 — AMD and Intel dedicated status checks existing driver continuity
 
 Matching AMD or Intel adapter identifiers cannot carry an old observed budget across conflicting driver inventory. The same known driver and both-unknown legacy case preserve genuine zero; a changed or one-sided version clears root and nested usage and the typed headroom without changing capacity or runtime selection. Replayed 81 linked Core status and lifecycle cases (four of ten on the scope-identical prior code, ten of ten after). Physical Windows, AMD/Intel, NVIDIA and eGPU telemetry: NOT RUN.

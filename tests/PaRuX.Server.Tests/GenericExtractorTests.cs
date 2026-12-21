@@ -42,7 +42,7 @@ public sealed class GenericExtractorTests : IDisposable
     {
         var doc = Run("a.md", "---\ntitle: Demo\ntags: x\n---\n# Guide\nintro text\n## Setup\n```bash\n# not a heading\nrun it\n```\nafter code\n");
         Assert.Equal(DocumentTier.Structured, doc.Tier);
-        Assert.Equal("markdown", doc.Extractor);
+        Assert.Equal(MarkdownExtractor.CurrentName, doc.Extractor);
         string h = Headings(doc);
         Assert.Contains("front matter", h);
         Assert.Contains("Guide > Setup", h);

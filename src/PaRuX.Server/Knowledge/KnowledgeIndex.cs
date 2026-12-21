@@ -568,10 +568,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             string? withheldTarget = VisibilityRefreshTarget(existing?.extractor, existing?.oldArchiveProjection == true);
             bool additiveExisting = withheldTarget == null && existing is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
+            bool refreshMarkdown = existing is { extractor: MarkdownExtractor.PriorName, textProjection: true, failed: false }
+                && MarkdownExtractor.IsPath(file);
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting);
+                && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting || refreshMarkdown);
             if (existing is { } e && e.size == info.Length && e.mtime == ticks && !e.previousIndexedVersion && !refreshParser && !warmDelimitedNameMismatch && e.legacyTxtLabel == null)
             {
                 RecordProjectionProblems(file, e.diagnostic);
@@ -762,14 +764,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 continue;
             }
 
-            string? priorRtfHash = existing is { extractor: RtfExtractor.PriorName } priorRtf
-                && doc.Tier != DocumentTier.Failed && doc.Extractor == RtfExtractor.CurrentName
-                ? priorRtf.hash : null;
-            if (priorRtfHash != null && !Store(sourceId, file, info, ticks, hash, doc, duplicateOf,
-                existing!.Value.id, ocrMode, ct, priorRtfHash: priorRtfHash))
+            if (refreshMarkdown && (doc.Tier != DocumentTier.Structured || doc.Truncated || doc.Extractor != MarkdownExtractor.CurrentName))
             {
                 failed++;
-                AddProblem(Rel(root, file), "changed", "The prior RTF index row changed; retry this source.");
+                if (existing is { } prior && prior.hash != hash) MarkPreviousIndexedVersion(prior.id, sourceId, file, prior.hash);
+                AddProblem(Rel(root, file), "failed", "Could not finish the Markdown citation rebuild. The last successful searchable projection was kept.");
+                continue;
+            }
+
+            LegacyExtractorReplacement? replacement = existing switch
+            {
+                { extractor: RtfExtractor.PriorName } priorRtf when doc.Tier != DocumentTier.Failed && doc.Extractor == RtfExtractor.CurrentName
+                    => new(RtfExtractor.PriorName, priorRtf.hash, RtfExtractor.CurrentName),
+                { } priorMarkdown when refreshMarkdown
+                    => new(MarkdownExtractor.PriorName, priorMarkdown.hash, MarkdownExtractor.CurrentName),
+                _ => null
+            };
+            if (replacement != null && !Store(sourceId, file, info, ticks, hash, doc, duplicateOf,
+                existing!.Value.id, ocrMode, ct, priorExtractor: replacement))
+            {
+                failed++;
+                AddProblem(Rel(root, file), "changed", "The prior document index row changed; retry this source.");
                 continue;
             }
 
@@ -800,7 +815,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 RecordProjectionProblems(file, new(doc.Note, doc.Tier == DocumentTier.MetadataOnly, doc.Truncated, false, 0));
             }
 
-            if (priorRtfHash == null)
+            if (replacement == null)
                 Store(sourceId, file, info, ticks, hash, doc, duplicateOf, existing?.id ?? movedAdditiveTwin?.id, ocrMode,
                     withheldTarget != null || additiveExisting || additiveTwin ? ct : CancellationToken.None);
             // Duty cycle: after real work, rest for (1/duty - 1) times as long, so a light PC stays responsive.
@@ -1545,9 +1560,11 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
         }
     }
 
+    private sealed record LegacyExtractorReplacement(string PriorName, string PriorHash, string CurrentName);
+
     private bool Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
         long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation,
-        LegacyCsvReplacement? legacyCsv = null, string? priorRtfHash = null)
+        LegacyCsvReplacement? legacyCsv = null, LegacyExtractorReplacement? priorExtractor = null)
     {
         refreshCancellation.ThrowIfCancellationRequested();
         var chunks = new List<(string text, DocumentPosition pos)>();
@@ -1574,15 +1591,15 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
                 guard.Parameters.AddWithValue("$hash", hash);
                 if (guard.ExecuteScalar() as string != legacyCsv.OldLabel || !legacyCsv.IsCurrent()) return false;
             }
-            if (existingId.HasValue && priorRtfHash == null) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
+            if (existingId.HasValue && priorExtractor == null) { DeleteChunks(c, tx, existingId.Value); using var del = c.CreateCommand(); del.Transaction = tx; del.CommandText = "DELETE FROM kn_files WHERE id=$i;"; del.Parameters.AddWithValue("$i", existingId.Value); del.ExecuteNonQuery(); }
             long fileId;
             using (SqliteCommand ins = c.CreateCommand())
             {
                 ins.Transaction = tx;
-                // Only a same-path standalone RTF cutover may keep the previous
-                // file ID. Compare and update that row without deleting it; its
-                // owned chunks and indexes change in this same transaction.
-                ins.CommandText = priorRtfHash != null ? @"UPDATE kn_files SET name=$n,size=$z,mtime_ticks=$m,hash=$h,tier=$t,
+                // A reviewed same-path extractor cutover keeps the original file
+                // ID only while the exact prior row still exists. Its owned chunks
+                // and indexes change in the same transaction.
+                ins.CommandText = priorExtractor != null ? @"UPDATE kn_files SET name=$n,size=$z,mtime_ticks=$m,hash=$h,tier=$t,
     extractor=$e,note=$o,duplicate_of=$d,indexed_utc=$u,ocr_mode=$ocr,projection_truncated=$truncated,
     previous_indexed_version=0,pdf_empty_pages=NULL,pdf_ocr_available=NULL,pdf_ocr_last_unimproved_ticks=NULL
 WHERE id=$priorId AND source_id=$s AND path=$p COLLATE BINARY AND extractor=$priorExtractor AND hash=$priorHash
@@ -1595,13 +1612,13 @@ VALUES($s,$p,$n,$z,$m,$h,$t,$e,$o,$d,$u,$ocr,$truncated); SELECT last_insert_row
                 ins.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
                 ins.Parameters.AddWithValue("$ocr", ocrMode ? 1 : 0);
                 ins.Parameters.AddWithValue("$truncated", doc.Truncated ? 1 : 0);
-                if (priorRtfHash != null)
+                if (priorExtractor != null)
                 {
-                    if (existingId == null || doc.Tier == DocumentTier.Failed || doc.Extractor != RtfExtractor.CurrentName)
+                    if (existingId == null || doc.Tier == DocumentTier.Failed || doc.Extractor != priorExtractor.CurrentName)
                         return false;
                     ins.Parameters.AddWithValue("$priorId", existingId.Value);
-                    ins.Parameters.AddWithValue("$priorExtractor", RtfExtractor.PriorName);
-                    ins.Parameters.AddWithValue("$priorHash", priorRtfHash);
+                    ins.Parameters.AddWithValue("$priorExtractor", priorExtractor.PriorName);
+                    ins.Parameters.AddWithValue("$priorHash", priorExtractor.PriorHash);
                     if (ins.ExecuteScalar() is not long matchedId || matchedId != existingId.Value) return false;
                     fileId = matchedId;
                     DeleteChunks(c, tx, fileId);
