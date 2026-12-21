@@ -1,3 +1,9 @@
+## 2026-12-21 — Save a separate excerpt from the current storyboard scene
+
+The scoped current ordinary story-only action cuts one verified interval from the reviewed held MP4, verifies bounded complete output plus audio/dimensions/duration, and publishes create-only to the explicitly selected folder under the exact unchanged local conversation reservation. Original/story/history/network and sync remain untouched; retired or replaced cases refuse and discard only owned staging. Focused linked logic 29/29, actual extracted UI dispatch 9/9 vs prior 8/9, and extracted publication callback 6/6 in disposable controls. Five sources parse. Wider inherited class 44/47 with the same three prior failures; Windows file/codec/actual WinUI and renderer NOT RUN.
+
+Integration parent 80773046.
+
 ## 2026-12-21 — Support explicit smaller vectors on modern Ollama Embed
 
 The same authorized modern endpoint validates every native component and batch index before computing the explicitly requested normalized prefix. Omitted, null, zero and native width keep the unchanged full wire; malformed and too-large requests refuse, and an eligible empty batch still requires no embedding service. Native embedding calculation, stored RAG, legacy and OpenAI routes unchanged. Actual linked endpoint 47/47, including six pinned JavaScript client request shapes over inert routing; exact prior comparable 32/36. Native Windows, real runtime and deployed client NOT RUN.

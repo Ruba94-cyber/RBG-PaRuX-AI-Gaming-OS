@@ -619,6 +619,36 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
+        internal static bool PublishReviewedStoryboardExcerpt(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.StoryClipPreview exact, long imageLimit, Func<bool> ownsReview, Func<bool> publish)
+        {
+            bool Matches(Conversation history) => ChatStoryboardExcerpt.Eligible(history, exact)
+                && ChatCharacterReferencePolicy.MatchesSavedStoryClipPreview(
+                    exact, history, exact.Receipt.Order, title: null, previous: false, imageLimit);
+            if (!ownsReview() || !Matches(owner) || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    if (!ownsReview()) return false;
+                    using var connection = OpenExistingHistory(SqliteOpenMode.ReadWrite);
+                    using var reserved = connection.BeginTransaction(deferred: false);
+                    var current = ReadNamedStoryboardCheckpoint(connection, owner.Id, reserved);
+                    if (current is null || current.Identity != checkpoint.Identity || !Matches(current.Conversation)
+                        || !MatchesStoryboardEditableHistory(owner, current.Conversation)
+                        || !Matches(owner) || !ownsReview()) return false;
+                    // The single create-only publication is synchronous while the exact
+                    // local conversation row is reserved; never write a new history row.
+                    return publish();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException
+                or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
         internal static bool PublishMissingStoryboardStill(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.MissingStoryboardStill exact, long limit, Func<bool> ownsReview, Func<bool> publish)
         {

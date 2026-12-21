@@ -446,6 +446,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ChatImageRegionPixels.cs" Link="Media\ChatImageRegionPixels.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoHeldInput.cs" Link="Media\ChatVideoHeldInput.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoRangePolicy.cs" Link="Media\ChatVideoRangePolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ChatStoryboardExcerpt.cs" Link="Media\ChatStoryboardExcerpt.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatSavedShotJoin.cs" Link="Media\ChatSavedShotJoin.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatVideoNativeCancellation.cs" Link="Media\ChatVideoNativeCancellation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\StoryMissingCopyPath.cs" Link="Linked\StoryMissingCopyPath.cs" />

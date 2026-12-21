@@ -281,6 +281,7 @@ public sealed partial class ChatView
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { return false; }
         }
         string? savedCreation = null;
+        HistoryStore.NamedStoryboardCheckpoint? reviewedSceneRow = null;
         string ownerId = owner.Id;
         async Task<bool> ConfirmRecordedPreviewAsync()
         {
@@ -299,6 +300,7 @@ public sealed partial class ChatView
             // Unrelated changes may update the saved document without changing this
             // exact selected clip or creating a new history row incarnation.
             savedCreation = checkpoint.Identity.CreatedUtc;
+            reviewedSceneRow = checkpoint;
             return true;
         }
 
@@ -313,7 +315,7 @@ public sealed partial class ChatView
         {
             if (visit.IsCurrent && StillSelected() && await ConfirmRecordedPreviewAsync())
                 await ShowChatVideoRangeAsync(owner, selected.AttachmentPath, selected.Attachment, visit, selected,
-                    StillSelected, ConfirmRecordedPreviewAsync);
+                    StillSelected, ConfirmRecordedPreviewAsync, () => reviewedSceneRow);
         }
         finally
         {
@@ -324,7 +326,8 @@ public sealed partial class ChatView
 
     private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment,
         ChatVideoReviewLifetime visit, ChatCharacterReferencePolicy.StoryClipPreview? story = null,
-        Func<bool>? stillSelected = null, Func<Task<bool>>? confirmRecordedPreview = null)
+        Func<bool>? stillSelected = null, Func<Task<bool>>? confirmRecordedPreview = null,
+        Func<HistoryStore.NamedStoryboardCheckpoint?>? recordedSceneCheckpoint = null)
     {
         ChatSession session = ChatSession.Current;
         string? selectedId = attachment?.Id, selectedName = attachment?.FileName,
@@ -374,6 +377,14 @@ public sealed partial class ChatView
                     story.Receipt.SizeBytes, story.Receipt.Sha256, story.Receipt.StartImageSha256);
             }
             bool canExportSource = story is null && sourceBytes <= ChatVideoHeldInput.MaximumBytes;
+            long storyImageLimit = ChatSession.CharacterImageLimit;
+            var excerptRow = recordedSceneCheckpoint?.Invoke();
+            bool canSaveStoryExcerpt = story is not null && excerptRow is not null
+                && ChatStoryboardExcerpt.Eligible(owner, story) && sourceBytes == story.Receipt.SizeBytes
+                && HistoryStore.MatchesNamedStoryboardEditableHistory(owner, excerptRow);
+            bool OwnsStoryExcerpt() => canSaveStoryExcerpt && OriginallySelected() && !GamingManager.Current.IsActive
+                && ChatSession.CharacterImageLimit == storyImageLimit && ChatStoryboardExcerpt.Eligible(owner, story!);
+            bool CanSaveClipCopy() => CanSaveCopy() && (canExportSource || OwnsStoryExcerpt());
             // Seekable preview and later decoder input both borrow this same
             // held file. Neither reconstructs a StorageFile from a path.
             checkedSource.Position = 0;
@@ -580,7 +591,8 @@ public sealed partial class ChatView
                     HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
                 },
-                PrimaryButtonText = story is null ? T("Save clip copy", "Salva copia clip") : string.Empty,
+                PrimaryButtonText = story is null ? T("Save clip copy", "Salva copia clip")
+                    : canSaveStoryExcerpt ? T("Choose folder and save excerpt", "Scegli cartella e salva estratto") : string.Empty,
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
                 SecondaryButtonText = story is null ? T("Save frame copy", "Salva copia fotogramma") : string.Empty,
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
@@ -606,7 +618,7 @@ public sealed partial class ChatView
             dialog.PrimaryButtonClick += (_, args) =>
             {
                 clipToSave = null;
-                if (!canExportSource || !OwnsSeekControls() || !CanSaveCopy())
+                if (!OwnsSeekControls() || !CanSaveClipCopy())
                 {
                     args.Cancel = true;
                     return;
@@ -614,10 +626,11 @@ public sealed partial class ChatView
 
                 TimeSpan reviewedDuration = duration;
                 string reviewedStart = startField.Text, reviewedEnd = endField.Text;
-                bool? reviewedAudioChoice = removeAudio.IsChecked;
-                bool OwnsExactSelection() => OwnsSeekControls() && CanSaveCopy()
+                bool? reviewedAudioChoice = canExportSource ? removeAudio.IsChecked : false;
+                bool OwnsExactSelection() => OwnsSeekControls() && CanSaveClipCopy()
+                    && (canExportSource || HistoryStore.MatchesNamedStoryboardEditableHistory(owner, excerptRow!))
                     && duration == reviewedDuration && startField.Text == reviewedStart
-                    && endField.Text == reviewedEnd && removeAudio.IsChecked == reviewedAudioChoice;
+                    && endField.Text == reviewedEnd && (!canExportSource || removeAudio.IsChecked == reviewedAudioChoice);
                 clipToSave = ChatVideoRangePolicy.CaptureReviewedClipRequest(reviewedDuration,
                     reviewedStart, reviewedEnd, reviewedAudioChoice == true, OwnsExactSelection,
                     () => player.PlaybackSession.NaturalDuration);
@@ -1064,8 +1077,11 @@ public sealed partial class ChatView
                 status.Text = supported
                     ? T("Mark the start and end in the player or type seconds or m:ss (up to three decimals). The file is not changed.",
                         "Segna l’inizio e la fine nel video, oppure digita i secondi o m:ss (fino a tre decimali). Il file non cambia.")
-                        + (story is not null ? T(" Preview only: the recorded storyboard clip was checked locally.",
-                            " Solo anteprima: la clip registrata dello storyboard è stata controllata in locale.")
+                        + (story is not null ? (canSaveStoryExcerpt
+                            ? T(" The saved excerpt is a separate local file. The storyboard is unchanged.",
+                                " L’estratto salvato è un file locale separato. Lo storyboard non cambia.")
+                            : T(" Preview only: the recorded storyboard clip was checked locally.",
+                                " Solo anteprima: la clip registrata dello storyboard è stata controllata in locale."))
                             : canExportSource ? "" : T(" Preview only: the source exceeds the export limit.",
                                 " Solo anteprima: il sorgente supera il limite per l’esportazione."))
                     : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
@@ -1167,9 +1183,15 @@ public sealed partial class ChatView
                 Release();
             }
 
-            if (canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed
-                && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
-                await ExportChatVideoClipAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, reviewed, visit, StillInChat);
+            if (choice == ContentDialogResult.Primary && clipToSave is { } reviewed
+                && !GamingManager.Current.IsActive && StillInChat() && CanSaveClipCopy())
+            {
+                if (canExportSource)
+                    await ExportChatVideoClipAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, reviewed, visit, StillInChat);
+                else if (story is not null && excerptRow is not null)
+                    await ExportReviewedStoryboardExcerptAsync(owner, excerptRow, story, storyImageLimit,
+                        checkedSource, reviewed, visit, OwnsStoryExcerpt);
+            }
             else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoFrameAsync(owner, attachment, selectedPath, checkedSource, sourceBytes, frame, visit, StillInChat);
@@ -1363,9 +1385,9 @@ public sealed partial class ChatView
                 }
                 ChatVideoRange? selected = ReadRange();
                 moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = moveSelectionMiddle.IsEnabled = selected.HasValue;
-                dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
-                    && CanSaveCopy();
-                removeAudio.IsEnabled = dialog.IsPrimaryButtonEnabled;
+                dialog.IsPrimaryButtonEnabled = selected is { } range && ChatVideoRangePolicy.CanExport(range)
+                    && CanSaveClipCopy();
+                removeAudio.IsEnabled = canExportSource && dialog.IsPrimaryButtonEnabled;
                 status.Text = selected is { } valid
                     ? T("Selected duration: ", "Durata selezionata: ") + ChatVideoRangePolicy.FormatMark(valid.Length) + " s"
                         + (dialog.IsPrimaryButtonEnabled ? "" : T(" · Preview only", " · Solo anteprima"))
