@@ -3687,7 +3687,10 @@ internal static class ChatCharacterReferencePolicy
 
     private const int MaximumHistoricalPreviewMessages = 10_000;
 
-    internal static StoryClipPreview? CapturePreviousStoryClipPreview(Conversation chat, int number, long imageLimit)
+    internal sealed record PriorStoryboardSceneReview(Conversation Historical, Storyboard PreviousBoard,
+        Storyboard CurrentBoard, Scene PreviousScene, Scene CurrentScene, int PreviousMarker, int CurrentMarker);
+
+    internal static PriorStoryboardSceneReview? CapturePriorStoryboardSceneReview(Conversation chat, int number)
     {
         if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || chat.Messages.Count > MaximumHistoricalPreviewMessages
             || ReadStoryboard(chat) is not { UndoPromptEdit: { } edit } board
@@ -3720,18 +3723,25 @@ internal static class ChatCharacterReferencePolicy
         if (ReadStoryboard(historical) is not { } previous || previous.ScopeId != board.ScopeId
             || previous.ReopenedById != board.ReopenedById || NumberedScene(previous, number) != edit.Previous)
             return null;
+        return new(historical, previous, board, edit.Previous, edit.Edited, opened, cutoff);
+    }
+
+    internal static StoryClipPreview? CapturePreviousStoryClipPreview(Conversation chat, int number, long imageLimit)
+    {
+        if (CapturePriorStoryboardSceneReview(chat, number) is not { } review) return null;
+        var historical = review.Historical;
         // The newest previous-revision clip attempt must follow that revision's
         // opening marker. A verified motion-only edit may reuse an anchored older still.
         int lastClip = historical.Messages.FindLastIndex(row => IsOwnedBy(historical, row)
-            && row.CharacterStorySceneId == edit.Previous.RevisionId && row.CharacterReferenceAction is Video or VideoRender);
-        if (lastClip <= opened + 1) return null;
-        if (edit.Previous.StillLineage is null)
+            && row.CharacterStorySceneId == review.PreviousScene.RevisionId && row.CharacterReferenceAction is Video or VideoRender);
+        if (lastClip <= review.PreviousMarker + 1) return null;
+        if (review.PreviousScene.StillLineage is null)
         {
             int lastStill = historical.Messages.FindLastIndex(row => IsOwnedBy(historical, row)
-                && row.CharacterStorySceneId == edit.Previous.RevisionId && row.CharacterReferenceAction is Edit or Render);
-            if (lastStill <= opened + 1 || lastStill >= lastClip - 1) return null;
+                && row.CharacterStorySceneId == review.PreviousScene.RevisionId && row.CharacterReferenceAction is Edit or Render);
+            if (lastStill <= review.PreviousMarker + 1 || lastStill >= lastClip - 1) return null;
         }
-        return CaptureStoryClipPreview(historical, previous, number, imageLimit, previousEdit: edit.Edited.RevisionId);
+        return CaptureStoryClipPreview(historical, review.PreviousBoard, number, imageLimit, previousEdit: review.CurrentScene.RevisionId);
     }
 
     private static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, Storyboard board, int number, long imageLimit,

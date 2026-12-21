@@ -407,6 +407,214 @@ public sealed class StoryboardStillComparisonTests
         Assert.DoesNotContain("PushAsync", commit);
     }
 
+    [Theory]
+    [InlineData("Compare current and previous image for storyboard scene 1", 1)]
+    [InlineData("Confronta l’immagine attuale e precedente della scena 2 dello storyboard.", 2)]
+    [InlineData("Confronta l'immagine attuale e precedente della scena 3 dello storyboard!", 3)]
+    [InlineData("Compare current and previous image for storyboard scene", 0)]
+    [InlineData("Compare current and previous image for storyboard scene 1 and render a new one", 0)]
+    [InlineData("Compare current and previous image for storyboard scene 1\n", 0)]
+    [InlineData("Compare current and previous image for storyboard scene 01", 0)]
+    [InlineData("Compare current and previous image for storyboard scene 13", 0)]
+    [InlineData("Compare current and previous image for storyboard scene 1?", -1)]
+    public void Same_scene_comparison_is_an_exact_generalist_chat_command(string text, int scene)
+    {
+        Assert.Equal(scene < 0 ? null : new StoryboardStillComparison.Selection(0, scene, PreviousRevision: true),
+            StoryboardStillComparison.Parse(text));
+        Assert.Equal(scene < 0 ? null : Story, Parse(text, RouteKind.ChatNormal).Action);
+    }
+
+    private static readonly byte[] RedPng = Convert.FromHexString(
+        "89504E470D0A1A0A0000000D4948445200000001000000010802000000907753DE0000000C49444154789C63F8CFC0000003010100C9FE92EF0000000049454E44AE426082");
+    private static readonly byte[] BluePng = Convert.FromHexString(
+        "89504E470D0A1A0A0000000D4948445200000001000000010802000000907753DE0000000C49444154789C636060F80F00010301000889C2EC0000000049454E44AE426082");
+    private static readonly StoryboardStillComparison.Selection Versions = new(0, 1, PreviousRevision: true);
+
+    [Fact]
+    public void Same_scene_review_matches_both_exact_direct_saved_rows_by_value_without_adopting_either()
+    {
+        var story = RecordVersions("versions-fixture");
+        var selected = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(story.Chat, Versions, Limit));
+        Assert.Equal(story.BeforeRender.MessageId, selected.First.RenderRowId);
+        Assert.Equal(story.AfterRender.MessageId, selected.Second!.RenderRowId);
+        Assert.Equal(story.Edit.MessageId, selected.Second.Revision);
+        Assert.Equal((Digest(RedPng), Digest(BluePng)), (selected.First.Sha256, selected.Second.Sha256));
+        Assert.Null(StoryboardStillComparison.MatchEditableStill(story.Chat, Versions, Limit, selected));
+        var stored = Roundtrip(story.Chat);
+        Assert.True(StoryboardStillComparison.MatchesSavedVersionComparison(story.Chat, stored, Versions, Limit, selected));
+        Assert.False(StoryboardStillComparison.MatchesSavedVersionComparison(story.Chat, new Conversation(), Versions, Limit, selected));
+        stored.Messages.Single(row => row.MessageId == story.BeforeRender.MessageId).Attachments[0].FileName = "changed.png";
+        Assert.False(StoryboardStillComparison.MatchesSavedVersionComparison(story.Chat, stored, Versions, Limit, selected));
+        foreach (var row in story.Chat.Messages) Assert.NotEqual("Save", row.CharacterReferenceAction);
+    }
+
+    [Theory]
+    [InlineData("late-old")]
+    [InlineData("unfinished")]
+    [InlineData("missing-current")]
+    [InlineData("pending-old")]
+    [InlineData("duplicate-job")]
+    [InlineData("duplicate-accepted-edit")]
+    [InlineData("wrong-scope")]
+    [InlineData("mismatched-prompt")]
+    [InlineData("protected")]
+    [InlineData("foreign")]
+    [InlineData("private")]
+    [InlineData("fork")]
+    [InlineData("same-image")]
+    [InlineData("motion-only")]
+    [InlineData("new-pin")]
+    public void No_comparison_uses_stale_ambiguous_other_scope_or_private_rows(string failure)
+    {
+        var story = RecordVersions("versions-fixture");
+        var chat = story.Chat;
+        Assert.NotNull(StoryboardStillComparison.Capture(chat, Versions, Limit));
+        switch (failure)
+        {
+            case "unfinished":
+                chat.Messages.Add(Row(chat, Edit, "New attempt", story.Edit.CharacterStoryScopeId, story.Edit.MessageId));
+                break;
+            case "late-old":
+                chat.Messages.Add(Row(chat, Render, "Late old render", story.BeforeRender.CharacterStoryScopeId, story.BeforeRender.CharacterStorySceneId));
+                break;
+            case "missing-current": chat.Messages.RemoveAt(chat.Messages.Count - 1); break;
+            case "pending-old":
+                chat.Messages.Insert(chat.Messages.IndexOf(story.Edit), Row(chat, Edit, "Incomplete older attempt",
+                    story.BeforeRender.CharacterStoryScopeId, story.BeforeRender.CharacterStorySceneId));
+                break;
+            case "duplicate-job":
+                chat.Messages.Add(new ChatMessage { Role = "assistant", MediaJobId = story.BeforeRender.MediaJobId });
+                break;
+            case "duplicate-accepted-edit": chat.Messages.Add(new ChatMessage { MessageId = story.Edit.MessageId!.ToUpperInvariant() }); break;
+            case "wrong-scope": story.AfterRender.CharacterStoryScopeId = Guid.NewGuid().ToString("N"); break;
+            case "mismatched-prompt": chat.Messages[^2].Content = "Different prompt"; break;
+            case "protected": story.AfterRender.SwitchedToUncensored = true; break;
+            case "foreign": story.AfterRender.CharacterReferenceOwnerId = Guid.NewGuid().ToString("N"); break;
+            case "private": chat.IsIncognito = true; break;
+            case "fork": chat.ParentConversationId = Guid.NewGuid().ToString("N"); break;
+            case "same-image": story.AfterRender.CharacterReferenceDigest = story.BeforeRender.CharacterReferenceDigest; break;
+            case "motion-only": story.Edit.Content = "Pier | Red scarf at dawn | Keep walking"; break;
+            case "new-pin":
+                var anotherPin = Row(chat, Pin, "Replacement");
+                anotherPin.CharacterReferenceDigest = PinDigest;
+                anotherPin.Attachments = [chat.Messages[0].Attachments[0]];
+                chat.Messages.Add(anotherPin);
+                break;
+        }
+        Assert.Null(StoryboardStillComparison.Capture(chat, Versions, Limit));
+    }
+
+    [Theory]
+    [InlineData("exact", 2)]
+    [InlineData("retired-at-first-open", 1)]
+    [InlineData("mutated-current", 2)]
+    [InlineData("declared-bad-crc", 2)]
+    [InlineData("outside-generated", 0)]
+    public async Task Held_compare_reads_two_exact_generated_pngs_or_returns_no_partial_pair(string fixture, int openCount)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-still-versions-");
+        try
+        {
+            string generated = root.CreateSubdirectory("generated").FullName;
+            var story = RecordVersions(generated);
+            string prior = story.BeforeRender.Attachments[0].LocalPath;
+            string current = story.AfterRender.Attachments[0].LocalPath;
+            byte[] after = BluePng.ToArray();
+            if (fixture is "mutated-current" or "declared-bad-crc") after[^1] ^= 1;
+            if (fixture == "declared-bad-crc") story.AfterRender.CharacterReferenceDigest = Digest(after);
+            if (fixture == "outside-generated")
+            {
+                current = Path.Combine(root.FullName, Path.GetFileName(current));
+                story.AfterRender.Attachments[0].LocalPath = current;
+            }
+            await File.WriteAllBytesAsync(prior, RedPng);
+            await File.WriteAllBytesAsync(current, after);
+            var pair = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(story.Chat, Versions, Limit));
+            var files = new List<FileStream>();
+            bool live = true;
+            FileStream Open(string path)
+            {
+                var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                files.Add(file);
+                if (fixture == "retired-at-first-open") live = false;
+                return file;
+            }
+            using (var held = await StoryboardStillComparison.ReadVerifiedVersionsAsync(pair, generated, () => live, default, Open))
+            {
+                Assert.Equal(openCount, files.Count);
+                if (fixture == "exact")
+                {
+                    Assert.NotNull(held);
+                    Assert.Equal(RedPng, held.Previous);
+                    Assert.Equal(BluePng, held.Current);
+                    Assert.All(files, file => Assert.True(file.CanRead));
+                }
+                else Assert.Null(held);
+            }
+            Assert.All(files, file => Assert.False(file.CanRead));
+            Assert.Equal(RedPng, await File.ReadAllBytesAsync(prior));
+            Assert.Equal(after, await File.ReadAllBytesAsync(current));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Both_scene_versions_are_rechecked_before_display_without_a_save_or_render_action()
+    {
+        string view = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        int durable = view.IndexOf("!await MatchesSavedReferenceAsync()", StringComparison.Ordinal);
+        int held = view.IndexOf("using var heldVersions", StringComparison.Ordinal);
+        int paint = view.IndexOf("var action = await dialog.ShowAsync()", StringComparison.Ordinal);
+        Assert.True(durable >= 0 && held > durable && paint > held);
+        Assert.Contains("MatchesSavedVersionComparison(owner, checkpoint.Conversation, selection, limit, accepted)", view);
+        Assert.Contains("ReadVerifiedVersionsAsync(accepted, AppPaths.GeneratedImagesDir, Current, token)", view);
+        Assert.Contains("selection.PreviousRevision ? heldVersions?.Previous", view[held..paint]);
+        Assert.Contains("selection.PreviousRevision ? heldVersions?.Current", view[held..paint]);
+        Assert.Contains("!await MatchesSavedReferenceAsync() || !Current()", view[held..paint]);
+        Assert.Contains("selection.PreviewOnly && !selection.PreviewReference", view[held..paint]);
+        Assert.Contains("PrimaryButtonText = editCheckpoint is not null", view[held..paint]);
+        Assert.Contains("or { PreviousRevision: true }", ReadFile("Services", "ChatSession.DictationAdmission.cs"));
+    }
+
+    private static Conversation Roundtrip(Conversation chat) =>
+        System.Text.Json.JsonSerializer.Deserialize<Conversation>(System.Text.Json.JsonSerializer.Serialize(chat))!;
+
+    internal static (Conversation Chat, ChatMessage BeforeRender, ChatMessage Edit, ChatMessage AfterRender) RecordVersions(string root)
+    {
+        var chat = new Conversation();
+        var pin = Row(chat, Pin, "Pinned");
+        pin.CharacterReferenceDigest = PinDigest;
+        pin.Attachments = [new ChatAttachment { FileName = "pin.png", LocalPath = "pin.png", MediaType = "image/png", SizeBytes = RedPng.Length }];
+        var start = Row(chat, StoryStart, "Storyboard");
+        var scene = Row(chat, StoryScene, "Pier | Red scarf at dawn | Walk", start.MessageId);
+        chat.Messages.AddRange([pin, start, scene]);
+        var old = RenderVersion(RedPng, scene.MessageId!, "Red scarf at dawn");
+        var edit = Row(chat, StoryEdit, "Pier | Blue scarf at dusk | Stand", start.MessageId, scene.MessageId);
+        chat.Messages.Add(edit);
+        var current = RenderVersion(BluePng, edit.MessageId!, "Blue scarf at dusk");
+        return (chat, old, edit, current);
+
+        ChatMessage RenderVersion(byte[] bytes, string revision, string prompt)
+        {
+            var request = Row(chat, Edit, prompt, start.MessageId, revision);
+            request.CharacterReferenceDigest = PinDigest;
+            request.Attachments = [pin.Attachments[0]];
+            var render = Row(chat, Render, "Saved still", start.MessageId, revision);
+            render.Role = "assistant";
+            render.MediaJobId = Guid.NewGuid().ToString("N");
+            render.MediaJobKind = "edit";
+            render.MediaJobState = ChatMediaJobReconciler.Completed;
+            render.CharacterReferenceDigest = Digest(bytes);
+            render.Attachments = [new ChatAttachment
+            {
+                LocalPath = Path.Combine(root, Guid.NewGuid().ToString("N") + ".png"),
+                FileName = "still.png", MediaType = "image/png", SizeBytes = bytes.Length, MediaJobId = render.MediaJobId
+            }];
+            chat.Messages.AddRange([request, render]);
+            return render;
+        }
+    }
+
     private static (Conversation, ChatAttachment A, ChatAttachment B) RecordPair()
     {
         var chat = new Conversation();

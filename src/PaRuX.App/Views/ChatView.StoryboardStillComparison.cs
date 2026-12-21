@@ -31,6 +31,9 @@ public sealed partial class ChatView
         {
             ShowTransientStatus(selection.PreviewReference
                 ? T("That numbered reference is unavailable in this chat.", "Quel riferimento numerato non è disponibile in questa chat.")
+                : selection.PreviousRevision
+                ? T("This scene needs distinct saved images before and after its latest visual edit.",
+                    "Servono due immagini salvate distinte, prima e dopo l’ultima modifica visiva della scena.")
                 : selection.PreviewOnly
                 ? T("This scene needs a recorded local PNG still to preview.",
                     "Per l’anteprima serve un’immagine PNG locale registrata per questa scena.")
@@ -48,11 +51,13 @@ public sealed partial class ChatView
         HistoryStore.NamedStoryboardRowIdentity? savedIdentity = null;
         async Task<bool> MatchesSavedReferenceAsync()
         {
-            if (!selection.PreviewReference) return true;
+            if (!selection.PreviewReference && !selection.PreviousRevision) return true;
             if (!Current()) return false;
             var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true));
             if (!Current() || checkpoint is null || (savedIdentity is not null && savedIdentity != checkpoint.Identity)
-                || !StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted))
+                || !(selection.PreviousRevision
+                    ? StoryboardStillComparison.MatchesSavedVersionComparison(owner, checkpoint.Conversation, selection, limit, accepted)
+                    : StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted)))
                 return false;
             savedIdentity = checkpoint.Identity;
             return true;
@@ -98,7 +103,8 @@ public sealed partial class ChatView
         void StoryChanged(ChatMessage change)
         {
             if (change.CharacterReferenceAction is null) return;
-            if (selection.PreviewReference && change.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
+            if ((selection.PreviewReference || selection.PreviousRevision)
+                && change.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
             {
                 visit.Retire();
                 return;
@@ -125,14 +131,20 @@ public sealed partial class ChatView
             if (!Current()) return;
             if (!await MatchesSavedReferenceAsync())
             {
-                if (Current()) ShowTransientStatus(T("The saved reference could not be confirmed.",
-                    "Non è stato possibile confermare il riferimento salvato."));
+                if (Current()) ShowTransientStatus(selection.PreviousRevision
+                    ? T("The exact saved scene revisions could not be confirmed.", "Non è stato possibile confermare le revisioni salvate della scena.")
+                    : T("The saved reference could not be confirmed.", "Non è stato possibile confermare il riferimento salvato."));
                 return;
             }
-            var first = await StoryboardStillComparison.ReadVerifiedAsync(accepted.First, AppPaths.AttachmentsDir,
-                AppPaths.GeneratedImagesDir, token);
+            using var heldVersions = selection.PreviousRevision
+                ? await StoryboardStillComparison.ReadVerifiedVersionsAsync(accepted, AppPaths.GeneratedImagesDir, Current, token)
+                : null;
+            var first = selection.PreviousRevision ? heldVersions?.Previous
+                : await StoryboardStillComparison.ReadVerifiedAsync(accepted.First, AppPaths.AttachmentsDir,
+                    AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
-            var second = first is null || accepted.Second is null ? null
+            var second = selection.PreviousRevision ? heldVersions?.Current
+                : first is null || accepted.Second is null ? null
                 : await StoryboardStillComparison.ReadVerifiedAsync(accepted.Second, AppPaths.AttachmentsDir,
                 AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
@@ -151,12 +163,14 @@ public sealed partial class ChatView
             BitmapImage firstImage = await Decode(accepted.First, first);
             if (!Current()) return;
             var images = new AdaptiveVideoReviewPanel();
-            images.Children.Add(Panel(accepted.First, firstImage));
+            images.Children.Add(Panel(accepted.First, firstImage,
+                selection.PreviousRevision ? T("Previous image", "Immagine precedente") : null));
             if (accepted.Second is { } recordedSecond && second is not null)
             {
                 BitmapImage secondImage = await Decode(recordedSecond, second);
                 if (!Current()) return;
-                images.Children.Add(Panel(recordedSecond, secondImage));
+                images.Children.Add(Panel(recordedSecond, secondImage,
+                    selection.PreviousRevision ? T("Current image", "Immagine attuale") : null));
             }
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
@@ -164,6 +178,9 @@ public sealed partial class ChatView
                 Text = selection.PreviewReference
                     ? T("Viewing this exact saved reference. The active reference was not changed.",
                         "Stai visualizzando il riferimento salvato. Il riferimento attivo non è cambiato.")
+                    : selection.PreviousRevision
+                    ? T("These are the two saved images for this scene, before and after its latest visual edit. Neither image was changed.",
+                        "Queste sono le due immagini salvate della scena, prima e dopo l’ultima modifica visiva. Nessuna immagine è stata modificata.")
                     : selection.PreviewOnly
                     ? T("Viewing the exact recorded image for this scene. No image was generated or changed.",
                         "Stai visualizzando l’immagine registrata per questa scena. Nessuna immagine è stata generata o modificata.")
@@ -182,6 +199,8 @@ public sealed partial class ChatView
             {
                 XamlRoot = root, Title = selection.PreviewReference
                     ? T("Preview pinned reference", "Anteprima riferimento fissato")
+                    : selection.PreviousRevision
+                    ? T("Compare this scene’s saved images", "Confronta le immagini salvate della scena")
                     : selection.PreviewOnly
                     ? T("Preview storyboard still", "Anteprima immagine dello storyboard")
                     : accepted.First.IsReference
@@ -191,8 +210,8 @@ public sealed partial class ChatView
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
                 PrimaryButtonText = editCheckpoint is not null ? T("Edit image copy…", "Modifica copia dell’immagine…") : string.Empty
             };
-            AutomationProperties.SetAutomationId(dialog, selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviewOnly
-                ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
+            AutomationProperties.SetAutomationId(dialog, selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviousRevision
+                ? "Chat_StoryboardStillVersions" : selection.PreviewOnly ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
             if (!Current() || !await MatchesSavedReferenceAsync() || !Current()) return;
             var action = await dialog.ShowAsync();
             // The read-only dialog is closed before opening the existing
@@ -209,7 +228,8 @@ public sealed partial class ChatView
                     (png, width, height, ct) => session.SaveReviewedStoryboardStillCopyAsync(owner, source, exact,
                         selection, accepted, limit, png, width, height, OwnsUnchangedDraft, ct)));
             }
-            if (selection.PreviewReference && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
+            if ((selection.PreviewReference || selection.PreviousRevision)
+                && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
             if (OwnsUnchangedDraft())
             {
                 ChatDraftCoordinator.Current.ClearDraft(owner.Id);
@@ -251,12 +271,13 @@ public sealed partial class ChatView
             return bitmap;
         }
 
-        static StackPanel Panel(StoryboardStillComparison.Source source, BitmapImage bitmap)
+        static StackPanel Panel(StoryboardStillComparison.Source source, BitmapImage bitmap, string? version = null)
         {
             var panel = new StackPanel { Spacing = 4, MaxWidth = 360 };
             string label = source.IsReference
                 ? T($"Pinned character reference {source.Number}", $"Riferimento fissato {source.Number} del personaggio")
                 : T($"Scene {source.Number}: {source.Title}", $"Scena {source.Number}: {source.Title}");
+            if (version is not null) label = version + " · " + label;
             panel.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
             var image = new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxHeight = 310 };
             AutomationProperties.SetName(image, label);

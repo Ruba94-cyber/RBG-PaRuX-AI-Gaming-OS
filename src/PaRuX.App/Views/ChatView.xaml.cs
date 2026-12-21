@@ -4014,6 +4014,16 @@ namespace PaRuX.Views
                     "Mostra un’immagine salvata senza cambiare il riferimento attivo."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(text) is { PreviousRevision: true } versions)
+            {
+                bool local = versions.Second > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Compare scene images · local", "Confronta immagini della scena · locale")
+                    : T("Scene image comparison unavailable", "Confronto delle immagini non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Reviews only the previous and current saved image of one scene. No generation starts.",
+                    "Confronta solo l’immagine precedente e quella attuale salvate per una scena. Non avvia generazioni."));
+                return;
+            }
             if (ChatCharacterReferencePolicy.StoryPreviousClipPreviewNumber(text) is { } previousScene)
             {
                 bool local = previousScene is >= 1 and <= 12 && !ChatSession.Current.Conversation.IsIncognito
@@ -4302,7 +4312,7 @@ namespace PaRuX.Views
                         : T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
                             "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
                 else if (stillPair.Second == 0)
-                    ShowTransientStatus(stillPair.WithPinnedReference || stillPair.PreviewOnly
+                    ShowTransientStatus(stillPair.WithPinnedReference || stillPair.PreviewOnly || stillPair.PreviousRevision
                         ? T("Use one storyboard scene number from 1 to 12.", "Indica un numero di scena da 1 a 12.")
                         : T("Use two different storyboard scene numbers from 1 to 12.",
                             "Indica due numeri di scena diversi, da 1 a 12."));

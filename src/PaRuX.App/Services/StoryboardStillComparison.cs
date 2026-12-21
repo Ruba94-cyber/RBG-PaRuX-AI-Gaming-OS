@@ -14,9 +14,10 @@ namespace PaRuX.Services;
 internal static class StoryboardStillComparison
 {
     internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
-        bool PreviewReference = false);
+        bool PreviewReference = false, bool PreviousRevision = false);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
-        string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png");
+        string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png",
+        string? RenderRowId = null, string? RequestRowId = null);
     internal sealed record Pair(string ChatId, string Scope, string? Activation, string PinId, int? PinIndex,
         string PinDigest, Source First, Source? Second);
 
@@ -36,12 +37,25 @@ internal static class StoryboardStillComparison
         @"\A(?:preview pinned character reference (?<slot>[1-9][0-9]?)|mostra l['’]anteprima del riferimento fissato (?<slot>[1-9][0-9]?) del personaggio)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex CompareSceneVersions = new(
+        @"\A(?:compare current and previous image for storyboard scene (?<scene>[0-9]{1,2})|confronta l['’]immagine attuale e precedente della scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     // Null means ordinary talk; a zero selection consumes a malformed explicit
     // visual command without forwarding it to a provider.
     internal static Selection? Parse(string? input)
     {
         string text = input?.Trim() ?? string.Empty;
         if (text.EndsWith('?')) return null;
+        if (StartsCommand(text, "compare current and previous image for storyboard scene")
+            || StartsCommand(text, "confronta l’immagine attuale e precedente della scena")
+            || StartsCommand(text, "confronta l'immagine attuale e precedente della scena"))
+        {
+            Match comparison = text.Length <= 135 && input is not null && !input.Any(char.IsControl)
+                ? CompareSceneVersions.Match(text) : Match.Empty;
+            return comparison.Success && Number(comparison.Groups["scene"].Value, out int scene)
+                ? new(0, scene, PreviousRevision: true) : new(0, 0, PreviousRevision: true);
+        }
         if (StartsCommand(text, "preview pinned character reference")
             || StartsCommand(text, "mostra l’anteprima del riferimento fissato")
             || StartsCommand(text, "mostra l'anteprima del riferimento fissato"))
@@ -90,6 +104,8 @@ internal static class StoryboardStillComparison
 
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
+        if (selection.PreviousRevision)
+            return CaptureVersions(owner, selection, limit);
         if (selection.PreviewReference)
             return CaptureReferencePreview(owner, selection, limit);
         if (owner.IsIncognito || selection.First == selection.Second
@@ -125,6 +141,72 @@ internal static class StoryboardStillComparison
                     job, still.SizeBytes, digest!) : null;
         }
     }
+
+    private static Pair? CaptureVersions(Conversation owner, Selection selection, long limit)
+    {
+        if (owner.IsIncognito || owner.ParentConversationId is not null || owner.ParentMessageId is not null
+            || selection.First != 0 || selection.PreviewOnly || selection.PreviewReference || selection.WithPinnedReference
+            || !LocalStoryboardRenderArchive.IsCanonicalId(owner.Id)
+            || CapturePriorStoryboardSceneReview(owner, selection.Second) is not { } review
+            || review is not { PreviousScene: { StillLineage: null, StillAnchor: null },
+                CurrentScene: { StillLineage: null, StillAnchor: null } }
+            || review.PreviousScene.Still == review.CurrentScene.Still
+            || !UniqueId(review.PreviousScene.RevisionId) || !UniqueId(review.CurrentScene.RevisionId)
+            || CurrentComicPin(owner) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest } pin
+            || !ReferenceEquals(pin, CurrentComicPin(review.Historical))
+            || !ReferenceEquals(pin, owner.Messages.LastOrDefault(row => row.CharacterReferenceAction is Pin or Clear))
+            || !UniqueId(pinId) || !IsDigest(pinDigest) || pin.SwitchedToUncensored
+            || review.CurrentBoard.ScopeId is not { } scope
+            || owner.Messages.Skip(review.CurrentMarker + 1).Any(row => row.CharacterReferenceAction is Edit or Render
+                && row.CharacterStorySceneId == review.PreviousScene.RevisionId)
+            || ReadDirect(review.Historical, review.PreviousScene, review.PreviousMarker, review.CurrentMarker) is not { } prior
+            || ReadDirect(owner, review.CurrentScene, review.CurrentMarker, owner.Messages.Count) is not { } current
+            || prior.Id == current.Id || prior.JobId == current.JobId
+            || string.Equals(prior.Path, current.Path, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(prior.Sha256, current.Sha256, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return new(owner.Id, scope, review.CurrentBoard.ReopenedById, pinId,
+            pin.CharacterReferenceIndex, pinDigest, prior, current);
+
+        bool UniqueId(string? id) => LocalStoryboardRenderArchive.IsCanonicalId(id)
+            && owner.Messages.Count(message => string.Equals(message.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+
+        Source? ReadDirect(Conversation transcript, Scene scene, int opened, int end)
+        {
+            var (attachment, digest) = ChooseActiveStoryboardStill(transcript, limit, scene.RevisionId, scope);
+            if (attachment is not { MediaType: "image/png", MediaJobId: { } job }
+                || !LocalStoryboardRenderArchive.IsCanonicalId(attachment.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(job)
+                || attachment.SizeBytes is <= 0 or > MaximumBytes || attachment.SizeBytes > limit || !IsDigest(digest))
+                return null;
+
+            // Admission comes from the actual latest direct render, not an
+            // attachment with a matching path on another reply or revision.
+            var rows = owner.Messages.Where(row => row.Role == "assistant"
+                && string.Equals(row.MediaJobId, job, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (rows is not [var render] || render.CharacterReferenceAction != Render
+                || render.CharacterStoryScopeId != scope || render.CharacterStorySceneId != scene.RevisionId
+                || render.IsError || render.IsStreaming || render.TextInterruption is not null || render.SwitchedToUncensored
+                || render.CharacterReferenceDigest != digest || render.Attachments is not [var exact]
+                || exact.Id != attachment.Id || exact.LocalPath != attachment.LocalPath
+                || exact.FileName != attachment.FileName || exact.SizeBytes != attachment.SizeBytes
+                || exact.MediaType != attachment.MediaType || exact.MediaJobId != job || !UniqueId(render.MessageId)) return null;
+            int index = transcript.Messages.IndexOf(render);
+            if (index <= opened + 1 || index >= end) return null;
+            ChatMessage request = transcript.Messages[index - 1];
+            if (request.CharacterReferenceAction != Edit || request.CharacterStorySceneId != scene.RevisionId
+                || request.CharacterStoryScopeId != scope || request.IsError || request.IsStreaming
+                || request.SwitchedToUncensored || request.TextInterruption is not null || !UniqueId(request.MessageId))
+                return null;
+            return new(selection.Second, scene.Title, scene.RevisionId, exact.Id, exact.FileName, exact.LocalPath,
+                job, exact.SizeBytes, digest!, RenderRowId: render.MessageId, RequestRowId: request.MessageId);
+        }
+    }
+
+    internal static bool MatchesSavedVersionComparison(Conversation owner, Conversation? saved,
+        Selection selection, long limit, Pair expected) =>
+        selection.PreviousRevision && saved is not null && saved.Id == owner.Id
+        && expected == Capture(owner, selection, limit) && expected == Capture(saved, selection, limit);
 
     private static Pair? CaptureReferencePreview(Conversation owner, Selection selection, long limit)
     {
@@ -190,6 +272,61 @@ internal static class StoryboardStillComparison
                 attachmentsRoot, generatedImagesRoot)) return null;
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return await ReadVerifiedStreamAsync(selected, file, ct).ConfigureAwait(false);
+    }
+
+    internal sealed class HeldVersionPair(FileStream previous, FileStream current, byte[] priorBytes, byte[] currentBytes)
+        : IDisposable
+    {
+        internal byte[] Previous { get; } = priorBytes;
+        internal byte[] Current { get; } = currentBytes;
+
+        public void Dispose()
+        {
+            try { previous.Dispose(); }
+            finally { current.Dispose(); }
+        }
+    }
+
+    internal static async Task<HeldVersionPair?> ReadVerifiedVersionsAsync(Pair selected, string generatedImagesRoot,
+        Func<bool> ownsView, CancellationToken ct, Func<string, FileStream>? open = null)
+    {
+        if (!Current() || selected.Second is not { RenderRowId: not null, RequestRowId: not null } current
+            || selected.First is not { RenderRowId: not null, RequestRowId: not null } prior
+            || prior.IsReference || current.IsReference || prior.Revision == current.Revision
+            || !Managed(prior) || !Managed(current)) return null;
+
+        FileStream? first = null, second = null;
+        try
+        {
+            if (!Current()) return null;
+            first = (open ?? StoryNarrationWav.OpenOrdinaryWindowsStageRead)(prior.Path);
+            if (!Current() || await ReadVerifiedStreamAsync(prior, first, ct) is not { } before
+                || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(before, MaximumBytes, ct)
+                || !Current() || !Managed(current)) return null;
+            second = (open ?? StoryNarrationWav.OpenOrdinaryWindowsStageRead)(current.Path);
+            if (!Current() || await ReadVerifiedStreamAsync(current, second, ct) is not { } after
+                || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(after, MaximumBytes, ct)
+                || !Current() || !Managed(prior) || !Managed(current)) return null;
+            var held = new HeldVersionPair(first, second, before, after);
+            first = second = null;
+            return held;
+        }
+        finally
+        {
+            try { first?.Dispose(); }
+            finally { second?.Dispose(); }
+        }
+
+        bool Current() => !ct.IsCancellationRequested && ownsView();
+        bool Managed(Source source) => source.MediaType == "image/png" && AllowsExtension(source, Path.GetExtension(source.Path))
+            && CharacterReferenceFileReview.IsOrdinaryManagedReference(new ChatAttachment { LocalPath = source.Path },
+                generatedImagesRoot, generatedImagesRoot);
+    }
+
+    private static async Task<byte[]?> ReadVerifiedStreamAsync(Source selected, FileStream file, CancellationToken ct)
+    {
+        if (selected.Size is <= 0 or > MaximumBytes || !IsDigest(selected.Sha256)) return null;
         if (file.Length != selected.Size) return null;
         var bytes = new byte[(int)selected.Size];
         await file.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);

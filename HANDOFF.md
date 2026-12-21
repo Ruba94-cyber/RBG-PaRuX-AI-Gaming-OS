@@ -1,3 +1,9 @@
+## 2026-12-21 — Compare two verified revisions of one ordinary storyboard still
+
+The localized ordinary Chat command compares the current and immediately previous saved image for one scene, using existing read-only review and exact scoped revision receipts. Both held PNGs are checked and the same ordinary saved conversation is reobserved before reads and display. No protected files, fixed Chat button, generation or modification. Replayed 181 source-linked checks: 98 linked still policies, 77 existing clip cases and six real read-only SQLite checks. View sequencing is a source contract, not native UI proof. Windows held-file adapter, WIC, WinUI and GPU rendering: NOT RUN.
+
+Integration parent 66f0a2ba.
+
 ## 2026-12-21 — Workflow draft Undo stays on the loaded editing visit
 
 Undo for copy, input priority, input replacement, splice and single-step move now requires the existing current editor visit, available control and idle save state. Retired, unloaded or saving callbacks cannot mutate the draft or redraw a stale editor. Valid current behavior and range controls are unchanged. Replayed 262 actual-source editor and inert callback checks (252 before). Native WinUI, FlaUI and real save timing: NOT RUN.
