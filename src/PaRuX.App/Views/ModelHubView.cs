@@ -4228,7 +4228,8 @@ namespace PaRuX.Views
                 || candidate.IntegrityStatus != "unverified" || !IsSafeCandidateKey(candidate.Key)
                 || ModelRevisionIdentity.Normalize(candidate.Revision) is not { } revision
                 || !string.Equals(revision, candidate.Revision, StringComparison.Ordinal)
-                || !IsSafeCandidateRepoId(candidate.RepoId) || !IsSafeCandidateRepoFilePath(candidate.RepoFilePath)
+                || !ModelHubSplitSetPresentation.IsSafePublisherRepoId(candidate.RepoId)
+                || !ModelHubSplitSetPresentation.IsSafePublisherRepoFilePath(candidate.RepoFilePath)
                 || !string.Equals(Path.GetFileName(candidate.RepoFilePath), managedFileName, StringComparison.Ordinal)
                 || !candidate.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -4237,25 +4238,6 @@ namespace PaRuX.Views
             string expectedUrl = "https://huggingface.co/" + candidate.RepoId + "/resolve/"
                 + revision + "/" + escapedPath;
             return string.Equals(candidate.PinnedUrl, expectedUrl, StringComparison.Ordinal);
-        }
-
-        private static bool IsSafeCandidateRepoId(string repoId)
-        {
-            string[] parts = repoId.Split('/');
-            return parts.Length == 2 && parts.All(part => part.Length is >= 1 and <= 96
-                && char.IsAsciiLetterOrDigit(part[0]) && char.IsAsciiLetterOrDigit(part[^1])
-                && !part.Contains("..", StringComparison.Ordinal)
-                && part.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.'));
-        }
-
-        private static bool IsSafeCandidateRepoFilePath(string path)
-        {
-            if (string.IsNullOrWhiteSpace(path) || path.Length > 512 || path.Contains('\\')) return false;
-            string[] parts = path.Split('/');
-            return parts.Length is >= 1 and <= 16 && parts.All(part => part.Length is >= 1 and <= 240
-                && part is not "." and not ".." && part == part.Trim() && part[^1] != '.'
-                && part.All(character => !char.IsControl(character) && character is not ':' and not '<' and not '>'
-                    and not '"' and not '|' and not '?' and not '*' and not '#' and not '%'));
         }
 
         private static bool IsSafeCandidateKey(string key) => key.Length == 64
@@ -6419,37 +6401,24 @@ namespace PaRuX.Views
             int reviewedGeneration = _refreshGeneration;
             ModelHubTab reviewedTab = _activeTab;
             XamlRoot? reviewedRoot = XamlRoot;
+            WorkflowQueueIdentity? reviewedCore = PaRuXServerController.TryReadReviewedCoreIdentity();
+            var reviewedSet = ModelHubSplitSetPresentation.BindPinnedDiscoverySet(recommendation);
             bool RecommendationIsCurrent() => IsLoaded && Visibility == Visibility.Visible
                 && stillOwnsSource?.Invoke() != false
                 && reviewedRoot is not null && ReferenceEquals(XamlRoot, reviewedRoot)
+                && reviewedCore is not null && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
                 && reviewedGeneration == _refreshGeneration && reviewedTab == _activeTab
                 && ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(
-                    reviewedAdvice, _firstAdvice, recommendation, DateTimeOffset.UtcNow);
-            SetBusy(true, T("Resolving a complete GGUF set for ", "Ricerca di un set GGUF completo per ") + recommendation.Title + "…");
+                    reviewedAdvice, _firstAdvice, recommendation, DateTimeOffset.UtcNow)
+                && reviewedSet?.Matches(recommendation) == true;
+            SetBusy(true, T("Preparing the exact publisher plan for ", "Preparazione del piano esatto del publisher per ") + recommendation.Title + "…");
             try
             {
-                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
-                List<ModelSearchResult> matches = await ModelDownloadClient.Current.SearchAsync(
-                    recommendation.HuggingFaceRepoId, 10, CancellationToken.None);
-                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
-                ModelSearchResult[] repositories = matches.Where(result => string.Equals(result.RepoId,
-                    recommendation.HuggingFaceRepoId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-                if (repositories.Length == 1 && repositories[0].QuantChoices.Any(choice => choice.SizeBytes <= 0))
-                {
-                    ModelRepoDetails details = await ModelDownloadClient.Current.GetDetailsAsync(repositories[0].RepoId, CancellationToken.None);
-                    ModelQuantSizeResolver.Fill(repositories[0].QuantChoices, details.Files);
-                }
-                ModelHubSplitSetPresentation.RecommendedSetOption selected =
-                    ModelHubSplitSetPresentation.PickDiscoverySet(matches, recommendation)
-                    ?? throw new InvalidOperationException(
-                        T("The current listing does not identify one complete set matching the recommended publisher files. ", "L’elenco attuale non identifica un solo set completo corrispondente ai file del publisher consigliati. ")
-                        + T("Search Model Hub to inspect other models or refresh the recommendations.", "Cerca nel Model Hub per vedere altri modelli o aggiorna i consigli."));
-
-                // Use the same revision-pinned multipart download planner and license review
-                // as a manually selected GGUF set, including projector and storage checks.
-                SetBusy(false, T("Review the recommended quantization and complete download plan.", "Controlla la quantizzazione consigliata e il piano di download completo."));
-                if (!RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
-                await ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent);
+                if (reviewedSet is null || !RecommendationIsCurrent()) throw RecommendationNoLongerMatches();
+                // Search results are not authoritative for an already reviewed immutable set.
+                // The exact guided endpoint independently verifies the current listing and the
+                // original licence, revision and complete pins must still match before consent.
+                await ChooseQuantChoiceAsync(reviewedSet.RepoId, reviewedSet.Choice, recommendation, RecommendationIsCurrent);
             }
             catch (Exception ex) { _status.Text = T("Could not resolve recommendation: ", "Impossibile risolvere il consiglio: ") + ex.Message; }
             finally { SetBusy(false, _status.Text); }

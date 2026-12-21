@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services
 {
@@ -147,6 +148,110 @@ namespace PaRuX.Services
                 && q.SizeBytes == recommendation.EstimatedSizeBytes
                 && (!pinned || MatchesListedPublisherParts(q, recommendation.ProviderFiles))).Take(2).ToArray();
             return choices.Length == 1 ? new RecommendedSetOption(repository.RepoId, choices[0]) : null;
+        }
+
+        /// <summary>A copied, complete publisher selector. The Core must still independently
+        /// plan, match and obtain separate owner consent; this tuple is never a download grant.</summary>
+        internal sealed record PinnedDiscoverySet(string RepoId, string Revision, string License,
+            DateTime ObservedUtc, ModelQuantChoice Choice)
+        {
+            internal bool Matches(RecommendedModel model) =>
+                BindPinnedDiscoverySet(model) is { } current
+                && current.RepoId == RepoId && current.Revision == Revision && current.License == License
+                && current.ObservedUtc == ObservedUtc
+                && current.Choice.Quantization == Choice.Quantization
+                && current.Choice.SetName == Choice.SetName && current.Choice.Directory == Choice.Directory
+                && current.Choice.PartCount == Choice.PartCount && current.Choice.SizeBytes == Choice.SizeBytes
+                && current.Choice.FilePaths.SequenceEqual(Choice.FilePaths, StringComparer.Ordinal)
+                && current.Choice.PartSizeBytes.SequenceEqual(Choice.PartSizeBytes)
+                && current.Choice.PartSha256.SequenceEqual(Choice.PartSha256, StringComparer.Ordinal);
+        }
+
+        internal static PinnedDiscoverySet? BindPinnedDiscoverySet(RecommendedModel model)
+        {
+            if (model is not { SourceKind: "discovered", PublicUngatedVerified: true, IsGated: false,
+                    DeclaredLicense: { } license, ProviderRevision: { } revision,
+                    ProviderObservedUtc: { Kind: DateTimeKind.Utc } observed,
+                    ProviderFiles: { Count: >= 1 and <= 120 } files }
+                || observed <= DateTime.UnixEpoch || !IsSafePublisherRepoId(model.HuggingFaceRepoId)
+                || ModelRevisionIdentity.Normalize(revision) != revision
+                || ModelLicenseReviewRules.RequiresReview(license, metadataRetrieved: true)
+                || !AutoSetupModelPicker.CompletePublisherInventory(model))
+                return null;
+
+            string directory = string.Empty, setName = string.Empty;
+            bool split = files.Count > 1;
+            var choice = new ModelQuantChoice
+            {
+                Complete = true, IsSplit = split, PartCount = files.Count, SizeBytes = model.EstimatedSizeBytes
+            };
+            for (int i = 0; i < files.Count; i++)
+            {
+                var file = files[i];
+                if (!IsSafePublisherRepoFilePath(file.Path)
+                    || !HasValidUnicode(file.Path)
+                    || file.Sha256.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))
+                    || GgufFileNaming.ParseQuantizationFromRepoPath(file.Path) is not { } quant
+                    || quant != model.ChosenQuant)
+                    return null;
+                int slash = file.Path.LastIndexOf('/');
+                string currentDirectory = slash < 0 ? string.Empty : file.Path[..slash];
+                string fileName = file.Path[(slash + 1)..];
+                string currentSet;
+                if (split)
+                {
+                    if (!GgufFileNaming.TryParseSplitPart(fileName, out var part)
+                        || part.Index != i + 1 || part.Total != files.Count) return null;
+                    currentSet = part.SetKey;
+                }
+                else
+                {
+                    if (!GgufFileNaming.IsSinglePrimaryTextWeight(file.Path)) return null;
+                    currentSet = fileName[..^5]; // The planner uses the bare GGUF stem for a single file.
+                }
+                if (currentSet.Length == 0) return null;
+                if (i == 0) (directory, setName) = (currentDirectory, currentSet);
+                else if (currentDirectory != directory || currentSet != setName) return null;
+                choice.FilePaths.Add(file.Path);
+                choice.PartSizeBytes.Add(file.SizeBytes);
+                choice.PartSha256.Add(file.Sha256);
+            }
+
+            choice.Quantization = model.ChosenQuant!;
+            choice.SetName = setName;
+            choice.Directory = directory;
+            return new(model.HuggingFaceRepoId, revision, license, observed, choice);
+        }
+
+        private static bool HasValidUnicode(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!char.IsSurrogate(text[i])) continue;
+                if (i + 1 == text.Length || !char.IsSurrogatePair(text[i], text[i + 1])) return false;
+                i++;
+            }
+            return true;
+        }
+
+        internal static bool IsSafePublisherRepoId(string? repoId)
+        {
+            if (repoId is null) return false;
+            string[] parts = repoId.Split('/');
+            return parts.Length == 2 && parts.All(part => part.Length is >= 1 and <= 96
+                && char.IsAsciiLetterOrDigit(part[0]) && char.IsAsciiLetterOrDigit(part[^1])
+                && !part.Contains("..", StringComparison.Ordinal)
+                && part.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.'));
+        }
+
+        internal static bool IsSafePublisherRepoFilePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || path.Length > 512 || path.Contains('\\')) return false;
+            string[] parts = path.Split('/');
+            return parts.Length is >= 1 and <= 16 && parts.All(part => part.Length is >= 1 and <= 240
+                && part is not "." and not ".." && part == part.Trim() && part[^1] != '.'
+                && part.All(character => !char.IsControl(character) && character is not ':' and not '<' and not '>'
+                    and not '"' and not '|' and not '?' and not '*' and not '#' and not '%'));
         }
 
         private static bool MatchesListedPublisherParts(ModelQuantChoice choice, IReadOnlyList<RecommendedModelPublisherFile> pins)

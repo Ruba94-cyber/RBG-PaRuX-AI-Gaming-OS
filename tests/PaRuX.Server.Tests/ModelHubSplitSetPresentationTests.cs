@@ -310,6 +310,106 @@ public sealed class ModelHubSplitSetPresentationTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Discovery_advice_opens_the_real_planner_without_a_search_listing(bool split, bool revisionDrift)
+    {
+        var model = DirectPinnedModel(split);
+        var selected = Assert.IsType<ModelHubSplitSetPresentation.PinnedDiscoverySet>(
+            ModelHubSplitSetPresentation.BindPinnedDiscoverySet(model));
+        Assert.Equal(model.ProviderRevision, selected.Revision);
+        Assert.Equal("Q4_K_M", selected.Choice.Directory);
+        Assert.Equal(split ? "model" : "fixture-model", selected.Choice.SetName);
+        Assert.Equal(model.ProviderFiles.Select(pin => pin.Path), selected.Choice.FilePaths);
+        Assert.Equal(model.ProviderFiles.Select(pin => pin.SizeBytes), selected.Choice.PartSizeBytes);
+        Assert.True(selected.Matches(model));
+        var entries = model.ProviderFiles.Select(pin => new GgufSplitSetGrouper.Entry(pin.Path, pin.SizeBytes, pin.Sha256))
+            .Append(new("Q4_K_M/mmproj-fixture.gguf", 10, new string('d', 64))).Reverse();
+        var choice = selected.Choice;
+        var plan = ModelDownloadPlanner.Plan(selected.RepoId, revisionDrift ? new string('f', 40) : selected.Revision,
+            entries, choice.Quantization, setName: choice.SetName, directory: choice.Directory,
+            partCount: choice.PartCount, textWeightsOnly: true);
+        plan.SupportsExpectedPublisherFiles = true;
+        plan.TextWeightsPublisherDeclaredLicense = selected.License;
+        var details = new ModelRepoDetails { RepoId = plan.RepoId, Revision = plan.Revision, License = selected.License };
+        Assert.Null(plan.Projector);
+        Assert.Equal(!revisionDrift, ModelHubSplitSetPresentation.PinDiscoveryPlan(model, choice, plan, details) is not null);
+    }
+
+    [Theory]
+    [InlineData("no-observation")]
+    [InlineData("invalid-revision")]
+    [InlineData("gated")]
+    [InlineData("unknown-license")]
+    [InlineData("unsafe-id")]
+    [InlineData("unsafe-directory")]
+    [InlineData("unpaired-surrogate")]
+    [InlineData("changed-quant")]
+    [InlineData("missing-part")]
+    [InlineData("misordered-parts")]
+    [InlineData("different-directories")]
+    [InlineData("different-sets")]
+    [InlineData("invalid-hash")]
+    [InlineData("unconfirmed-bytes")]
+    [InlineData("draft-companion")]
+    public void Discovery_selector_never_guesses_or_repairs_an_unsupported_publisher_roster(string scenario)
+    {
+        var model = DirectPinnedModel(true);
+        var first = model.ProviderFiles[0];
+        switch (scenario)
+        {
+            case "no-observation": model.ProviderObservedUtc = null; break;
+            case "invalid-revision": model.ProviderRevision = "main"; break;
+            case "gated": model.IsGated = true; break;
+            case "unknown-license": model.DeclaredLicense = "custom"; break;
+            case "unsafe-id": model.HuggingFaceRepoId = "../fixture"; break;
+            case "unsafe-directory": first.Path = "../" + first.Path; break;
+            case "unpaired-surrogate": first.Path = "\ud800/" + first.Path; break;
+            case "changed-quant": model.ChosenQuant = "Q3_K_M"; break;
+            case "missing-part": model.ProviderFiles.RemoveAt(1); model.EstimatedSizeBytes = first.SizeBytes; break;
+            case "misordered-parts": model.ProviderFiles.Reverse(); break;
+            case "different-directories": model.ProviderFiles[1].Path = "alternate/" + model.ProviderFiles[1].Path; break;
+            case "different-sets": model.ProviderFiles[1].Path = "Q4_K_M/other-00002-of-00002.gguf"; break;
+            case "invalid-hash": first.Sha256 = new('G', 64); break;
+            case "unconfirmed-bytes": model.EstimatedSizeBytes++; break;
+            case "draft-companion": first.Path = "Q4_K_M/model-draft-00001-of-00002.gguf"; break;
+        }
+        Assert.Null(ModelHubSplitSetPresentation.BindPinnedDiscoverySet(model));
+    }
+
+    [Theory]
+    [InlineData("digest")]
+    [InlineData("timestamp")]
+    [InlineData("revision")]
+    [InlineData("license")]
+    public void Prepared_selector_cannot_be_rebound_in_place_even_with_same_advice_object(string change)
+    {
+        var model = DirectPinnedModel(false);
+        var selected = ModelHubSplitSetPresentation.BindPinnedDiscoverySet(model)!;
+        Assert.True(selected.Matches(model));
+        switch (change)
+        {
+            case "digest": model.ProviderFiles[0].Sha256 = new string('d', 64); break;
+            case "timestamp": model.ProviderObservedUtc = model.ProviderObservedUtc!.Value.AddSeconds(1); break;
+            case "revision": model.ProviderRevision = new string('b', 40); break;
+            case "license": model.DeclaredLicense = "apache-2.0"; break;
+        }
+        Assert.False(selected.Matches(model));
+    }
+
+    internal static RecommendedModel DirectPinnedModel(bool split)
+    {
+        var (model, _, _, _) = PinnedRecommendationFixture();
+        model.ProviderObservedUtc = DateTime.UtcNow.AddSeconds(-1);
+        model.ProviderFiles = split ? [
+            new() { Path = "Q4_K_M/model-00001-of-00002.gguf", SizeBytes = 41, Sha256 = new('a', 64) },
+            new() { Path = "Q4_K_M/model-00002-of-00002.gguf", SizeBytes = 59, Sha256 = new('b', 64) }
+        ] : [new() { Path = "Q4_K_M/fixture-model.gguf", SizeBytes = 100, Sha256 = new('a', 64) }];
+        return model;
+    }
+
+    [Theory]
     [InlineData("paths-only")]
     [InlineData("full-listing")]
     public void Exact_publisher_parts_disambiguate_equal_quantization_and_total_bytes(string evidence)

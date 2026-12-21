@@ -1,3 +1,9 @@
+## 2026-12-21 — Review newly discovered recommended files without a generic search fallback
+
+Model Hub derives a strict immutable reviewed roster from the already displayed discovery recommendation, validating license, revision, full normalized paths, canonical GGUF structure and every exact size and hash. Generic search/details fallback was removed only for this explicit guided path; same peer, source, terms, independent plan, drift refusal and owner consent still apply. Raw focused replay 123 PASS plus two inherited stale checks vs prior 94 PASS/9 FAIL; the seven targeted actual callback failures are fixed, 22 new policy/planner and all eight new callback controls pass; the separate updated inherited contracts are 15/15 exact old and new. Three sources parse. Live HF, downloads, native WinUI/runtime and RTX: NOT RUN.
+
+Integration parent dc0015ac.
+
 ## 2026-12-21 — Align stale Model Hub search contracts with existing ownership checks
 
 Test-only change. The two stale assertions fail on both exact previously published and proposed production sources; the independently adapted suite is 15/15 against each, asserting actual current nullable-online/same-query, selected Media generation/lifetime and unchanged selector/consent guards. No product behavior changed; native test: NOT RUN.
