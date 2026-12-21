@@ -223,26 +223,34 @@ namespace PaRuX.Views
             _query.KeyDown += OnQueryKeyDown;
             _query.TextChanged += (_, _) => InvalidateEditedSearch();
             foreach ((string tag, string en, string it) in new[] { ("Auto", "Automatic", "Automatica"), ("Exact", "Exact", "Esatta"), ("Lexical", "Words", "Parole"), ("Hybrid", "Meaning + words", "Significato + parole") })
-                _mode.Items.Add(new ComboBoxItem { Tag = tag, Content = T(en, it) });
+            {
+                string label = T(en, it);
+                var option = new ComboBoxItem
+                {
+                    Tag = tag,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }
+                };
+                AutomationProperties.SetName(option, label);
+                _mode.Items.Add(option);
+            }
             _mode.SelectedIndex = 0;
             _mode.SelectionChanged += (_, _) => InvalidateEditedSearch();
             AutomationProperties.SetAutomationId(_mode, "DocSearch_Mode_ComboBox");
             AutomationProperties.SetName(_mode, T("Search mode", "Modalità di ricerca"));
-            var go = new Button { Content = T("Search", "Cerca"), Style = (Style)Application.Current.Resources["AccentButtonStyle"], MinHeight = 44 };
+            var go = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], MinHeight = 44 };
+            SetFolderActionLabel(go, T("Search", "Cerca"));
             AutomationProperties.SetAutomationId(go, "DocSearch_Search_Button");
             go.Click += async (_, _) => await SearchAsync();
-            // Keep the search entry full width and the actions below it: a 13-inch
-            // laptop or a high-DPI window must never need horizontal scrolling.
+            // Measure the localized controls instead of squeezing the mode
+            // into a leftover Grid column. At narrow widths they stack in the
+            // same keyboard order, with the same control and selection owners.
             root.Children.Add(_query);
-            var row = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            AutomationProperties.SetAutomationId(row, "DocSearch_SearchActions_Panel");
-            Grid.SetColumn(_mode, 0);
-            Grid.SetColumn(go, 1);
-            row.Children.Add(_mode);
-            row.Children.Add(go);
-            root.Children.Add(row);
+            var searchActions = new MediaOutputActionPanel();
+            AutomationProperties.SetAutomationId(searchActions, "DocSearch_SearchActions_Panel");
+            searchActions.Children.Add(_mode);
+            searchActions.Children.Add(go);
+            root.Children.Add(searchActions);
             string limitLabel = T("Results per search", "Risultati per ricerca");
             _resultLimit.Header = limitLabel;
             AutomationProperties.SetName(_resultLimit, limitLabel);
@@ -362,7 +370,11 @@ namespace PaRuX.Views
             root.Children.Add(_comparisonPanel);
             root.Children.Add(_results);
 
-            Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            Content = new ScrollViewer
+            {
+                Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
             _poll.Tick += async (_, _) => { if (!UiPollCadence.IsWindowHidden()) await RefreshFoldersAsync(false); };
             Unloaded += (_, _) => OnHidden();
         }

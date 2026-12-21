@@ -143,10 +143,12 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("_folderFilterDelay.Stop()", search, StringComparison.Ordinal);
         Assert.Contains("Disabled for Chat", search, StringComparison.Ordinal);
         Assert.Contains("SemaphoreSlim(4)", search, StringComparison.Ordinal);
-        Assert.Contains("cached.State is \"running\" or \"paused\"", search, StringComparison.Ordinal);
-        Assert.Contains("GridUnitType.Star", search, StringComparison.Ordinal);
-        AssertOrdered(search, "if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision) return;",
-            "if (row.ActionRevision != st.ControlRevision)", "row.StopPendingRevision = null;",
+        Assert.Contains("cached.Status.State is \"running\" or \"paused\"", search, StringComparison.Ordinal);
+        Assert.Contains("var searchActions = new MediaOutputActionPanel();", search, StringComparison.Ordinal);
+        AssertOrdered(search, "if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision",
+            "row.IndexReview == st.IndexReview && row.RunControlReview == st.RunControlReview",
+            "row.IndexReviewCore == reviewedCore && row.CanReviewIssues == canReviewIssues) return;",
+            "if (controlScopeChanged || row.ActionRevision != st.ControlRevision)", "row.StopPendingRevision = null;",
             "row.ActionRevision = st.ControlRevision;", "row.Actions.Children.Clear();");
         Assert.Contains("DocSearch_RemoveConfirm_Dialog", search, StringComparison.Ordinal);
         Assert.Contains("DocSearch_FolderProgress_", search, StringComparison.Ordinal);

@@ -73,6 +73,31 @@ public sealed class DocumentSearchKeyboardAccessibilityTests
             "VirtualKey.RightWindows", "e.Handled = true;", "await SearchAsync();");
     }
 
+    [Fact]
+    public void Search_controls_stack_when_the_localized_labels_cannot_share_the_viewport()
+    {
+        Assert.True(PaRuX.Services.MediaGalleryActionLayout.FitsSingleRow(320, [218, 90]));
+        Assert.False(PaRuX.Services.MediaGalleryActionLayout.FitsSingleRow(300, [218, 90]));
+
+        string view = ReadView();
+        int start = view.IndexOf("_query.PlaceholderText", StringComparison.Ordinal);
+        int end = view.IndexOf("string limitLabel", start, StringComparison.Ordinal);
+        string controls = view[start..end];
+        InOrder(controls, "Tag = tag,", "TextWrapping = TextWrapping.Wrap",
+            "AutomationProperties.SetName(option, label)", "_mode.Items.Add(option)", "_mode.SelectedIndex = 0",
+            "_mode.SelectionChanged += (_, _) => InvalidateEditedSearch();",
+            "DocSearch_Mode_ComboBox", "SetFolderActionLabel(go, T(", "DocSearch_Search_Button",
+            "go.Click += async (_, _) => await SearchAsync();", "root.Children.Add(_query);",
+            "var searchActions = new MediaOutputActionPanel();", "DocSearch_SearchActions_Panel",
+            "searchActions.Children.Add(_mode);", "searchActions.Children.Add(go);", "root.Children.Add(searchActions);");
+        Assert.DoesNotContain("Grid.SetColumn", controls);
+        Assert.DoesNotContain(".Focus(", controls);
+        InOrder(view, "Content = new ScrollViewer", "VerticalScrollBarVisibility = ScrollBarVisibility.Auto",
+            "HorizontalScrollMode = ScrollMode.Disabled", "HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled");
+        InOrder(view, "string mode = (_mode.SelectedItem as ComboBoxItem)?.Tag as string ?? ",
+            "SearchAsync(q, mode, requested, search.Token, scope)");
+    }
+
     private static void InOrder(string content, params string[] snippets)
     {
         int position = 0;

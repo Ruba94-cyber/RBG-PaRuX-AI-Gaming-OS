@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep Document Search controls readable at narrow widths
+
+The existing measured adaptive action panel reflows the same localized controls vertically when they do not fit. Automation names, mode tags, keyboard dispatch, selected folder and query scope remain unchanged. Actual managed layout and extracted constructor/request replay: 8/8 versus 5/8 on the exact former view; one separately reproduced stale profile contract now verifies the same existing typed pending-ownership guards. Whole changed sources parse. Native WinUI, keyboard, FlaUI and DPI 100/125/150 percent: NOT RUN.
+
+Integration parent 50b2c17f.
+
 ## 2026-12-21 — Keep proven incompatible installed split sets out of Standard setup advice
 
 The same existing managed inventory can preserve a private recorded complete split roster for advisory only, with every immutable repo/path/pin/length and publisher lane/pipeline checked under the whole fresh observation. No new payload, disk or network call, positive model readiness, routing, activation or manual-choice change. Actual Core portable replay: 224/224, with 221/224 on the exact earlier Core; three targeted failures reproduce the old misleading Standard advice. Native Windows, real HF, runtime/inference and RTX: NOT RUN.
