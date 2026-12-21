@@ -1,3 +1,9 @@
+## 2026-12-21 — Choose an exact optional seed for ordinary Create Video
+
+The advanced optional first-clip seed preserves positive Int64 precision, reserves room for the existing 128-clip range and is bound by the existing draft and consent checks. Blank keeps automatic seeding. An unchanged owned successful result displays only the exact returned positive first seed, not a local fallback. Replayed 59 cases with actual Core seed allocation and extracted authoring and receipt callbacks. Native WinUI, Core transport, resident Diffusers video, ComfyUI, GPU and deterministic render validation: NOT RUN.
+
+Integration parent f9e5ce61.
+
 ## 2026-12-21 — Update the existing Create dispatch source witness
 
 The source-only Create draft assertion now recognizes its existing retained transport boundary. It still requires a successful ownership check immediately before the first POST and no intervening await. The isolated assertion failed against the older literal and passed with the correction against identical production code. No dispatch or runtime behavior changed. Native Windows and real Create remain NOT RUN.

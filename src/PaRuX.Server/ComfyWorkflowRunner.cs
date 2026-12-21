@@ -878,7 +878,7 @@ public sealed class ComfyWorkflowRunner
         string prompt = refinedPrompt +
             "\nContinue one coherent shot; preserve the same subject, setting, lighting and visual style across the entire video.";
         long[] clipSeeds = Enumerable.Range(0, clipCount)
-            .Select(index => seed + index)
+            .Select(index => checked(seed + index))
             .ToArray();
         return (prompt, clipSeeds);
     }

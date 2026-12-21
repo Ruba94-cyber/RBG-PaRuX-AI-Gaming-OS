@@ -10,7 +10,7 @@ namespace PaRuX.Server;
 internal sealed class MediaJobStore
 {
     internal const int MaximumRecords = 64;
-    internal const int MaximumVideoClips = 128;
+    internal const int MaximumVideoClips = VideoRenderBounds.MaximumClips;
     internal const string FileName = "media-jobs.json";
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };

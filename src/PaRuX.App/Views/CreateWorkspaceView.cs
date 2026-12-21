@@ -58,6 +58,11 @@ namespace PaRuX.Views
         private readonly NumberBox _videoDuration = new NumberBox { Minimum = 1, Maximum = 60, Value = 5, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         private readonly NumberBox _videoFps = new NumberBox { Minimum = 1, Maximum = 60, Value = 24, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         private readonly NumberBox _videoSteps = new NumberBox { Minimum = 1, Maximum = 100, Value = 30, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        private readonly TextBox _videoSeed = new TextBox
+        {
+            Header = T("First clip seed (optional)", "Seed del primo clip (facoltativo)"),
+            PlaceholderText = T("Random when blank", "Casuale se vuoto")
+        };
         // Optional start image (image-to-video): becomes the first frame of clip one. Empty means text-to-video.
         private bool _videoTemplateRequiresStartImage;
         private readonly Button _videoUseTextOnly = new() { Visibility = Visibility.Collapsed };
@@ -482,6 +487,8 @@ namespace PaRuX.Views
             var videoAdvanced = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
             videoAdvanced.Children.Add(Labeled("FPS", _videoFps, ControlHelpIds.MediaFps));
             videoAdvanced.Children.Add(Labeled("Steps", _videoSteps, ControlHelpIds.MediaSteps));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_videoSeed, "Create_Video_Seed");
+            videoAdvanced.Children.Add(_videoSeed);
             panel.Children.Add(GuidanceUi.Advanced(videoAdvanced, "Create_Video_Advanced_Expander"));
             var startRow = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
             var chooseStart = GuidanceUi.Help(VideoStartImageAction(T("Choose start image…", "Scegli l'immagine iniziale…")), ControlHelpIds.MediaStartImage);
@@ -514,6 +521,7 @@ namespace PaRuX.Views
             _videoDuration.ValueChanged += (_, _) => { ++_videoDraftRevision; };
             _videoFps.ValueChanged += (_, _) => { ++_videoDraftRevision; };
             _videoSteps.ValueChanged += (_, _) => { ++_videoDraftRevision; };
+            _videoSeed.TextChanged += (_, _) => ++_videoDraftRevision;
             _videoPrompt.TextChanged += (_, _) => ++_videoDraftRevision;
             _enhanceVideo.Checked += (_, _) => ++_videoDraftRevision;
             _enhanceVideo.Unchecked += (_, _) => ++_videoDraftRevision;
@@ -930,9 +938,16 @@ namespace PaRuX.Views
                             "Attendi il completamento della modifica al modello video o alla preferenza sui contenuti."));
                         return;
                     }
+                    if (!CreateVideoSeed.TryRead(_videoSeed.Text, out long videoSeed))
+                    {
+                        string maximum = VideoRenderBounds.MaximumFirstClipSeed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        FinishOperation(null, T($"Enter a whole-number video seed from 1 to {maximum}, or leave it blank.",
+                            $"Inserisci un seed video intero da 1 a {maximum}, oppure lascia il campo vuoto."));
+                        return;
+                    }
                     var draft = new CreateVideoDraft(_videoInputVisit, _videoStartImageRevision, _videoDraftRevision,
                         preferenceRevision, requiresVideoReference, prompt, IntValue(_videoWidth, 1280), IntValue(_videoHeight, 720),
-                        Math.Clamp(_videoDuration.Value, 1, 60), IntValue(_videoFps, 24), IntValue(_videoSteps, 30));
+                        Math.Clamp(_videoDuration.Value, 1, 60), IntValue(_videoFps, 24), IntValue(_videoSteps, 30), videoSeed);
                     bool OwnsVideo() => IsCurrentVideoDraft(draft);
                     continueVideo = OwnsVideo;
                     if (!OwnsVideo()) return;
@@ -1057,11 +1072,14 @@ namespace PaRuX.Views
                 if (type == "video" && modelRecorded && jobProvenance?.SecondaryModelFileName is { Length: > 0 } second)
                     modelName += " + " + second;
                 IReadOnlyDictionary<string, string>? details = _pendingEnhancementDetails;
-                if (type == "image" && asset.Seed > 0)
+                if (type is ("image" or "video") && asset.Seed > 0)
                 {
-                    var imageDetails = details == null ? new Dictionary<string, string>() : new Dictionary<string, string>(details);
-                    imageDetails[T("Seed used", "Seed usato")] = asset.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    details = imageDetails;
+                    var mediaDetails = details == null ? new Dictionary<string, string>() : new Dictionary<string, string>(details);
+                    string seedLabel = type == "video"
+                        ? T("First clip seed used", "Seed usato per il primo clip")
+                        : T("Seed used", "Seed usato");
+                    mediaDetails[seedLabel] = asset.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    details = mediaDetails;
                 }
                 SetProvenance(new MediaProvenanceRecord
                 {

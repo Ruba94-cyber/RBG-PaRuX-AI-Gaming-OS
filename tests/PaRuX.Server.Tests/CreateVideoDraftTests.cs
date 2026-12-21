@@ -19,11 +19,12 @@ public sealed class CreateVideoDraftTests
     public void Text_and_image_video_own_only_the_original_visit_selection_and_recipe(
         bool originalReference, long visit, long selection, long revision, bool currentReference, bool current)
     {
-        var draft = new CreateVideoDraft(7, 9, 10, 4, originalReference, "synthetic scene", 832, 480, 5.5, 24, 21);
+        var draft = new CreateVideoDraft(7, 9, 10, 4, originalReference, "synthetic scene", 832, 480, 5.5, 24, 21, 9007199254740993);
         var request = new MediaJobRequest { Type = "video", Seed = -1 };
         draft.Apply(request);
         Assert.Equal("synthetic scene", request.Prompt);
         Assert.Equal((832, 480, 5.5, 24, 21), (request.Width, request.Height, request.DurationSeconds, request.Fps, request.Steps));
+        Assert.Equal(9007199254740993, request.Seed);
         Assert.False(request.PromptAlreadyReviewed); // enhancement consent remains separate
         Assert.Empty(request.SourceImageBase64); // a reviewed image must still pass existing bytes checks
         Assert.Equal(current, draft.Owns(visit, selection, revision, 4, currentReference));
@@ -35,7 +36,7 @@ public sealed class CreateVideoDraftTests
     [InlineData(null, false)]
     public void Draft_cannot_start_after_local_preference_mutation_or_while_it_is_unsettled(long? revision, bool owns)
     {
-        var draft = new CreateVideoDraft(7, 9, 10, 4, false, "synthetic scene", 832, 480, 5.5, 24, 21);
+        var draft = new CreateVideoDraft(7, 9, 10, 4, false, "synthetic scene", 832, 480, 5.5, 24, 21, 9007199254740993);
         Assert.Equal(owns, draft.Owns(7, 9, 10, revision, false));
     }
 
