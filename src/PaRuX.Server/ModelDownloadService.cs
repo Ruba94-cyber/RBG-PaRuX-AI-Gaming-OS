@@ -632,7 +632,19 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForSplitUpdateReview() =>
         BuildLibrary(includeIncomplete: false, includeSplitUpdateReview: true);
 
-    private static IReadOnlyList<ManagedModelInfo> BuildLibrary(bool includeIncomplete, bool includeSplitUpdateReview = false)
+    internal IReadOnlyList<ManagedModelInfo> ListManagedModelsForStarterAdvice(
+        out IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot> recordedSplits)
+    {
+        // Keep the per-shard manifest identity in Core, tied to the exact same
+        // inventory object. This is negative advisory evidence, never bytes or authorization.
+        var captured = new Dictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>(ReferenceEqualityComparer.Instance);
+        var models = BuildLibrary(includeIncomplete: false, starterRecordedSplits: captured);
+        recordedSplits = captured;
+        return models;
+    }
+
+    private static IReadOnlyList<ManagedModelInfo> BuildLibrary(bool includeIncomplete, bool includeSplitUpdateReview = false,
+        Dictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? starterRecordedSplits = null)
     {
         if (!Directory.Exists(ModelsDirectory)) return Array.Empty<ManagedModelInfo>();
         try
@@ -698,8 +710,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     MissingPartIndexes = group.MissingPartIndexes.ToList()
                 };
                 var observations = group.Parts.Select(part => ObserveProjectorIdentity(byName[part.Path])).ToArray();
-                if (includeSplitUpdateReview && group.Complete)
-                    model.SplitSet.UpdateReviewFingerprint = ManagedSplitSetAdmission.CaptureRecordedUpdateReview(observations)?.Fingerprint();
+                if (group.Complete && (includeSplitUpdateReview || starterRecordedSplits is not null))
+                {
+                    var recorded = ManagedSplitSetAdmission.CaptureRecordedUpdateReview(observations);
+                    if (includeSplitUpdateReview) model.SplitSet.UpdateReviewFingerprint = recorded?.Fingerprint();
+                    if (recorded is not null) starterRecordedSplits?.Add(model, recorded);
+                }
                 model.ProjectorFileName = ManagedProjectorAdvisory.Choose(VisionProjectorManifest.Default,
                     observations, projectors, group.Complete);
                 result.Add(model);

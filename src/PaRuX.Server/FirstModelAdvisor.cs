@@ -9,6 +9,7 @@ internal sealed class FirstModelAdvisorContext
     public RuntimeManagerStatus? Status { get; init; }
     public GpuInventoryStatus? Inventory { get; init; }
     public IEnumerable<ManagedModelInfo>? LocalModels { get; init; }
+    internal IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? RecordedInstalledSplitAdvice { get; init; }
     public InstalledRuntime? Runtime { get; init; }
     public IReadOnlyList<RecommendedModel>? Catalog { get; init; }
     public ModelDiscoveryCatalog? DiscoveryCatalog { get; init; }
@@ -247,9 +248,8 @@ public static class FirstModelAdvisor
                     isLocalFile: true, installedContext);
                 if (!isAssigned && contentProfile == ModelContentProfileIds.Standard && installedPublisherRows is not null
                     && local.RepoId is { } installedRepoId
-                    && HasExactNonStandardPublisherHint(local, installedPublisherRows[installedRepoId],
-                        installedContext.DiscoveryCatalog?.LastSuccessUtc, utcNow,
-                        caps.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal)))
+                    && HasExactNonStandardInstalledPublisherHint(local, installedPublisherRows[installedRepoId],
+                        installedContext, utcNow, caps.Contains(ModelCapabilityIds.GeneralChat, StringComparer.Ordinal)))
                 {
                     // A stored receipt and publisher tag can veto automatic setup,
                     // not classify the current bytes or alter explicit routing/selection.
@@ -1189,6 +1189,72 @@ public static class FirstModelAdvisor
             && row.RepoFilePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
             && row.Key == ModelDiscoveryIdentity.Key(row.RepoId, row.Revision, row.RepoFilePath)
             && row.PinnedUrl == ModelDiscoveryIdentity.PinnedUrl(row.RepoId, row.Revision, row.RepoFilePath);
+    }
+
+    private static bool HasExactNonStandardInstalledPublisherHint(ManagedModelInfo local,
+        IEnumerable<ModelDiscoveryCandidate> publisherRows, FirstModelAdvisorContext context,
+        DateTime nowUtc, bool advertisesGeneralChat)
+    {
+        DateTime? lastSuccess = context.DiscoveryCatalog?.LastSuccessUtc;
+        if (local.SplitSet is null)
+            return HasExactNonStandardPublisherHint(local, publisherRows, lastSuccess, nowUtc, advertisesGeneralChat);
+        if (context.RecordedInstalledSplitAdvice is not { } recordedSplits
+            || !recordedSplits.TryGetValue(local, out var recorded))
+            return false;
+        return HasExactNonStandardSplitPublisherHint(local, recorded, publisherRows, lastSuccess, nowUtc, advertisesGeneralChat);
+    }
+
+    /// <summary>Negative-only use of same-inventory, recorded whole-set provenance.
+    /// No local bytes are reopened, and a mismatch or partial observation does not classify the installed model.</summary>
+    private static bool HasExactNonStandardSplitPublisherHint(ManagedModelInfo local,
+        ManagedSplitSetAdmission.ReviewSnapshot recorded, IEnumerable<ModelDiscoveryCandidate> publisherRows,
+        DateTime? lastSuccessUtc, DateTime nowUtc, bool advertisesGeneralChat)
+    {
+        if (local.SplitSet is not { Complete: true, MissingPartIndexes.Count: 0 } set
+            || set.PartCount != recorded.Parts.Length || set.PartCount is < 2 or > 120
+            || !set.PartFileNames.SequenceEqual(recorded.Parts.Select(part => part.FileName), StringComparer.Ordinal)
+            || local.FileName != recorded.Parts[0].FileName || local.LastWriteTimeUtc != recorded.Parts[0].WriteUtc
+            || local.RepoId != recorded.RepoId || local.SizeBytes <= 0
+            || lastSuccessUtc is not { Kind: DateTimeKind.Utc } lastSuccess || lastSuccess > nowUtc)
+            return false;
+
+        // A newer immutable revision, an ambiguous rank at that observation, or a duplicate
+        // flat destination all leave the old installed artifact unclassified by publisher evidence.
+        ModelDiscoveryCandidate[] rows = publisherRows.Where(row =>
+            row.Provider == ModelDiscoveryIdentity.Provider && row.ProviderAdapterVersion == ModelDiscoveryIdentity.AdapterVersion
+            && row.Lifecycle == "Candidate" && row.Disposition is ("active" or "ignored")).ToArray();
+        if (rows.Length == 0) return false;
+        DateTime newest = rows.Max(row => row.LastSeenUtc);
+        if (newest.Kind != DateTimeKind.Utc || newest == default || newest > lastSuccess || newest > nowUtc
+            || nowUtc - newest > ProviderObservationTtl)
+            return false;
+        ModelDiscoveryCandidate[] current = rows.Where(row => row.LastSeenUtc == newest).ToArray();
+        if (current.Any(row => row.LastSeenUtc.Kind != DateTimeKind.Utc
+            || row.RepoId != recorded.RepoId || row.Revision != recorded.Revision)) return false;
+        var byDestination = current.Where(row => ModelDiscoveryIdentity.IsSafeRepoFilePath(row.RepoFilePath))
+            .ToLookup(row => row.RepoFilePath[(row.RepoFilePath.LastIndexOf('/') + 1)..], StringComparer.OrdinalIgnoreCase);
+
+        string? commonLane = null, commonPipeline = null;
+        long remaining = local.SizeBytes;
+        foreach (var part in recorded.Parts)
+        {
+            if (part.Size <= 0 || part.Size > remaining) return false;
+            remaining -= part.Size;
+            ModelDiscoveryCandidate[] matches = byDestination[part.FileName].Take(2).ToArray();
+            if (matches is not [var matched] || matched.Disposition != "active" || !matched.PublicUngatedVerified
+                || matched.RepoFilePath != part.PublisherPath || matched.DeclaredSizeBytes != part.Size
+                || ModelDiscoveryIdentity.NormalizeSha256(matched.DeclaredSha256) != part.Sha256
+                || !string.Equals(matched.DeclaredLicense, recorded.License, StringComparison.OrdinalIgnoreCase)
+                || matched.Key != ModelDiscoveryIdentity.Key(recorded.RepoId, recorded.Revision, part.PublisherPath)
+                || matched.PinnedUrl != ModelDiscoveryIdentity.PinnedUrl(recorded.RepoId, recorded.Revision, part.PublisherPath)
+                || matched.DeclaredPipelineTag is { } pipeline && !GeneralChatPublisherPipeline.IsCanonical(pipeline))
+                return false;
+            string lane = ModelLaneClassifier.Assign(null, null, matched.DeclaredTags).Lane;
+            if (commonLane is null) (commonLane, commonPipeline) = (lane, matched.DeclaredPipelineTag);
+            else if (commonLane != lane || commonPipeline != matched.DeclaredPipelineTag) return false;
+        }
+        return remaining == 0 && (commonLane == ModelContentProfileIds.Uncensored
+            || advertisesGeneralChat && commonPipeline is not null && !GeneralChatPublisherPipeline.AllowsGeneralChat(commonPipeline));
     }
 
     private static bool HasExactNonStandardPublisherHint(ManagedModelInfo local,

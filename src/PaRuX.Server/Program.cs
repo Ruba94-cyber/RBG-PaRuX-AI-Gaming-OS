@@ -3689,6 +3689,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     RuntimeManagerStatus? status = null;
     GpuInventoryStatus? gpu = null;
     IReadOnlyList<ManagedModelInfo>? localModels = null;
+    IReadOnlyDictionary<ManagedModelInfo, ManagedSplitSetAdmission.ReviewSnapshot>? recordedSplits = null;
 
     // A machine that cannot report its hardware still gets suggestions, flagged as generic in the
     // summary - better than an error on the very first screen somebody sees.
@@ -3696,7 +3697,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     {
         status = await runtime.GetStatusAsync(ct);
         gpu = gpuInventory.GetStatus();
-        localModels = models.ListManagedModels();
+        localModels = models.ListManagedModelsForStarterAdvice(out recordedSplits);
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
 
@@ -3745,6 +3746,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
         Status = status,
         Inventory = gpu,
         LocalModels = localModels,
+        RecordedInstalledSplitAdvice = recordedSplits,
         Runtime = installedRuntime,
         DiscoveryCatalog = discoveryCatalog,
         DiscoveryFirst = true,

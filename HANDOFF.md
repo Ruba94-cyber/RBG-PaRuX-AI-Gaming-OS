@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep proven incompatible installed split sets out of Standard setup advice
+
+The same existing managed inventory can preserve a private recorded complete split roster for advisory only, with every immutable repo/path/pin/length and publisher lane/pipeline checked under the whole fresh observation. No new payload, disk or network call, positive model readiness, routing, activation or manual-choice change. Actual Core portable replay: 224/224, with 221/224 on the exact earlier Core; three targeted failures reproduce the old misleading Standard advice. Native Windows, real HF, runtime/inference and RTX: NOT RUN.
+
+Integration parent 97b42f5b.
+
 ## 2026-12-21 — Stage an exact saved Chat image into an existing Create Video draft
 
 The ordinary saved-image viewer offers an explicit verified preview and separate confirm for the existing idle, hidden and empty Create Video start slot. No Incognito handoff, workspace startup, navigation, export, previous draft overwrite or generation; explicit Generate preserves exact original SQLite receipt and held-byte digest custody. 85/85 actual managed, SQLite and extracted admission checks; six changed whole sources pass Roslyn syntax. Native WinUI, held file/WIC behavior, media/runtime/RTX and release remain NOT RUN.
