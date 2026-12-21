@@ -1849,6 +1849,96 @@ internal static class ChatCharacterReferencePolicy
         return (selection.Still, selection.Digest);
     }
 
+    private static readonly Regex RestoreMissingStillCommand = new(
+        @"^(?:restore the missing image for storyboard scene (?<number>[0-9]{1,2})|ripristina l['’]immagine mancante della scena (?<number>[0-9]{1,2}) dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    internal static int? MissingStoryboardStillNumber(string text)
+    {
+        if (text.Length > 160 || text.Any(char.IsControl)) return null;
+        var match = RestoreMissingStillCommand.Match(text.Trim());
+        return match.Success ? TryCanonicalFocusedSceneNumber(match.Groups["number"].Value, out int number) ? number : 0 : null;
+    }
+
+    internal sealed record MissingStoryboardStill(string ChatId, string Scope, string? Activation, int Number,
+        string SceneId, string Revision, int PinRow, string? PinId, string PinDigest, int? PinIndex,
+        int RequestRow, string? RequestId, int ReplyRow, string? ReplyId, string Leaf, long Size, StoryStillReuseReceipt Asset);
+
+    internal static MissingStoryboardStill? CaptureMissingStoryboardStill(Conversation chat, int number, long limit)
+    {
+        if (chat.IsIncognito || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+            || !LocalStoryboardRenderArchive.IsCanonicalId(chat.Id) || chat.Messages is null || chat.Messages.Count > MaximumRecoveryHistory
+            || chat.Messages.Any(row => row is null)
+            || HasActiveStoryJobs(chat) || ReadStoryboard(chat) is not { ScopeId: { } scope } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(scope) || NumberedScene(board, number) is not { StillLineage: null, StillAnchor: null } scene
+            || !LocalStoryboardRenderArchive.IsCanonicalId(scene.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(scene.RevisionId)
+            || board.Scenes.Count(item => item.Id == scene.Id || item.RevisionId == scene.RevisionId) != 1
+            || CurrentComicPin(chat) is not { CharacterReferenceDigest: { } pinDigest } pin
+            || !IsDigest(pinDigest)) return null;
+        var (still, digest, _) = ResolveDirectLiveStoryboardStill(chat, board, scene, limit);
+        if (still is not { MediaType: "image/png", MediaJobId: { } job }
+            || MakeStillReuseReceipt(still, digest) is not { } exact
+            || !TryRecordedStillPngLeaf(still.LocalPath, out string leaf)
+            || ChooseVideoStill(chat, limit, scene.RevisionId, scope, out var reply).Still is not { } chosen
+            || !SameStoryboardImage(chosen, still) || reply is not { SwitchedToUncensored: false,
+                TextInterruption: null, CharacterReferenceOwnerId: { } replyOwner } || replyOwner != chat.Id)
+            return null;
+        int position = chat.Messages.IndexOf(reply), pinRow = chat.Messages.IndexOf(pin);
+        if (position < 1 || pinRow < 0 || pinRow >= position - 1
+            || chat.Messages[position - 1] is not { SwitchedToUncensored: false, TextInterruption: null,
+                CharacterReferenceOwnerId: { } requestOwner, IsError: false, IsStreaming: false } request || requestOwner != chat.Id)
+            return null;
+        // The shipping producer may leave MessageId unset on older adjacent
+        // Edit/Render rows. Exact ordinals are stable in the independently
+        // hashed durable history row; observed IDs still have to be unique.
+        var identities = new[] { pin.MessageId, scope, scene.RevisionId, request.MessageId, reply.MessageId }
+            .Where(id => id is not null).ToArray();
+        if (identities.Distinct(StringComparer.OrdinalIgnoreCase).Count() != identities.Length
+            || identities.Any(id => !LocalStoryboardRenderArchive.IsCanonicalId(id)
+                || chat.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) != 1)
+            || chat.Messages.Count(row => string.Equals(row.MediaJobId, job, StringComparison.OrdinalIgnoreCase)) != 1
+            || chat.Messages.Count(row => row.Role == "assistant" && row.Attachments is { } attachments
+                && attachments.Any(asset => asset is not null && (string.Equals(asset.Id, still.Id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(asset.LocalPath, still.LocalPath, StringComparison.OrdinalIgnoreCase)))
+                && row.CharacterReferenceAction == Render) != 1)
+            return null;
+        return new(chat.Id, scope, board.ReopenedById, number, scene.Id, scene.RevisionId,
+            pinRow, pin.MessageId, pinDigest, pin.CharacterReferenceIndex, position - 1, request.MessageId, position,
+            reply.MessageId, leaf, still.SizeBytes, exact);
+    }
+
+    private static bool TryRecordedStillPngLeaf(string path, out string leaf)
+    {
+        leaf = string.Empty;
+        try
+        {
+            if (!System.IO.Path.IsPathFullyQualified(path) || System.IO.Path.GetFullPath(path) != path) return false;
+            string name = System.IO.Path.GetFileName(path);
+            if (!name.EndsWith(".png", StringComparison.Ordinal)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(name[..^4])) return false;
+            leaf = name;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException) { return false; }
+    }
+
+    internal static async Task<byte[]?> VerifyMissingStoryboardStillAsync(Stream held, MissingStoryboardStill target,
+        Func<bool> ownsRead, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var asset = target.Asset;
+        if (!ownsRead() || target.Size is <= 0 or > MaximumBytes || !IsDigest(asset.Sha256)
+            || !held.CanRead || !held.CanSeek || held.Position != 0 || held.Length != target.Size) return null;
+        var bytes = new byte[(int)target.Size];
+        if (await held.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, cancellationToken: ct) != bytes.Length
+            || await held.ReadAsync(new byte[1], ct) != 0 || held.Length != target.Size || !ownsRead()
+            || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(asset.Sha256))
+            || !IsPinnedImageEditOutput(bytes, "image/png")
+            || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(bytes, MaximumBytes, ct)) return null;
+        ct.ThrowIfCancellationRequested();
+        return ownsRead() ? bytes : null;
+    }
+
     internal static bool MatchesCurrentStoryboardStill(Conversation chat, long limit, string revisionId,
         string? scopeId, ChatAttachment source, string? digest)
     {

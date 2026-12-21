@@ -591,6 +591,37 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 ? candidate.UpdatedUtc : null;
         }
 
+        internal static bool PublishMissingStoryboardStill(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.MissingStoryboardStill exact, long limit, Func<bool> ownsReview, Func<bool> publish)
+        {
+            bool Matches(Conversation history) => ChatCharacterReferencePolicy.CaptureMissingStoryboardStill(
+                history, exact.Number, limit) == exact;
+            if (!ownsReview() || !Matches(owner) || !MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    if (!ownsReview()) return false;
+                    using var connection = OpenExistingHistory(SqliteOpenMode.ReadWrite);
+                    using var reserved = connection.BeginTransaction(deferred: false);
+                    var current = ReadNamedStoryboardCheckpoint(connection, owner.Id, reserved);
+                    if (current is null || current.Identity != checkpoint.Identity || !Matches(current.Conversation)
+                        || !MatchesStoryboardEditableHistory(owner, current.Conversation)
+                        || !LocalStoryboardRenderArchive.ProvesNoResumeRow(connection, reserved, owner.Id)
+                        || !ownsReview() || !Matches(owner)) return false;
+                    // The callback performs only a synchronous no-replace rename
+                    // while the same durable row/resume state is reserved. No row
+                    // is changed; rollback simply releases the writer reservation.
+                    return publish();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException
+                or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
         internal static DateTime? SaveStoryboardStillAdoption(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             StoryboardStillComparison.Selection selection, ChatCharacterReferencePolicy.SceneStillAdoption reviewed,
             long limit, ChatMessage marker, Func<bool> ownsReview)

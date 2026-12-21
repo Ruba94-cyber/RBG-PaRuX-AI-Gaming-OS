@@ -4522,6 +4522,17 @@ namespace PaRuX.Views
                 }
                 return;
             }
+            if (ChatCharacterReferencePolicy.MissingStoryboardStillNumber(slash.stripped) is { } missingStill)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Restore this image from its saved storyboard chat without attachments or a one-time skill.",
+                        "Ripristina l’immagine dalla chat dello storyboard salvato, senza allegati o skill per il singolo invio."));
+                else if (missingStill == 0)
+                    ShowTransientStatus(T("Use a storyboard scene number from 1 to 12.", "Indica un numero di scena dello storyboard da 1 a 12."));
+                else
+                    _ = ReviewMissingStoryboardStillAsync(owner, missingStill, text);
+                return;
+            }
             if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;
             if (!owner.IsIncognito && _pendingAttachments.Count == 0
                 && ChatCharacterReferencePolicy.StoryClipPreviewNumber(text) is { } previewScene)

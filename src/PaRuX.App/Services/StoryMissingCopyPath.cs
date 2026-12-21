@@ -12,18 +12,27 @@ internal static class StoryMissingCopyPath
             File.GetAttributes, static (directory, leaf) => Directory.EnumerateFileSystemEntries(directory, leaf,
                 new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, MatchCasing = MatchCasing.CaseInsensitive }));
 
-    // Absence is an observation, not a held directory lease. Never open,
-    // delete, rename or write the old path. Enumeration also rejects a named
+    internal static bool IsAbsentManagedWindowsPngLeaf(string path, string leaf, string folder) =>
+        OperatingSystem.IsWindows() && leaf.EndsWith(".png", StringComparison.Ordinal)
+        && PositivelyAbsent(path, leaf[..^4], folder,
+            current => StoryNarrationWav.RequireOrdinaryWindowsStagePath(current, directory: true),
+            File.GetAttributes, static (directory, name) => Directory.EnumerateFileSystemEntries(directory, name,
+                new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, MatchCasing = MatchCasing.CaseInsensitive }),
+            extension: ".png");
+
+    // Absence is an observation, not a held directory lease.
+    // This probe never opens or changes the leaf. Enumeration also rejects a named
     // entry for which metadata is unavailable (such as a dangling link).
     internal static bool PositivelyAbsent(string path, string id, string folder, Action<string> requireOrdinaryDirectory,
-        Func<string, FileAttributes> attributes, Func<string, string, System.Collections.Generic.IEnumerable<string>> enumerate)
+        Func<string, FileAttributes> attributes, Func<string, string, System.Collections.Generic.IEnumerable<string>> enumerate,
+        string extension = ".mp4")
     {
         try
         {
-            if (!LocalStoryboardRenderArchive.IsCanonicalId(id) || !Path.IsPathFullyQualified(path)
+            if (extension is not (".mp4" or ".png") || !LocalStoryboardRenderArchive.IsCanonicalId(id) || !Path.IsPathFullyQualified(path)
                 || !Path.IsPathFullyQualified(folder) || Path.GetFullPath(path) != path || Path.GetFullPath(folder) != folder
                 || !string.Equals(Path.GetDirectoryName(path), folder, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(Path.GetFileName(path), id + ".mp4", StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(Path.GetFileName(path), id + extension, StringComparison.OrdinalIgnoreCase))
                 return false;
             requireOrdinaryDirectory(folder);
             try { _ = attributes(path); return false; }

@@ -1,3 +1,9 @@
+## 2026-12-21 — Restore an exact missing direct storyboard PNG without rerendering
+
+The numbered command verifies one current durable ordinary direct receipt, original canonical managed leaf and independent attachment identity. An explicit local bounded PNG review checks exact CRC/framing/size/SHA and default-cancel consent. A held no-replace managed write runs only under the exact SQLite publication reservation with no pending render; no history/pointer modification, source switching, model or renderer. Linked validation and actual SQLite: 43/43 including nine SQLite race/legacy controls with byte-identical history. Seven sources parse. Windows native file handles, picker/WinUI and renderer: NOT RUN.
+
+Integration parent de9cfc63.
+
 ## 2026-12-21 — Open the exact task profile from a specialist model card
 
 The specialist trigger binds the same visible installed complete reviewed card, current attested peer and available existing mounted task row. A narrow tab switch does not start Core or refresh models; no role write/implicit choice, HTTP, load/download or activation. The separately and positively eligible General Chat action remains. Focused actual linked and extracted controls 457/457 vs prior 426/445 with 19 intended failures; five sources parse. Native WinUI, actual Core/model/hardware and release: NOT RUN.
