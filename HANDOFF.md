@@ -1,3 +1,9 @@
+## 2026-12-21 — Require the exact unpackaged Core companion files for native DPI evidence
+
+The existing scale runner refuses missing, changed or nonordinary adjacent Core DLL/deps/runtimeconfig at preflight or evidence review. It does not scan dependencies, invoke new processes, alter privileges or claim evidence of loaded code. Actual extracted portable admission and result checks 24/24; prior 12/12 inherited, with apphost-only reaching host admission. Native Windows/FlaUI/DPI and full suite NOT RUN.
+
+Integration parent 2d275fc9.
+
 ## 2026-12-21 — Keep Create image work on the exact reviewed input and project visit
 
 The existing image request freezes prompt, negative prompt, dimensions, seed, ordered LoRA and enhancement plus current app-local selection/visit before awaiting enhancement. Ownership is rechecked through consent/retry, exact send and existing output admission. Project identity generations fence A-to-B-to-A; an already admitted local file is retained, no successor link or stale result is published. There is no new Core runtime pin or capability. Actual portable focused 14 recipe, 14 extracted UI, 8 transport/retry and 3 link controls passed; pre-amend exact comparison reproduces the project ABA issue. Wider 77/81 with the same four inherited video assertions; thirteen C# sources parse. Native WinUI/ComfyUI/actual rendering models NOT RUN.

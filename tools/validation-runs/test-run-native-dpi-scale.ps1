@@ -117,4 +117,80 @@ if ($launch -cnotmatch '\$arguments = @\(''vstest'', \$ui' -or
     throw 'The fixed owner-run VSTest or verification boundary changed.'
 }
 $checks++
+# Replay the exact pre-host admission, including the existing resident leaf
+# checker, on an owned directory. Do not initialize the Windows runner.
+. (Join-Path $PSScriptRoot '../../scripts/pre-signing-receipt.ps1')
+$functions = @('Get-DpiRunBinaryDigest', 'Get-DpiCoreCompanionDigests', 'Assert-DpiCoreCompanionsUnchanged', 'Assert-DpiNotPortable')
+foreach ($definition in $ast.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -cin $functions
+}, $false)) { . ([scriptblock]::Create($definition.Extent.Text)) }
+
+$startAdmission = $code.IndexOf("    " + '$coreBefore = Get-DpiRunBinaryDigest', [StringComparison]::Ordinal)
+$endAdmission = $code.IndexOf("    " + '$dotnet = (Get-Command', $startAdmission, [StringComparison]::Ordinal)
+$checkedHost = $code.IndexOf('try { Invoke-IsolatedDpiTestHost', $endAdmission, [StringComparison]::Ordinal)
+$afterCheck = $code.IndexOf('    Assert-DpiCoreCompanionsUnchanged $core $coreCompanions', $checkedHost, [StringComparison]::Ordinal)
+$verifyScale = $code.IndexOf("    " + '$reviewed = &', $afterCheck, [StringComparison]::Ordinal)
+if (!($startAdmission -ge 0 -and $endAdmission -gt $startAdmission -and $checkedHost -gt $endAdmission -and
+      $afterCheck -gt $checkedHost -and $verifyScale -gt $afterCheck)) {
+    throw 'Core companion custody must cross the actual existing test-host boundary before qualifying scale evidence.'
+}
+$admission = [scriptblock]::Create($code.Substring($startAdmission, $endAdmission - $startAdmission))
+$readback = [scriptblock]::Create($code.Substring($afterCheck, $code.IndexOf("`n", $afterCheck) - $afterCheck))
+$fixture = [IO.Directory]::CreateTempSubdirectory('parux-private-fixture-dpi-companions-').FullName
+# The supplied fixture lives in our known portable test temp. The production
+# fixed-Windows-root policy is not exercised or relaxed by this function.
+function Get-PlainDpiRunDirectory([string]$Path) {
+    if ($Path -cne $fixture) { throw 'Unexpected non-fixture directory was inspected.' }
+    return $Path
+}
+try {
+    $core = Join-Path $fixture 'PaRuX.Server.exe'
+    $ui = Join-Path $fixture 'PaRuX.UITests.dll'
+    $app = Join-Path $fixture 'PaRuX.exe'
+    $names = @('PaRuX.Server.dll','PaRuX.Server.deps.json','PaRuX.Server.runtimeconfig.json')
+    foreach ($path in @($core, $ui, $app) + @($names | ForEach-Object { Join-Path $fixture $_ })) {
+        [IO.File]::WriteAllText($path, 'inert fixture file')
+    }
+    . $admission
+    . $readback
+    $checks++
+    foreach ($name in $names) {
+        $path = Join-Path $fixture $name
+        [IO.File]::Delete($path)
+        $blocked = $false
+        try { . $admission } catch { $blocked = $_.Exception.Message -like 'DPI capture BLOCKED:*' }
+        if (!$blocked) { throw 'Missing companion reached the next capture stage.' }
+        $checks++
+        [IO.File]::WriteAllText($path, '')
+        $blocked = $false
+        try { . $admission } catch { $blocked = $_.Exception.Message -like 'DPI capture BLOCKED:*' }
+        if (!$blocked) { throw 'Empty companion reached the next capture stage.' }
+        $checks++
+        [IO.File]::WriteAllText($path, 'inert fixture file')
+        . $admission
+        [IO.File]::WriteAllText($path, 'different payload!')
+        $blocked = $false
+        try { . $readback } catch { $blocked = $_.Exception.Message -like 'DPI capture BLOCKED:*changed*' }
+        if (!$blocked) { throw 'Changed companion reached evidence qualification.' }
+        $checks++
+        [IO.File]::WriteAllText($path, 'inert fixture file')
+    }
+
+    $runtimePath = Join-Path $fixture 'PaRuX.Server.runtimeconfig.json'
+    [IO.File]::WriteAllBytes($runtimePath, [byte[]]::new(65537))
+    $blocked = $false
+    try { . $admission } catch { $blocked = $_.Exception.Message -like 'DPI capture BLOCKED:*' }
+    if (!$blocked) { throw 'Oversized runtime configuration reached the next capture stage.' }
+    $checks++
+    if (!$IsWindows) {
+        [IO.File]::Delete($runtimePath)
+        [void][IO.File]::CreateSymbolicLink($runtimePath, (Join-Path $fixture 'PaRuX.Server.deps.json'))
+        $blocked = $false
+        try { . $admission } catch { $blocked = $_.Exception.Message -like 'DPI capture BLOCKED:*' }
+        if (!$blocked) { throw 'A linked companion reached the next capture stage.' }
+        $checks++
+    }
+} finally { [IO.Directory]::Delete($fixture, $true) }
+
 Write-Host "$checks synthetic capture-runner checks passed; native FlaUI and DPI NOT RUN."

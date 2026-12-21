@@ -49,14 +49,40 @@ function Get-PlainDpiRunDirectory([string]$Path, [switch]$AllowMissing) {
     return $full
 }
 
-function Get-DpiRunBinaryDigest([string]$Path, [string]$Extension) {
+function Get-DpiRunBinaryDigest([string]$Path, [string]$Extension, [long]$MaximumBytes = 256MB) {
     $null = Get-PlainDpiRunDirectory ([IO.Path]::GetDirectoryName($Path))
     $picked = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension $Extension
     $stream = [IO.File]::Open($picked.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
-        if ($stream.Length -lt 1 -or $stream.Length -gt 256MB) { throw 'Unexpected prebuilt DPI binary size.' }
-        return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+        $length = $stream.Length
+        if ($length -lt 1 -or $length -gt $MaximumBytes) { throw 'Unexpected prebuilt DPI input size.' }
+        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+        if ($stream.Position -ne $length -or $stream.Length -ne $length) { throw 'Prebuilt DPI input changed during observation.' }
+        return $digest
     } finally { $stream.Dispose() }
+}
+
+# The input is the already selected unpackaged Core apphost. Do not
+# scan adjacent dependencies or try another build when its inputs are missing.
+function Get-DpiCoreCompanionDigests([string]$Core) {
+    $directory = [IO.Path]::GetDirectoryName($Core)
+    try {
+        return [ordered]@{
+            assembly = Get-DpiRunBinaryDigest (Join-Path $directory 'PaRuX.Server.dll') '.dll'
+            deps = Get-DpiRunBinaryDigest (Join-Path $directory 'PaRuX.Server.deps.json') '.json' 8MB
+            runtimeConfig = Get-DpiRunBinaryDigest (Join-Path $directory 'PaRuX.Server.runtimeconfig.json') '.json' 64KB
+        }
+    } catch {
+        throw 'DPI capture BLOCKED: the reviewed unpackaged Core requires its adjacent ordinary nonempty DLL, deps.json and runtimeconfig.json.'
+    }
+}
+
+function Assert-DpiCoreCompanionsUnchanged([string]$Core, $Before) {
+    $after = Get-DpiCoreCompanionDigests $Core
+    if ($after.assembly -cne $Before.assembly -or $after.deps -cne $Before.deps -or
+        $after.runtimeConfig -cne $Before.runtimeConfig) {
+        throw 'DPI capture BLOCKED: Core companion files changed during the scale run; keep the TRX as diagnostic only.'
+    }
 }
 
 # A Portable marker can outrank the harness data-root override. Refuse its
@@ -137,6 +163,7 @@ try {
     if ($null -eq $core) { throw 'Prebuilt local Release Core output is missing.' }
 
     $coreBefore = Get-DpiRunBinaryDigest $core '.exe'
+    $coreCompanions = Get-DpiCoreCompanionDigests $core
     $uiBefore = Get-DpiRunBinaryDigest $ui '.dll'
     Assert-DpiNotPortable $app
     Assert-DpiNotPortable $core
@@ -169,6 +196,7 @@ try {
         (Get-DpiRunBinaryDigest $desktopLibrary '.dll') -cne $desktopLibraryBefore -or
         (Get-DpiRunBinaryDigest $core '.exe') -cne $coreBefore -or
         (Get-DpiRunBinaryDigest $ui '.dll') -cne $uiBefore) { throw 'Prebuilt files changed during the scale run; keep the TRX as diagnostic only.' }
+    Assert-DpiCoreCompanionsUnchanged $core $coreCompanions
     Assert-DpiNotPortable $app
     Assert-DpiNotPortable $core
 
