@@ -1177,8 +1177,9 @@ namespace PaRuX.Views
                         return;
                     }
                     var response = await MediaCheckpointsClient.SendReviewedAsync<List<System.Text.Json.JsonElement>>(
-                        reviewedCore, "/api/v1/updates", null, lifetime.Token, method: System.Net.Http.HttpMethod.Get,
-                        maximumResponseBytes: 64 * 1024, timeout: TimeSpan.FromSeconds(4));
+                        reviewedCore, ManagedModelOfferDismissal.ReviewedListRoute, null, lifetime.Token,
+                        method: System.Net.Http.HttpMethod.Get,
+                        maximumResponseBytes: 96 * 1024, timeout: TimeSpan.FromSeconds(4));
                     if (!_session.IsCurrent(revision) || !review.IsLoaded) return;
                     if (lifetime.IsCancellationRequested)
                     {
@@ -1226,6 +1227,8 @@ namespace PaRuX.Views
                     results.Children.Add(cards);
 
                     int page = 0;
+                    bool dismissing = false;
+                    var submitted = new HashSet<Guid>();
                     previous.Click += (_, _) => RenderPage(page - 1);
                     next.Click += (_, _) => RenderPage(page + 1);
                     RenderPage(0);
@@ -1261,12 +1264,67 @@ namespace PaRuX.Views
                                 ? T("Offer first saved: ", "Proposta salvata la prima volta: ")
                                   + discovered.UtcDateTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture)
                                 : T("Offer date unavailable.", "Data della proposta non disponibile.");
-                            cards.Children.Add(new TextBlock
+                            var card = new StackPanel { Spacing = 4 };
+                            card.Children.Add(new TextBlock
                             {
                                 Text = offer.FileName + " · " + offer.Repository + "\n" + savedDate + "\n"
                                     + SavedManagedModelOffers.DescribeRevisions(offer, UiText.IsItalian),
                                 TextWrapping = TextWrapping.Wrap
                             });
+                            cards.Children.Add(card);
+                            if (offer.DismissalReview is not { } exact
+                                || !SavedManagedModelOffers.IsCurrentDismissal(exact, DateTimeOffset.UtcNow)) continue;
+
+                            var dismiss = UpdateActionButton(T("Dismiss this exact version…", "Ignora questa versione esatta…"));
+                            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(dismiss, "UpdateManager_DismissExactModelOffer");
+                            var notice = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                            card.Children.Add(dismiss);
+                            card.Children.Add(notice);
+                            dismiss.IsEnabled = !submitted.Contains(exact.Scope.ReviewId);
+                            dismiss.Click += async (_, _) =>
+                            {
+                                XamlRoot? anchor = XamlRoot;
+                                bool Owns() => anchor is not null && _session.IsCurrent(revision) && IsLoaded && review.IsLoaded
+                                    && card.IsLoaded && dismiss.IsLoaded && ReferenceEquals(XamlRoot, anchor)
+                                    && ReferenceEquals(dismiss.XamlRoot, anchor) && results.Children.Contains(cards)
+                                    && cards.Children.Contains(card) && offers.Any(value => ReferenceEquals(value, offer))
+                                    && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore;
+                                bool Current() => Owns() && SavedManagedModelOffers.IsCurrentDismissal(exact, DateTimeOffset.UtcNow);
+                                if (dismissing || !dismiss.IsEnabled || submitted.Contains(exact.Scope.ReviewId) || !Owns()) return;
+                                dismissing = true;
+                                dismiss.IsEnabled = false;
+                                try
+                                {
+                                    var receipt = await ConfirmExactModelDismissalAsync(exact, reviewedCore, dismiss, Current,
+                                        () => submitted.Add(exact.Scope.ReviewId));
+                                    if (receipt == "declined" || !Owns()) return;
+                                    if (receipt != "dismissed")
+                                    {
+                                        notice.Text = T("Dismissal could not be confirmed. Read saved offers again before retrying.",
+                                            "Impossibile confermare che la proposta sia stata ignorata. Rileggi le proposte salvate prima di riprovare.");
+                                        return;
+                                    }
+                                    offers = offers.Where(value => !ReferenceEquals(value, offer)).ToArray();
+                                    if (offers.Count == 0)
+                                    {
+                                        review.Focus(FocusState.Programmatic);
+                                        results.Children.Clear();
+                                        AddLine(T("This exact version was dismissed. No matching saved offers remain in this review.",
+                                            "Questa versione esatta è stata ignorata. Non restano proposte corrispondenti in questa verifica."));
+                                    }
+                                    else
+                                    {
+                                        if (!next.IsLoaded || !next.IsEnabled || !next.Focus(FocusState.Programmatic))
+                                            review.Focus(FocusState.Programmatic);
+                                        RenderPage(Math.Min(page, (offers.Count - 1) / SavedManagedModelOffers.PageSize));
+                                    }
+                                }
+                                finally
+                                {
+                                    dismissing = false;
+                                    if (Owns()) dismiss.IsEnabled = Current() && !submitted.Contains(exact.Scope.ReviewId);
+                                }
+                            };
                         }
                     }
                 }
@@ -1284,6 +1342,57 @@ namespace PaRuX.Views
             _models.Children.Add(results);
 
             void AddLine(string text) => results.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        }
+
+        private async Task<string> ConfirmExactModelDismissalAsync(ManagedModelOfferDismissalReview exact,
+            WorkflowQueueIdentity reviewedCore, Button source, Func<bool> current, Func<bool> markSubmitted)
+        {
+            if (!current() || XamlRoot is not { } root) return "unconfirmed";
+            var scope = exact.Scope;
+            var confirm = new ContentDialog
+            {
+                Title = T("Dismiss this model update?", "Ignorare questo aggiornamento del modello?"),
+                Content = new TextBlock
+                {
+                    Text = scope.FileName + " · " + scope.Repository + "\n" + scope.ProposedRevision + "\n"
+                        + T("Only this exact saved offer will be dismissed. No model or file changes.",
+                            "Verrà ignorata solo questa proposta esatta. Nessun modello o file verrà modificato."),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                XamlRoot = root,
+                CloseButtonText = T("Cancel", "Annulla"),
+                PrimaryButtonText = T("Dismiss this version", "Ignora questa versione"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            bool accepted = false;
+            confirm.PrimaryButtonClick += (_, args) =>
+            {
+                accepted = current();
+                if (!accepted) args.Cancel = true;
+            };
+            using var lifetime = new CancellationTokenSource();
+            RoutedEventHandler unloaded = (_, _) =>
+            {
+                lifetime.Cancel();
+                try { confirm.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            };
+            source.Unloaded += unloaded;
+            try
+            {
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return "declined";
+                if (!accepted || !current() || lifetime.IsCancellationRequested || !markSubmitted()) return "unconfirmed";
+                lifetime.CancelAfter(TimeSpan.FromSeconds(4));
+                var reply = await MediaCheckpointsClient.SendReviewedAsync<ManagedModelOfferDismissalReceipt>(reviewedCore,
+                    ManagedModelOfferDismissal.DismissRoute, scope, lifetime.Token,
+                    maximumResponseBytes: 2048, timeout: TimeSpan.FromSeconds(4),
+                    readResponse: (response, ct) => CandidateManualChatReview.ReadWholeReviewedReplyAsync<ManagedModelOfferDismissalReceipt>(
+                        response, 2048, "Core did not return an exact model-offer dismissal receipt.", ct));
+                return !lifetime.IsCancellationRequested && current() && reply is { State: "dismissed" }
+                    && reply.Scope == scope ? "dismissed" : "unconfirmed";
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return "unconfirmed"; }
+            finally { source.Unloaded -= unloaded; }
         }
 
         private static string? Backend(string componentId) => componentId switch

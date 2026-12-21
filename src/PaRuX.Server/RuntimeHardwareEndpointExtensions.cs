@@ -584,11 +584,28 @@ public static class RuntimeHardwareEndpointExtensions
                 : Results.NotFound(new { error = "Active ExLlamaV3 install job not found." });
         });
 
-        app.MapGet("/api/v1/updates", (bool? includeDismissed, HttpContext context) =>
+        var modelDismissals = new ManagedModelOfferDismissalService(updates);
+        app.MapGet("/api/v1/updates", (bool? includeDismissed, bool? includeModelDismissalReview, HttpContext context) =>
         {
             if (!IsLoopback(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            return Results.Ok(updates.List(includeDismissed ?? false));
+            if (includeModelDismissalReview != true)
+                return Results.Ok(updates.List(includeDismissed ?? false));
+            if (!IsDesktopOwner(context)) return DesktopOnly();
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(modelDismissals.ReviewList(updates.List(includeDismissed ?? false)));
         });
+
+        app.MapPost(ManagedModelOfferDismissal.DismissRoute, async (HttpContext context, CancellationToken ct) =>
+        {
+            if (!IsDesktopOwner(context)) return DesktopOnly();
+            context.Response.Headers.CacheControl = "no-store";
+            if (!context.Request.HasJsonContentType()
+                || await ManagedModelOfferDismissalService.ReadRequestAsync(context.Request.Body, ct) is not { } scope)
+                return Results.BadRequest();
+            return modelDismissals.Dismiss(scope, ct) is { } reply
+                ? Results.Ok(reply)
+                : Results.StatusCode(StatusCodes.Status409Conflict);
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
 
         app.MapPost("/api/v1/updates/check", async (HttpContext context, CancellationToken ct) =>
         {

@@ -54,7 +54,7 @@ public sealed class SavedManagedModelOffersTests
     }
 
     [Fact]
-    public void Update_manager_shows_both_pins_without_adding_a_mutation()
+    public void The_saved_listing_reads_both_pins_and_only_the_explicit_version_action_may_dismiss()
     {
         const string relative = "src/PaRuX.App/Views/UpdateManagerView.cs";
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -68,6 +68,18 @@ public sealed class SavedManagedModelOffersTests
         Assert.Contains("Nothing will download or install.", section);
         Assert.DoesNotContain("HttpMethod.Post", section);
         Assert.DoesNotContain("EnsureRunning", section);
+        Assert.DoesNotContain("/api/v1/updates/dismiss", section);
+        Assert.DoesNotContain("/api/v1/updates/models/install", section);
+        int confirm = section.IndexOf("private async Task<string> ConfirmExactModelDismissalAsync", StringComparison.Ordinal);
+        Assert.True(confirm >= 0);
+        string listing = section[..confirm];
+        Assert.Contains("method: System.Net.Http.HttpMethod.Get", listing);
+        Assert.DoesNotContain("ManagedModelOfferDismissal.DismissRoute", listing);
+        string action = section[confirm..];
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", action);
+        Assert.Contains("confirm.PrimaryButtonClick", action);
+        Assert.Contains("ManagedModelOfferDismissal.DismissRoute", action);
+        Assert.Contains("reply.Scope == scope", action);
     }
 
     [Fact]
@@ -224,13 +236,14 @@ public sealed class SavedManagedModelOffersTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         int start = view.IndexOf("private void AddSavedModelOffers", StringComparison.Ordinal);
-        int end = view.IndexOf("private static string? Backend", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task<string> ConfirmExactModelDismissalAsync", StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
         string review = view[start..end];
         Assert.Contains("review.Click +=", review, StringComparison.Ordinal);
         Assert.Equal(2, review.Split("System.Net.Http.HttpMethod.Get", StringSplitOptions.None).Length - 1);
         Assert.Equal(3, review.Split("TryReadReviewedCoreIdentity() != reviewedCore", StringSplitOptions.None).Length - 1);
-        Assert.Contains("reviewedCore, \"/api/v1/updates\", null, lifetime.Token", review, StringComparison.Ordinal);
+        Assert.Contains("reviewedCore, ManagedModelOfferDismissal.ReviewedListRoute, null, lifetime.Token", review, StringComparison.Ordinal);
+        Assert.Equal("/api/v1/updates?includeModelDismissalReview=true", ManagedModelOfferDismissal.ReviewedListRoute);
         Assert.Contains("reviewedCore, \"/api/v1/models/library\", null, lifetime.Token", review, StringComparison.Ordinal);
         Assert.DoesNotContain("EnsureRunning", review, StringComparison.Ordinal);
         Assert.DoesNotContain("updates/check", review, StringComparison.Ordinal);

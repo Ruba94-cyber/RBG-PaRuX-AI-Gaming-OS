@@ -11,6 +11,7 @@ internal sealed record SavedManagedModelOffer(string FileName, string Repository
     string InstalledRevision, string InstalledSha256, long InstalledSizeBytes)
 {
     internal DateTimeOffset? DiscoveredUtc { get; init; }
+    internal ManagedModelOfferDismissalReview? DismissalReview { get; init; }
 }
 
 /// <summary>Read-only projection of saved update offers. Does not confer transport, install or activation authority.</summary>
@@ -27,7 +28,7 @@ internal static class SavedManagedModelOffers
         var identified = new List<SavedManagedModelOffer>();
         foreach (JsonElement row in rows)
         {
-            if (!ReadFields(row, "asset state userManaged availableVersion sourceRevision sourceUri expectedSha256 installedVersion", out var fields)
+            if (!ReadFields(row, "asset state userManaged availableVersion sourceRevision sourceUri expectedSha256 installedVersion dismissalReview", out var fields)
                 || !ReadFields(fields.GetValueOrDefault("asset"), "kind assetId variantId", out var asset)
                 || !IsNumber(asset, "kind", ModelKind) || !IsNumber(fields, "state", AvailableState)
                 || fields.GetValueOrDefault("userManaged").ValueKind != JsonValueKind.False
@@ -61,7 +62,13 @@ internal static class SavedManagedModelOffers
 
             identified.Add(new(leaf, repo, revision, digest, installedRevision, installedDigest, file.SizeBytes)
             {
-                DiscoveredUtc = ReadDiscoveryDate(row, now)
+                DiscoveredUtc = ReadDiscoveryDate(row, now),
+                DismissalReview = pin.IntegrityStatus == "verified" && pin.ExpectedSha256 == installedDigest
+                    && pin.SizeBytes == file.SizeBytes && pin.FileLastWriteUtc == file.LastWriteTimeUtc
+                    && file.LastWriteTimeUtc is { Kind: DateTimeKind.Utc } && file.LastWriteTimeUtc > DateTime.UnixEpoch
+                    && fields.GetValueOrDefault("installedVersion").ValueKind == JsonValueKind.String
+                    ? ReadDismissalReview(fields.GetValueOrDefault("dismissalReview"), repo, leaf, revision, digest, now)
+                    : null
             });
         }
         // Never show a choice for a duplicate file identity, even when the displayed text agrees.
@@ -85,6 +92,34 @@ internal static class SavedManagedModelOffers
             + offer.InstalledRevision + " · " + bytes + " bytes\nSHA-256: " + offer.InstalledSha256 + "\n"
             + (italian ? "Revisione proposta (ricerca salvata): " : "Proposed revision (saved discovery): ")
             + offer.Revision + "\nSHA-256: " + offer.Sha256;
+    }
+
+    internal static bool IsCurrentDismissal(ManagedModelOfferDismissalReview review, DateTimeOffset now) =>
+        review.Scope.ReviewId != Guid.Empty && review.IssuedUtc.Kind == DateTimeKind.Utc
+        && review.ExpiresUtc.Kind == DateTimeKind.Utc && review.IssuedUtc > DateTime.UnixEpoch
+        && review.ExpiresUtc > review.IssuedUtc && review.ExpiresUtc - review.IssuedUtc <= TimeSpan.FromMinutes(2)
+        && now >= review.IssuedUtc && now < review.ExpiresUtc;
+
+    private static ManagedModelOfferDismissalReview? ReadDismissalReview(JsonElement value, string repo, string file,
+        string revision, string digest, DateTimeOffset now)
+    {
+        if (!ReadFields(value, "scope issuedUtc expiresUtc", out var fields)
+            || !ReadFields(fields.GetValueOrDefault("scope"), "reviewId repository fileName proposedRevision proposedSha256", out var scope)
+            || scope.GetValueOrDefault("reviewId") is not { ValueKind: JsonValueKind.String } id
+            || !id.TryGetGuid(out Guid reviewId) || !TryUtc(fields.GetValueOrDefault("issuedUtc"), out DateTime issued)
+            || !TryUtc(fields.GetValueOrDefault("expiresUtc"), out DateTime expires)
+            || ReadString(scope, "repository") != repo || ReadString(scope, "fileName") != file
+            || ReadString(scope, "proposedRevision") != revision || ReadString(scope, "proposedSha256") != digest)
+            return null;
+        var review = new ManagedModelOfferDismissalReview(new(reviewId, repo, file, revision, digest), issued, expires);
+        return IsCurrentDismissal(review, now) ? review : null;
+
+        static bool TryUtc(JsonElement value, out DateTime stamp)
+        {
+            stamp = default;
+            return value is { ValueKind: JsonValueKind.String } && value.GetString() is { Length: >= 20 and <= 33 } text
+                && text.EndsWith("Z", StringComparison.Ordinal) && value.TryGetDateTime(out stamp) && stamp.Kind == DateTimeKind.Utc;
+        }
     }
 
     private static DateTimeOffset? ReadDiscoveryDate(JsonElement row, DateTimeOffset now)

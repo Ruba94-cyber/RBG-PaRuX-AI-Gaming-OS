@@ -167,6 +167,8 @@ public sealed class BrowserOwnerAndLanHardeningTests : IClassFixture<ApiSecurity
     [InlineData("POST", "/api/v1/updates/models/install", "{}")]
     [InlineData("POST", "/api/v1/updates/models/install/no-such-job/cancel", null)]
     [InlineData("POST", "/api/v1/updates/acknowledge", "{}")]
+    [InlineData("GET", "/api/v1/updates?includeModelDismissalReview=true", null)]
+    [InlineData("POST", "/api/v1/updates/models/dismiss-reviewed", "{}")]
     [InlineData("POST", "/api/v1/updates/dismiss", "{}")]
     [InlineData("POST", "/api/v1/training/engine/install", null)]
     [InlineData("POST", "/api/v1/training/jobs", "{}")]

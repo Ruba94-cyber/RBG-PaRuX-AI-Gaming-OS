@@ -323,6 +323,24 @@ public sealed class ManagedAiUpdateStore
         }
     }
 
+    internal bool DismissExactAvailableModelPlan(ManagedAiUpdateRecord reviewed, Func<bool> admissionCurrent)
+    {
+        if (reviewed is not { Asset.Kind: ManagedAiAssetKind.Model, State: ManagedAiUpdateState.Available,
+                UserManaged: false, ModelPlanReceipt: { } generation } || generation == Guid.Empty) return false;
+        lock (Gate)
+        {
+            List<ManagedAiUpdateRecord> items = LoadUnsafe();
+            if (FindExactModelPlan(items, reviewed) is not { } item || !admissionCurrent()) return false;
+            item.State = ManagedAiUpdateState.Dismissed;
+            item.ModelPlanReceipt = Guid.NewGuid();
+            item.NotificationAcknowledged = true;
+            item.UpdatedUtc = DateTime.UtcNow;
+            item.Message = "This exact model revision was dismissed.";
+            SaveUnsafe(items);
+            return true;
+        }
+    }
+
     internal Task<T> StartExactModelPlanDownload<T>(ManagedAiUpdateRecord owned, Func<Task<T>> start) =>
         RunExactModelPlanHandoff(owned, start);
 

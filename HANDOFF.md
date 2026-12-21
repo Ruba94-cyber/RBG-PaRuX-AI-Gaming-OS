@@ -1,3 +1,9 @@
+## 2026-12-21 — Dismiss only one exact reviewed managed model update offer
+
+The separate default-cancel owner dialog applies only to its reviewed available single-GGUF managed update, same attested Core, exact revision/file/SHA and internal durable generation. Independent UTC contradiction and monotonic timeout checks also run at the durable metadata compare-and-set. Unknown receipts, changed or repeated offers, other ownership and split sets refuse; no file, provider, install or routing action. Final linked 112/112; exact UTC-only intermediate fails three elapsed cases; inherited prior 47/47. Native WinUI, live HTTP owner authorization and model use NOT RUN.
+
+Integration parent e082886c.
+
 ## 2026-12-21 — Separate before and after restart paired privacy controls
 
 The existing owner-guided paired acceptance shows separate fresh ordinary controls after verified restarts and same-pair confirmation. If the restart was not confirmed it withholds fresh markers, records those two positive controls blocked and still allows reported private visibility failures. Eight ephemeral markers remain absent from metadata; archive inspection retains the exact original six. Portable tests 17/17 guided and 14/14 assessor against synthetic evidence; exact prior runner fails the new cases. No paired phone/Windows, live route, or actual export was exercised.
