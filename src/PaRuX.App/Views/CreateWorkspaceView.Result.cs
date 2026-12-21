@@ -548,7 +548,11 @@ namespace PaRuX.Views
         private void OnCreateGamingStateChanged(object? sender, EventArgs e)
         {
             if (!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive())
+            {
+                RefreshInpaintStampControls();
                 return;
+            }
+            RetireInpaintStampControls();
             // A start-image preflight must not resume on returning from Gaming.
             ++_videoInputVisit;
             ClearInterruptedVideoReview();

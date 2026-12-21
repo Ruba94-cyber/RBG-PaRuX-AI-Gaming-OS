@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -18,7 +19,7 @@ namespace PaRuX.Views
     /// "Mask inpaint" mode of Create > Image edit: the user paints (or erases) a mask over the loaded image with a brush
     /// of adjustable size, can invert or clear it, and the image plus mask go to PaRuX Core as an "inpaint" job. The mask
     /// itself lives in <see cref="InpaintMaskModel"/> and every rule and string in <see cref="CreateInpaintPresenter"/>;
-    /// this file only draws the canvas and forwards pointer input.
+    /// this file draws the canvas and forwards local editing input.
     /// </summary>
     public sealed partial class CreateWorkspaceView
     {
@@ -26,6 +27,10 @@ namespace PaRuX.Views
 
         private readonly StackPanel _inpaintPanel = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         private readonly Grid _inpaintCanvas = new Grid { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly StackPanel _inpaintStampHost = new() { Visibility = Visibility.Collapsed };
+        private InpaintStampScope? _inpaintStampScope;
+        private sealed record InpaintStampScope(InpaintSourceSnapshot Snapshot, InpaintMaskModel Mask,
+            BitmapImage Image, long Visit, Button Apply);
         private readonly Image _inpaintSourceImage = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.Fill, IsHitTestVisible = false };
         private readonly Image _inpaintOverlayImage = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.Fill, Opacity = 0.55, IsHitTestVisible = false };
         private readonly Slider _inpaintBrush = new Slider { Minimum = 1, Maximum = 100, Value = 12, Width = 240 };
@@ -110,6 +115,7 @@ namespace PaRuX.Views
             _inpaintPanel.Children.Add(tools);
             _inpaintPanel.Children.Add(history);
             _inpaintPanel.Children.Add(brushRow);
+            _inpaintPanel.Children.Add(_inpaintStampHost);
             _inpaintPanel.Children.Add(Labeled("Edge blend (pixels)", _inpaintGrow, ControlHelpIds.MediaMaskBlend));
             _inpaintPanel.Children.Add(_inpaintCoverage);
 
@@ -135,6 +141,7 @@ namespace PaRuX.Views
                 FinishInpaintStroke();
                 RetireInpaintComparison();
             }
+            RefreshInpaintStampControls();
             RefreshInpaintCoverage();
         }
 
@@ -178,6 +185,7 @@ namespace PaRuX.Views
             _editSourcePath = path;
             _editSourceLabel.Text = Path.GetFileName(path);
             _inpaintReviewedSource = null;
+            RetireInpaintStampControls();
             _cutoutSourcePreview.Source = null;
             _cutoutSourcePreview.Visibility = Visibility.Collapsed;
             FinishInpaintStroke();
@@ -219,6 +227,7 @@ namespace PaRuX.Views
                 _cutoutSourcePreview.Source = bitmap; // same decoded review; no file reopen
                 _cutoutSourcePreview.Visibility = Visibility.Visible;
                 _inpaintCanvas.Visibility = Visibility.Visible;
+                RefreshInpaintStampControls();
                 RefreshInpaintOverlay();
             }
             catch (Exception)
@@ -238,6 +247,7 @@ namespace PaRuX.Views
                 return;
             }
             _inpaintDrawing = true;
+            RefreshInpaintStampAvailability();
             _inpaintPointerId = e.Pointer.PointerId;
             _inpaintStrokeVisit = _editVisit;
             (double x, double y) = ToCell(e);
@@ -272,8 +282,113 @@ namespace PaRuX.Views
             _inpaintDrawing = false;
             _inpaintLast = null;
             _inpaintMask?.EndEdit();
+            RefreshInpaintStampAvailability();
             try { _inpaintCanvas.ReleasePointerCaptures(); } catch { }
             RefreshInpaintCoverage();
+        }
+
+        private void RetireInpaintStampControls()
+        {
+            _inpaintStampScope = null;
+            _inpaintStampHost.Visibility = Visibility.Collapsed;
+            _inpaintStampHost.Children.Clear();
+        }
+
+        private void RefreshInpaintStampAvailability()
+        {
+            if (_inpaintStampScope is { } scope)
+                scope.Apply.IsEnabled = !_operations.IsBusy && !_inpaintDrawing;
+        }
+
+        private void RefreshInpaintStampControls()
+        {
+            long visit = _editVisit;
+            if (!_createLoaded || Visibility != Visibility.Visible || _selectedMode != "Edit" || !InpaintMode
+                || _inpaintReviewedSource is not { } snapshot || _inpaintMask is not { } mask
+                || _inpaintSourceImage.Source is not BitmapImage image || !OwnsInpaintSnapshot(snapshot, visit))
+            {
+                if (_inpaintStampScope is not null) RetireInpaintStampControls();
+                return;
+            }
+            if (_inpaintStampScope is { } current && current.Visit == visit && ReferenceEquals(current.Snapshot, snapshot)
+                && ReferenceEquals(current.Mask, mask) && ReferenceEquals(current.Image, image))
+            {
+                RefreshInpaintStampAvailability();
+                return;
+            }
+            RetireInpaintStampControls();
+
+            var x = new TextBox { Header = T($"X pixel (0–{snapshot.Width - 1})", $"Pixel X (0–{snapshot.Width - 1})"), MaxLength = 11 };
+            var y = new TextBox { Header = T($"Y pixel (0–{snapshot.Height - 1})", $"Pixel Y (0–{snapshot.Height - 1})"), MaxLength = 11 };
+            var apply = new Button { Content = T("Apply brush once", "Applica pennello una volta") };
+            AutomationProperties.SetAutomationId(x, "Create_Inpaint_StampX");
+            AutomationProperties.SetAutomationId(y, "Create_Inpaint_StampY");
+            AutomationProperties.SetName(x, (string)x.Header);
+            AutomationProperties.SetName(y, (string)y.Header);
+            AutomationProperties.SetAutomationId(apply, "Create_Inpaint_ApplyStamp");
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            var body = new StackPanel
+            {
+                Spacing = 6, Children =
+                {
+                    new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = T("Use original image coordinates from the top left. The current Paint or Erase tool and brush size apply to the mask grid.",
+                            "Usa le coordinate dell’immagine originale, a partire dall’angolo in alto a sinistra. Lo strumento Disegna o Cancella e la dimensione del pennello si applicano alla griglia della maschera.")
+                    },
+                    x, y, apply, status
+                }
+            };
+            var expander = new Expander { Header = T("Position brush by pixel", "Posiziona pennello per pixel"), Content = body };
+            var scope = new InpaintStampScope(snapshot, mask, image, visit, apply);
+            apply.Click += (_, _) => ApplyInpaintStamp(scope, x.Text, y.Text, status);
+            _inpaintStampScope = scope;
+            _inpaintStampHost.Children.Add(expander);
+            _inpaintStampHost.Visibility = Visibility.Visible;
+            RefreshInpaintStampAvailability();
+        }
+
+        private void ApplyInpaintStamp(InpaintStampScope scope, string x, string y, TextBlock status)
+        {
+            if (!OwnsStamp()) return;
+            double brush = _inpaintBrush.Value;
+            if (!TryInpaintPixel(x, scope.Snapshot.Width, out int pixelX)
+                || !TryInpaintPixel(y, scope.Snapshot.Height, out int pixelY)
+                || !double.IsFinite(brush) || brush is < 1 or > 100)
+            {
+                status.Text = T("Enter whole pixel coordinates within the ranges and use a valid brush size.",
+                    "Inserisci coordinate intere nei limiti indicati e usa una dimensione valida del pennello.");
+                return;
+            }
+            bool erase = _inpaintEraseTool.IsChecked == true;
+            if (!OwnsStamp()) return;
+            double maskX = (pixelX + 0.5) * scope.Mask.Width / scope.Snapshot.Width;
+            double maskY = (pixelY + 0.5) * scope.Mask.Height / scope.Snapshot.Height;
+            bool applied = false;
+            ChangeInpaintMask(mask =>
+            {
+                if (!ReferenceEquals(mask, scope.Mask)) return;
+                mask.Stamp(maskX, maskY, mask.RadiusFor(brush), erase);
+                applied = true;
+            });
+            if (applied && OwnsStamp())
+                status.Text = T($"Brush applied at X {pixelX}, Y {pixelY}.", $"Pennello applicato a X {pixelX}, Y {pixelY}.");
+
+            bool OwnsStamp() => ReferenceEquals(_inpaintStampScope, scope) && scope.Apply.IsLoaded && scope.Apply.IsEnabled
+                && CanChangeInpaintMask() && OwnsInpaintSnapshot(scope.Snapshot, scope.Visit)
+                && ReferenceEquals(_inpaintMask, scope.Mask) && ReferenceEquals(_inpaintSourceImage.Source, scope.Image);
+        }
+
+        private static bool TryInpaintPixel(string text, int limit, out int coordinate)
+        {
+            coordinate = 0;
+            if (text.Length is < 1 or > 10) return false;
+            foreach (char c in text)
+                if (c is < '0' or > '9') return false;
+            return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+                out coordinate) && coordinate < limit;
         }
 
         private bool CanChangeInpaintMask() => !_inpaintDrawing && !_operations.IsBusy

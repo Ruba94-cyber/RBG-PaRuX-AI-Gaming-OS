@@ -128,6 +128,7 @@ namespace PaRuX.Views
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;
             if (_selectedMode != selected) ++_createModeVisit;
             _selectedMode = selected;
+            RefreshInpaintStampControls();
             if (selected is not null && _modeInputTargets.TryGetValue(selected, out var input))
             {
                 _focusModeInput.Content = input.Label;

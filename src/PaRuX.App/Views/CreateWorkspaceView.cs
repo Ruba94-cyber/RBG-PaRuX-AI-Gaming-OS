@@ -142,11 +142,13 @@ namespace PaRuX.Views
                 GamingManager.Current.StateChanged += OnCreateGamingStateChanged;
                 ChatSession.Current.ConversationChanged += OnChatVideoStartOwnerChanged;
                 _createLoaded = true;
+                RefreshInpaintStampControls();
                 ObserveModelInventory();
             };
             Unloaded += (_, _) =>
             {
                 _createLoaded = false;
+                RetireInpaintStampControls();
                 Interlocked.Increment(ref _musicReviewVisit);
                 RetireLoraSearch();
                 ++_videoStartPickerRequest;
@@ -201,6 +203,7 @@ namespace PaRuX.Views
                 ReleaseInlineAudioPreview();
                 ReleaseInlineVideoPreview();
             }
+            RefreshInpaintStampControls();
             ObserveModelInventory();
         }
 
@@ -1643,6 +1646,7 @@ namespace PaRuX.Views
             }
             _ttsVoicePreset.IsEnabled = enabled;
             _ttsVoice.IsEnabled = enabled;
+            RefreshInpaintStampAvailability();
             UpdateThreedExportButtonsEnabled();
         }
 

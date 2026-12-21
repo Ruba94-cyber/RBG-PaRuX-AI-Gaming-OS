@@ -1,3 +1,9 @@
+## 2026-12-21 — Paint or erase one exact inpaint mask stamp from the keyboard
+
+The existing current mask editor offers explicit X/Y pixel coordinates, maps pixel centers to the current mask grid with its existing brush and one undoable operation, and keeps prior pointer behavior. Busy, Gaming, pointer or retired/replaced state cannot change a different mask; no source write, render/job/network/extra read. Actual extracted controls and real mask logic plus inherited contracts: 31/31 vs 8/31 exact prior, five sources parse. Native WinUI/Windows keyboard, DPI, screen reader and media: NOT RUN.
+
+Integration parent 1744f616.
+
 ## 2026-12-21 — Use exact AMD and Intel adapter budget for current Standard model advice
 
 The existing single runtime status observation can contribute its exact selected DXGI/driver-scoped admitted budget only for fresh Standard discovered text quant choices, including a real zero and a final expiry recheck. Capacity, storage, licenses, whole pins/floor and explicit operations are not relaxed. No new sample or Nvidia/UMA/current performance claim. Actual linked Advisor/provider/binder 205/205 vs 185/185 inherited; prior adapter without this evidence differs on 20 exact targeted cases. Three sources parse; full Core, live Hugging Face, native Windows/GPU/inference: NOT RUN.
