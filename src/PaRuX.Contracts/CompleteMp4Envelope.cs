@@ -13,7 +13,8 @@ internal static class CompleteMp4Envelope
         long openedLength = stream.Length;
         const int maxBoxes = 1024;
         bool sawMovie = false, sawMedia = false;
-        long movieStart = 0, movieEnd = 0, mediaBytes = 0;
+        long movieStart = 0, movieEnd = 0;
+        List<JoinedMp4VideoSamples.MediaExtent>? media = expectedJoinedSamples.HasValue ? [] : null;
         var header = new byte[16];
         long offset = 0;
         for (int box = 0; offset < openedLength; box++)
@@ -55,7 +56,7 @@ internal static class CompleteMp4Envelope
             {
                 if (payload == 0) throw InvalidOutput();
                 sawMedia = true;
-                mediaBytes += (long)payload;
+                media?.Add(new(offset + headerSize, offset + (long)declaredLength));
             }
             offset += (long)declaredLength;
         }
@@ -70,7 +71,7 @@ internal static class CompleteMp4Envelope
             var movie = new byte[(int)length];
             stream.Position = movieStart;
             await ReadHeaderAsync(stream, movie, ct).ConfigureAwait(false);
-            JoinedMp4VideoSamples.RequireExact(movie, mediaBytes, exact, ct);
+            JoinedMp4VideoSamples.RequireExact(movie, media!, exact, ct);
         }
         ct.ThrowIfCancellationRequested();
         if (stream.Length != openedLength) throw InvalidOutput();

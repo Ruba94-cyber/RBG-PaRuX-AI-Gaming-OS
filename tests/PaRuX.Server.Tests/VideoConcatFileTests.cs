@@ -167,26 +167,106 @@ public sealed class VideoConcatFileTests
         finally { temp.Delete(true); }
     }
 
+    [Theory]
+    [InlineData("missing-mapping", false)]
+    [InlineData("missing-offsets", false)]
+    [InlineData("duplicate-mapping", false)]
+    [InlineData("competing-offsets", false)]
+    [InlineData("short-map", false)]
+    [InlineData("zero-first-chunk", false)]
+    [InlineData("duplicate-first-chunk", false)]
+    [InlineData("outside-first-chunk", false)]
+    [InlineData("zero-run", false)]
+    [InlineData("oversized-run", false)]
+    [InlineData("offset-in-header", false)]
+    [InlineData("offset-across-gap", false)]
+    [InlineData("offset-in-free", false)]
+    [InlineData("overlap-chunks", false)]
+    [InlineData("backward-chunks", false)]
+    [InlineData("overflow-co64", false)]
+    [InlineData("other-description", false)]
+    [InlineData("other-data-reference", false)]
+    [InlineData("external-data-reference", false)]
+    [InlineData("co64", true)]
+    [InlineData("disjoint-media", true)]
+    [InlineData("uniform-size", true)]
+    public async Task Publishes_only_when_every_planned_sample_maps_to_local_media(string scenario, bool accepted)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("video-chunk-map-fixture");
+        string staged = Path.Combine(temp.FullName, "private.mp4"), final = Path.Combine(temp.FullName, "final.mp4");
+        try
+        {
+            byte[] data = Joined(72, 72, scenario: scenario);
+            await File.WriteAllBytesAsync(staged, data);
+            using (var ordinary = new MemoryStream(data))
+                await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(ordinary, default);
+            if (accepted)
+            {
+                await VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default);
+                Assert.False(File.Exists(staged));
+                Assert.Equal(data, await File.ReadAllBytesAsync(final));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    VideoConcatFile.PublishCompletedMp4Async(staged, final, 72, default));
+                Assert.False(File.Exists(final));
+                Assert.Equal(data, await File.ReadAllBytesAsync(staged));
+            }
+        }
+        finally { temp.Delete(true); }
+    }
+
     internal static byte[] Joined(uint sizeCount, uint timingCount, bool extended = false, string? scenario = null)
     {
         uint[] values = Enumerable.Repeat(1u, (int)sizeCount).ToArray();
         if (scenario == "zero-sample-size") values[0] = 0;
         if (scenario == "overdeclared-media") values[0] = uint.MaxValue;
-        byte[] sizes = Atom("stsz", [.. Words(0, 0, sizeCount), .. Words(values),
+        bool uniform = scenario == "uniform-size";
+        byte[] sizes = Atom("stsz", [.. Words(0, uniform ? 1u : 0u, sizeCount), .. Words(uniform ? [] : values),
             .. (scenario == "extra-size-values" ? Words(1) : [])]);
         byte[] timing = Atom("stts", Words(0, scenario == "large-clock-rows" ? uint.MaxValue : 2,
             1, 1000, scenario == "large-clock-count" ? uint.MaxValue : timingCount - 1,
             scenario == "zero-clock-delta" ? 0u : 1000u));
+        bool split = scenario is "duplicate-first-chunk" or "outside-first-chunk" or "offset-in-free"
+            or "overlap-chunks" or "backward-chunks" or "disjoint-media" or "offset-across-gap";
+        bool two = split && scenario != "offset-across-gap";
+        uint firstOffset = extended ? 44u : 36u;
+        uint half = sizeCount / 2;
+        uint secondOffset = firstOffset + half + 20u; // second mdat header + complete free box.
+        byte[] dataRef = Atom("dinf", Atom("dref", [.. Words(0, 1),
+            .. Atom("url ", scenario == "external-data-reference" ? [.. Words(0), (byte)'x', 0] : Words(1))]));
+        byte[] avcFields = new byte[78];
+        avcFields[7] = scenario == "other-data-reference" ? (byte)2 : (byte)1;
         byte[] avc = Atom(scenario == "encrypted-entry" ? "encv" : "avc1",
-            [.. new byte[78], .. Atom("avcC", [1]), .. (scenario == "protection-info" ? Atom("sinf", [1]) : [])]);
+            [.. avcFields, .. Atom("avcC", [1]), .. (scenario == "protection-info" ? Atom("sinf", [1]) : [])]);
+        byte[] mapping = Atom("stsc", two
+            ? Words(0, 2, 1, half, 1, scenario == "duplicate-first-chunk" ? 1u : scenario == "outside-first-chunk" ? 3u : 2u,
+                sizeCount - half, 1)
+            : Words(0, 1, scenario == "zero-first-chunk" ? 0u : 1,
+                scenario == "zero-run" ? 0u : scenario == "short-map" ? sizeCount - 1
+                : scenario == "oversized-run" ? uint.MaxValue : sizeCount,
+                scenario == "other-description" ? 2u : 1));
+        byte[] offsets = scenario is "co64" or "overflow-co64"
+            ? Atom("co64", Words(0, 1, scenario == "overflow-co64" ? uint.MaxValue : 0u, firstOffset))
+            : Atom("stco", two
+                ? Words(0, 2, scenario == "backward-chunks" ? secondOffset : firstOffset,
+                    scenario == "backward-chunks" ? firstOffset : scenario == "overlap-chunks" ? firstOffset
+                    : scenario == "offset-in-free" ? firstOffset + half + 8 : secondOffset)
+                : Words(0, 1, scenario == "offset-in-header" ? firstOffset - 1 : firstOffset));
+        byte[] media = split ? [.. Box("mdat", (int)half, extended), .. Box("free", 4), .. Box("mdat", (int)(sizeCount - half))]
+            : Box("mdat", (int)sizeCount, extended);
         byte[] table = Atom("stbl", [.. Atom("stsd", [.. Words(0, 1), .. avc]), .. sizes,
+            .. (scenario == "missing-mapping" ? [] : mapping), .. (scenario == "duplicate-mapping" ? mapping : []),
+            .. (scenario == "missing-offsets" ? [] : offsets),
+            .. (scenario == "competing-offsets" ? Atom("co64", Words(0, 1, 0, firstOffset)) : []),
             .. (scenario == "duplicate-size" ? sizes : []), .. (scenario == "missing-timing" ? [] : timing),
             .. (scenario == "compact-size" ? Atom("stz2", [1]) : []),
             .. (scenario == "nested-truncated" ? new byte[3] : []),
             .. (scenario == "nested-large" ? Words(1, 0x66726565, uint.MaxValue, uint.MaxValue) : [])]);
         byte[] track = Atom("trak", Atom("mdia", [.. Atom("hdlr", [.. Words(0, 0), .. "vide"u8, .. new byte[12]]),
-            .. Atom("minf", table)]));
-        return [.. Box("ftyp", 12), .. Box("free", 0), .. Box("mdat", (int)sizeCount, extended),
+            .. Atom("minf", [.. dataRef, .. table])]));
+        return [.. Box("ftyp", 12), .. Box("free", 0), .. media,
             .. (scenario == "fragmented-file" ? Box("moof", 8) : []),
             .. Atom("moov", [.. track, .. (scenario == "ambiguous-track" ? track : []),
                 .. (scenario == "fragmented-movie" ? Box("mvex", 0) : [])])];

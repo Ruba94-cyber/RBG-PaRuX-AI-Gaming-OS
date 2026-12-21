@@ -117,6 +117,9 @@ public sealed class RecoveredVideoInlineReadTests
             // tail. This stream exposes only structural bytes to the reader.
             visible = [.. joined[..28], .. joined[(36 + samples)..],
                 .. Header("mdat", checked((uint)(length - (joined.Length - 8 - samples))))];
+            int chunkOffsets = visible.AsSpan().IndexOf("stco"u8);
+            Assert.True(chunkOffsets > 0);
+            BinaryPrimitives.WriteUInt32BigEndian(visible.AsSpan(chunkOffsets + 12), (uint)visible.Length);
         }
         using var stream = new ObservedStream(visible, length);
         if (!accepted)
@@ -128,6 +131,27 @@ public sealed class RecoveredVideoInlineReadTests
             if (sparse) Assert.Null(recovered);
             else Assert.Equal(joined, recovered);
         }
+        if (sparse) Assert.InRange(stream.Requested, 1, visible.Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovered_exact_count_cannot_certify_samples_pointing_into_the_media_header(bool sparse)
+    {
+        const int samples = 72;
+        byte[] joined = VideoConcatFileTests.Joined(samples, samples);
+        long length = sparse ? MediaJobService.MaximumRecoveredArtifactBytes + 1 : joined.Length;
+        byte[] visible = sparse
+            ? [.. joined[..28], .. joined[(36 + samples)..],
+                .. Header("mdat", checked((uint)(length - (joined.Length - 8 - samples))))]
+            : joined;
+        int chunkOffsets = visible.AsSpan().IndexOf("stco"u8);
+        Assert.True(chunkOffsets > 0);
+        BinaryPrimitives.WriteUInt32BigEndian(visible.AsSpan(chunkOffsets + 12), sparse ? (uint)visible.Length - 1 : 35);
+        using var stream = new ObservedStream(visible, length);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            MediaJobService.ReadRecoveredVideoInlineAsync(stream, default, expectedJoinedSamples: samples));
         if (sparse) Assert.InRange(stream.Requested, 1, visible.Length);
     }
 

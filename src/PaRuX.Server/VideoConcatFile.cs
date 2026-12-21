@@ -12,7 +12,8 @@ internal static class VideoConcatFile
         File.WriteAllLinesAsync(manifestPath, clipPaths.Select(FileEntry).ToArray(), Utf8, ct);
 
     /// <summary>After the assembler exits, publish only a finished file with complete
-    /// MP4 framing and the exact declared sample count. This does not decode video or certify presentation timestamps.</summary>
+    /// MP4 framing and the exact planned count of samples mapped inside the file.
+    /// This does not decode video or certify presentation timestamps.</summary>
     internal static async Task PublishCompletedMp4Async(string stagedPath, string destination, int requestedFrames, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

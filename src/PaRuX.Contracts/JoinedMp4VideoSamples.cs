@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace PaRuX.Contracts;
 
-/// <summary>Reads only the sample counts of an owned, silent libx264/MP4 concat result, not decoded frames.</summary>
+/// <summary>Checks the sample counts and in-file sample byte extents of an owned, silent libx264 MP4 result without decoding.</summary>
 internal static class JoinedMp4VideoSamples
 {
     // Bounded above the largest supported saved clip count/size (128 * 97).
@@ -11,10 +11,15 @@ internal static class JoinedMp4VideoSamples
 
     private const uint Trak = 0x7472616b, Mdia = 0x6d646961, Hdlr = 0x68646c72, Minf = 0x6d696e66, Stbl = 0x7374626c;
     private const uint Stsd = 0x73747364, Stsz = 0x7374737a, Stts = 0x73747473;
+    private const uint Stsc = 0x73747363, Stco = 0x7374636f, Co64 = 0x636f3634;
+    private const uint Dinf = 0x64696e66, Dref = 0x64726566, Url = 0x75726c20;
 
-    internal static void RequireExact(ReadOnlySpan<byte> movie, long mediaBytes, int expected, CancellationToken ct)
+    internal readonly record struct MediaExtent(long Start, long End);
+
+    internal static void RequireExact(ReadOnlySpan<byte> movie, IReadOnlyList<MediaExtent> mediaExtents, int expected,
+        CancellationToken ct)
     {
-        if (expected is < 1 or > MaximumSamples || movie.Length > MaximumMovieBytes || mediaBytes <= 0)
+        if (expected is < 1 or > MaximumSamples || movie.Length > MaximumMovieBytes || mediaExtents.Count == 0)
             throw InvalidOutput();
         int remainingBoxes = 4096;
         // FFmpeg maps one plain video track with -an. Extra/fragmented tracks do not
@@ -27,8 +32,19 @@ internal static class JoinedMp4VideoSamples
             throw InvalidOutput();
         var info = RequireOnly(media, Minf, 0, ref remainingBoxes, ct);
         var table = RequireOnly(info, Stbl, 0, ref remainingBoxes, ct);
+        // FFmpeg uses exactly one self-contained URL entry (flag 1, no location).
+        // A numeric chunk offset is not local if the sample entry selects an external data source.
+        var dataInfo = RequireOnly(info, Dinf, 0, ref remainingBoxes, ct);
+        var dataReference = RequireOnly(dataInfo, Dref, 0, ref remainingBoxes, ct);
+        if (dataReference.Length < 8 || Read32(dataReference) != 0 || Read32(dataReference[4..]) != 1)
+            throw InvalidOutput();
+        var reference = ReadBox(dataReference[8..], ref remainingBoxes, ct);
+        if (reference.Type != Url || reference.Size != dataReference.Length - 8
+            || reference.Size - reference.Header != 4 || Read32(dataReference[(8 + reference.Header)..]) != 1)
+            throw InvalidOutput();
 
-        ReadOnlySpan<byte> description = default, sizes = default, timing = default;
+        ReadOnlySpan<byte> description = default, sizes = default, timing = default, chunkMap = default, chunkOffsets = default;
+        int offsetWidth = 0;
         while (!table.IsEmpty)
         {
             var atom = ReadBox(table, ref remainingBoxes, ct);
@@ -39,6 +55,12 @@ internal static class JoinedMp4VideoSamples
                 case Stsd: description = OnlyValue(description, box); break;
                 case Stsz: sizes = OnlyValue(sizes, box); break;
                 case Stts: timing = OnlyValue(timing, box); break;
+                case Stsc: chunkMap = OnlyValue(chunkMap, box); break;
+                case Stco:
+                case Co64:
+                    chunkOffsets = OnlyValue(chunkOffsets, box);
+                    offsetWidth = atom.Type == Stco ? 4 : 8;
+                    break;
                 case 0x73747a32: // stz2: compact size is not the selected encoder contract
                 case 0x73656e63: // senc: encrypted samples
                 case 0x7361697a: // saiz
@@ -54,7 +76,8 @@ internal static class JoinedMp4VideoSamples
         description = description[8..];
         var entry = ReadBox(description, ref remainingBoxes, ct);
         var avc = description[entry.Header..entry.Size];
-        if (description.Length != entry.Size || entry.Type != 0x61766331 /* avc1 */ || avc.Length < 78)
+        if (description.Length != entry.Size || entry.Type != 0x61766331 /* avc1 */ || avc.Length < 78
+            || BinaryPrimitives.ReadUInt16BigEndian(avc[6..]) != 1)
             throw InvalidOutput();
         _ = RequireOnly(avc[78..], 0x61766343 /* avcC */, 0x73696e66 /* sinf */, ref remainingBoxes, ct);
 
@@ -63,17 +86,6 @@ internal static class JoinedMp4VideoSamples
             throw InvalidOutput();
         uint uniform = Read32(sizes[4..]);
         if (sizes.Length != 12 + (uniform == 0 ? 4 * expected : 0)) throw InvalidOutput();
-        long bytes = (long)uniform * expected;
-        if (uniform == 0)
-            for (int i = 12; i < sizes.Length; i += 4)
-            {
-                ct.ThrowIfCancellationRequested();
-                uint bytesHere = Read32(sizes[i..]);
-                if (bytesHere == 0) throw InvalidOutput();
-                bytes += bytesHere;
-            }
-        if (bytes > mediaBytes) throw InvalidOutput();
-
         // stts aggregates decode timing by run, so sum the sample counts, not
         // the number of timing rows or the decode/presentation duration.
         if (timing.Length < 8 || Read32(timing) != 0) throw InvalidOutput();
@@ -90,6 +102,63 @@ internal static class JoinedMp4VideoSamples
             samples += countHere;
         }
         if (samples != (uint)expected) throw InvalidOutput();
+        RequireChunkExtents(chunkMap, chunkOffsets, offsetWidth, sizes, uniform, mediaExtents, expected, ct);
+    }
+
+    private static void RequireChunkExtents(ReadOnlySpan<byte> map, ReadOnlySpan<byte> offsets, int offsetWidth,
+        ReadOnlySpan<byte> sizes, uint uniform, IReadOnlyList<MediaExtent> media, int expected, CancellationToken ct)
+    {
+        if (map.Length < 8 || offsets.Length < 8 || Read32(map) != 0 || Read32(offsets) != 0)
+            throw InvalidOutput();
+        uint chunks = Read32(offsets[4..]), rows = Read32(map[4..]);
+        if (chunks is 0 || chunks > (uint)expected || rows is 0 || rows > chunks
+            || map.Length != 8 + 12 * (int)rows || offsets.Length != 8 + offsetWidth * (int)chunks)
+            throw InvalidOutput();
+
+        // stsc selects one positive samples-per-chunk run until the next first_chunk.
+        // Validate the entire mapping before using it, including runs beyond the first.
+        uint previous = 0;
+        for (int row = 8; row < map.Length; row += 12)
+        {
+            ct.ThrowIfCancellationRequested();
+            uint first = Read32(map[row..]), samples = Read32(map[(row + 4)..]);
+            if (first <= previous || first > chunks || previous == 0 && first != 1
+                || samples is 0 || samples > (uint)expected || Read32(map[(row + 8)..]) != 1)
+                throw InvalidOutput();
+            previous = first;
+        }
+
+        int run = 8, sample = 0, mediaIndex = 0;
+        long lastEnd = 0;
+        for (int chunk = 1; chunk <= chunks; chunk++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (run + 12 < map.Length && Read32(map[(run + 12)..]) == (uint)chunk) run += 12;
+            int samplesHere = (int)Read32(map[(run + 4)..]);
+            if (samplesHere > expected - sample) throw InvalidOutput();
+            long bytes = (long)uniform * samplesHere;
+            if (uniform == 0)
+                for (int index = 0; index < samplesHere; index++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    uint size = Read32(sizes[(12 + 4 * (sample + index))..]);
+                    if (size == 0) throw InvalidOutput();
+                    bytes += size;
+                }
+            sample += samplesHere;
+
+            var encodedOffset = offsets[(8 + offsetWidth * (chunk - 1))..];
+            ulong chunkOffset = offsetWidth == 4 ? Read32(encodedOffset) : BinaryPrimitives.ReadUInt64BigEndian(encodedOffset);
+            if (chunkOffset > long.MaxValue) throw InvalidOutput();
+            long start = (long)chunkOffset;
+            // Each chunk is contiguous in one actual top-level mdat payload. The
+            // owned one-track muxer writes chunks in increasing, non-overlapping order.
+            while (mediaIndex < media.Count && start >= media[mediaIndex].End) mediaIndex++;
+            if (start < lastEnd || mediaIndex == media.Count || start < media[mediaIndex].Start
+                || bytes > media[mediaIndex].End - start) throw InvalidOutput();
+            lastEnd = start + bytes;
+        }
+        if (sample != expected) throw InvalidOutput();
     }
 
     private static ReadOnlySpan<byte> RequireOnly(ReadOnlySpan<byte> children, uint required, uint rejected,

@@ -1,3 +1,9 @@
+## 2026-12-21 — Validate the sample mapping of owned silent video assemblies
+
+In the existing exact planned-count silent AVC lane, one local data reference and one supported sample-to-chunk and offset mapping account for every planned sample inside disjoint media payload ranges. Headers, gaps and overlapping bytes do not count. Other media paths are unchanged. Replayed 85 actual-source cases (64 on the exact prior source), including actual Linux FFmpeg assembly of two synthetic sequences into 72 frames and recovery of the unchanged MP4 artifact. Native Windows, WinRT decode/playback, ComfyUI, GPU and performance: NOT RUN.
+
+Integration parent 2a107f52.
+
 ## 2026-12-21 — Expand the reviewed native Corporate account lifecycle scenario
 
 The portable and opt-in native lifecycle scenarios now share coverage for Operator-to-Viewer downgrade, revoked Operator-only access, disable across a fresh Core mapping, stable identity after rename, explicit re-enable and unchanged sibling authority. The isolated fixture checks ten exact confidential-safe audit records. A portable actual ASP.NET and SQLite suite focused on these paths passed 14 cases; its native acceptance runner contract passed ten fixtures. No production authorization changed. Native DPAPI, Windows ACL, WinUI and deployed-account acceptance: NOT RUN.
