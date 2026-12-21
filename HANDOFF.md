@@ -1,3 +1,9 @@
+## 2026-12-21 — Review exact completed folder indexing issues in Document Search
+
+The same already-attested Core and current exact source row can explicitly return a bounded indexing issue sample. The SQLite issue rows and registration/reset/run witness are published in one transaction. The exact terminal job and registration are checked before and after the read; legacy or missing proof is not interpreted as an empty result. The sample contains up to 24 safe relative labels with fixed categories, separately from the exact stored issue count; no raw reason, source document read, rescan, open or fallback. Actual Contracts/Intelligence/Core compiled with genuine Acornima. 102 actual SQLite/TestServer and focused regressions plus seven extracted inert App callback cases passed. Native WinUI, deployed migration on real user data and Windows acceptance: NOT RUN.
+
+Integration parent e586207b.
+
 ## 2026-12-21 — Review one transformed and selectively recolored GLB copy
 
 The opt-in combined preview structurally matches the same selected part before and after the existing bounded transform, then verifies that its isolated material copy preserves transformed BIN, positions, normals, indices and sibling materials. The exact current edit and visit must still own the existing separate-copy save; the original is not written. Geometry-only and color-only retain their established behavior. Source-linked production geometry, actual extracted UI callback/cancellation checks and synthetic real GLB bytes: 167 passed with the separate inherited camera expectation correction. Native WinUI accessibility, actual save-picker/file publication and Windows acceptance: NOT RUN.

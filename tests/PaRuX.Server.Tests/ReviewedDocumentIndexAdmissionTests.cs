@@ -140,6 +140,111 @@ public sealed class ReviewedDocumentIndexAdmissionTests : IDisposable
         Assert.True(replayed.Headers.CacheControl?.NoStore == true);
     }
 
+    [Theory]
+    [InlineData("browser", true, false)]
+    [InlineData("paired", true, false)]
+    [InlineData("desktop", false, false)]
+    [InlineData("desktop", true, true)]
+    public async Task Exact_completed_issues_are_read_only_owner_only_bounded_and_reset_bound(
+        string principal, bool loopback, bool owner)
+    {
+        using Rig rig = CreateRig();
+        for (int i = 0; i < 29; i++)
+            File.WriteAllText(Path.Combine(rig.Source.FolderPath, "not-a-real-certificate-" + i + ".pem"), "PRIVATE-SYNTHETIC-ISSUE-FILE");
+        ReviewedDocumentIndexProof initial = Review(rig);
+        Assert.Null(rig.Service.ReviewFolderProblems(rig.Source.Id, initial, default));
+        Assert.NotNull(rig.Service.StartReviewedFolderIndex(rig.Source.Id, initial, default));
+        await WaitForStateAsync(rig, "done");
+        ReviewedDocumentIndexProof completed = Review(rig);
+        Assert.NotEqual(initial, completed);
+        var savedStatus = rig.Service.Status(rig.Source.Id);
+        var savedStats = rig.Index.Stats(rig.Source.Id);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(rig.Service);
+        await using var app = builder.Build();
+        app.Use(async (http, next) =>
+        {
+            http.Items["PaRuXOwner"] = principal;
+            http.Connection.RemoteIpAddress = loopback ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1");
+            await next();
+        });
+        KnowledgeReviewedDocumentIndexEndpoints.MapStart(app);
+        app.MapGet("/fixture/status/{id}", KnowledgeReviewedDocumentIndexEndpoints.Status);
+        await app.StartAsync();
+
+        using var client = app.GetTestClient();
+        using var rawStatus = await client.GetAsync("/fixture/status/" + rig.Source.Id);
+        using var status = JsonDocument.Parse(await rawStatus.Content.ReadAsStringAsync());
+        Assert.Equal(owner, status.RootElement.TryGetProperty("canReviewIndexIssues", out _));
+
+        string path = "/api/v1/knowledge/sources/" + rig.Source.Id + "/issues-reviewed";
+        using var response = await client.PostAsJsonAsync(path, completed);
+        Assert.Equal(owner ? HttpStatusCode.OK : HttpStatusCode.Forbidden, response.StatusCode);
+        if (!owner) return;
+
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(rig.Source.FolderPath, body);
+        Assert.DoesNotContain("reason", body);
+        Assert.DoesNotContain("PRIVATE-SYNTHETIC", body);
+        Assert.DoesNotContain("not-a-real-certificate", body);
+        var result = Assert.IsType<ReviewedDocumentIssues>(await response.Content.ReadFromJsonAsync<ReviewedDocumentIssues>());
+        Assert.Equal(29, result.Total);
+        Assert.Equal(ReviewedDocumentIssue.MaximumRows, result.Sample.Count);
+        Assert.All(result.Sample, row => Assert.Equal(new ReviewedDocumentIssue(".", "skipped(policy)"), row));
+        Assert.Same(savedStatus, rig.Service.Status(rig.Source.Id));
+        Assert.Equal(savedStats, rig.Index.Stats(rig.Source.Id));
+        Assert.Throws<OperationCanceledException>(() =>
+            rig.Service.ReviewFolderProblems(rig.Source.Id, completed, new CancellationToken(true)));
+
+        using var retired = await client.PostAsJsonAsync(path, initial);
+        Assert.Equal(HttpStatusCode.Conflict, retired.StatusCode);
+        rig.Registry.ReplaceSources([rig.Source]);
+        using var reset = await client.PostAsJsonAsync(path, completed);
+        Assert.Equal(HttpStatusCode.Conflict, reset.StatusCode);
+        Assert.Null(rig.Service.ReviewFolderProblems(rig.Source.Id, Review(rig), default));
+    }
+
+    [Fact]
+    public async Task Unbound_or_cancelled_scan_never_inherits_a_completed_problem_witness()
+    {
+        using Rig rig = CreateRig();
+        File.WriteAllText(Path.Combine(rig.Source.FolderPath, "not-a-real-certificate.pem"), "PRIVATE-SYNTHETIC-ISSUE-FILE");
+        Assert.True(rig.Service.Start(rig.Source.Id));
+        await WaitForStateAsync(rig, "done");
+        var first = Review(rig);
+        Assert.Equal(1, Assert.IsType<ReviewedDocumentIssues>(rig.Service.ReviewFolderProblems(rig.Source.Id, first, default)).Total);
+        rig.Service.GamingActive = () => true;
+        var active = Assert.IsType<ReviewedDocumentIndexReceipt>(rig.Service.StartReviewedFolderIndex(rig.Source.Id, first, default));
+        Assert.Null(rig.Service.ReviewFolderProblems(rig.Source.Id, first, default));
+        Assert.True(rig.Service.CancelRun(rig.Source.Id, active.Revision));
+        await WaitForStateAsync(rig, "cancelled");
+        Assert.Null(rig.Service.ReviewFolderProblems(rig.Source.Id, Review(rig), default));
+
+        rig.Service.GamingActive = () => false;
+        Assert.True(rig.Service.Start(rig.Source.Id));
+        await WaitForStateAsync(rig, "done");
+        var second = Review(rig);
+        Assert.NotNull(rig.Service.ReviewFolderProblems(rig.Source.Id, second, default));
+        var direct = await rig.Index.IndexFolderAsync(rig.Source.Id, rig.Source.FolderPath);
+        Assert.Equal("done", direct.State);
+        Assert.Null(rig.Service.ReviewFolderProblems(rig.Source.Id, second, default));
+        Assert.Single(rig.Index.Problems(rig.Source.Id));
+    }
+
+    [Theory]
+    [InlineData("root/../outside", "access", null)]
+    [InlineData("C:/absolute", "failed", null)]
+    [InlineData("//absolute", "failed", null)]
+    [InlineData("root/scan\u202ereversed", "access", null)]
+    [InlineData("folder\\input.txt", "partial", "folder/input.txt")]
+    [InlineData("folder/.env", "skipped(policy)", ".")]
+    public void Only_safe_relative_labels_are_projected(string path, string kind, string? expected)
+    {
+        Assert.Equal(expected, ReviewedDocumentIssue.SafeLabel(path, kind));
+    }
+
     private static ReviewedDocumentIndexProof Review(Rig rig) => Assert.IsType<ReviewedDocumentIndexProof>(
         rig.Service.ReviewFolderIndex(rig.Source.Id, rig.Service.Status(rig.Source.Id), default));
 

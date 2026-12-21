@@ -59,6 +59,7 @@ namespace PaRuX.Services
     {
         internal DocumentIndexStatusEvidence? IndexEvidence { get; init; }
         internal ReviewedDocumentIndexProof? IndexReview { get; init; }
+        internal bool CanReviewIndexIssues { get; init; }
     }
 
     internal sealed class EnabledDocumentSourcesChangedException : Exception { }
@@ -110,14 +111,15 @@ namespace PaRuX.Services
 
         private static async Task<JsonElement> ReadReviewedSearchAsync(WorkflowQueueIdentity core, HttpMethod method,
             string path, object? body, bool enabledSourcesSearch, CancellationToken ct,
-            JsonValueKind resultKind = JsonValueKind.Array, System.Net.HttpStatusCode? exactStatus = null)
+            JsonValueKind resultKind = JsonValueKind.Array, System.Net.HttpStatusCode? exactStatus = null,
+            int maximumResponseBytes = 8 * 1024 * 1024, bool requireNoStore = false)
         {
             ct.ThrowIfCancellationRequested();
             var peer = new PaRuX.Server.ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
             using var http = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
                 endpoint => endpoint.Port == core.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
                 allowUnattestedWhenPlatformUnsupported: false))
-                { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
+                { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = maximumResponseBytes };
             using var request = new HttpRequestMessage(method, new Uri(core.Endpoint, path));
             request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true };
             request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
@@ -127,7 +129,8 @@ namespace PaRuX.Services
             using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
             if (enabledSourcesSearch && response.StatusCode == System.Net.HttpStatusCode.Conflict)
                 throw new EnabledDocumentSourcesChangedException();
-            if (!response.IsSuccessStatusCode || (exactStatus is { } required && response.StatusCode != required))
+            if (!response.IsSuccessStatusCode || (exactStatus is { } required && response.StatusCode != required)
+                || (requireNoStore && response.Headers.CacheControl?.NoStore != true))
                 throw new LocalAiException("The reviewed document source could not be verified.");
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
@@ -160,6 +163,32 @@ namespace PaRuX.Services
                 || !revision.TryGetGuid(out Guid exact) || exact == Guid.Empty)
                 throw new LocalAiException("The reviewed indexing request was not confirmed.");
             return exact;
+        }
+
+        internal async Task<ReviewedDocumentIssues> ReadReviewedFolderIssuesAsync(WorkflowQueueIdentity core,
+            DocumentSearchSourceIdentity source, ReviewedDocumentIndexProof proof, CancellationToken ct)
+        {
+            if (source.RegistrationFingerprint is not { } registration || proof.Registration != registration
+                || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(proof.StateStamp))
+                throw new LocalAiException("The reviewed folder registration is unavailable.");
+            JsonElement value = await ReadReviewedSearchAsync(core, HttpMethod.Post,
+                "/api/v1/knowledge/sources/" + Uri.EscapeDataString(source.Id) + "/issues-reviewed", proof, false, ct,
+                JsonValueKind.Object, System.Net.HttpStatusCode.OK, maximumResponseBytes: 64 * 1024, requireNoStore: true).ConfigureAwait(false);
+            if (!value.TryGetProperty("total", out JsonElement total) || !total.TryGetInt64(out long count) || count < 0
+                || !value.TryGetProperty("sample", out JsonElement sample) || sample.ValueKind != JsonValueKind.Array
+                || sample.GetArrayLength() > ReviewedDocumentIssue.MaximumRows || sample.GetArrayLength() > count)
+                throw new LocalAiException("The reviewed index issue report is unavailable.");
+
+            var rows = new List<ReviewedDocumentIssue>();
+            foreach (JsonElement row in sample.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object || NullableStr(row, "kind") is not { } kind
+                    || !ReviewedDocumentIssue.IsKnownKind(kind) || NullableStr(row, "label") is not { } label
+                    || ReviewedDocumentIssue.SafeLabel(label, kind) != label)
+                    throw new LocalAiException("The reviewed index issue report is unavailable.");
+                rows.Add(new(label, kind));
+            }
+            return new(count, rows);
         }
 
         // A null selection deliberately means all enabled folders; an empty explicit list is never allowed.
@@ -248,7 +277,9 @@ namespace PaRuX.Services
                 review = new(registration, stamp);
             return new KnowledgeSourceStatus(state, Int(e, "files"), Int(e, "chunks"), indexed, failed, problems, current, currentPage, totalPages, revision)
             {
-                IndexEvidence = DocumentIndexStatusEvidence.Read(e, id), IndexReview = review
+                IndexEvidence = DocumentIndexStatusEvidence.Read(e, id), IndexReview = review,
+                CanReviewIndexIssues = review is not null && e.TryGetProperty("canReviewIndexIssues", out JsonElement issues)
+                    && issues.ValueKind == JsonValueKind.True
             };
         }
 

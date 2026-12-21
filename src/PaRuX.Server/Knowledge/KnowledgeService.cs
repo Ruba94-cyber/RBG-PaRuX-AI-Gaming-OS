@@ -8,6 +8,7 @@ public sealed record KnowledgeJobStatus(string SourceId, string State, IndexProg
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ControlRevision { get; init; }
     internal Guid? IndexAdmissionRevision { get; init; }
+    internal bool ProblemReviewEligible { get; init; }
 }
 
 /// <summary>Lets the context engine ask the knowledge index without a constructor change (set once at start-up).</summary>
@@ -342,6 +343,33 @@ public sealed partial class KnowledgeJobService : IDisposable
         }, ct);
     }
 
+    private sealed record FolderProblemScope(string Registration, long ResetGeneration);
+
+    internal ReviewedDocumentIssues? ReviewFolderProblems(string id, ReviewedDocumentIndexProof review, CancellationToken ct)
+    {
+        if (!IsExplicitSearchSourceId(id) || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.Registration)
+            || !ReviewedDocumentSearchScope.IsCanonicalFingerprint(review.StateStamp)) return null;
+
+        KnowledgeIndex.ProblemRun? Observe() => _sources.WithIndexFolderRegistration<KnowledgeIndex.ProblemRun>(
+            id, (_, registration, resetGeneration) =>
+            {
+                lock (_folderJobGate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (_disposed || IsDeleting(id) || _jobs.ContainsKey(id)
+                        || Status(id) is not { State: "done", ProblemReviewEligible: true, IndexAdmissionRevision: Guid revision } terminal
+                        || review.Registration != registration || review.StateStamp != IndexStateStamp(registration, resetGeneration, terminal))
+                        return null;
+                    return new(registration, resetGeneration, revision);
+                }
+            }, ct);
+
+        KnowledgeIndex.ProblemRun? exact = Observe();
+        if (exact is null) return null;
+        ReviewedDocumentIssues? result = Index.ReviewProblems(id, exact, ct);
+        return result is not null && Observe() == exact ? result : null;
+    }
+
     private readonly Guid _reviewedIndexEpoch = Guid.NewGuid();
 
     private string IndexStateStamp(string registration, long resetGeneration, KnowledgeJobStatus? status)
@@ -365,7 +393,7 @@ public sealed partial class KnowledgeJobService : IDisposable
                 if (_disposed || IsDeleting(id) || _jobs.ContainsKey(id)
                     || !string.Equals(review.StateStamp, IndexStateStamp(registration, resetGeneration, Status(id)), StringComparison.Ordinal))
                     return null;
-                FolderJob job = QueueFolderUnderGate(id, folder, isWatchedRefresh: false);
+                FolderJob job = QueueFolderUnderGate(id, folder, isWatchedRefresh: false, new FolderProblemScope(registration, resetGeneration));
                 return new(registration, job.Revision);
             }
         }, ct);
@@ -380,6 +408,12 @@ public sealed partial class KnowledgeJobService : IDisposable
             RagSourceDto? source = _sources.ListSources().Find(s => s.Id == sourceId);
             if (source == null) return WatchedFolderStart.Rejected;
             bool blocked = SensitivePathPolicy.EvaluateFolder(source.FolderPath).Verdict == SensitiveVerdict.Blocked;
+            // Bind diagnostics only when the legacy admission snapshot names the exact
+            // registry observation. An old or unbound run may still index as before.
+            FolderProblemScope? problems = _sources.WithIndexFolderRegistration<FolderProblemScope>(sourceId,
+                (folder, registration, reset) => folder == source.FolderPath
+                    && registration == ReviewedDocumentSearchScope.Fingerprint(sourceId, folder, source.AddedUtc)
+                    ? new(registration, reset) : null, CancellationToken.None);
 
             lock (_folderJobGate)
             {
@@ -394,23 +428,23 @@ public sealed partial class KnowledgeJobService : IDisposable
                     return WatchedFolderStart.Rejected;
                 }
 
-                QueueFolderUnderGate(sourceId, source.FolderPath, isWatchedRefresh);
+                QueueFolderUnderGate(sourceId, source.FolderPath, isWatchedRefresh, problems);
                 return WatchedFolderStart.Started;
             }
         }
     }
 
-    private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh)
+    private FolderJob QueueFolderUnderGate(string sourceId, string folder, bool isWatchedRefresh, FolderProblemScope? problems)
     {
         var job = new FolderJob(() => GamingActive(), isWatchedRefresh);
         _jobs[sourceId] = job;
         _status[sourceId] = new KnowledgeJobStatus(sourceId, "running", null, null, DateTime.UtcNow)
             { ControlRevision = job.Revision, IndexAdmissionRevision = job.Revision };
-        job.Task = Task.Run(() => RunFolderJobAsync(sourceId, folder, job));
+        job.Task = Task.Run(() => RunFolderJobAsync(sourceId, folder, job, problems));
         return job;
     }
 
-    private async Task RunFolderJobAsync(string sourceId, string folder, FolderJob job)
+    private async Task RunFolderJobAsync(string sourceId, string folder, FolderJob job, FolderProblemScope? problems)
     {
         IndexProgress? lastProgress = null;
         var progress = new InlineProgress<IndexProgress>(p =>
@@ -428,9 +462,12 @@ public sealed partial class KnowledgeJobService : IDisposable
             CancellationToken ct = job.Cts.Token;
             ct.ThrowIfCancellationRequested();
             Index.UpdateOptions(BuildOptions());
-            IndexProgress result = await (job.IsWatchedRefresh
-                ? Index.IndexWatchedFolderAsync(sourceId, folder, progress, job.Control, ct)
-                : Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct)).ConfigureAwait(false);
+            IndexProgress result = await (problems is not null
+                ? Index.IndexFolderWithProblemReviewAsync(sourceId, folder, progress, job.Control, job.IsWatchedRefresh, ct,
+                    new(problems.Registration, problems.ResetGeneration, job.Revision))
+                : job.IsWatchedRefresh
+                    ? Index.IndexWatchedFolderAsync(sourceId, folder, progress, job.Control, ct)
+                    : Index.IndexFolderAsync(sourceId, folder, progress, job.Control, ct)).ConfigureAwait(false);
             final = new KnowledgeJobStatus(sourceId, result.State, result, null, DateTime.UtcNow);
         }
         catch (OperationCanceledException) { final = new KnowledgeJobStatus(sourceId, "cancelled", null, null, DateTime.UtcNow); }
@@ -459,7 +496,8 @@ public sealed partial class KnowledgeJobService : IDisposable
         {
             if (ReferenceEquals(_jobs.GetValueOrDefault(sourceId), job))
             {
-                _status[sourceId] = final with { IndexAdmissionRevision = job.Revision };
+                _status[sourceId] = final with { IndexAdmissionRevision = job.Revision,
+                    ProblemReviewEligible = problems is not null && final.State == "done" && !job.Cts.IsCancellationRequested };
                 _jobs.TryRemove(sourceId, out _);
             }
             job.Cts.Dispose();

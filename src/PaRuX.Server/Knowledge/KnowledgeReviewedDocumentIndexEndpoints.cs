@@ -15,7 +15,21 @@ internal static class KnowledgeReviewedDocumentIndexEndpoints
                     : Results.Conflict(new { error = "The reviewed folder or indexing state changed. Refresh before retrying." });
             });
         DesktopOwnerRouteExtensions.RequireDesktopOwner(start);
+
+        RouteHandlerBuilder issues = app.MapPost("/api/v1/knowledge/sources/{id}/issues-reviewed",
+            (string id, ReviewedDocumentIndexProof review, KnowledgeJobService svc, HttpContext http, CancellationToken ct) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return ReadIssues(svc, id, review, ct);
+            });
+        DesktopOwnerRouteExtensions.RequireDesktopOwner(issues);
+        issues.WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(2048));
     }
+
+    internal static IResult ReadIssues(KnowledgeJobService svc, string id, ReviewedDocumentIndexProof review, CancellationToken ct) =>
+        svc.ReviewFolderProblems(id, review, ct) is { } result
+            ? Results.Ok(result)
+            : Results.Conflict(new { error = "The exact completed indexing issues are not confirmed." });
 
     internal static IResult Status(HttpContext http, string id, KnowledgeJobService svc, CancellationToken ct)
     {

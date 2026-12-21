@@ -632,6 +632,7 @@ DENY POST /api/v1/knowledge/search-in-reviewed-source
 DENY POST /api/v1/knowledge/sources/{id}/cancel
 DENY POST /api/v1/knowledge/sources/{id}/index
 DENY POST /api/v1/knowledge/sources/{id}/index-reviewed
+DENY POST /api/v1/knowledge/sources/{id}/issues-reviewed
 DENY POST /api/v1/knowledge/sources/{id}/pause
 DENY POST /api/v1/knowledge/sources/{id}/resume
 DENY POST /api/v1/knowledge/sources/{id}/watch

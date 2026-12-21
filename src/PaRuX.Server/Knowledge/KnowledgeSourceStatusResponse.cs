@@ -29,7 +29,11 @@ internal static class KnowledgeSourceStatusResponse
 
         context.Response.Headers.CacheControl = "no-store";
         var response = new Dictionary<string, object?> { ["job"] = job, ["files"] = files, ["chunks"] = chunks, ["problems"] = problems };
-        if (indexReview is not null) response["indexReview"] = indexReview;
+        if (indexReview is not null)
+        {
+            response["indexReview"] = indexReview;
+            if (job is { State: "done", ProblemReviewEligible: true }) response["canReviewIndexIssues"] = true;
+        }
         if (archiveRescan) response["archiveCacheGuidance"] = ArchiveRescanRequired;
         if (presentationRescan) response["presentationCacheGuidance"] = PresentationRescanRequired;
         if (wordRescan) response["wordCacheGuidance"] = WordRescanRequired;

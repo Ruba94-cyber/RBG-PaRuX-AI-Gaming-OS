@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server.Knowledge;
 
@@ -244,6 +245,8 @@ CREATE TABLE IF NOT EXISTS kn_chunks (
     embedding BLOB, archive_member_path TEXT);
 CREATE INDEX IF NOT EXISTS ix_kn_chunks_file ON kn_chunks(file_id);
 CREATE TABLE IF NOT EXISTS kn_problems (source_id TEXT NOT NULL, rel_path TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS kn_problems_source ON kn_problems(source_id);
+CREATE TABLE IF NOT EXISTS kn_problem_runs (source_id TEXT PRIMARY KEY, registration TEXT NOT NULL, reset_generation INTEGER NOT NULL, run_revision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kn_pdf_progress (
     source_id TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, total_pages INTEGER NOT NULL,
     next_page INTEGER NOT NULL, next_ord INTEGER NOT NULL, empty_pages INTEGER NOT NULL,
@@ -443,8 +446,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         IndexControl? control = null, CancellationToken ct = default) =>
         IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh: true, ct);
 
+    internal sealed record ProblemRun(string Registration, long ResetGeneration, Guid Revision);
+
+    internal Task<IndexProgress> IndexFolderWithProblemReviewAsync(string sourceId, string folder, IProgress<IndexProgress> progress,
+        IndexControl control, bool isWatchedRefresh, CancellationToken ct, ProblemRun run) =>
+        IndexFolderCoreAsync(sourceId, folder, progress, control, isWatchedRefresh, ct, run);
+
     private async Task<IndexProgress> IndexFolderCoreAsync(string sourceId, string folder, IProgress<IndexProgress>? progress,
-        IndexControl? control, bool isWatchedRefresh, CancellationToken ct)
+        IndexControl? control, bool isWatchedRefresh, CancellationToken ct, ProblemRun? problemRun = null)
     {
         int seen = 0, indexed = 0, unchanged = 0, metaOnly = 0, failed = 0, skipped = 0, removed = 0, renamed = 0, dupes = 0;
         IndexProgress Snap(string state, string? current = null) =>
@@ -805,7 +814,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         // Deleted files are removed after the walk so a rename is recognised first; an incomplete observation is not a deletion.
         await Checkpoint().ConfigureAwait(false);
         removed += RemoveMissing(sourceId, onDisk, unreadableDirectories, failedDirs, unclassifiedEntries);
-        PublishProblems(sourceId, problems, ct);
+        PublishProblems(sourceId, problems, ct, problemRun);
         IndexProgress final = Snap("done");
         progress?.Report(final);
         return final;
@@ -922,7 +931,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
     }
 
-    private void PublishProblems(string sourceId, IReadOnlyList<IndexFileProblem> problems, CancellationToken ct)
+    private void PublishProblems(string sourceId, IReadOnlyList<IndexFileProblem> problems, CancellationToken ct, ProblemRun? run)
     {
         lock (_gate)
         {
@@ -945,6 +954,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 kind.Value = problem.Kind;
                 reason.Value = problem.Reason;
                 cmd.ExecuteNonQuery();
+            }
+            using (SqliteCommand witness = c.CreateCommand())
+            {
+                witness.Transaction = tx;
+                witness.Parameters.AddWithValue("$s", sourceId);
+                witness.CommandText = "DELETE FROM kn_problem_runs WHERE source_id=$s;";
+                witness.ExecuteNonQuery();
+                if (run is not null)
+                {
+                    witness.CommandText = "INSERT INTO kn_problem_runs(source_id,registration,reset_generation,run_revision) VALUES($s,$reg,$reset,$run);";
+                    witness.Parameters.AddWithValue("$reg", run.Registration);
+                    witness.Parameters.AddWithValue("$reset", run.ResetGeneration);
+                    witness.Parameters.AddWithValue("$run", run.Revision.ToString("D"));
+                    witness.ExecuteNonQuery();
+                }
             }
             ct.ThrowIfCancellationRequested();
             tx.Commit();
@@ -1666,6 +1690,44 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
 
     // ------------------------------------------------------------------------------------------------------ status
 
+    internal ReviewedDocumentIssues? ReviewProblems(string sourceId, ProblemRun run, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        EnsureSchema();
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            using SqliteConnection c = Open();
+            using SqliteTransaction tx = c.BeginTransaction(deferred: true);
+            using SqliteCommand cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.Parameters.AddWithValue("$s", sourceId);
+            cmd.Parameters.AddWithValue("$reg", run.Registration);
+            cmd.Parameters.AddWithValue("$reset", run.ResetGeneration);
+            cmd.Parameters.AddWithValue("$run", run.Revision.ToString("D"));
+            cmd.CommandText = "SELECT EXISTS(SELECT 1 FROM kn_problem_runs WHERE source_id=$s AND registration=$reg AND reset_generation=$reset AND run_revision=$run);";
+            if ((long)cmd.ExecuteScalar()! != 1L) return null;
+            cmd.CommandText = "SELECT COUNT(*) FROM kn_problems WHERE source_id=$s;";
+            long total = (long)cmd.ExecuteScalar()!;
+            ct.ThrowIfCancellationRequested();
+            var labels = new List<ReviewedDocumentIssue>();
+            // Inspect only a bounded window. The count includes omitted rows.
+            // Never project policy-held names or the old diagnostic reason.
+            cmd.CommandText = "SELECT rel_path,kind FROM kn_problems WHERE source_id=$s AND length(rel_path)<=512 ORDER BY rowid LIMIT 96;";
+            using SqliteDataReader reader = cmd.ExecuteReader();
+            while (labels.Count < ReviewedDocumentIssue.MaximumRows && reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                string kind = reader.GetString(1);
+                string? label = ReviewedDocumentIssue.SafeLabel(reader.GetString(0), kind);
+                if (label is not null && ReviewedDocumentIssue.IsKnownKind(kind))
+                    labels.Add(new(label, kind));
+            }
+            ct.ThrowIfCancellationRequested();
+            return new(total, labels.ToArray());
+        }
+    }
+
     public IReadOnlyList<IndexFileProblem> Problems(string sourceId)
     {
         EnsureSchema();
@@ -1778,6 +1840,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             }
             foreach (long id in ids) DeleteFile(c, id);
             Exec(c, "DELETE FROM kn_problems WHERE source_id=$s;", ("$s", sourceId));
+            Exec(c, "DELETE FROM kn_problem_runs WHERE source_id=$s;", ("$s", sourceId));
             Exec(c, "DELETE FROM kn_pdf_staging WHERE source_id=$s;", ("$s", sourceId));
             Exec(c, "DELETE FROM kn_pdf_progress WHERE source_id=$s;", ("$s", sourceId));
             Scrub(c);
@@ -1826,6 +1889,7 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
                 Exec(c, "DELETE FROM kn_chunks;");
                 Exec(c, "DELETE FROM kn_files;");
                 Exec(c, "DELETE FROM kn_problems;");
+                Exec(c, "DELETE FROM kn_problem_runs;");
                 Exec(c, "DELETE FROM kn_pdf_staging;");
                 Exec(c, "DELETE FROM kn_pdf_progress;");
                 Exec(c, "PRAGMA wal_checkpoint(TRUNCATE);");

@@ -102,6 +102,9 @@ namespace PaRuX.Views
             public TextBlock Status = null!;
             public TextBlock UpdateEvidence = null!;
             public TextBlock ControlStatus = null!;
+            public TextBlock IssueReport = null!;
+            public bool CanReviewIssues;
+            public Button? ReviewIssues;
             public ProgressBar Progress = null!;
             public Panel Actions = null!;
             public Button Search = null!;
@@ -429,6 +432,7 @@ namespace PaRuX.Views
         {
             _shown = false;
             _folderVisit++;
+            foreach (FolderRowUi row in _rows.Values) ClearIssueReport(row);
             _fileImportVisit.Retire();
             _folderIntakeVisit.Retire();
             _folderPagerFocus = null;
@@ -617,6 +621,9 @@ namespace PaRuX.Views
             row.ControlStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(row.ControlStatus, "DocSearch_FolderControlStatus_" + source.Id);
             AutomationProperties.SetLiveSetting(row.ControlStatus, AutomationLiveSetting.Polite);
+            row.IssueReport = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(row.IssueReport, "DocSearch_FolderIssuesReport_" + source.Id);
+            AutomationProperties.SetLiveSetting(row.IssueReport, AutomationLiveSetting.Polite);
             row.Progress = new ProgressBar { Visibility = Visibility.Collapsed, Height = 4, Maximum = 1 };
             AutomationProperties.SetAutomationId(row.Progress, "DocSearch_FolderProgress_" + source.Id);
             // The same reviewed action elements keep their order and retain
@@ -627,6 +634,7 @@ namespace PaRuX.Views
             panel.Children.Add(row.Progress);
             panel.Children.Add(row.Actions);
             panel.Children.Add(row.ControlStatus);
+            panel.Children.Add(row.IssueReport);
             row.Search = new Button { Content = T("Search this folder", "Cerca in questa cartella"), MinHeight = 40 };
             AutomationProperties.SetAutomationId(row.Search, "DocSearch_SelectScope_" + source.Id);
             DocumentSearchSourceIdentity identity = DocumentSearchSourceIdentity.Capture(source);
@@ -640,6 +648,91 @@ namespace PaRuX.Views
             row.Container = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = panel };
             return row;
         }
+
+        private static void ClearIssueReport(FolderRowUi row)
+        {
+            row.IssueReport.Visibility = Visibility.Collapsed;
+            row.IssueReport.Text = string.Empty;
+            if (row.ReviewIssues is { } button)
+                SetFolderActionLabel(button, T("Review indexing issues", "Controlla problemi di indicizzazione"));
+        }
+
+        private void AddFolderIssuesAction(FolderRowUi row, DocumentSearchSourceIdentity identity,
+            ReviewedDocumentIndexProof proof, WorkflowQueueIdentity core, long epoch)
+        {
+            var button = new Button { MinHeight = 40 };
+            string caption = T("Review indexing issues", "Controlla problemi di indicizzazione");
+            SetFolderActionLabel(button, caption);
+            AutomationProperties.SetAutomationId(button, "DocSearch_ReviewFolderIssues_" + identity.Id);
+            button.Click += async (_, _) =>
+            {
+                if (!button.IsEnabled) return;
+                XamlRoot? root = XamlRoot;
+                Func<bool> visit = CaptureFileImportVisit();
+                long folderVisit = _folderVisit;
+                bool Current() => !App.IsShuttingDown && visit() && _shown && _folderVisit == folderVisit
+                    && root is not null && row.Container.IsLoaded && row.Container.Visibility == Visibility.Visible
+                    && ReferenceEquals(row.Container.XamlRoot, root) && row.ActionEpoch == epoch
+                    && row.IndexReview == proof && row.IndexReviewCore == core
+                    && _reviewedFolderCore == core && PaRuXServerController.TryReadReviewedCoreIdentity() == core
+                    && _rows.TryGetValue(identity.Id, out FolderRowUi? shown) && ReferenceEquals(shown, row)
+                    && _sources.Where(item => item.Id == identity.Id).Take(2).ToArray() is [var source]
+                    && DocumentSearchSourceIdentity.Capture(source) == identity;
+                if (!Current()) return;
+                if (row.IssueReport.Visibility == Visibility.Visible)
+                {
+                    ClearIssueReport(row);
+                    SetFolderActionLabel(button, caption);
+                    return;
+                }
+
+                button.IsEnabled = false;
+                string message;
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    ReviewedDocumentIssues report = await KnowledgeClient.Current.ReadReviewedFolderIssuesAsync(core,
+                        identity, proof, timeout.Token);
+                    message = T("Indexing issues: ", "Problemi di indicizzazione: ") + report.Total.ToString("N0")
+                        + (report.Sample.Count < report.Total
+                            ? T(" · Showing a limited sample.", " · È mostrato un campione limitato.") : string.Empty);
+                    foreach (ReviewedDocumentIssue issue in report.Sample)
+                    {
+                        string label = issue.Label == "." ? T("This folder", "Questa cartella") : issue.Label;
+                        message += "\n" + label + " · " + DescribeIssue(issue.Kind);
+                    }
+                }
+                catch (Exception)
+                {
+                    message = T("The completed scan’s issues could not be confirmed.", "Impossibile confermare i problemi della scansione completata.");
+                }
+                finally
+                {
+                    if (row.ActionEpoch == epoch && ReferenceEquals(row.ReviewIssues, button)) button.IsEnabled = true;
+                }
+                if (!Current()) return;
+                row.IssueReport.Text = message;
+                row.IssueReport.Visibility = Visibility.Visible;
+                SetFolderActionLabel(button, T("Hide indexing issues", "Nascondi problemi di indicizzazione"));
+            };
+            row.ReviewIssues = button;
+            row.Actions.Children.Add(button);
+        }
+
+        private static string DescribeIssue(string kind) => kind switch
+        {
+            "access" => T("Access unavailable", "Accesso non disponibile"),
+            "changed" => T("Changed during indexing", "Modificato durante l’indicizzazione"),
+            "failed" => T("Could not index", "Impossibile indicizzare"),
+            "folder" => T("Folder unavailable", "Cartella non disponibile"),
+            "io" => T("Could not read", "Impossibile leggere"),
+            "metadata-only" => T("Metadata only", "Solo metadati"),
+            "partial" => T("Partly indexed", "Indicizzato in parte"),
+            "skipped" => T("Skipped", "Ignorato"),
+            "skipped(policy)" => T("Skipped by policy", "Ignorato per criterio di sicurezza"),
+            "truncated" => T("Only part of the text was retained", "È stata conservata solo una parte del testo"),
+            _ => T("Unknown issue", "Problema sconosciuto")
+        };
 
         private void UpdateFolderRow(FolderRowUi row, RagSourceDto source, KnowledgeSourceStatus st, WorkflowQueueIdentity? reviewedCore)
         {
@@ -690,9 +783,14 @@ namespace PaRuX.Views
                 }
             }
 
+            bool canReviewIssues = st.State == "done" && st.Problems > 0 && st.CanReviewIndexIssues
+                && st.IndexReview is not null && reviewedCore is not null;
             // Avoid destroying/recreating focused buttons on each polling tick.
             if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision
-                && row.IndexReview == st.IndexReview && row.IndexReviewCore == reviewedCore) return;
+                && row.IndexReview == st.IndexReview && row.IndexReviewCore == reviewedCore && row.CanReviewIssues == canReviewIssues) return;
+            ClearIssueReport(row);
+            row.ReviewIssues = null;
+            row.CanReviewIssues = canReviewIssues;
             row.IndexReview = st.IndexReview;
             row.IndexReviewCore = reviewedCore;
             row.ActionState = st.State;
@@ -780,6 +878,8 @@ namespace PaRuX.Views
                             if (VisibleReview()) ShowUnconfirmed();
                         }
                     }));
+                if (canReviewIssues && review is not null && reviewedCore is not null)
+                    AddFolderIssuesAction(row, identity, review, reviewedCore, actionEpoch);
             }
 
             async Task SetPauseAsync(Guid revision, bool pause)
