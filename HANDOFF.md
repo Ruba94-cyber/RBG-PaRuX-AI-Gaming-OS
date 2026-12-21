@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the existing pinned video source witness current
+
+The stale source-only pinned-video assertion now identifies its real retained transport and exact Core guard, preserving the cancellation and verified immediately-before-first-POST requirements without a production change. The isolated assertion failed on the old literal and passed with the correction against identical production source. Windows dispatch and live rendering: NOT RUN.
+
+Integration parent 080933d9.
+
 ## 2026-12-21 — Require the captured native dedicated memory sample rows
 
 The Windows AMD/Intel acceptance report now needs the exact passed no-skip result and both existing emitted sample rows from one bounded TRX read that also supplies the report digest. It rejects missing or ambiguous rows and inconsistent times, capacities or use, retaining valid zero. No probe, test producer or runtime telemetry was changed. Replayed 55 actual PowerShell reader cases and the existing throttled runner proof fixtures. Native Windows DXGI/PDH, AMD, Intel, eGPU and memory measurements: NOT RUN.

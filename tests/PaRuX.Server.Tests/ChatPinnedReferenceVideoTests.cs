@@ -242,9 +242,14 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Contains("reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;", chat);
         Assert.Contains("SourceImageBase64 = videoSourceBase64", chat);
         Assert.Matches(
-            @"pinsVideo \? RequireCurrentPinnedVideo : explicitVideoImage \? RequireExplicitVideoScope\s+: requiresStoryboardTail \? RequireTrackedStoryboardDispatch : null,",
+            @"pinsVideo \? RequireCurrentPinnedVideo : explicitVideoImage \? RequireExplicitVideoScope\s+: requiresStoryboardTail \? RequireReviewedStoryDeliveryCore : null,",
             chat);
         Assert.Contains("SaveMediaAsset(video, true, reply, RequireCurrentPinnedVideo)", chat);
+        int reviewedDelivery = chat.IndexOf("void RequireReviewedStoryDeliveryCore()", StringComparison.Ordinal);
+        int dispatch = chat.IndexOf("firstPinnedVideoAttempt: pinsVideo", reviewedDelivery, StringComparison.Ordinal);
+        Assert.True(reviewedDelivery >= 0 && dispatch > reviewedDelivery);
+        Assert.Contains("RequireTrackedStoryboardDispatch();", chat[reviewedDelivery..dispatch]);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() != storyDeliveryCore", chat[reviewedDelivery..dispatch]);
         Assert.Contains("firstPinnedVideoAttempt: pinsVideo", chat);
         Assert.Contains("saved = HistoryStore.Save(owner, localCheckpoint: true);", recovery);
         Assert.Contains("verifyBeforeCreate: verifyCreate", recovery);
@@ -255,9 +260,10 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Contains("File.Delete(published ? path : partial);", recovery);
         Assert.Contains("UnconfirmedPinnedVideoStage", recovery);
         int create = client.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal);
-        int send = client.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal);
+        int send = client.IndexOf("await transport.SendAsync(create, completion, createToken)", StringComparison.Ordinal);
         Assert.True(create >= 0 && send > create);
         Assert.Contains("ct.ThrowIfCancellationRequested();", client[create..send]);
+        Assert.DoesNotContain("await ", client[create..send]);
     }
 
     internal (Conversation Owner, ChatMessage Pin, ChatMessage Request, ChatMessage Reply) Build()
