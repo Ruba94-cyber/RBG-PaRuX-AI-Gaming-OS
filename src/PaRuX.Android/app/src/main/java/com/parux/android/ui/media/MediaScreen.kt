@@ -52,13 +52,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import androidx.media3.common.MediaItem
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -97,6 +91,7 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
         if (transport == null) emptyList() else galleryCompletedResults(state.jobs)
     }
     var viewingId by remember(transport) { mutableStateOf<String?>(null) }
+    var viewingVideo by remember(transport) { mutableStateOf<GalleryVideoSelection?>(null) }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.media_title)) }) }) { padding ->
         if (completed.isEmpty()) {
@@ -122,7 +117,29 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp)
             ) {
                 items(completed, key = { it.id }) { job ->
-                    transport?.let { MediaTile(job, it) { viewingId = job.id } }
+                    transport?.let { bound ->
+                        MediaTile(job, bound) {
+                            viewingVideo = null
+                            val owner = localCore
+                            val capturedSource = currentSource
+                            val receipt = GalleryVideoReceipt.from(job)
+                            val router = owner?.router
+                            val route = router?.stopRoute()
+                            if (owner != null && capturedSource != null && receipt != null && (router == null || route != null)) {
+                                viewingVideo = GalleryVideoSelection(receipt) {
+                                    val current = viewModel.state.value
+                                    // This is observation of the original queue, not permission to
+                                    // re-resolve against a replacement owner or routing epoch.
+                                    val sameOwner = container.client.value === owner && current.queueSource === capturedSource &&
+                                        capturedSource.isFor(owner, route?.selected)
+                                    sameOwner && bound.stillCurrent() && (router == null || route != null && router.ownsStopRoute(route)) &&
+                                        current.jobs.singleOrNull { it.id.equals(receipt.id, ignoreCase = true) }
+                                            ?.let(GalleryVideoReceipt::from) == receipt
+                                }
+                            }
+                            viewingId = job.id
+                        }
+                    }
                 }
             }
         }
@@ -132,7 +149,7 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
         viewingId?.let { id ->
             // Use the fresh exact-owner queue, not the status captured when the viewer opened.
             val job = completed.singleOrNull { it.id == id }
-            if (job != null) MediaViewerDialog(job, transport, onDismiss = { viewingId = null })
+            if (job != null) MediaViewerDialog(job, transport, viewingVideo, onDismiss = { viewingId = null; viewingVideo = null })
             else androidx.compose.material3.AlertDialog(
                 onDismissRequest = { viewingId = null },
                 text = { Text(stringResource(R.string.media_result_no_longer_available)) },
@@ -256,15 +273,21 @@ private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
 }
 
 @Composable
-private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTransport, onDismiss: () -> Unit) {
+private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTransport,
+    selectedVideo: GalleryVideoSelection?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val mediaUrl = transport.url(job.id)
-    val okHttp = transport.http
     val scope = rememberCoroutineScope()
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
         val message = job.availability().message ?: R.string.media_preview_unsupported.takeIf { format == null }
+        val playbackMessage = if (format?.isVideo != true) null else when {
+            selectedVideo == null -> R.string.media_preview_unsupported
+            selectedVideo.receipt != GalleryVideoReceipt.from(job) || !selectedVideo.isCurrent() ->
+                R.string.media_result_no_longer_available
+            else -> null
+        }
         val save: (() -> Unit)? = if (message == null) ({ scope.launch { saveToGallery(context, job, transport) }; Unit }) else null
         val share: (() -> Unit)? = if (message == null) ({ scope.launch { shareMedia(context, job, transport) }; Unit }) else null
         if (message == null && format?.isVideo == false) {
@@ -276,12 +299,13 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
             }
         } else {
             Box(Modifier.fillMaxSize()) {
-                if (message != null)
+                val unavailable = message ?: playbackMessage
+                if (unavailable != null)
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(message))
+                        Text(stringResource(unavailable))
                     }
-                else if (format?.isVideo == true)
-                    VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
+                else if (format?.isVideo == true && selectedVideo != null)
+                    key(transport, selectedVideo) { GalleryVideoReview(selectedVideo, transport) }
                 Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) { MediaViewerActions(onDismiss, save, share) }
             }
         }
@@ -297,25 +321,6 @@ private fun MediaViewerActions(onDismiss: () -> Unit, save: (() -> Unit)?, share
     if (share != null) {
         IconButton(onClick = share) { Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share)) }
     }
-}
-
-@Composable
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun VideoPlayer(url: String, mediaType: String, okHttp: okhttp3.OkHttpClient) {
-    val context = LocalContext.current
-    val exoPlayer = remember(url, mediaType, okHttp) {
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mediaType).build())
-                prepare()
-                playWhenReady = true
-            }
-    }
-    DisposableEffect(exoPlayer) { onDispose { exoPlayer.release() } }
-    AndroidView(factory = { PlayerView(it).apply { player = exoPlayer } }, modifier = Modifier.fillMaxSize())
 }
 
 private suspend fun saveToGallery(context: Context, job: MediaJobStatus, transport: OwnedMediaTransport) {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep each Android Gallery video attempt within its foreground visit
+
+The existing ordinary video open retains its first foreground behavior. Background cancels and releases only this player's stream; foreground alone does not reopen. Explicit Resume uses bounded in-memory offset and matching decoder duration or requires restart at zero. Exact current Gallery row, paired owner and route epoch gate app/wire follow-ups, without asserting original bytes. Actual Kotlin/OkHttp/route and inherited controls: 25/25, zero DNS/socket; extracted Compose/OkHttp type and locale checks pass. Existing stills/save/share and private chat unchanged. Physical Android, paired Windows and native player/codec: NOT RUN.
+
+Integration parent 8eb6defa.
+
 ## 2026-12-21 — Keep Windows validation evidence in an ordinary local results root
 
 The read-only preflight refuses redirected, network, invalid, offline or non-directory report roots before the lease/SDK/build. The existing default missing ordinary suffix remains accepted and the unique report child is rechecked at existing handoff and writes; no guarantee against external sync or atomic namespace races. Actual PowerShell lexical/tree 29/29 and extracted wrapper/source/inert operations 13/13, prior unsafe root reached the lease. Windows/NTFS, test suite, MSI/UAC/sign or release: NOT RUN.

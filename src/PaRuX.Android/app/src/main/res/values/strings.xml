@@ -181,6 +181,12 @@
     <string name="media_save_destination_create">Android could not create the gallery entry.</string>
     <string name="media_save_destination_open">Android could not open the gallery destination.</string>
     <string name="media_transfer_too_large">The file exceeds the Android download limit of %1$d MB.</string>
+    <string name="media_video_playback_failed">The clip could not play. Retry starts this same clip from the beginning.</string>
+    <string name="media_video_playback_paused">Playback paused while the app was in the background.</string>
+    <string name="media_video_preparing">Preparing the selected clip…</string>
+    <string name="media_video_retry_start">Retry from the beginning</string>
+    <string name="media_video_resume">Resume this clip</string>
+    <string name="media_video_play_start">Play from the beginning</string>
     <string name="media_video">Video</string>
     <string name="pair_pairing">Pairing with PaRuX PC…</string>
     <string name="pair_awaiting_title">Confirm on your PC</string>

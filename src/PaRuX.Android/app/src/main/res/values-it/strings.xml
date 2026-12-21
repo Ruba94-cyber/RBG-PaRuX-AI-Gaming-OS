@@ -176,6 +176,12 @@
     <string name="media_save_destination_create">Android non ha potuto creare il file nella galleria.</string>
     <string name="media_save_destination_open">Android non ha potuto aprire il file nella galleria.</string>
     <string name="media_transfer_too_large">Il file supera il limite di download Android di %1$d MB.</string>
+    <string name="media_video_playback_failed">Impossibile riprodurre la clip. Riprova per farla partire dall’inizio.</string>
+    <string name="media_video_playback_paused">Riproduzione in pausa mentre l’app era in secondo piano.</string>
+    <string name="media_video_preparing">Preparazione della clip selezionata…</string>
+    <string name="media_video_retry_start">Riprova dall’inizio</string>
+    <string name="media_video_resume">Riprendi questa clip</string>
+    <string name="media_video_play_start">Riproduci dall’inizio</string>
     <string name="media_video">Video</string>
     <string name="pair_pairing">Associazione con il PC PaRuX…</string>
     <string name="pair_awaiting_title">Conferma sul PC</string>
