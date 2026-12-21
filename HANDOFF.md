@@ -1,3 +1,9 @@
+## 2026-12-21 — Repair the inherited Document Search control layout assertion
+
+The source-only regression still required removed legacy pause/cancel calls. Its test-only correction checks the same visible button ordering, actual exact reviewed Core/registration/run control and before/after ownership, with no legacy path. Exact clean original 1/2 versus 2/2 on the same production tree after the fixture correction. No native Windows UI run.
+
+Integration parent 679c5095.
+
 ## 2026-12-21 — Move and resize the last verified phone-stand through hole in a single STL copy
 
 Normal Chat accepts an explicit English or Italian combined request, and the existing selected-hole review can apply the same bound operation to the exact supported saved phone stand. Current chat/source receipt and identical stock and height pass before generating a new separate STL. Exact geometry bounds and sampled old/new/earlier openings are rechecked with disjoint clearance and verified restored material, preserving earlier bores and the old source. Refusal cannot fall through to a different revision or model. Actual linked parser/policy/entry guards: 8 passed (4/8 original); exact synthetic Core geometry and refusal scenarios: three passed; three inherited standalone move/resize checks passed. Native WinUI, Windows, slicer, printer and physical fit: NOT RUN.

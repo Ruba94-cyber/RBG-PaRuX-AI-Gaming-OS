@@ -14,8 +14,19 @@ public sealed class DocumentFolderResponsiveActionTests
         string row = view[begin..end];
         InOrder(row, "row.Actions = new MediaOutputActionPanel()", "panel.Children.Add(row.Actions)",
             "SetFolderActionLabel(button, text)", "AutomationProperties.SetAutomationId(button, autoId + \"_\" + id)",
-            "\"DocSearch_Resume\", () => SetPauseAsync(bound, pause)", "\"DocSearch_Cancel\"",
-            "CancelRunAsync(id, revision", "\"DocSearch_Remove\"", "ReviewFolderRemovalAsync(row, id, source.FolderPath, source.AddedUtc)");
+            "\"DocSearch_Resume\", () => RequestControlAsync(pause ? \"pause\" : \"resume\"), refresh: false",
+            "\"DocSearch_Cancel\", () => RequestControlAsync(\"stop\"), refresh: false",
+            "row.Actions.Children.Add(pauseResume)", "row.Actions.Children.Add(stop)",
+            "async Task RequestControlAsync(string action)",
+            "if (!OwnsVisibleControl() || row.RunControlPending is not null",
+            "ControlReviewedFolderAsync(exactCore, identity, review, bound,",
+            "action, OwnsVisibleControl, CancellationToken.None)",
+            "if (!OwnsVisibleControl() || row.RunControlPending != pending) return;",
+            "\"DocSearch_Remove\"", "ReviewFolderRemovalAsync(row, id, source.FolderPath, source.AddedUtc)");
+        Assert.Contains("row.ActionRevision == bound && row.RunControlReview == review", row);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == exactCore", row);
+        Assert.DoesNotContain("SetRunPausedAsync", row);
+        Assert.DoesNotContain("CancelRunAsync", row);
         Assert.Contains("row.Actions.Children.Clear()", row); // Only the existing status/receipt update repopulates controls.
         Assert.Contains("button.IsEnabled = false;", row);
         Assert.Contains("button.IsEnabled = true;", row);
