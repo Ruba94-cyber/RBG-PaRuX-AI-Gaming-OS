@@ -30,16 +30,22 @@ internal sealed class MediaDiscoveryService
     /// <summary>Baseline repository inspections reserved for each capability before the shared popularity fill.</summary>
     internal const int CapabilityInspectionSlots = 10;
 
+    private const string RecentlyUpdatedSort = "lastModified";
+    private static readonly TimeSpan RecentPublisherUpdateAge = TimeSpan.FromDays(30);
+    private static readonly string[] VisualPipelines =
+        ["text-to-image", "image-to-image", "text-to-video", "image-to-video"];
+
     internal static readonly MediaSearchQuery[] Queries = BuildQueries();
 
     private static MediaSearchQuery[] BuildQueries()
     {
         var q = new List<MediaSearchQuery>();
-        foreach (string tag in new[] { "text-to-image", "image-to-image", "text-to-video", "image-to-video" })
+        foreach (string tag in VisualPipelines)
         {
             q.Add(new MediaSearchQuery(tag, "downloads", new[] { "safetensors" }, 2));
             q.Add(new MediaSearchQuery(tag, "trendingScore", new[] { "safetensors" }, 1));
             q.Add(new MediaSearchQuery(tag, "downloads", new[] { "comfyui", "safetensors" }, 1));
+            q.Add(new MediaSearchQuery(tag, RecentlyUpdatedSort, new[] { "safetensors" }, 1));
         }
         // A workflow-compatible source verification, not a generic music search.
         q.Add(new MediaSearchQuery("text-to-audio", "downloads", Array.Empty<string>(), 1,
@@ -521,6 +527,12 @@ internal sealed class MediaDiscoveryService
         // 1. Search: conditional requests, bounded pages, a small pause between calls.
         var found = new Dictionary<string, (MediaRepoSummary Repo, string Tag, bool Trending)>(StringComparer.OrdinalIgnoreCase);
         var conflicting = new Dictionary<string, MediaRepoSummary>(StringComparer.OrdinalIgnoreCase);
+        var recent = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var recentMetadata = new Dictionary<string, MediaRepoSummary>(StringComparer.OrdinalIgnoreCase);
+        var inconsistentRecentMetadata = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ordinaryObservations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var observedDates = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var inconsistentDates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool first = true;
         foreach (MediaSearchQuery query in Queries)
         {
@@ -551,8 +563,32 @@ internal sealed class MediaDiscoveryService
             foreach (MediaRepoSummary repo in repos)
             {
                 if (conflicting.ContainsKey(repo.Id)) continue;
-                bool trending = query.Sort != "downloads";
+                if (repo.LastModifiedUtc is { } time && IsAdmissibleUtc(time))
+                {
+                    if (time > now || observedDates.TryGetValue(repo.Id, out DateTime earlier) && earlier != time)
+                        inconsistentDates.Add(repo.Id);
+                    else
+                        observedDates[repo.Id] = time;
+                }
+                bool isRecentFeed = query.Sort == RecentlyUpdatedSort;
                 string tag = repo.PipelineTag ?? query.PipelineTag;
+                if (isRecentFeed)
+                {
+                    // A feed's sort/filter is not a publisher date or a task declaration.
+                    // Do not admit undated/old/future rows from this new lane as generic fallbacks.
+                    if (repo.PipelineTag != query.PipelineTag) continue;
+                    if (recentMetadata.TryGetValue(repo.Id, out MediaRepoSummary? earlierMetadata)
+                        && !SameAdmissionObservation(earlierMetadata, earlierMetadata.PipelineTag!, repo, tag))
+                        inconsistentRecentMetadata.Add(repo.Id);
+                    else
+                        recentMetadata.TryAdd(repo.Id, repo);
+                    if (repo.LastModifiedUtc is not { } updated || !IsAdmissibleUtc(updated)
+                        || updated > now || now - updated > RecentPublisherUpdateAge)
+                        continue;
+                    recent.TryAdd(repo.Id, updated);
+                }
+                else ordinaryObservations.Add(repo.Id);
+                bool trending = query.Sort == "trendingScore";
                 if (!found.TryGetValue(repo.Id, out var existing)) found[repo.Id] = (repo, tag, trending);
                 else if (!SameAdmissionObservation(existing.Repo, existing.Tag, repo, tag))
                 {
@@ -561,6 +597,19 @@ internal sealed class MediaDiscoveryService
                     conflicting[repo.Id] = repo;
                 }
                 else found[repo.Id] = (existing.Repo.Downloads >= repo.Downloads ? existing.Repo : repo, tag, existing.Trending || trending);
+            }
+        }
+
+        // A dated row must not win merely because the same recent feed's
+        // contradictory second observation was too old or undated to rank.
+        foreach ((string id, MediaRepoSummary metadata) in recentMetadata)
+        {
+            if (recent.ContainsKey(id) && found.TryGetValue(id, out var current)
+                && (inconsistentRecentMetadata.Contains(id)
+                    || !SameAdmissionObservation(metadata, metadata.PipelineTag!, current.Repo, current.Tag)))
+            {
+                found.Remove(id);
+                conflicting[id] = metadata;
             }
         }
 
@@ -603,7 +652,9 @@ internal sealed class MediaDiscoveryService
                 RetractReviewedOffers(catalog, f.Repo, "changed_repository_admission", now);
             eligible.Add(f);
         }
-        var candidatesToInspect = SelectFeedInspections(eligible);
+        foreach (string repoId in inconsistentDates) recent.Remove(repoId);
+        var candidatesToInspect = SelectFeedInspections(eligible.Where(row =>
+            !inconsistentDates.Contains(row.Repo.Id) || ordinaryObservations.Contains(row.Repo.Id)).ToArray(), recent);
 
         // Timestamps can repeat after wall-clock adjustment or an earlier keyword query.
         // Track the exact rows admitted by this traversal before publishing its batch date.
@@ -615,12 +666,14 @@ internal sealed class MediaDiscoveryService
             ct.ThrowIfCancellationRequested();
             MediaInspectedRepo? known = catalog.Inspected.FirstOrDefault(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
             bool guidedCutout = tag == CutoutDiscoveryOffer.Pipeline;
+            bool recentOnly = !ordinaryObservations.Contains(repo.Id);
             // A stable commit pins bytes, not search-side admission metadata.
             // Reinspect if newly observed rights or an explicit lane signal changed.
             if (known is not null && known.Revision == repo.Sha
                 && known.InspectedUtc.Kind == DateTimeKind.Utc && known.InspectedUtc != default
                 && known.InspectedUtc <= now && now - known.InspectedUtc < InspectionReuse
-                && ReviewStillMatches(catalog, repo, tag, known, out var observed))
+                && ReviewStillMatches(catalog, repo, tag, known, out var observed)
+                && (recentOnly ? observed.Count > 0 && observed.All(IsExactRecentOffer) : !known.RecentOnlyRoster))
             {
                 foreach (MediaDiscoveredCandidate c in observed)
                 {
@@ -646,6 +699,18 @@ internal sealed class MediaDiscoveryService
                 counters.IncompleteCards++;
                 continue;
             }
+            bool recentOnlyRoster = false;
+            if (recentOnly)
+            {
+                recentOnlyRoster = accepted.RemoveAll(candidate => !IsExactRecentOffer(candidate)) > 0;
+                if (accepted.Count == 0)
+                {
+                    // A narrower recent-only refusal must not suppress a later
+                    // inspection through the ordinary explicitly supported feed.
+                    counters.Rejected++;
+                    continue;
+                }
+            }
             if (guidedCutout)
             {
                 if (accepted.Count == 1) catalog.ReviewedCutout = accepted[0];
@@ -657,7 +722,7 @@ internal sealed class MediaDiscoveryService
             }
             observedThisBatch.UnionWith(accepted);
             if (accepted.Count == 0) counters.Rejected++;
-            Remember(catalog, repo, tag, outcome, now);
+            Remember(catalog, repo, tag, outcome, now, recentOnlyRoster);
         }
         // Keep ordinary earlier rows for offline review. A row already bearing this
         // exact timestamp cannot safely be retained as history without looking current.
@@ -665,6 +730,9 @@ internal sealed class MediaDiscoveryService
         if (catalog.ReviewedCutout is { } cutout && cutout.LastSeenUtc == now && !observedThisBatch.Contains(cutout))
             catalog.ReviewedCutout = null;
     }
+
+    private static bool IsExactRecentOffer(MediaDiscoveredCandidate candidate) =>
+        candidate.Lane == "standard" && ModelDiscoveryIdentity.NormalizeSha256(candidate.Sha256) is not null;
 
     private static bool IsDedicatedGuidedTag(string tag) => tag is "text-to-audio" or CutoutDiscoveryOffer.Pipeline;
 
@@ -679,7 +747,8 @@ internal sealed class MediaDiscoveryService
     // A bounded scheduler, not an acceptance decision. InspectAsync still checks the exact
     // workflow, access, revision, licence, Standard lane, size and publisher SHA-256.
     internal static IReadOnlyList<(MediaRepoSummary Repo, string Tag)> SelectFeedInspections(
-        IReadOnlyList<(MediaRepoSummary Repo, string Tag, bool Trending)> admitted)
+        IReadOnlyList<(MediaRepoSummary Repo, string Tag, bool Trending)> admitted,
+        IReadOnlyDictionary<string, DateTime>? recent = null)
     {
         var candidatesToInspect = new List<(MediaRepoSummary Repo, string Tag)>();
         var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -714,6 +783,22 @@ internal sealed class MediaDiscoveryService
                     if (choice.Repo is null) choice = lane.FirstOrDefault();
                     if (choice.Repo is not null && selected.Add(choice.Repo.Id))
                         candidatesToInspect.Add((choice.Repo, choice.Tag));
+                }
+            }
+            if (recent is not null)
+            {
+                foreach (string pipeline in VisualPipelines)
+                {
+                    if (candidatesToInspect.Count >= MaxRepositoryInspections
+                        || candidatesToInspect.Count - start >= CapabilityInspectionSlots)
+                        break;
+                    // If the existing video reserve already picked the newest candidate,
+                    // that pipeline has its coverage; leave the next slot to popularity.
+                    var newest = forCapability.Where(f => f.Tag == pipeline && recent.ContainsKey(f.Repo.Id))
+                        .OrderByDescending(f => recent[f.Repo.Id])
+                        .ThenBy(f => f.Repo.Id, StringComparer.Ordinal).FirstOrDefault();
+                    if (newest.Repo is not null && selected.Add(newest.Repo.Id))
+                        candidatesToInspect.Add((newest.Repo, newest.Tag));
                 }
             }
             foreach (var f in forCapability)
@@ -801,13 +886,14 @@ internal sealed class MediaDiscoveryService
         });
     }
 
-    private static void Remember(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string pipelineTag, string outcome, DateTime now)
+    private static void Remember(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string pipelineTag, string outcome,
+        DateTime now, bool recentOnlyRoster)
     {
         catalog.Inspected.RemoveAll(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
         catalog.Inspected.Add(new MediaInspectedRepo
         {
             RepoId = repo.Id, Revision = repo.Sha ?? string.Empty, PipelineTag = pipelineTag,
-            PublisherDeclaredPipeline = repo.PipelineTag is not null,
+            PublisherDeclaredPipeline = repo.PipelineTag is not null, RecentOnlyRoster = recentOnlyRoster,
             MusicSourcePathReviewVersion = pipelineTag == "text-to-audio" ? MusicDiscoveryOffer.SourcePathReviewVersion : 0,
             InspectedUtc = now, Outcome = outcome
         });

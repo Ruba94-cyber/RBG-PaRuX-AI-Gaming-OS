@@ -1,3 +1,9 @@
+## 2026-12-21 — Give exact recently updated visual models a bounded inspection opportunity
+
+The existing Hugging Face visual refresh adds bounded same-provider lastModified observations inside current policy, retains established capability reservations and same 40 inspected repositories, and deduplicates common popular/trending/recent candidates. Only positively UTC-dated recent exact supported Standard revision/digest offers from this path can be published; scoped narrower cache cannot certify ordinary browsing. Actual source-linked refresh/parser/graph/cache 181/181 versus exact 174/181. Four C# sources parse. No network download, notebook or native inference tests; live Hugging Face/Windows/GPU NOT RUN.
+
+Integration parent ee165ccc.
+
 ## 2026-12-21 — Add native Chat acceptance for printable STL references and revisions
 
 The existing opt-in FlaUI isolated host now exercises the current ordinary cable-clip and phone-stand routes, then checks separately saved continuing revisions and original-byte custody. Portable geometry checks measure topology, extents, bed contact and sampled channel/bore boundaries without claiming physical clearance or printing. Actual linked geometry 19/19, one exact new source-wiring comparator versus 0/1 prior, three changed C# sources parse. Actual FlaUI/Windows, printer and fit NOT RUN.

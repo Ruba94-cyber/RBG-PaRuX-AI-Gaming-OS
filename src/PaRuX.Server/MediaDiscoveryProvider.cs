@@ -443,9 +443,13 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
                     Disabled = disabledKnown && disabled.ValueKind == JsonValueKind.True,
                     Gated = gate
                 };
-                if (Text(e, "lastModified") is { } lm && DateTime.TryParse(lm, System.Globalization.CultureInfo.InvariantCulture,
-                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime dt))
-                    s.LastModifiedUtc = dt;
+                if (!e.EnumerateObject().Any(p => p.Name != "lastModified"
+                        && p.Name.Equals("lastModified", StringComparison.OrdinalIgnoreCase))
+                    && Text(e, "lastModified") is { Length: <= 64 } lm
+                    && (lm.EndsWith("Z", StringComparison.Ordinal) || lm.EndsWith("+00:00", StringComparison.Ordinal))
+                    && e.GetProperty("lastModified").TryGetDateTimeOffset(out DateTimeOffset updated)
+                    && updated.Offset == TimeSpan.Zero && updated.Year >= 2000)
+                    s.LastModifiedUtc = updated.UtcDateTime;
                 // Do not infer the Standard lane from a bounded prefix. A present
                 // tag observation is accepted only when the entire list is usable.
                 bool aliasedTags = e.EnumerateObject().Any(p => p.Name != "tags"

@@ -340,6 +340,128 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
         Assert.Equal(2, provider.PrimaryCardCalls);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("boundary", true)]
+    [InlineData("old", false)]
+    [InlineData("future", false)]
+    [InlineData("missing_date", false)]
+    [InlineData("missing_tag", false)]
+    [InlineData("different_tag", false)]
+    [InlineData("conflicting_commit", false)]
+    [InlineData("conflicting_date", false)]
+    [InlineData("unverified_license", false)]
+    [InlineData("unknown_digest", false)]
+    [InlineData("not_standard", false)]
+    [InlineData("unsupported_header", false)]
+    [InlineData("contradictory_old_duplicate", false)]
+    public async Task Saturated_feed_checks_one_exact_recent_lane_without_relaxing_model_admission(string mode, bool eligible)
+    {
+        var provider = new Feed { BudgetCrowd = true, OmitPublisher = true, RecentFixture = mode };
+        var store = new MediaDiscoveryStore(_directory);
+        await Refresh(Service(provider, store, () => Start));
+
+        var catalog = store.Load();
+        Assert.Equal(MediaDiscoveryService.MaxRepositoryInspections, provider.TreeCalls);
+        Assert.Equal(eligible, catalog.Candidates.Any(row => row.RepoId == "fixture/recent"));
+        var independent = Assert.Single(catalog.Candidates, row => row.RepoId == "fixture/independent");
+        Assert.Equal("image.generate", independent.Capability);
+        if (!eligible) return;
+        var recent = Assert.Single(catalog.Candidates, row => row.RepoId == "fixture/recent");
+        Assert.Equal("image.generate", recent.Capability);
+        Assert.Equal("standard", recent.Lane);
+        Assert.Equal(Feed.FileSha, recent.Sha256);
+        Assert.Equal(new string('a', 40), recent.Revision);
+        Assert.Equal(Start, recent.LastSeenUtc);
+        Assert.Equal(mode == "boundary" ? Start.AddDays(-30) : Start.AddDays(-2), recent.LastModifiedUtc);
+    }
+
+    [Fact]
+    public async Task A_new_candidate_already_in_popular_and_trending_feeds_uses_one_inspection_slot()
+    {
+        var provider = new Feed { BudgetCrowd = true, OmitPublisher = true, RecentFixture = "already_popular" };
+        var store = new MediaDiscoveryStore(_directory);
+        await Refresh(Service(provider, store, () => Start));
+        Assert.Equal(MediaDiscoveryService.MaxRepositoryInspections, provider.TreeCalls);
+        Assert.Equal(1, provider.RecentTreeCalls);
+        Assert.Equal(Feed.FileSha, Assert.Single(store.Load().Candidates, row => row.RepoId == "fixture/recent").Sha256);
+    }
+
+    [Fact]
+    public async Task A_recent_only_filtered_roster_cannot_suppress_a_later_ordinary_review()
+    {
+        var provider = new Feed { BudgetCrowd = true, OmitPublisher = true, RecentFixture = "mixed_digest" };
+        var store = new MediaDiscoveryStore(_directory);
+        DateTime now = Start;
+        var service = Service(provider, store, () => now);
+        await Refresh(service);
+        Assert.Equal(Feed.FileSha, Assert.Single(store.Load().Candidates, row => row.RepoId == "fixture/recent").Sha256);
+        Assert.Equal(1, provider.RecentTreeCalls);
+
+        // Recent-only cache reuse of the exact approved roster is still valid.
+        now = Start.AddMinutes(2);
+        await Refresh(service);
+        Assert.Equal(1, provider.RecentTreeCalls);
+        provider.RecentFixture = "mixed_now_popular";
+        now = Start.AddMinutes(4);
+        await Refresh(service);
+        Assert.Equal(2, provider.RecentTreeCalls);
+        var ordinary = store.Load().Candidates.Where(row => row.RepoId == "fixture/recent").ToArray();
+        Assert.Equal(2, ordinary.Length);
+        Assert.Contains(ordinary, row => row.Sha256 == Feed.FileSha);
+        Assert.Contains(ordinary, row => row.Sha256 is null);
+    }
+
+    [Fact]
+    public async Task Visual_recent_queries_use_the_existing_bounded_publisher_projection()
+    {
+        var visual = new[] { "text-to-image", "image-to-image", "text-to-video", "image-to-video" };
+        var recent = MediaDiscoveryService.Queries.Where(query => query.Sort == "lastModified").ToArray();
+        Assert.Equal(visual, recent.Select(query => query.PipelineTag));
+        var paths = new List<string>();
+        using var client = new System.Net.Http.HttpClient(new MetadataHandler(paths));
+        var provider = new HuggingFaceMediaDiscoveryProvider(client, "https://huggingface.co");
+        foreach (var query in recent)
+        {
+            Assert.Equal(1, query.MaxPages);
+            Assert.Equal(new[] { "safetensors" }, query.Filters);
+            Assert.False((await provider.SearchAsync(query, null, default)).NotModified);
+        }
+        Assert.Equal(visual.Length, paths.Count);
+        for (int i = 0; i < paths.Count; i++)
+        {
+            Assert.StartsWith("https://huggingface.co/api/models?", paths[i], StringComparison.Ordinal);
+            Assert.Contains("pipeline_tag=" + visual[i], paths[i], StringComparison.Ordinal);
+            Assert.Contains("sort=lastModified", paths[i], StringComparison.Ordinal);
+            Assert.Contains("direction=-1&limit=50", paths[i], StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class MetadataHandler(List<string> paths) : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(System.Net.Http.HttpMethod.Get, request.Method);
+            paths.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                { Content = new System.Net.Http.StringContent("[]"), RequestMessage = request });
+        }
+    }
+
+    [Theory]
+    [InlineData("\"lastModified\":\"2026-12-10T12:00:00Z\"", true)]
+    [InlineData("\"lastModified\":\"2026-12-10T12:00:00+00:00\"", true)]
+    [InlineData("\"lastModified\":\"2026-12-10T12:00:00\"", false)]
+    [InlineData("\"lastModified\":\"2026-12-10T13:00:00+01:00\"", false)]
+    [InlineData("\"lastModified\":\"2026-12-10T12:00:00Z\",\"LastModified\":\"2026-12-11T12:00:00Z\"", false)]
+    public void Publisher_date_is_not_inferred_from_ambiguous_or_zone_less_metadata(string metadata, bool exact)
+    {
+        string json = "[{\"id\":\"fixture/recent\"," + metadata + "}]";
+        var row = Assert.Single(HuggingFaceMediaDiscoveryProvider.ParseSearch(json));
+        Assert.Equal(exact ? Start.AddDays(-2) : (DateTime?)null, row.LastModifiedUtc);
+    }
+
     private static MediaDiscoveryService Service(Feed feed, MediaDiscoveryStore store, Func<DateTime> clock) =>
         new(feed, store, MediaCompanionRegistry.Shipped, utcNow: clock, pause: (_, _) => Task.CompletedTask);
 
@@ -353,9 +475,9 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
         private const long Size = 4L * 1024 * 1024 * 1024;
         internal string? PublisherPipeline = "text-to-image";
         internal bool IsMusic, BudgetCrowd, OmitPublisher, UseEtag, Offline, IncludeIndependent;
-        internal string? CardError, PrimaryCard;
+        internal string? CardError, PrimaryCard, RecentFixture;
         internal int PrimaryCardCalls;
-        internal int TreeCalls, PrimaryTreeCalls, NotModified;
+        internal int TreeCalls, PrimaryTreeCalls, RecentTreeCalls, NotModified;
         private const string Etag = "\"feed-v1\"";
 
         public Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? etag, CancellationToken ct)
@@ -367,6 +489,46 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
                 return Task.FromResult(new MediaSearchPage(true, Etag, []));
             }
             var repos = new List<MediaRepoSummary>();
+            if (RecentFixture is { } mode && query.PipelineTag == "text-to-image")
+            {
+                if (query.Sort == "lastModified")
+                {
+                    Assert.Equal(1, query.MaxPages);
+                    var recent = Repo("fixture/recent", query.PipelineTag, 1);
+                    recent.LastModifiedUtc = mode switch
+                    {
+                        "boundary" => Start.AddDays(-30),
+                        "old" => Start.AddDays(-30).AddTicks(-1),
+                        "future" => Start.AddTicks(1),
+                        "missing_date" => null,
+                        _ => Start.AddDays(-2)
+                    };
+                    if (mode == "missing_tag") recent.PipelineTag = null;
+                    if (mode == "different_tag") recent.PipelineTag = "image-to-image";
+                    if (mode == "unverified_license") recent.LicenseUnverified = true;
+                    if (mode == "contradictory_old_duplicate")
+                    {
+                        var old = Repo("fixture/recent", query.PipelineTag, 1);
+                        old.Sha = new string('c', 40);
+                        old.LastModifiedUtc = Start.AddDays(-31);
+                        return Task.FromResult(new MediaSearchPage(false, null, [recent, old]));
+                    }
+                    return Task.FromResult(new MediaSearchPage(false, null, [recent]));
+                }
+                if (mode is "already_popular" or "mixed_now_popular")
+                {
+                    var duplicate = Repo("fixture/recent", query.PipelineTag, 5000);
+                    duplicate.LastModifiedUtc = Start.AddDays(-2);
+                    repos.Add(duplicate);
+                }
+                if (mode is "conflicting_commit" or "conflicting_date")
+                {
+                    var ambiguous = Repo("fixture/recent", query.PipelineTag, 1);
+                    ambiguous.LastModifiedUtc = Start.AddDays(-3);
+                    if (mode == "conflicting_commit") ambiguous.Sha = new string('c', 40);
+                    repos.Add(ambiguous);
+                }
+            }
             string feedPipeline = IsMusic ? "text-to-audio" : "text-to-image";
             if (!OmitPublisher && (query.PipelineTag == feedPipeline || (query.PipelineTag.Length == 0 && query.Search is not null)))
                 repos.Add(Repo(IsMusic ? MusicDiscoveryOffer.PublisherRepository : "fixture/z-image", PublisherPipeline, 10));
@@ -393,6 +555,14 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
             Assert.Equal(Revision, revision);
             TreeCalls++;
             if (repoId is "fixture/z-image" or MusicDiscoveryOffer.PublisherRepository) PrimaryTreeCalls++;
+            else if (repoId == "fixture/recent")
+            {
+                RecentTreeCalls++;
+                var pinned = new MediaRepoFile("fixture/recent_bf16.safetensors", Size,
+                    RecentFixture == "unknown_digest" ? null : FileSha);
+                return Task.FromResult<IReadOnlyList<MediaRepoFile>>(RecentFixture is "mixed_digest" or "mixed_now_popular"
+                    ? [pinned, new("fixture/recent_fp16.safetensors", Size, null)] : [pinned]);
+            }
             else if (repoId != "fixture/independent") return Task.FromResult<IReadOnlyList<MediaRepoFile>>([]);
             return Task.FromResult<IReadOnlyList<MediaRepoFile>>(IsMusic
                 ? [new(MusicWorkflow.RepositoryPath, MusicWorkflow.CheckpointBytes, MusicWorkflow.CheckpointSha256)]
@@ -402,6 +572,8 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
         public Task<string?> GetModelCardAsync(string repoId, string revision, CancellationToken ct)
         {
             Assert.Equal(Revision, revision);
+            if (repoId == "fixture/recent" && RecentFixture == "not_standard")
+                return Task.FromResult<string?>("This model is uncensored.");
             if (repoId != "fixture/z-image") return Task.FromResult<string?>(null);
             Interlocked.Increment(ref PrimaryCardCalls);
             if (CardError is { } error) throw new MediaDiscoveryFetchException(error);
@@ -412,7 +584,8 @@ public sealed class MediaDiscoveryPipelineReuseTests : IDisposable
             long fileBytes, CancellationToken ct)
         {
             // Five actual family signature names; no model content, network, or runtime is needed.
-            if (IsMusic) throw new InvalidDataException("This workflow is not a generic image checkpoint.");
+            if (IsMusic || repoId == "fixture/recent" && RecentFixture == "unsupported_header")
+                throw new InvalidDataException("This workflow is not a generic image checkpoint.");
             string[] names = ["noise_refiner.0.w", "context_refiner.0.w", "cap_embedder.0.w", "x_embedder.w", "layers.0.w"];
             var tensors = names.Select((name, i) => (name, tensor: new { dtype = "BF16", shape = new[] { 1 }, data_offsets = new[] { i * 2, i * 2 + 2 } }))
                 .ToDictionary(item => item.name, item => item.tensor);

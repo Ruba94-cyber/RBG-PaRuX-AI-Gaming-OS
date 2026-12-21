@@ -51,6 +51,9 @@ internal sealed class MediaInspectedRepo
     // Older reviews did not record the publisher pipeline and must be inspected again.
     public string? PipelineTag { get; set; }
     public bool PublisherDeclaredPipeline { get; set; }
+    // A narrower persisted recent-only roster cannot certify ordinary browsing completeness.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecentOnlyRoster { get; set; }
     // Music-only: older tree reviews checked one fixed folder, not canonical-leaf uniqueness.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public int MusicSourcePathReviewVersion { get; set; }
