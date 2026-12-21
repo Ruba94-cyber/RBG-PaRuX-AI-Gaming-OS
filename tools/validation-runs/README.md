@@ -56,9 +56,12 @@ Use native x64 PowerShell on Windows AMD64. The runner uses [Windows process and
 
 To include FlaUI UI automation, add `-UiSmoke` from a logged-in interactive desktop session. If the current PowerShell process does not report an interactive session, the wrapper refuses this option before creating run evidence or starting any build. The default non-UI run is unaffected. A positive session signal does not tell whether the desktop is unlocked or can receive input. The default run compiles the actual Server test graph and WinUI desktop, then runs a focused regression subset. Test reports are saved under the Git-ignored `artifacts/local-validation/`; never commit, publish or upload customer logs. A failing native AppContainer test remains a failure rather than falling back to an unrestricted process. Real controller, actual Playnite game process, HDR/eGPU performance, clean Corporate PC and release packaging need separate physical acceptance. **Source consolidation on main is not a release certification.** GitHub Actions remain disabled.
 
-Each invocation writes to a new child directory under `-ResultsDirectory`.
-Keep the source checkout unchanged while it runs. `-FullSuite` requires a clean
-checkout and delegates to `run-server-tests-throttled.ps1` in a separate PowerShell
+Each admitted invocation writes to a new child directory under `-ResultsDirectory`.
+A mismatched or unclean `-ExactSourceCommit`, or an unavailable or unclean
+`-FullSuite` source, is refused before a report, dependency restore or build.
+A diagnostic run with neither option still permits a dirty checkout.
+Keep the source checkout unchanged while it runs. `-FullSuite` holds the same
+source identity across the wrapper and delegates to `run-server-tests-throttled.ps1` in a separate PowerShell
 process using Release/x64; do not start a parallel validation. Its exact-commit
 batches retain their own TRX files and the wrapper copies the fresh
 `server-throttled-summary.json` into the run directory. Debug and Release/x64

@@ -1,3 +1,9 @@
+## 2026-12-21 — Check exact Windows validation source before expensive work
+
+Early read-only source admission refuses missing/dirty/mismatched exact source before the lease, evidence directories and expensive SDK/build, then rechecks through normal full-run/child/end. Default dirty diagnostic behavior remains. Actual extracted PowerShell prefix and disposable Git: 10/10; prior wrong SHA reached the lease. Linked inherited wrapper-only plus 36 smoke facts passed; the broader pre-existing test-msi lexical guard assertion fails identically before and after and was not altered. Native Windows/UAC/MSI/FlaUI/full suite/sign/release: NOT RUN.
+
+Integration parent 8a301791.
+
 ## 2026-12-21 — Restore an exact missing direct storyboard PNG without rerendering
 
 The numbered command verifies one current durable ordinary direct receipt, original canonical managed leaf and independent attachment identity. An explicit local bounded PNG review checks exact CRC/framing/size/SHA and default-cancel consent. A held no-replace managed write runs only under the exact SQLite publication reservation with no pending render; no history/pointer modification, source switching, model or renderer. Linked validation and actual SQLite: 43/43 including nine SQLite race/legacy controls with byte-identical history. Seven sources parse. Windows native file handles, picker/WinUI and renderer: NOT RUN.

@@ -28,9 +28,29 @@ if (Test-Path $workflowRoot) {
 }
 
 . (Join-Path $PSScriptRoot 'throttled-test-scope.ps1')
+. (Join-Path $root 'scripts\pre-signing-receipt.ps1')
+# Admit source before acquiring the validation lease, creating evidence or
+# restoring/building. Plain diagnostic runs retain their existing dirty mode.
+$fullSuiteSource = $null
+if ($ExactSourceCommit) {
+    Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
+}
+if ($FullSuite) {
+    $fullSuiteSource = Get-PaRuXThrottledSource -Repo $root
+    if (-not $fullSuiteSource.Clean -or ($ExactSourceCommit -and $fullSuiteSource.Commit -cne $ExactSourceCommit)) {
+        throw 'The throttled full suite requires an unchanged clean checkout before any build or report.'
+    }
+}
+
 $validationSlot = 'Global\PaRuX.ServerThrottled.Validation.v1'
 $runGate = Enter-PaRuXThrottledRun -Name $validationSlot
 try {
+if ($ExactSourceCommit) {
+    Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
+}
+if ($null -ne $fullSuiteSource) {
+    Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $fullSuiteSource
+}
 if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
     $ResultsDirectory = Join-Path $root 'artifacts\local-validation'
 }
@@ -39,7 +59,6 @@ $ResultsDirectory = Join-Path ([System.IO.Path]::GetFullPath($ResultsDirectory))
 New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
 . (Join-Path $PSScriptRoot 'read-trx-evidence.ps1')
 . (Join-Path $PSScriptRoot 'foreground-validation-dotnet.ps1')
-. (Join-Path $root 'scripts\pre-signing-receipt.ps1')
 
 # This run marker is diagnostic evidence, not a Release Readiness verdict.
 $results = [ordered]@{
@@ -125,6 +144,9 @@ try {
         $results.trackedTreeClean = $tracked.Count -eq 0
         Write-Host "[PaRuX local validation] Source commit: $head"
     }
+    if ($null -ne $fullSuiteSource) {
+        Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $fullSuiteSource
+    }
     Invoke-Checked 'Restore server tests' @('restore', $serverTests, '-p:Platform=x64', '--nologo')
     Invoke-Checked 'Build server test graph (Release x64)' @('build', $serverTests, '-c', 'Release', '-p:Platform=x64', '--no-restore', '--nologo')
     Invoke-Checked 'Build WinUI desktop (Release x64)' @('build', $appProject, '-c', 'Release', '-p:Platform=x64', '--nologo')
@@ -192,9 +214,10 @@ try {
         $proofName = 'server-throttled-summary.json'
         $results.suites['serverFull'] = [ordered]@{ status = 'FAIL'; report = $proofName; counters = $null }
         . (Join-Path $PSScriptRoot 'throttled-batch-proof.ps1')
-        $throttledSource = Get-PaRuXThrottledSource -Repo $root
-        if (-not $throttledSource.Clean -or $throttledSource.Commit -cne $results.sourceCommit) {
-            throw 'The throttled full suite requires an unchanged clean checkout.'
+        $throttledSource = $fullSuiteSource
+        Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $throttledSource
+        if ($throttledSource.Commit -cne $results.sourceCommit) {
+            throw 'The throttled full suite source differs from the original validation source.'
         }
         $pwsh = Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1
         $notBefore = [DateTimeOffset]::UtcNow
@@ -277,6 +300,10 @@ try {
         $endTracked = @(& git status --porcelain --untracked-files=no)
         if ($LASTEXITCODE -ne 0) { throw 'Final tracked tree status could not be resolved.' }
         $results.trackedTreeClean = $results.trackedTreeClean -and ($endTracked.Count -eq 0)
+    }
+    if ($null -ne $fullSuiteSource) {
+        $results.lastStage = 'Validate unchanged clean throttled source'
+        Assert-PaRuXThrottledSourceUnchanged -Repo $root -Expected $fullSuiteSource
     }
     if ($ExactSourceCommit) {
         $results.lastStage = 'Verify exact clean source after validation'
