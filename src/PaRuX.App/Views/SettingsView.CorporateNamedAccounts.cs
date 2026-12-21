@@ -812,6 +812,8 @@ public sealed partial class SettingsView
                     CorporateNamedHumanSecurityEvent.AccessChanged => T("Saved access changed", "Accesso salvato modificato"),
                     CorporateNamedHumanSecurityEvent.SessionsRevoked => T("Prior sessions revoked", "Sessioni precedenti revocate"),
                     CorporateNamedHumanSecurityEvent.Renamed => T("Account renamed", "Account rinominato"),
+                    CorporateNamedHumanSecurityEvent.OfflineMiniLmChecked => T("Offline MiniLM file checked", "File offline MiniLM controllato"),
+                    CorporateNamedHumanSecurityEvent.OfflineChatStarterChecked => T("Offline Chat starter checked", "Modello iniziale Chat offline controllato"),
                     _ => T("Credential replaced", "Credenziale sostituita")
                 };
                 entries.Children.Add(Line($"{row.EventUtc.ToLocalTime():g} · {label}"));

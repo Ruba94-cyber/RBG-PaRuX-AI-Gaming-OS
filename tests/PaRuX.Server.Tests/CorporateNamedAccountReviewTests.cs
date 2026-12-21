@@ -2361,6 +2361,157 @@ public sealed partial class CorporateNamedAccountReviewTests
         }
     }
 
+    [Fact]
+    public async Task Named_operator_checks_are_durable_and_visible_only_in_the_exact_own_security_history()
+    {
+        using var sandbox = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var first = PromoteNamed(vault, sandbox, "Operator Fixture");
+        _ = PromoteNamed(vault, sandbox, "Other Operator");
+        _ = EnableNamed(vault, sandbox, "Viewer Fixture");
+        var initial = vault.ReadOwnerAudit(owner, 10)!;
+        long revision = vault.ReadReviewedAccounts(owner)!.Revision;
+        WebApplication Open() {
+            var app = WebApplication.CreateBuilder().Build();
+            app.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true,
+                observeEmbedding: (_, _) => "present", observeChatStarter: (_, _) => "missing");
+            return app;
+        }
+
+        string firstGrant;
+        await using (var app = Open())
+        {
+            firstGrant = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+            var otherGrant = HumanReply(await SignInFromList(app, "Other Operator")).Capability!;
+            var viewerGrant = HumanReply(await SignInFromList(app, "Viewer Fixture")).Capability!;
+            var shown = EmbeddingReply(await Embedding(app, EmbeddingRequest(firstGrant)));
+            Assert.Equal("ready", shown.State);
+            Assert.Equal("unavailable", EmbeddingReply(await Embedding(app, EmbeddingRequest(viewerGrant, shown.Review))).State);
+            Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(otherGrant, shown.Review))).State);
+            Assert.Equal("present", EmbeddingReply(await Embedding(app, EmbeddingRequest(firstGrant, shown.Review))).State);
+            Assert.Equal("review-changed", EmbeddingReply(await Embedding(app, EmbeddingRequest(firstGrant, shown.Review))).State);
+            var starterShown = EmbeddingReply(await Starter(app, EmbeddingRequest(firstGrant)));
+            Assert.Equal("ready", starterShown.State);
+            Assert.Equal("missing", EmbeddingReply(await Starter(app, EmbeddingRequest(firstGrant, starterShown.Review))).State);
+        }
+
+        Assert.Equal(initial.Entries, vault.ReadOwnerAudit(owner, 10)!.Entries);
+        Assert.Equal(revision, vault.ReadReviewedAccounts(owner)!.Revision);
+
+        await using var reopened = Open();
+        var signedIn = HumanReply(await SignInFromList(reopened, "Operator Fixture")).Capability!;
+        var other = HumanReply(await SignInFromList(reopened, "Other Operator")).Capability!;
+        const string header = "X-PaRuX-Named-History-Offline-Checks";
+        var exact = Principal("desktop");
+        exact.Request.Headers[header] = "1";
+        var history = HistoryReply(await OwnHistory(reopened, OwnCommand(signedIn), exact));
+        var legacy = HistoryReply(await OwnHistory(reopened, OwnCommand(signedIn)));
+        Assert.DoesNotContain(legacy.Events, row => row.Action.StartsWith("offline-", StringComparison.Ordinal));
+        Assert.Equal(new[] { "offline-chat-starter-checked", "offline-minilm-checked" },
+            history.Events.Where(row => row.Action.StartsWith("offline-", StringComparison.Ordinal))
+                .Select(row => row.Action));
+        var malformed = Principal("desktop");
+        malformed.Request.Headers[header] = new Microsoft.Extensions.Primitives.StringValues(["1", "1"]);
+        Assert.Equal(400, (await OwnHistory(reopened, OwnCommand(signedIn), malformed)).Status);
+        var otherRequest = Principal("desktop");
+        otherRequest.Request.Headers[header] = "1";
+        Assert.DoesNotContain(HistoryReply(await OwnHistory(reopened, OwnCommand(other), otherRequest)).Events,
+            row => row.Action.StartsWith("offline-", StringComparison.Ordinal));
+        var wire = JsonSerializer.Serialize(history);
+        Assert.DoesNotContain(first.Id, wire);
+        Assert.DoesNotContain("Operator Fixture", wire);
+        Assert.DoesNotContain("missing", wire);
+        Assert.DoesNotContain(firstGrant, wire);
+
+        async Task<(int Status, string Body, string Cache)> Starter(WebApplication app, string data)
+        {
+            var ctx = Principal("desktop");
+            var result = await Post(app, CorporateNamedEmbeddingAssetCheck.ChatStarterRoute, data, ctx);
+            return (result.Status, result.Body, ctx.Response.Headers.CacheControl.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData("sign-out")]
+    [InlineData("superseded")]
+    [InlineData("revoked")]
+    [InlineData("other-vault")]
+    [InlineData("append-failed")]
+    public async Task Named_operation_cannot_report_or_attribute_uncommitted_observation(string interruption)
+    {
+        using var sandbox = new Sandbox();
+        using var alternate = new Sandbox();
+        var vault = InitEnrollmentVault(sandbox);
+        var owner = Principal("desktop");
+        var named = PromoteNamed(vault, sandbox, "Operator Fixture");
+        bool replacement = false;
+        int reads = 0;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapCorporateNamedAccountReview(() => true, () => replacement ? alternate.Open() : sandbox.Open(),
+            mapHumanSignIn: true, observeEmbedding: (_, _) =>
+            {
+                if (Interlocked.Increment(ref reads) == 1) return "present"; // Provision the ledger through its real entry point.
+                entered.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+                return "present";
+            });
+
+        string exact = HumanReply(await SignInFromList(app, "Operator Fixture")).Capability!;
+        var seed = EmbeddingReply(await Embedding(app, EmbeddingRequest(exact)));
+        Assert.Equal("present", EmbeddingReply(await Embedding(app, EmbeddingRequest(exact, seed.Review))).State);
+        var reviewed = EmbeddingReply(await Embedding(app, EmbeddingRequest(exact)));
+        var pending = Task.Run(() => Embedding(app, EmbeddingRequest(exact, reviewed.Review)));
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+            switch (interruption)
+            {
+                case "sign-out":
+                    Assert.Equal("signed-out", HumanReply(await Human(app, SessionCommand("sign-out", exact))).State);
+                    break;
+                case "superseded":
+                    Assert.NotEqual(exact, HumanReply(await SignInFromList(app, "Operator Fixture")).Capability);
+                    break;
+                case "revoked":
+                    Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Revoke(owner,
+                        new(sandbox.InstallationId(), vault.ReadReviewedAccounts(owner)!.Revision),
+                        named.Id, named.SessionGeneration).Outcome);
+                    break;
+                case "other-vault":
+                    replacement = true;
+                    break;
+                case "append-failed":
+                    using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+                        new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = sandbox.Database, Pooling = false }.ConnectionString))
+                    {
+                        db.Open();
+                        using var command = db.CreateCommand();
+                        command.CommandText = """
+                            CREATE TRIGGER synthetic_refuse_operation BEFORE INSERT ON named_operator_audit
+                            BEGIN SELECT RAISE(ABORT, 'fixture refuses append'); END;
+                            """;
+                        command.ExecuteNonQuery();
+                    }
+                    break;
+            }
+        }
+        finally { release.Set(); }
+        Assert.Equal("unavailable", EmbeddingReply(await pending).State);
+        replacement = false;
+        if (interruption == "append-failed")
+            Assert.Equal("active", HumanReply(await Human(app, SessionCommand("status", exact))).State);
+        await using var reopened = WebApplication.CreateBuilder().Build();
+        reopened.MapCorporateNamedAccountReview(() => true, sandbox.Open, mapHumanSignIn: true);
+        string current = HumanReply(await SignInFromList(reopened, "Operator Fixture")).Capability!;
+        var request = Principal("desktop");
+        request.Request.Headers["X-PaRuX-Named-History-Offline-Checks"] = "1";
+        var history = HistoryReply(await OwnHistory(reopened, OwnCommand(current), request));
+        Assert.Single(history.Events, row => row.Action == "offline-minilm-checked");
+    }
+
     [Theory]
     [InlineData(-1, "missing")]
     [InlineData(12, "incomplete")]

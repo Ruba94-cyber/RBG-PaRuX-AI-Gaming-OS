@@ -84,6 +84,60 @@ public sealed class CorporateHumanAccountVaultTests
     }
 
     [Fact]
+    public void Named_operation_recording_needs_a_current_session_and_keeps_only_the_bounded_protected_window()
+    {
+        using var sandbox = new Sandbox();
+        var owner = Principal("desktop");
+        var vault = sandbox.Open();
+        Assert.Equal(CorporateHumanVaultOutcome.Applied, vault.Initialize(owner));
+        var enrolled = vault.Enroll(owner, Review(0), FixtureName, CorporateHumanRole.Viewer, InitialPassword).Account!;
+        var enabled = vault.ChangeAccess(owner, Review(1), enrolled.Id, enrolled.SessionGeneration,
+            CorporateHumanRole.Operator, true).Account!;
+        var exact = new CorporateHumanCredentialWitness(Installation, enabled.Id, enabled.Role, enabled.SessionGeneration);
+        var wrong = new CorporateHumanCredentialWitness(Installation, enabled.Id, enabled.Role, enabled.SessionGeneration - 1);
+        bool Commit(Action commit) { commit(); return true; }
+        bool Record(CorporateHumanCredentialWitness person, Func<Action, bool> current) =>
+            vault.RecordNamedOperatorObservation(owner, person, CorporateNamedOperatorAction.CheckMiniLm, "present",
+                current, default);
+
+        Assert.False(Record(wrong, _ => throw new InvalidOperationException("Stale generation reached commit")));
+        Assert.False(Record(exact, _ => false));
+        Assert.DoesNotContain(vault.ReadNamedOwnSecurityHistory(owner, exact, includeOfflineChecks: true)!.Events,
+            row => row.Action == "offline-minilm-checked");
+        for (int i = 0; i < 258; ++i) Assert.True(Record(exact, Commit));
+
+        var bounded = sandbox.Open().ReadNamedOwnSecurityHistory(owner, exact, includeOfflineChecks: true)!;
+        Assert.Equal(25, bounded.Events.Count);
+        Assert.All(bounded.Events, row => Assert.Equal("offline-minilm-checked", row.Action));
+        var retained = sandbox.ReadNamedOperationEnvelope();
+        Assert.Equal((256L, 3L, 258L), retained);
+        using var entry = sandbox.ReadNamedOperationPayload(retained.Last);
+        Assert.Equal(new[] { "Sequence", "EventUtc", "AccountId", "Generation", "Action" },
+            entry.RootElement.EnumerateObject().Select(field => field.Name));
+        Assert.Equal(enabled.Id, entry.RootElement.GetProperty("AccountId").GetString());
+        Assert.DoesNotContain("present", entry.RootElement.GetRawText());
+        string persisted = Encoding.UTF8.GetString(File.ReadAllBytes(sandbox.Database));
+        Assert.DoesNotContain(FixtureName, persisted);
+        Assert.DoesNotContain(enabled.Id, persisted);
+        Assert.DoesNotContain("CheckMiniLm", persisted);
+        Assert.Equal(2, vault.ReadReviewedAccounts(owner)!.Revision);
+        Assert.Equal(2, vault.ReadOwnerAudit(owner, 10)!.Entries.Count);
+
+        sandbox.Execute("""
+            CREATE TRIGGER synthetic_ignore_operation BEFORE INSERT ON named_operator_audit
+            BEGIN SELECT RAISE(IGNORE); END;
+            """);
+        Assert.False(Record(exact, _ => throw new InvalidOperationException("Ignored insertion reached commit")));
+        Assert.Equal(retained, sandbox.ReadNamedOperationEnvelope());
+        sandbox.Execute("DROP TRIGGER synthetic_ignore_operation;");
+        sandbox.Execute("DELETE FROM named_operator_audit WHERE sequence=257;");
+        Assert.False(Record(exact, _ => throw new InvalidOperationException("Damaged ledger reached commit")));
+        Assert.Null(sandbox.Open().ReadNamedOwnSecurityHistory(owner, exact, includeOfflineChecks: true));
+        Assert.True(sandbox.Open().IsCurrentNamedHuman(owner, exact));
+        Assert.Equal(2, sandbox.Open().ReadOwnerAudit(owner, 10)!.Entries.Count);
+    }
+
+    [Fact]
     public void Owner_activity_lists_current_names_and_recorded_changes_in_commit_order()
     {
         using var sandbox = new Sandbox();
@@ -497,6 +551,28 @@ public sealed class CorporateHumanAccountVaultTests
             using var command = db.CreateCommand();
             command.CommandText = sql;
             command.ExecuteNonQuery();
+        }
+
+        public (long Count, long First, long Last) ReadNamedOperationEnvelope()
+        {
+            using var db = Connect();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT COUNT(*), MIN(sequence), MAX(sequence) FROM named_operator_audit;";
+            using var rows = command.ExecuteReader();
+            Assert.True(rows.Read());
+            return (rows.GetInt64(0), rows.GetInt64(1), rows.GetInt64(2));
+        }
+
+        public JsonDocument ReadNamedOperationPayload(long sequence)
+        {
+            using var db = Connect();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT payload FROM named_operator_audit WHERE sequence=$sequence;";
+            command.Parameters.AddWithValue("$sequence", sequence);
+            string encoded = Assert.IsType<string>(command.ExecuteScalar());
+            string purpose = "parux.corporate-human-accounts.v1:" + Installation + ":named-operator:"
+                + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return JsonDocument.Parse(Protector.Unprotect(purpose, encoded)!);
         }
 
         public string ReadVerifier(string id)

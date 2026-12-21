@@ -134,26 +134,33 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Viewer,
             (issuer, identity, current) => issuer.ReadNamedOwnAccess(host, identity, current));
 
-    internal CorporateNamedHumanSecurityHistory? ReadDesktopOwnSecurityHistory(HttpContext host, string capability) =>
+    internal CorporateNamedHumanSecurityHistory? ReadDesktopOwnSecurityHistory(HttpContext host, string capability, bool includeOfflineChecks = false) =>
         ReadAtNamedUse(host, ResolveDesktopTransport(host, capability), CorporateHumanRole.Operator,
-            (issuer, identity, current) => issuer.ReadNamedOwnSecurityHistory(host, identity, current), retireOnUnavailable: false);
+            (issuer, identity, current) => issuer.ReadNamedOwnSecurityHistory(host, identity, current, includeOfflineChecks), retireOnUnavailable: false);
 
     internal SessionHandle? ReviewDesktopOperatorOperation(HttpContext host, string capability) =>
         ResolveDesktopTransport(host, capability) is { } handle && MayUse(host, handle, CorporateHumanRole.Operator) ? handle : null;
 
     internal CorporateNamedEmbeddingAssetCheck? RunDesktopEmbeddingAssetCheck(HttpContext host, string capability,
-        SessionHandle reviewed, Func<string, CancellationToken, string> observe, CancellationToken ct)
+        SessionHandle reviewed, CorporateNamedOperatorAction action, Func<string, CancellationToken, string> observe, CancellationToken ct)
     {
         var current = ResolveDesktopTransport(host, capability);
         if (!ReferenceEquals(current, reviewed) || ct.IsCancellationRequested) return null;
-        return ReadAtNamedUse(host, current, CorporateHumanRole.Operator, (issuer, identity, live) =>
-            issuer.CheckNamedEmbeddingAsset(host, identity, () => !ct.IsCancellationRequested && live(), observe, ct),
+        return ReadAtNamedUseWithCommit(host, current, CorporateHumanRole.Operator, (issuer, identity, live, commit) =>
+            issuer.CheckNamedEmbeddingAsset(host, identity, () => !ct.IsCancellationRequested && live(),
+                commit, action, observe, ct),
             retireOnUnavailable: false);
     }
 
     private T? ReadAtNamedUse<T>(HttpContext host, SessionHandle? handle, CorporateHumanRole required,
         Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, T?> read,
-        bool retireOnUnavailable = true) where T : class
+        bool retireOnUnavailable = true) where T : class =>
+        ReadAtNamedUseWithCommit(host, handle, required, (issuer, identity, current, _) => read(issuer, identity, current),
+            retireOnUnavailable);
+
+    private T? ReadAtNamedUseWithCommit<T>(HttpContext host, SessionHandle? handle, CorporateHumanRole required,
+        Func<CorporateHumanInstallationBootstrap, CorporateHumanCredentialWitness, Func<bool>, Func<Action, bool>, T?> read,
+        bool retireOnUnavailable) where T : class
     {
         if (!Allowed(host) || handle is null || required is not (CorporateHumanRole.Viewer or CorporateHumanRole.Operator))
             return null;
@@ -173,10 +180,24 @@ internal sealed class CorporateHumanSessionAuthority(Func<bool> corporate,
         bool Current()
         {
             if (!Allowed(host) || issuer is null || !issuer.SameConfiguredRoots(bootstrap()) || !Allowed(host)) return false;
-            lock (_gate) return scope == _scope && ObserveTime(out long now) && IsLive(entry, now)
-                && _sessions.TryGetValue(handle, out var latest) && ReferenceEquals(latest, entry);
+            lock (_gate) return HasExactSession();
         }
-        if (issuer is not null && read(issuer, entry.Identity, Current) is { } result && Current()) return result;
+        bool HasExactSession() => scope == _scope && ObserveTime(out long now) && IsLive(entry, now)
+            && _sessions.TryGetValue(handle, out var latest) && ReferenceEquals(latest, entry);
+
+        bool CommitWhileCurrent(Action commit)
+        {
+            if (!Current()) return false;
+            // Keep the lock order vault -> session, as with reviewed sign-in
+            // issuance. No filesystem probe or request callback under this gate.
+            lock (_gate)
+            {
+                if (host.RequestAborted.IsCancellationRequested || !HasExactSession()) return false;
+                commit();
+                return true;
+            }
+        }
+        if (issuer is not null && read(issuer, entry.Identity, Current, CommitWhileCurrent) is { } result && Current()) return result;
         // A corrupt audit projection must not itself end or alter a human
         // session; any later action still checks the exact durable witness.
         if (retireOnUnavailable)

@@ -350,19 +350,20 @@ internal sealed class CorporateHumanInstallationBootstrap
     }
 
     internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner,
-        CorporateHumanCredentialWitness identity, Func<bool> stillConfigured)
+        CorporateHumanCredentialWitness identity, Func<bool> stillConfigured, bool includeOfflineChecks)
     {
         try
         {
             var bound = BindNamedVault(owner, stillConfigured);
-            if (bound?.Vault.ReadNamedOwnSecurityHistory(owner, identity) is not { } own) return null;
+            if (bound?.Vault.ReadNamedOwnSecurityHistory(owner, identity, includeOfflineChecks) is not { } own) return null;
             return bound.Vault.IsCurrentNamedHuman(owner, identity) ? own : null;
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }
     }
 
     internal CorporateNamedEmbeddingAssetCheck? CheckNamedEmbeddingAsset(HttpContext owner, CorporateHumanCredentialWitness identity,
-        Func<bool> stillConfigured, Func<string, CancellationToken, string> observe, CancellationToken ct)
+        Func<bool> stillConfigured, Func<Action, bool> commitWhileCurrent, CorporateNamedOperatorAction action,
+        Func<string, CancellationToken, string> observe, CancellationToken ct)
     {
         try
         {
@@ -376,8 +377,8 @@ internal sealed class CorporateHumanInstallationBootstrap
             // data root; no caller or view can substitute a probe destination.
             string observation = observe(exactDataRoot, ct);
             return CorporateNamedEmbeddingAssetCheck.IsObservation(observation) && !ct.IsCancellationRequested
-                && stillConfigured() && bound.Vault.IsCurrentNamedHuman(owner, identity)
-                ? new(observation, null) : null;
+                && stillConfigured() && bound.Vault.RecordNamedOperatorObservation(owner, identity, action, observation,
+                    commitWhileCurrent, ct) ? new(observation, null) : null;
         }
         catch (Exception ex) when (Unavailable(ex) || ex is OperationCanceledException) { return null; }
     }

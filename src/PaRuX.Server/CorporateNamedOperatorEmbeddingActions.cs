@@ -5,7 +5,7 @@ namespace PaRuX.Server;
 
 /// <summary>One fixed installed asset; no path operands, discovery, network, content read or mutation.</summary>
 internal sealed class CorporateNamedOperatorEmbeddingActions(CorporateHumanSessionAuthority authority, TimeProvider clock,
-    Func<string, CancellationToken, string> observe)
+    CorporateNamedOperatorAction action, Func<string, CancellationToken, string> observe)
 {
     private static readonly TimeSpan ReviewLifetime = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan ScanDeadline = TimeSpan.FromSeconds(5);
@@ -57,7 +57,7 @@ internal sealed class CorporateNamedOperatorEmbeddingActions(CorporateHumanSessi
             // returns. Neither timeout nor a disconnected card starts overlap.
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(owner.RequestAborted);
             budget.CancelAfter(ScanDeadline);
-            var outcome = authority.RunDesktopEmbeddingAssetCheck(owner, request.Capability, current, observe, budget.Token);
+            var outcome = authority.RunDesktopEmbeddingAssetCheck(owner, request.Capability, current, action, observe, budget.Token);
             return !budget.IsCancellationRequested && outcome is not null ? outcome
                 : Reply(CorporateNamedEmbeddingAssetCheck.Unavailable);
         }

@@ -1,3 +1,9 @@
+## 2026-12-21 — Attribute fixed offline checks in named Corporate security history
+
+Actual linked SQLite/session/endpoint-delegate replay passed 233/233 before exact affected-row tightening; the final patch passed 7/7 focused cases. The comparable exact-prior route group passed 50/56, failing all six new route cases. Cross-account/role history, session and vault retirement, SQL failure and retention were covered. Twelve sources parsed. Native Windows, WinUI, ACL/DPAPI, real model use, backup/restore, HTTP socket and the whole solution were NOT RUN. Corporate access and audit stays PARTIAL.
+
+Integration parent a66ab62d.
+
 ## 2026-12-21 — Bound Stop for known Create image jobs without asserting cancellation
 
 Actual linked MediaJobClient and cancellation sender on inert HTTP plus English and Italian view callbacks passed 15/15 versus 8/15 exact prior. A single existing request uses a two-second deadline and headers only, with no request for an already observed terminal cancellation. Full suite, native Core, WinUI and rendering were NOT RUN. BIC-13 stays PARTIAL.

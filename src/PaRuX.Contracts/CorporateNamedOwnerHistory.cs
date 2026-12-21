@@ -24,7 +24,7 @@ public sealed record CorporateNamedOwnerHistory(string State, Guid RequestId, IR
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CorporateNamedOwnerEvent(CorporateNamedHumanSecurityEvent Event, string SavedRole, bool SavedEnabled)
 {
-    internal bool IsDisplayable() => Event?.IsDisplayable() == true && CorporateNamedAccountEnrollment.IsRole(SavedRole);
+    internal bool IsDisplayable() => Event?.IsOwnerChange() == true && CorporateNamedAccountEnrollment.IsRole(SavedRole);
 
     public override string ToString() => nameof(CorporateNamedOwnerEvent);
 }

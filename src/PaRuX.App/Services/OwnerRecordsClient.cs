@@ -269,7 +269,8 @@ namespace PaRuX.Services
                 throw new LocalAiException("Invalid named account session request.");
             var result = await ReadAuditAsync<CorporateNamedHumanSecurityHistory>(HttpMethod.Post, CorporateNamedHumanSecurityHistory.Route,
                 new CorporateNamedHumanOwnAccessRequest(capability), ct,
-                CorporateNamedHumanSecurityHistory.MaximumResponseBytes, peer: peer, requireNoStore: true).ConfigureAwait(false);
+                CorporateNamedHumanSecurityHistory.MaximumResponseBytes, peer: peer, requireNoStore: true,
+                includeNamedOfflineChecks: true).ConfigureAwait(false);
             return result.IsDisplayable() ? result : throw new LocalAiException("Invalid own security history response.");
         }
 
@@ -319,7 +320,7 @@ namespace PaRuX.Services
 
         private static async Task<T> ReadAuditAsync<T>(HttpMethod method, string path, object? body,
             CancellationToken ct, int? maxBytes = null, bool allowExplicitRetry = false, WorkflowQueueIdentity? peer = null,
-            bool requireNoStore = false, Action<HttpResponseMessage>? observeHeaders = null)
+            bool requireNoStore = false, Action<HttpResponseMessage>? observeHeaders = null, bool includeNamedOfflineChecks = false)
         {
             RequireAuditPeer(peer, ct);
             using HttpClient? owned = peer is null ? null : CreateAuditPeerClient(peer);
@@ -327,6 +328,7 @@ namespace PaRuX.Services
             using HttpRequestMessage request = peer is null
                 ? await Build(method, path, body, ct).ConfigureAwait(false)
                 : BuildAuditPeerRequest(peer, method, path, body);
+            if (includeNamedOfflineChecks) request.Headers.Add(CorporateNamedHumanSecurityHistory.IncludeOfflineChecksHeader, "1");
             // ResponseHeadersRead avoids ever reading a denial body. Keep
             // the existing transport timeout in force through body parsing as well.
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

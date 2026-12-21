@@ -40,7 +40,7 @@ internal sealed record CorporateHumanOwnerAuditPage(long ThroughRevision, long F
 /// and a private, already provisioned local directory. Initialization is an explicit action.
 /// Protected metadata, credentials and attributable owner events are never ordinary backup state.
 /// </summary>
-internal sealed class CorporateHumanAccountVault
+internal sealed partial class CorporateHumanAccountVault
 {
     internal const string FileName = "corporate-human-accounts.db";
     private const int MaximumProtectedText = 384 * 1024;
@@ -355,7 +355,8 @@ internal sealed class CorporateHumanAccountVault
         _ => throw NewUnavailable()
     };
 
-    internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner, CorporateHumanCredentialWitness identity)
+    internal CorporateNamedHumanSecurityHistory? ReadNamedOwnSecurityHistory(HttpContext owner, CorporateHumanCredentialWitness identity,
+        bool includeOfflineChecks = false)
     {
         if (!Authorized(owner) || identity.Installation != _installationId || identity.Role != CorporateHumanRole.Operator)
             return null;
@@ -375,9 +376,24 @@ internal sealed class CorporateHumanAccountVault
             // records may leave the vault. No count, revision, or timestamp for others.
             var window = ReadVerifiedAuditWindow(db, read, state, limit: 100);
             if (window is null || !Authorized(owner)) return null;
-            var own = window.Where(entry => entry.AccountId == identity.AccountId)
-                .Take(CorporateNamedHumanSecurityHistory.MaximumEvents)
+            var observations = includeOfflineChecks ? ReadVerifiedNamedOperatorWindow(db, read) : [];
+            if (observations is null || !Authorized(owner)) return null;
+            var changes = window.Where(entry => entry.AccountId == identity.AccountId)
                 .Select(entry => new CorporateNamedHumanSecurityEvent(HumanAuditLabel(entry.Action), entry.EventUtc)).ToArray();
+            var checks = observations.Where(entry => entry.AccountId == identity.AccountId)
+                .Select(entry => new CorporateNamedHumanSecurityEvent(
+                    entry.Action == CorporateNamedOperatorAction.CheckMiniLm
+                        ? CorporateNamedHumanSecurityEvent.OfflineMiniLmChecked
+                        : CorporateNamedHumanSecurityEvent.OfflineChatStarterChecked,
+                    entry.EventUtc)).ToArray();
+            // The independent ledgers each keep their exact recorded order even
+            // if the wall clock moved. UTC resolves only their interleaving.
+            int change = 0, check = 0;
+            var own = new List<CorporateNamedHumanSecurityEvent>();
+            while (own.Count < CorporateNamedHumanSecurityHistory.MaximumEvents
+                && (change < changes.Length || check < checks.Length))
+                own.Add(check < checks.Length && (change == changes.Length || checks[check].EventUtc >= changes[change].EventUtc)
+                    ? checks[check++] : changes[change++]);
             return Authorized(owner) ? new(CorporateNamedHumanSecurityHistory.Reviewed, own) : null;
         }
         catch (Exception ex) when (Unavailable(ex)) { return null; }

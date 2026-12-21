@@ -26,12 +26,12 @@ internal static class CorporateNamedHumanSignInEndpoints
             (Func<HttpContext, Task<IResult>>)(context => ReadOwnSecurityHistoryAsync(context, authority))));
 
         var embedding = new CorporateNamedOperatorEmbeddingActions(authority, clock ?? TimeProvider.System,
-            observeEmbedding ?? LocalDepthPackStorage.ObserveCorporateMiniLmFile);
+            CorporateNamedOperatorAction.CheckMiniLm, observeEmbedding ?? LocalDepthPackStorage.ObserveCorporateMiniLmFile);
         MarkPrivate(app.MapPost(CorporateNamedEmbeddingAssetCheck.Route,
             (Func<HttpContext, Task<IResult>>)(context => CheckEmbeddingAssetAsync(context, authority, embedding))));
         // The separate fixed operation gets a separate one-use review slot.
         var starter = new CorporateNamedOperatorEmbeddingActions(authority, clock ?? TimeProvider.System,
-            observeChatStarter ?? LocalDepthPackStorage.ObserveCorporateOfflineChatStarter);
+            CorporateNamedOperatorAction.CheckChatStarter, observeChatStarter ?? LocalDepthPackStorage.ObserveCorporateOfflineChatStarter);
         MarkPrivate(app.MapPost(CorporateNamedEmbeddingAssetCheck.ChatStarterRoute,
             (Func<HttpContext, Task<IResult>>)(context => CheckEmbeddingAssetAsync(context, authority, starter)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CorporateNamedEmbeddingAssetCheck.MaximumBytes)));
@@ -114,7 +114,13 @@ internal static class CorporateNamedHumanSignInEndpoints
         if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (request is not CorporateNamedHumanOwnAccessRequest own) return Results.BadRequest();
 
-        var current = authority.ReadDesktopOwnSecurityHistory(context, own.Capability);
+        bool includeOfflineChecks = false;
+        if (context.Request.Headers.TryGetValue(CorporateNamedHumanSecurityHistory.IncludeOfflineChecksHeader, out var include))
+        {
+            if (include.Count != 1 || include[0] != "1") return Results.BadRequest();
+            includeOfflineChecks = true;
+        }
+        var current = authority.ReadDesktopOwnSecurityHistory(context, own.Capability, includeOfflineChecks);
         if (!authority.ObserveOwnerTransportScope(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         return Results.Ok(current ?? new(CorporateNamedHumanSecurityHistory.Unavailable, []));
     }
