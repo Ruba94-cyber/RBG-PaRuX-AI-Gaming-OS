@@ -134,7 +134,11 @@ internal static class Wan14BSpeechValidationGraph
     /// observations and only the exact serialized graph from this validation builder.
     /// No runtime, asset pins, signature, or later submission is attested.</summary>
     internal static void VerifyInputReceipt(ObservedInputs inputs, string validationId, string image, string audio,
-        Stream observedGraph, Stream savedReceipt, bool inputsOnly = false)
+        Stream observedGraph, Stream savedReceipt, bool inputsOnly = false) =>
+        _ = VerifyAndIdentifyGraph(inputs, validationId, image, audio, observedGraph, savedReceipt, inputsOnly);
+
+    private static ByteIdentity VerifyAndIdentifyGraph(ObservedInputs inputs, string validationId, string image, string audio,
+        Stream observedGraph, Stream savedReceipt, bool inputsOnly)
     {
         byte[] actual = ReadExactBounded(observedGraph, 1, 64 * 1024);
         byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(PrepareValidationRun(validationId, image, audio),
@@ -157,6 +161,97 @@ internal static class Wan14BSpeechValidationGraph
         catch (JsonException)
         {
             throw new InvalidDataException("The saved validation receipt is not a supported bounded JSON receipt.");
+        }
+        return Identify(actual);
+    }
+
+    /// <summary>Read-only held recheck of all inputs used to prepare the existing
+    /// speech graph. It cannot say which files a later process opened.</summary>
+    internal static string VerifyStagedPackage(ObservedInputs inputs, string validationId, string image, string audio,
+        Stream observedGraph, Stream savedReceipt, Func<Wan14BImageValidationGraph.Asset, Stream> openAsset)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var graph = VerifyAndIdentifyGraph(inputs, validationId, image, audio, observedGraph, savedReceipt, inputsOnly: false);
+        return VerifyAssetRoster(ExpectedAssets, openAsset, () => elapsed.Elapsed < TimeSpan.FromMinutes(30),
+            (count, bytes) => JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                scope = "Isolated sound-to-video staged package byte recheck",
+                status = "PASS",
+                modelAssetVerification = "VERIFIED",
+                nativeExecution = "NOT RUN",
+                renderer = "NOT RUN",
+                publisher = Publisher,
+                publisherRevision = Revision,
+                modelFiles = count,
+                modelBytes = bytes,
+                graph,
+                image = inputs.Image,
+                speechWav = inputs.Speech
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    // The production caller supplies exactly the compile-time four-file pins.
+    // Isolate bounded stream custody for small deterministic validation fixtures.
+    internal static T VerifyAssetRoster<T>(IReadOnlyList<Wan14BImageValidationGraph.Asset> expectedAssets,
+        Func<Wan14BImageValidationGraph.Asset, Stream> openAsset, Func<bool> withinBudget, Func<int,long,T> report)
+    {
+        if (expectedAssets.Count != 4 || expectedAssets.Select(asset => (asset.Folder, asset.File)).Distinct().Count() != 4
+            || expectedAssets.Any(asset => asset.Bytes is <= 0 or > 17_000_000_000L
+                || asset.Sha256.Length != 64 || !asset.Sha256.All(char.IsAsciiHexDigit))
+            || expectedAssets.Sum(asset => asset.Bytes) > 24_015_552_011L)
+            throw new InvalidDataException("A bounded four-file validation pin set is required.");
+
+        var held = new List<(Stream File, Wan14BImageValidationGraph.Asset Pin)>(expectedAssets.Count);
+        try
+        {
+            foreach (var asset in expectedAssets)
+            {
+                RequireBudget();
+                var stream = openAsset(asset);
+                if (held.Any(entry => ReferenceEquals(entry.File, stream)))
+                    throw new InvalidDataException("One stream cannot count for multiple model assets.");
+                held.Add((stream, asset));
+                if (!stream.CanRead || !stream.CanSeek || stream.Position != 0 || stream.Length != asset.Bytes)
+                    throw new InvalidDataException("An installed validation asset did not match its exact published length.");
+            }
+
+            // Do not open a second path or perform a second full read. Read only
+            // the published length and one EOF byte through these held streams.
+            var buffer = new byte[1024 * 1024];
+            foreach (var (stream, asset) in held)
+            {
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long remaining = asset.Bytes;
+                while (remaining > 0)
+                {
+                    RequireBudget();
+                    int count = (int)Math.Min(remaining, buffer.Length);
+                    int read = stream.Read(buffer, 0, count);
+                    if (read is <= 0 || read > count) throw new InvalidDataException("A held validation asset ended unexpectedly.");
+                    hash.AppendData(buffer.AsSpan(0, read));
+                    remaining -= read;
+                }
+
+                RequireBudget();
+                if (stream.ReadByte() != -1 || stream.Length != asset.Bytes
+                    || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(asset.Sha256)))
+                    throw new InvalidDataException("A held validation asset did not match its exact published bytes.");
+            }
+
+            RequireBudget();
+            if (held.Any(entry => entry.File.Length != entry.Pin.Bytes))
+                throw new InvalidDataException("A held validation asset changed length before the complete check.");
+            return report(held.Count, expectedAssets.Sum(asset => asset.Bytes));
+        }
+        finally
+        {
+            foreach (var (stream, _) in held) stream.Dispose();
+        }
+
+        void RequireBudget()
+        {
+            if (!withinBudget()) throw new InvalidDataException("The read-only staged-package check exceeded its elapsed budget.");
         }
     }
 

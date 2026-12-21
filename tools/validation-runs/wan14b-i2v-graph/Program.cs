@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Server;
@@ -11,7 +13,8 @@ if (!NativeWindowsAmd64.IsSupported())
 
 string? mode = args.Length == 0 ? null : args[0];
 bool speechInputsOnly = mode is "--speech-inputs" or "--verify-speech-inputs";
-bool verifySpeech = mode is "--verify-speech" or "--verify-speech-inputs";
+bool verifySpeechPackage = mode == "--verify-speech-package";
+bool verifySpeech = verifySpeechPackage || mode is "--verify-speech" or "--verify-speech-inputs";
 bool verifyImageProfile = mode == "--verify-image-profile";
 bool customImage = verifyImageProfile || mode == "--image-profile";
 bool speech = verifySpeech || mode is "--speech" or "--speech-inputs";
@@ -20,6 +23,7 @@ if (args.Length != (verifyImageProfile ? 9 : verifySpeech ? 7 : speech ? 6 : cus
     Console.Error.WriteLine("Usage: <ComfyUI directory> <existing input image basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --speech <ComfyUI directory> <existing input image basename> <existing input WAV basename> <validation id> <new output JSON path>");
     Console.Error.WriteLine("  or: --verify-speech <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved receipt JSON>");
+    Console.Error.WriteLine("  or: --verify-speech-package <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved full-preparation input receipt JSON>");
     Console.Error.WriteLine("  or: --image-profile <ComfyUI directory> <start image basename> <validation id> <new output JSON path> <width> <height> <frames>");
     Console.Error.WriteLine("  or: --verify-image-profile <ComfyUI directory> <start image basename> <validation id> <existing graph JSON> <saved receipt JSON> <width> <height> <frames>");
     Console.Error.WriteLine("  or: use --speech-inputs / --verify-speech-inputs for input-only preparation / review (no model asset approval).");
@@ -44,13 +48,14 @@ try
     string root = OrdinaryLocalPath(args[speech || customImage ? 1 : 0], directory: true);
     string rootInput = Path.Combine(root, "input");
     string input = OrdinaryLocalPath(Path.Combine(rootInput, imageName), directory: false);
-    FileStream startImage = OpenLeased(input);
+    FileStream OpenInput(string path) => verifySpeechPackage ? WindowsPackageRead.OpenExact(path) : OpenLeased(path);
+    FileStream startImage = OpenInput(input);
     files.Add(startImage);
     Wan14BSpeechValidationGraph.ObservedInputs? speechInputs = null;
     if (speech)
     {
         string audio = OrdinaryLocalPath(Path.Combine(rootInput, args[3]), directory: false);
-        FileStream wav = OpenLeased(audio);
+        FileStream wav = OpenInput(audio);
         files.Add(wav);
         speechInputs = Wan14BSpeechValidationGraph.ObserveInputs(startImage, Path.GetExtension(input), wav);
     }
@@ -77,10 +82,20 @@ try
 
     if (verifySpeech)
     {
-        FileStream graph = OpenLeased(OrdinaryLocalPath(outputPath, directory: false));
+        FileStream graph = OpenInput(OrdinaryLocalPath(outputPath, directory: false));
         files.Add(graph);
-        FileStream receipt = OpenLeased(OrdinaryLocalPath(args[6], directory: false));
+        FileStream receipt = OpenInput(OrdinaryLocalPath(args[6], directory: false));
         files.Add(receipt);
+        if (verifySpeechPackage)
+        {
+            // Path-free report only. The existing graph and media remain open
+            // while all four fixed publisher file handles are checked together.
+            string report = Wan14BSpeechValidationGraph.VerifyStagedPackage(speechInputs!, args[4], imageName, args[3],
+                graph, receipt, asset => OpenInput(OrdinaryLocalPath(
+                    Path.Combine(root, "models", asset.Folder, asset.File), directory: false)));
+            Console.WriteLine(report);
+            return 0;
+        }
         Wan14BSpeechValidationGraph.VerifyInputReceipt(speechInputs!, args[4], imageName, args[3], graph, receipt, inputsOnly: speechInputsOnly);
         Console.WriteLine(speechInputsOnly
             ? "PASS: exact input-only receipt and graph match. No model assets or rendering were checked."
@@ -139,6 +154,8 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or I
     // Do not echo paths or arbitrary exception content into a release-validation report.
     Console.Error.WriteLine(verifyImageProfile
         ? "BLOCKED: the saved image profile receipt did not match the exact local graph and image."
+        : verifySpeechPackage
+        ? "BLOCKED: the exact staged graph, inputs or pinned model package could not be rechecked. No renderer was started."
         : verifySpeech
         ? "BLOCKED: the saved receipt could not be verified against the exact local graph and media inputs."
         : speechInputsOnly
@@ -185,6 +202,60 @@ static bool HasSupportedImageHeader(Stream input, string ext)
     return Wan14BImageValidationGraph.HasSupportedImageHeader(header, ext);
 }
 
+
+// The new package check refuses redirected/deferred files on the held
+// handle. Older input/graph-only modes use their existing read behavior.
+internal static class WindowsPackageRead
+{
+    internal static FileStream OpenExact(string path)
+    {
+        const uint genericRead = 0x80000000, shareRead = 1, openExisting = 3;
+        const uint openReparsePoint = 0x00200000, openNoRecall = 0x00100000, sequentialScan = 0x08000000;
+        SafeFileHandle handle = CreateFileW(path, genericRead, shareRead, IntPtr.Zero, openExisting,
+            openReparsePoint | openNoRecall | sequentialScan, IntPtr.Zero);
+        try
+        {
+            const uint unavailable = (uint)(FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Directory
+                | FileAttributes.Device) | 0x00040000 | 0x00400000; // Recall-on-open / recall-on-data-access.
+            var final = new StringBuilder(32_768);
+            if (handle.IsInvalid || GetFileType(handle) != 1
+                || !GetFileInformationByHandleEx(handle, 9 /* FileAttributeTagInfo */, out var attributes, 8)
+                || (attributes.Attributes & unavailable) != 0)
+                throw Invalid();
+            uint count = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
+            string observed = final.ToString();
+            if (count == 0 || count >= final.Capacity || count != observed.Length
+                || !observed.StartsWith(@"\\?\", StringComparison.Ordinal)
+                || !string.Equals(observed[4..], path, StringComparison.OrdinalIgnoreCase))
+                throw Invalid();
+            var stream = new FileStream(handle, FileAccess.Read, 1024 * 1024, isAsync: false);
+            handle = null!; // The stream now owns the exact opened file.
+            return stream;
+        }
+        finally { handle?.Dispose(); }
+
+        static IOException Invalid() => new("A local package file did not resolve to its exact held identity.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileAttributeTagInfo
+    {
+        public uint Attributes;
+        public uint Tag;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetFileType(SafeFileHandle file);
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+        out FileAttributeTagInfo info, uint bytes);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder name, uint size, uint flags);
+}
 
 internal static class NativeWindowsAmd64
 {

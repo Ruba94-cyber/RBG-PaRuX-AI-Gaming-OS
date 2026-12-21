@@ -1,3 +1,9 @@
+## 2026-12-21 — Recheck the exact staged Wan speech package without rendering
+
+The explicit --verify-speech-package mode requires the preserved full-preparation receipt, exact canonical graph, image and PCM and all four existing pinned file lengths and digests. Native opens refuse redirected or deferred files; the cooperative bounded check writes nothing and its report explicitly excludes renderer/native execution. Focused source-linked checks: 84/84, including four simultaneously held fixture streams, same-size role swaps and malformed/legacy receipt refusals. The actual CLI built; Linux correctly returns BLOCKED/2 before reading inputs. Windows handle behavior, actual package, GPU, ComfyUI and produced video: NOT RUN.
+
+Integration parent 73f87012.
+
 ## 2026-12-21 — Stop the exact hands-free voice visit when Gaming starts
 
 An observed Gaming entry latches and cancels only the captured controller before delayed UI dispatch; late adapter completions cannot authorize another stage or affect a successor. Focused managed and inert wiring replay: 56/56; the old event fails the interrupted-engine excursion fixture. Native WinUI, microphone, audio, Windows runtime and actual game: NOT RUN.

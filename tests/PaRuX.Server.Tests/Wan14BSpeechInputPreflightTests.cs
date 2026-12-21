@@ -91,4 +91,102 @@ public sealed class Wan14BSpeechInputPreflightTests
         Assert.Throws<InvalidDataException>(() => Verify(approved, graph, report, true, image, audio));
         Assert.Throws<InvalidDataException>(() => Verify(approved, Graph(image, audio), report, true, image, audio));
     }
+    [Theory]
+    [InlineData("complete", true)]
+    [InlineData("missing", false)]
+    [InlineData("same-size-mutation", false)]
+    [InlineData("wrong-length", false)]
+    [InlineData("swapped-roles", false)]
+    [InlineData("duplicate-stream", false)]
+    [InlineData("budget", false)]
+    public void Staged_roster_requires_each_held_publisher_file_before_reporting(string scenario, bool accept)
+    {
+        var root = Directory.CreateTempSubdirectory("px-speech-staged-roster-");
+        var opened = new List<TrackedFile>();
+        try
+        {
+            var pins = Enumerable.Range(0, 4).Select(index =>
+            {
+                string name = $"fixture-{index}.safetensors";
+                byte[] bytes = [(byte)index, 0x11, 0x22, 0x33];
+                File.WriteAllBytes(Path.Combine(root.FullName, name), bytes);
+                return new Wan14BImageValidationGraph.Asset($"role-{index}", name, bytes.Length,
+                    Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+            }).ToArray();
+            if (scenario == "missing") File.Delete(Path.Combine(root.FullName, pins[2].File));
+            if (scenario == "same-size-mutation") File.WriteAllBytes(Path.Combine(root.FullName, pins[2].File), [0x01, 0x99, 0x01, 0x99]);
+            if (scenario == "wrong-length") File.WriteAllBytes(Path.Combine(root.FullName, pins[3].File), [0x11]);
+
+            Stream Open(Wan14BImageValidationGraph.Asset pin)
+            {
+                int slot = Array.IndexOf(pins, pin);
+                if (scenario == "duplicate-stream" && slot == 1) return opened[0];
+                var file = new TrackedFile(Path.Combine(root.FullName, scenario == "swapped-roles" && slot == 1 ? pins[0].File : pin.File));
+                opened.Add(file);
+                return file;
+            }
+
+            int budgetChecks = 0, emitted = 0;
+            bool Budget() => scenario != "budget" || ++budgetChecks < 6;
+            string Verify() => Wan14BSpeechValidationGraph.VerifyAssetRoster(pins, Open, Budget, (count, bytes) =>
+            {
+                emitted++;
+                Assert.Equal(4, count);
+                Assert.Equal(16L, bytes);
+                Assert.All(opened, file => Assert.False(file.Closed));
+                Assert.Equal(new[]{4,4,4,4}, opened.Select(file => file.BytesRead));
+                return "exact";
+            });
+
+            if (accept) Assert.Equal("exact", Verify());
+            else
+            {
+                Exception? error = Record.Exception(() => Verify());
+                Assert.True(error is IOException or InvalidDataException);
+            }
+            Assert.Equal(accept ? 1 : 0, emitted);
+            Assert.All(opened, file => Assert.True(file.Closed));
+        }
+        finally {root.Delete(recursive: true);}
+    }
+
+    [Theory]
+    [InlineData("input-only")]
+    [InlineData("invalid-graph")]
+    [InlineData("wrong-input")]
+    [InlineData("absent-pinned-file")]
+    public void The_package_command_requires_exact_preparation_before_opening_assets(string scenario)
+    {
+        byte[] image = Image();
+        byte[] speech = Wav();
+        var input = Observe(image, speech);
+        byte[] graph = Graph();
+        if (scenario == "invalid-graph") graph[^1] ^= 0x01;
+        if (scenario == "wrong-input") speech[^1] ^= 0x01;
+        string receipt = Wan14BSpeechValidationGraph.InputReceipt(input, Graph(), inputsOnly: scenario=="input-only");
+        int opens = 0;
+        var error = Record.Exception(() => Wan14BSpeechValidationGraph.VerifyStagedPackage(Observe(image, speech),
+            "case1", "start.png", "take.wav", new MemoryStream(graph),
+            new MemoryStream(System.Text.Encoding.UTF8.GetBytes(receipt)),
+            pin => { opens++; Assert.Equal(Wan14BSpeechValidationGraph.ExpectedAssets[0], pin); throw new FileNotFoundException(); }));
+        Assert.True(error is IOException or InvalidDataException);
+        Assert.Equal(scenario=="absent-pinned-file" ? 1 : 0, opens);
+    }
+
+    private sealed class TrackedFile(string path) : FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+    {
+        internal bool Closed { get; private set; }
+        internal int BytesRead { get; private set; }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = base.Read(buffer, offset, count);
+            BytesRead += read;
+            return read;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Closed = true;
+            base.Dispose(disposing);
+        }
+    }
 }
