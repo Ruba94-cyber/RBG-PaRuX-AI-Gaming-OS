@@ -69,7 +69,7 @@ public sealed class ModelDiscoveryObservationAliasTests
         int ambiguousLookups = 0;
         using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
         {
-            "/api/models" => """[{"id":"org/ambiguous","Id":"org/wrong"},{"id":"org/safe"}]""",
+            "/api/models" => $$"""[{"id":"org/ambiguous","Id":"org/wrong"},{"id":"org/safe","sha":"{{Revision}}"}]""",
             "/api/models/org/safe" => Details,
             "/api/models/org/ambiguous" => AmbiguousDetails(),
             _ => throw new InvalidOperationException("Unexpected canned route.")

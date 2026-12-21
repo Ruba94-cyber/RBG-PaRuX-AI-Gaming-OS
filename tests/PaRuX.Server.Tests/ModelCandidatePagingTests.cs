@@ -54,6 +54,8 @@ public sealed class ModelCandidatePagingTests
 
     [Theory]
     [InlineData("fresh", true)]
+    [InlineData("legacy-rank", false)]
+    [InlineData("wrong-revision", false)]
     [InlineData("expired", false)]
     [InlineData("failed", false)]
     [InlineData("exact-only", false)]
@@ -66,6 +68,13 @@ public sealed class ModelCandidatePagingTests
         {
             row.DiscoveryCohorts = ["trending"];
             row.LastSeenUtc = observed;
+            row.Revision = new('a', 40);
+            row.TrendingFeedRevision = scenario switch
+            {
+                "legacy-rank" => null,
+                "wrong-revision" => new string('b', 40),
+                _ => row.Revision
+            };
         }
         rows[52].TrendingFeedPosition = 1;
         rows[53].TrendingFeedPosition = 2;

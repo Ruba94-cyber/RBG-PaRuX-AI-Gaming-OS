@@ -170,7 +170,7 @@ public sealed class ModelDiscoveryMixedRepositoryBreadthTests : IDisposable
         { 0 => $"assets/{i:D5}.txt", 1 => $"other-formats/{i:D5}.safetensors", _ => $"vision/mmproj-{i:D5}.gguf" } }).ToArray();
     private static object Pinned(string name, char hash, long size) =>
         new { rfilename = name, size, lfs = new { oid = new string(hash, 64), size } };
-    private static string Feed(params string[] ids) => JsonSerializer.Serialize(ids.Select(id => new { id }));
+    private static string Feed(params string[] ids) => JsonSerializer.Serialize(ids.Select(id => new { id, sha = Revision }));
     private static string Details(string id, object[] siblings) => JsonSerializer.Serialize(new
     {
         id, sha = Revision, @private = false, gated = false, disabled = false, cardData = new { license = "mit" },

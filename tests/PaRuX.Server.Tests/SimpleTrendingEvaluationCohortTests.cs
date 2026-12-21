@@ -43,7 +43,8 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 {
                     Key = key, RepoId = repo, Revision = new('f', 40), RepoFilePath = file, PinnedUrl = "fixture",
                     DeclaredSha256 = key, DeclaredSizeBytes = 1024, DeclaredLicense = "apache-2.0",
-                    PublicUngatedVerified = true, LastSeenUtc = Now, DiscoveryCohorts = ["trending"]
+                    PublicUngatedVerified = true, LastSeenUtc = Now, DiscoveryCohorts = ["trending"],
+                    TrendingFeedPosition = 1, TrendingFeedRevision = new('f', 40)
                 });
                 rows[key] = new(new(key, new(file, "fixture/" + file, 1024, Now),
                     repo, new('f', 40), file, "fixture", key), Now, "apache-2.0", ModelLicenseMetadataStatus.Declared,

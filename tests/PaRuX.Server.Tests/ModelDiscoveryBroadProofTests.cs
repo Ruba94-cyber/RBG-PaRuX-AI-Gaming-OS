@@ -163,7 +163,7 @@ public sealed class ModelDiscoveryBroadProofTests
             RepoId = repo, Revision = revision, RepoFilePath = file,
             PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repo, revision, file),
             DeclaredLicense = "MIT", DeclaredSha256 = new string('b', 64), DeclaredSizeBytes = 1024,
-            DiscoveryCohorts = ["trending"], PublicUngatedVerified = true,
+            DiscoveryCohorts = ["trending"], TrendingFeedPosition = 1, TrendingFeedRevision = revision, PublicUngatedVerified = true,
         };
     }
 

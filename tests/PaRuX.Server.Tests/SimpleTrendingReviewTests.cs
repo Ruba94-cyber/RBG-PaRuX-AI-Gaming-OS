@@ -19,7 +19,7 @@ public sealed class SimpleTrendingReviewTests
             RepoFilePath = character + ".gguf", PinnedUrl = "pinned fixture " + character,
             DeclaredSha256 = key, DeclaredSizeBytes = 128,
             DeclaredLicense = "apache-2.0", PublicUngatedVerified = true, LastSeenUtc = Now,
-            DiscoveryCohorts = ["trending"], PublisherDownloads = downloads
+            DiscoveryCohorts = ["trending"], TrendingFeedPosition = 1, TrendingFeedRevision = new('f', 40), PublisherDownloads = downloads
         };
     }
 
@@ -33,6 +33,16 @@ public sealed class SimpleTrendingReviewTests
         var candidates = Enumerable.Range('a', 3).Select(x => Candidate((char)x, x)).ToList();
         return (new() { LastSuccessUtc = Now, LastBroadSuccessUtc = Now, Candidates = candidates },
             candidates.ToDictionary(c => c.Key, Row));
+    }
+
+    [Fact]
+    public void A_legacy_trending_label_cannot_start_a_current_exact_review()
+    {
+        var (catalog, rows) = Fixture();
+        foreach (var candidate in catalog.Candidates) candidate.TrendingFeedRevision = null;
+        Assert.Null(SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Null(SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
+        Assert.Equal(3, rows.Count);
     }
 
     [Fact]
@@ -174,7 +184,9 @@ public sealed class SimpleTrendingReviewTests
         catalog.Candidates[0].PublisherDownloads = 1;
         catalog.Candidates[1].TrendingFeedPosition = 5;
         catalog.Candidates[1].PublisherDownloads = 100;
-        catalog.Candidates[2].PublisherDownloads = long.MaxValue; // Legacy Trending row with no rank.
+        catalog.Candidates[2].PublisherDownloads = long.MaxValue;
+        catalog.Candidates[2].TrendingFeedPosition = null;
+        catalog.Candidates[2].TrendingFeedRevision = null; // Legacy Trending row stays browseable, not rankable.
         var disallowed = Candidate('d');
         disallowed.TrendingFeedPosition = 1;
         disallowed.DeclaredPipelineTag = "feature-extraction";
@@ -186,14 +198,15 @@ public sealed class SimpleTrendingReviewTests
         Assert.Equal(new[] { "fixture/model-a · a.gguf", "fixture/model-b · b.gguf" }, review.Labels);
         var batch = Assert.IsType<SimpleTrendingReview>(
             SimpleTrendingReview.CaptureBatchOptions(catalog, Now, Peer, rows.GetValueOrDefault));
-        Assert.Equal(new[] { "fixture/model-a · a.gguf", "fixture/model-b · b.gguf", "fixture/model-c · c.gguf" }, batch.Labels);
+        Assert.Equal(new[] { "fixture/model-a · a.gguf", "fixture/model-b · b.gguf" }, batch.Labels);
+        Assert.Null(batch.Select([2]));
         int reads = 0;
-        var chosen = Assert.IsType<SimpleTrendingReview>(batch.Select([2, 0]));
+        var chosen = Assert.IsType<SimpleTrendingReview>(batch.Select([1, 0]));
         Assert.Contains("No winner", await chosen.CompareAsync(true, () => chosen.Matches(catalog, Now, rows.GetValueOrDefault),
             (requests, _) =>
             {
                 reads++;
-                Assert.Equal(new[] { "c.gguf", "a.gguf" }, requests.Select(row => row.ManagedFileName));
+                Assert.Equal(new[] { "b.gguf", "a.gguf" }, requests.Select(row => row.ManagedFileName));
                 return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
                     [], null, null, null, null));
             }, false, default));

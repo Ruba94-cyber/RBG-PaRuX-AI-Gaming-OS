@@ -58,8 +58,8 @@ internal sealed class SimpleTrendingReview
         var uniqueRows = catalog!.Candidates.GroupBy(c => c.Key, StringComparer.Ordinal)
             .Where(group => group.Count() == 1).Select(group => group.Single());
         // Preserve the publisher's observed Trending order, not the separate
-        // downloads signal. Older Core/cache rows can still be reviewed using
-        // stable legacy ordering, without inventing their feed positions.
+        // downloads signal. Old Core/cache rows without exact revision evidence
+        // can still be browsed normally, but never enter this current shortlist.
         var repositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var alternateVariants = new List<ModelDiscoveryCandidate>();
         foreach (var candidate in uniqueRows.OrderBy(c => c.TrendingFeedPosition is >= 1
@@ -147,7 +147,7 @@ internal sealed class SimpleTrendingReview
 
     private static GeneralChatCandidateReview? ReadCurrent(ModelDiscoveryCatalog catalog, ModelDiscoveryCandidate candidate,
         DateTime observation, DateTime nowUtc, Func<string, GeneralChatCandidateReview?> read) =>
-        candidate.IgnoredUtc is null && candidate.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) == true
+        candidate.IgnoredUtc is null && ModelDiscoveryObservation.HasRevisionBoundTrending(candidate)
             && ModelDiscoveryObservation.CandidateMetadataUtc(catalog, candidate, nowUtc) == observation
             ? CandidateManualChatReview.Eligible(candidate, read(candidate.Key), nowUtc) : null;
 

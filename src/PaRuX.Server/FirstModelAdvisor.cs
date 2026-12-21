@@ -376,9 +376,11 @@ public static class FirstModelAdvisor
                     PublisherDownloads = disc.PublisherDownloads,
                     PublicUngatedVerified = publicUngatedVerified,
                     ProviderObservedUtc = providerObservedUtc,
-                    PublisherTrending = (context?.DiscoveryCatalog is not { } catalogue
-                        || ModelDiscoveryObservation.IsUsableTrendingBreadth(catalogue))
-                        && files.Any(file => file.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal)),
+                    PublisherTrending = context?.DiscoveryCatalog is { } catalogue
+                        && ModelDiscoveryObservation.CurrentBroadObservation(catalogue, utcNow) is { } observed
+                        && files.All(file => file.Revision == disc.Revision
+                            && ModelDiscoveryObservation.HasRevisionBoundTrending(file)
+                            && ModelDiscoveryObservation.CandidateMetadataUtc(catalogue, file, utcNow) == observed),
                     DeclaredLicense = disc.DeclaredLicense,
                     HasVisionProjector = false,
                     SizeBasis = "exact_hf_listing",

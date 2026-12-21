@@ -403,6 +403,7 @@ public sealed class FirstModelAdvisorTests
     {
         ModelDiscoveryCandidate popular = PublishedRow("fixture/llama-popular-8b", 'a');
         popular.PublisherDownloads = 999_999;
+        popular.PublisherUpdatedUtc = PublishedDate;
         ModelDiscoveryCandidate trending = PublishedRow("fixture/llama-trending-8b", 'b');
         trending.DiscoveryCohorts = ["trending"];
         trending.PublisherUpdatedUtc = PublishedDate.AddDays(-1);
@@ -414,13 +415,32 @@ public sealed class FirstModelAdvisorTests
         old.DiscoveryCohorts = ["trending"];
         old.PublisherUpdatedUtc = PublishedDate.AddYears(-1);
 
-        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(popular, trending, bigger, old));
+        var catalog = PublishedCatalog(popular, trending, bigger, old);
+        catalog.LastBroadSuccessUtc = trending.LastSeenUtc;
+        catalog.UnavailableBroadCohorts = [];
+        catalog.IncompleteBroadRepositoryCohorts = [];
+        foreach (var row in new[] { trending, bigger, old })
+        {
+            row.TrendingFeedPosition = 1;
+            row.TrendingFeedRevision = row.Revision;
+        }
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, catalog);
         Assert.Equal(new[] { trending.RepoId, old.RepoId, popular.RepoId, bigger.RepoId },
             advice.Candidates.Select(c => c.Model.HuggingFaceRepoId));
         FirstModelCandidate first = advice.Candidates[0];
         Assert.Equal(first.Model.Id, advice.RecommendedId);
         Assert.False(first.HasComparableBenchmark);
         Assert.False(first.HasComparableQualityEvidence);
+
+        // A stored unbound or differently bound label still leaves the exact
+        // fitting file available; it cannot win the Trending tie.
+        trending.TrendingFeedRevision = new string('e', 40);
+        old.TrendingFeedRevision = null;
+        var unbound = DiscoveryFirstAdvice(false, catalog);
+        Assert.Equal(popular.RepoId, unbound.Candidates[0].Model.HuggingFaceRepoId);
+        Assert.All(unbound.Candidates.Where(c => c.Model.HuggingFaceRepoId is not null
+            && (c.Model.HuggingFaceRepoId == trending.RepoId || c.Model.HuggingFaceRepoId == old.RepoId)),
+            c => Assert.False(c.Model.PublisherTrending));
     }
 
     [Fact]

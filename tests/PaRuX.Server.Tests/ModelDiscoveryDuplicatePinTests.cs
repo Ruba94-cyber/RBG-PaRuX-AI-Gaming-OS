@@ -21,7 +21,7 @@ public sealed class ModelDiscoveryDuplicatePinTests
     {
         using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
         {
-            "/api/models" => JsonSerializer.Serialize(new[] { new { id = "org/mixed" }, new { id = "org/clean" } }),
+            "/api/models" => JsonSerializer.Serialize(new[] { new { id = "org/mixed", sha = Revision }, new { id = "org/clean", sha = Revision } }),
             "/api/models/org/mixed" => Details("org/mixed", FileEntry("weights/model.gguf", OldSha),
                 malformed ? new { rfilename = "weights/model.gguf", size = 0 } : FileEntry("weights/model.gguf", NewSha)),
             "/api/models/org/clean" => Details("org/clean", FileEntry("first/model.gguf", OldSha),
@@ -43,7 +43,7 @@ public sealed class ModelDiscoveryDuplicatePinTests
     {
         using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
         {
-            "/api/models" => JsonSerializer.Serialize(new[] { new { id = "org/aliased" }, new { id = "org/clean" } }),
+            "/api/models" => JsonSerializer.Serialize(new[] { new { id = "org/aliased", sha = Revision }, new { id = "org/clean", sha = Revision } }),
             "/api/models/org/aliased" => Details("org/aliased", FileEntry("weights/model.gguf", OldSha),
                 FileEntry("weights/Model.gguf", NewSha)),
             "/api/models/org/clean" => Details("org/clean", FileEntry("first/model.gguf", OldSha),
@@ -112,7 +112,7 @@ public sealed class ModelDiscoveryDuplicatePinTests
             object lfs = sha is null ? new { size = bytes } : new { size = bytes, sha256 = sha };
             using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
             {
-                "/api/models" => JsonSerializer.Serialize(new[] { new { id = repo } }),
+                "/api/models" => JsonSerializer.Serialize(new[] { new { id = repo, sha = revision } }),
                 "/api/models/org/mixed" => JsonSerializer.Serialize(new
                 {
                     id = repo, sha = revision, @private = false, gated = false, tags = new[] { "license:apache-2.0" },

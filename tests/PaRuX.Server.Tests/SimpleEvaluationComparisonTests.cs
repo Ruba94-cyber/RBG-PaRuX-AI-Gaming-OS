@@ -22,6 +22,7 @@ public sealed class SimpleEvaluationComparisonTests
                 Key = new(id, 64), RepoId = "fixture/model-" + id, Revision = new('d', 40), RepoFilePath = id + ".gguf",
                 DeclaredSizeBytes = 256, DeclaredSha256 = new(id, 64), DeclaredLicense = "apache-2.0",
                 LastSeenUtc = Now, PinnedUrl = "fixture", DiscoveryCohorts = ["trending"],
+                TrendingFeedPosition = 1, TrendingFeedRevision = new('d', 40),
                 PublicUngatedVerified = true, PublisherDownloads = id
             };
             catalog.Candidates.Add(candidate);

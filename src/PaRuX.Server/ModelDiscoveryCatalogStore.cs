@@ -111,6 +111,7 @@ internal sealed class ModelDiscoveryCatalogStore
                 || candidate.DeclaredPipelineTag is { Length: > 128 }
                 || candidate.DeclaredSizeBytes is <= 0 || !ValidUtc(candidate.PublisherUpdatedUtc)
                 || candidate.PublisherDownloads is < 0
+                || candidate.TrendingFeedRevision is not null && !ModelDiscoveryObservation.HasRevisionBoundTrending(candidate)
                 || candidate.TrendingFeedPosition is not null
                     && (candidate.TrendingFeedPosition is < 1 or > ModelDiscoveryCandidate.MaximumTrendingFeedPosition
                         || candidate.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) != true)

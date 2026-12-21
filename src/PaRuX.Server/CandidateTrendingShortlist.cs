@@ -42,7 +42,7 @@ internal sealed record CandidateTrendingShortlist(DateTime ObservedUtc, IReadOnl
             if (c is not { Provider: "huggingface", ProviderAdapterVersion: 1, Disposition: "active", Lifecycle: "Candidate",
                     DeclaredSizeBytes: > 0, PublicUngatedVerified: true } ||
                 ModelDiscoveryObservation.CandidateMetadataUtc(catalog, c, nowUtc) != batch ||
-                c.IgnoredUtc is not null || c.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) != true ||
+                c.IgnoredUtc is not null || !ModelDiscoveryObservation.HasRevisionBoundTrending(c) ||
                 !ModelDiscoveryIdentity.IsSafeRepoId(c.RepoId) || !ModelDiscoveryIdentity.IsSafeRepoFilePath(c.RepoFilePath) ||
                 !string.Equals(c.RepoFilePath.Split('/')[^1], request.ManagedFileName, StringComparison.Ordinal) ||
                 !GgufFileNaming.IsSinglePrimaryTextWeight(request.ManagedFileName)

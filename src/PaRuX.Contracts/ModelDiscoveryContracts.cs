@@ -42,6 +42,10 @@ public sealed class ModelDiscoveryCandidate
     /// not a score, benchmark or recommendation. Legacy or explicit-only rows have no position.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? TrendingFeedPosition { get; set; }
+    /// <summary>Exact immutable revision positively matched between Trending and repository details.
+    /// Missing on legacy or unverified rows, which do not attest a current Trending shortlist.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TrendingFeedRevision { get; set; }
     /// <summary>Older feed labels retained only for a read-only historical view. Never grants eligibility.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? UnavailableCohortHistory { get; set; }

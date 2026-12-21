@@ -116,7 +116,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 if (feed.RootElement.ValueKind != JsonValueKind.Array)
                     throw new ModelDiscoveryFetchException("invalid_feed");
 
-                var seenRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var listed = new Dictionary<string, (string? Revision, bool Contradictory, int Position)>(StringComparer.OrdinalIgnoreCase);
                 ModelDiscoveryFetchException? firstDetailFailure = null;
                 bool incompleteFeed = false;
                 int feedPosition = 0;
@@ -141,41 +141,71 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         incompleteFeed = true;
                         continue;
                     }
-                    if (!seenRepositories.Add(repoId!)) continue;
-                    if (!detailsByRepo.TryGetValue(repoId!, out List<ModelDiscoveryCandidate>? repoCandidates))
+                    var claim = ReadFeedRevision(item);
+                    if (listed.TryGetValue(repoId!, out var earlier))
+                    {
+                        // A missing projection cannot erase a separate exact
+                        // claim, but contradictory claims cannot inherit rank.
+                        listed[repoId!] = (earlier.Revision ?? claim.Revision,
+                            earlier.Contradictory || claim.Contradictory
+                                || earlier.Revision is not null && claim.Revision is not null && earlier.Revision != claim.Revision,
+                            earlier.Revision is null && claim.Revision is not null ? feedPosition : earlier.Position);
+                    }
+                    else listed.Add(repoId!, (claim.Revision, claim.Contradictory, feedPosition));
+                }
+
+                foreach ((string repoId, var claim) in listed)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!detailsByRepo.TryGetValue(repoId, out List<ModelDiscoveryCandidate>? repoCandidates))
                     {
                         repoCandidates = new List<ModelDiscoveryCandidate>();
                         try
                         {
-                            if (!await AppendDetailsAsync(repoId!, false, repoCandidates, cancellationToken))
-                                incompleteDetailsByRepo.Add(repoId!);
+                            if (!await AppendDetailsAsync(repoId, false, repoCandidates, cancellationToken))
+                                incompleteDetailsByRepo.Add(repoId);
                         }
                         catch (ModelDiscoveryFetchException ex) when (ex.Code is "http_error" or "invalid_feed" or "invalid_unicode" or "response_too_large")
                         {
                             // A single deleted or malformed public repository must not discard otherwise
                             // valid candidates. Do not swallow rate limits, redirects, timeouts or cancellation.
                             repoCandidates.Clear();
-                            failedDetailsByRepo.Add(repoId!, ex);
+                            failedDetailsByRepo.Add(repoId, ex);
                         }
-                        detailsByRepo[repoId!] = repoCandidates;
+                        detailsByRepo[repoId] = repoCandidates;
                     }
-                    if (failedDetailsByRepo.TryGetValue(repoId!, out ModelDiscoveryFetchException? failure))
+                    bool detailsIncomplete = incompleteDetailsByRepo.Contains(repoId);
+                    if (failedDetailsByRepo.TryGetValue(repoId, out ModelDiscoveryFetchException? failure))
                     {
                         firstDetailFailure ??= failure;
-                        unavailableRepositoryDetails.Add((repoId!, label));
+                        detailsIncomplete = true;
                     }
-                    else if (incompleteDetailsByRepo.Contains(repoId!))
-                        unavailableRepositoryDetails.Add((repoId!, label));
-                    if (repoCandidates.Count > 0) repositories.Add(repoId!);
+                    // Listing membership is not revision provenance. Keep any
+                    // independently reviewed files browseable, but never attest
+                    // the current cohort against a different or ambiguous ref.
+                    bool bound = claim.Revision is not null && !claim.Contradictory
+                        && repoCandidates.Count > 0 && repoCandidates.All(candidate => candidate.Revision == claim.Revision);
+                    bool canLabel = !claim.Contradictory && (claim.Revision is null || bound);
+                    bool canRank = canLabel && (label != "trending" || bound);
+                    if (detailsIncomplete || claim.Contradictory
+                        || repoCandidates.Count > 0 && !canRank)
+                        unavailableRepositoryDetails.Add((repoId, label));
+                    if (canRank && repoCandidates.Count > 0) repositories.Add(repoId);
+
                     foreach (ModelDiscoveryCandidate candidate in repoCandidates)
                     {
                         if (!byKey.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? known))
                             byKey[candidate.Key] = known = candidate;
+                        if (!canLabel) continue;
                         if (!known.DiscoveryCohorts.Contains(label)) known.DiscoveryCohorts.Add(label);
-                        if (label == "trending") known.TrendingFeedPosition = feedPosition;
+                        if (label == "trending" && bound)
+                        {
+                            known.TrendingFeedPosition = claim.Position;
+                            known.TrendingFeedRevision = claim.Revision;
+                        }
                     }
                 }
-                if (feed.RootElement.GetArrayLength() > 0 && seenRepositories.Count == 0)
+                if (feed.RootElement.GetArrayLength() > 0 && listed.Count == 0)
                     throw new ModelDiscoveryFetchException("invalid_feed");
                 // A feed whose candidate details could not be resolved is not evidence
                 // of an empty cohort. Independently admitted rows still keep their labels.
@@ -216,7 +246,32 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (group.Count <= ModelDiscoveryCatalogStore.MaximumCandidates - candidates.Count)
                 candidates.AddRange(group);
         }
+        // A repository with independently verified bytes but no valid feed
+        // attribution can fill spare ordinary browse space, never displace an
+        // exact ranked repo or introduce only part of its verified set.
+        foreach (var (repository, group) in detailsByRepo.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (visited.Add(repository) && group.Count <= ModelDiscoveryCatalogStore.MaximumCandidates - candidates.Count)
+                candidates.AddRange(group);
+        }
         return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts, unavailableRepositoryDetails);
+    }
+
+    private static (string? Revision, bool Contradictory) ReadFeedRevision(JsonElement row)
+    {
+        if (ModelDiscoveryIdentity.RepeatsAnyMember(row, ["sha"]) || HasNoncanonicalField(row, ["sha"]))
+            return (null, true);
+        if (!row.TryGetProperty("sha", out _)) return (null, false);
+        try
+        {
+            string? revision = ModelRevisionIdentity.Normalize(ReadString(row, "sha", 64));
+            return (revision, revision is null);
+        }
+        catch (ModelDiscoveryFetchException ex) when (ex.Code == "invalid_unicode")
+        {
+            return (null, true);
+        }
     }
 
     // False means some rows lacked trustworthy metadata. Independently pinned

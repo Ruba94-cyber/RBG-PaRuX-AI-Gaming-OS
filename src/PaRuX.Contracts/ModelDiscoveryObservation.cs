@@ -10,6 +10,12 @@ public static class ModelDiscoveryObservation
         labels.Count <= 4 && labels.All(IsKnownBroadCohort)
         && labels.Distinct(StringComparer.Ordinal).Count() == labels.Count;
 
+    public static bool HasRevisionBoundTrending(ModelDiscoveryCandidate candidate) =>
+        candidate is { TrendingFeedPosition: >= 1 and <= ModelDiscoveryCandidate.MaximumTrendingFeedPosition,
+            TrendingFeedRevision: { } revision }
+        && ModelRevisionIdentity.IsValid(revision) && revision == candidate.Revision
+        && candidate.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) == true;
+
     public static bool HasUnavailableCohortHistory(ModelDiscoveryCandidate candidate) =>
         candidate is { Provider: "huggingface", ProviderAdapterVersion: 1, Lifecycle: "Candidate",
             Disposition: "stale", PublicUngatedVerified: true, UnavailableCohortHistory: { Count: >= 1 and <= 4 } labels }

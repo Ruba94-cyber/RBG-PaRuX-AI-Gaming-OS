@@ -99,8 +99,8 @@ internal sealed class ModelCandidatePaging
             // OrderBy is stable: legacy, stale and equal-rank rows retain the
             // existing deterministic order and never gain a fabricated rank.
             matches = matches.OrderBy(candidate =>
-                candidate is { Provider: "huggingface", ProviderAdapterVersion: 1,
-                    TrendingFeedPosition: >= 1 and <= ModelDiscoveryCandidate.MaximumTrendingFeedPosition }
+                candidate is { Provider: "huggingface", ProviderAdapterVersion: 1 }
+                && ModelDiscoveryObservation.HasRevisionBoundTrending(candidate)
                 && ModelDiscoveryObservation.CandidateMetadataUtc(currentCatalog, candidate, nowUtc) == observation
                     ? candidate.TrendingFeedPosition!.Value : int.MaxValue).ToArray();
         }

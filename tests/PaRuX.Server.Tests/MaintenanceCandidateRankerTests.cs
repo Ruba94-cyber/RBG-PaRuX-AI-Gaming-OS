@@ -46,6 +46,19 @@ public sealed class MaintenanceCandidateRankerTests
         Assert.Contains("not a local quality or speed result", proposal.Reason);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Trending_notice_is_specific_to_the_exact_current_revision(bool matches)
+    {
+        var candidate = Candidate("candidate-coder.gguf", []);
+        candidate.TrendingFeedRevision = matches ? candidate.Revision : new string('c', 40);
+        var notice = Assert.Single(Rank(candidate, Installed("already.gguf")));
+        Assert.Equal(matches, notice.Reason.Contains("Listed in Hugging Face Trending", StringComparison.Ordinal));
+        Assert.Equal(candidate.Revision, notice.Revision);
+        Assert.Equal(candidate.DeclaredSha256, notice.PublisherSha256);
+    }
+
     [Fact]
     public void Improved_fit_is_still_proposed_against_an_exact_same_lane_capability()
     {
@@ -247,6 +260,7 @@ public sealed class MaintenanceCandidateRankerTests
         Key = "fixture", RepoId = "fixture/model", RepoFilePath = file,
         Revision = new string('a', 40), DeclaredSizeBytes = 4 * GiB, DeclaredSha256 = new string('a', 64), LastSeenUtc = Now,
         DeclaredTags = tags, DiscoveryCohorts = ["trending"],
+        TrendingFeedPosition = 1, TrendingFeedRevision = new('a', 40),
         DeclaredLicense = "apache-2.0", PublicUngatedVerified = true
     };
 

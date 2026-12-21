@@ -125,7 +125,7 @@ internal static class MaintenanceCandidateRanker
             string reason = bestInstalled >= 99
                 ? $"Criterion: hardware fit. No comparable installed model covers {cap} in this lane; this candidate is estimated to {Describe(fit, shared)}."
                 : $"Criterion: hardware fit. Estimated to {Describe(fit, shared)}, better than the best installed {cap} model ({Describe(installedFit, shared)}).";
-            int cohort = c.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal) ? 0
+            int cohort = ModelDiscoveryObservation.HasRevisionBoundTrending(c) ? 0
                 : c.DiscoveryCohorts.Any(x => x is "new" or "recently_updated") ? 1 : 2;
             if (cohort == 0) reason += " Listed in Hugging Face Trending, not a local quality or speed result.";
             scored.Add((c, fit, cap, reason, cohort, lane));

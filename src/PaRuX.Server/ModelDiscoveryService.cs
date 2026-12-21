@@ -185,6 +185,7 @@ internal sealed class ModelDiscoveryService
                     {
                         candidate.DiscoveryCohorts = new();
                         candidate.TrendingFeedPosition = null;
+                        candidate.TrendingFeedRevision = null;
                     }
                     var probe = new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { candidate } };
                     ModelDiscoveryCatalogStore.Validate(probe);
@@ -312,8 +313,8 @@ internal sealed class ModelDiscoveryService
                 bool confirmedTrendingThisBroad = bounded is { CapacityLimited: false }
                     && !unavailableCohorts.Contains("trending")
                     && incompleteRepositoryCohorts is { } details && !details.Contains("trending", StringComparer.Ordinal)
-                    && nextCandidates.Values.Any(row => row is { Disposition: "active", TrendingFeedPosition: > 0 }
-                        && row.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal)
+                    && nextCandidates.Values.Any(row => row.Disposition == "active"
+                        && ModelDiscoveryObservation.HasRevisionBoundTrending(row)
                         && ModelDiscoveryCatalogStore.HasHistoricalPublisherEvidence(row, now));
                 var updated = new ModelDiscoveryCatalog
                 {
@@ -593,6 +594,7 @@ internal sealed class ModelDiscoveryService
         DeclaredSha256 = source.DeclaredSha256,
         UnavailableCohortHistory = source.UnavailableCohortHistory?.ToList(),
         TrendingFeedPosition = source.TrendingFeedPosition,
+        TrendingFeedRevision = source.TrendingFeedRevision,
         PublisherUpdatedUtc = source.PublisherUpdatedUtc, PublisherDownloads = source.PublisherDownloads,
         PublicUngatedVerified = source.PublicUngatedVerified,
         DiscoveryCohorts = (source.DiscoveryCohorts ?? new List<string>()).ToList(), IntegrityStatus = source.IntegrityStatus,

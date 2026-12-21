@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind Trending recommendations to the exact discovered publisher revision
+
+Same existing discovery calls and repository detail admission; current Trending rank and comparison/projection use a canonical listing SHA only when it matches the exact reviewed immutable revision. Old and missing-SHA rows remain browseable but are not current positive evidence; no candidate authority, automatic promotion or download added. Actual linked provider/store/Core and existing advice paths 660/660 vs exact 644/660 with the same final fixtures. Source checks parse 23 linked files. Actual live HTTP, Windows, model runtime and full suite NOT RUN.
+
+Integration parent c77b36b6.
+
 ## 2026-12-21 — Keep an exact unsent imported workflow draft for the current session
 
 The existing Keep/Resume uses the same volatile one-slot scope, current exact Core, source review and prior changes for the editable no-predecessor v1 import. It preserves untrusted template provenance and no-starter state without retaining raw pasted JSON or authorizing Save/Run. Also disambiguate sender vs discard in that exact button callback: exact old projected semantic compile CS1503. Actual linked graph, kept store, SQLite and extracted callback 39/39; sender-normalized prior comparable 36/37. Three sources parse; Windows UI/full build and native workflows NOT RUN.

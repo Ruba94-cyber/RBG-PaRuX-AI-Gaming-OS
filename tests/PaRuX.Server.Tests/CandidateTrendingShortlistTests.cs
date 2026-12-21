@@ -13,7 +13,7 @@ public sealed class CandidateTrendingShortlistTests
     {
         Key = Key, RepoId = "fixture/standard-model", Revision = new string('b', 40),
         RepoFilePath = "candidate.gguf", DeclaredSha256 = new string('c', 64), DeclaredSizeBytes = 1024,
-        DeclaredLicense = "MIT", LastSeenUtc = Now, DiscoveryCohorts = ["trending"], PublicUngatedVerified = true
+        DeclaredLicense = "MIT", LastSeenUtc = Now, DiscoveryCohorts = ["trending"], TrendingFeedPosition = 1, TrendingFeedRevision = new('b', 40), PublicUngatedVerified = true
     };
 
     private static ModelDiscoveryCatalog Catalogue(ModelDiscoveryCandidate row) =>
@@ -179,6 +179,21 @@ public sealed class CandidateTrendingShortlistTests
         Assert.Equal(admitted, CandidateTrendingShortlist.Capture(catalog, [Pick], Now) is not null);
         Assert.Equal(Now, ModelDiscoveryObservation.CandidateMetadataUtc(catalog, row, Now));
         Assert.Equal("active", row.Disposition);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("different")]
+    public void Legacy_or_changed_revision_observation_cannot_authorize_current_shortlist(string revision)
+    {
+        var row = Row();
+        var catalogue = Catalogue(row);
+        catalogue.LastBroadSuccessUtc = Now;
+        catalogue.UnavailableBroadCohorts = [];
+        catalogue.IncompleteBroadRepositoryCohorts = [];
+        row.TrendingFeedRevision = revision == "missing" ? null : new string('d', 40);
+        Assert.Null(CandidateTrendingShortlist.Capture(catalogue, [Pick], Now));
+        Assert.Equal(Now, ModelDiscoveryObservation.CandidateMetadataUtc(catalogue, row, Now));
     }
 
     [Theory]

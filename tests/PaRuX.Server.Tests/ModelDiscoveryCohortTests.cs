@@ -423,7 +423,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         var handler = new RecordingHandler(request =>
             request.RequestUri!.Query.Contains("sort=trendingScore&", StringComparison.Ordinal)
                 ? new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = new StringContent("[" + firstRow + ",{\"id\":\"org/covered\"}]") }
+                    { Content = new StringContent("[" + (incomplete ? firstRow : PinnedTrending("org/covered")) + "," + PinnedTrending("org/covered") + "]") }
                 : Reply(request, new() { ["downloads"] = ["org/covered"] }));
         using var http = new HttpClient(handler);
         DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
@@ -997,6 +997,90 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Null(store.Load().LastConfirmedBoundedTrendingUtc);
     }
 
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("matching_duplicate", true)]
+    [InlineData("changed", false)]
+    [InlineData("missing", false)]
+    [InlineData("ambiguous", false)]
+    [InlineData("conflicting_duplicate", false)]
+    [InlineData("malformed", false)]
+    [InlineData("alias", false)]
+    public async Task Exact_publisher_revision_is_required_for_current_trending_without_losing_independent_browse(
+        string mode, bool bound)
+    {
+        const string repo = "org/model";
+        string previousRevision = new('c', 40);
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.RequestUri!.Query.Contains("sort=trendingScore&", StringComparison.Ordinal))
+            {
+                string exact = PinnedTrending(repo);
+                string moved = PinnedTrending(repo, previousRevision);
+                string listing = mode switch
+                {
+                    "exact" => exact,
+                    "matching_duplicate" => exact + "," + exact,
+                    "changed" => moved,
+                    "missing" => """{"id":"org/model"}""",
+                    "ambiguous" => exact[..^1] + ",\"sha\":\"" + previousRevision + "\"}",
+                    "conflicting_duplicate" => exact + "," + moved,
+                    "malformed" => """{"id":"org/model","sha":42}""",
+                    "alias" => exact.Replace("\"sha\"", "\"Sha\"", StringComparison.Ordinal),
+                    _ => throw new InvalidOperationException()
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[" + listing + "]") };
+            }
+            if (request.RequestUri.AbsolutePath == "/api/models")
+                return Reply(request, new() { ["downloads"] = [repo] });
+
+            string json = JsonSerializer.Serialize(new
+            {
+                id = repo, sha = Revision, @private = false, gated = false, disabled = false,
+                pipeline_tag = "text-generation", tags = new[] { "gguf" },
+                cardData = new { license = "apache-2.0" },
+                siblings = new[] { new { rfilename = "model.gguf", size = 1024,
+                    lfs = new { size = 1024, sha256 = new string('b', 64) } } }
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) };
+        });
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        var store = new ModelDiscoveryCatalogStore(_directory);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http), store, () => now)
+            { GroupNoticeRoot = _directory };
+        Assert.Equal("refreshed", (await service.RefreshAsync(default)).Outcome);
+
+        var catalog = store.Load();
+        var row = Assert.Single(catalog.Candidates);
+        Assert.Equal(Revision, row.Revision);
+        Assert.Equal(new string('b', 64), row.DeclaredSha256);
+        Assert.Contains("popular", row.DiscoveryCohorts);
+        Assert.Equal(bound || mode == "missing", row.DiscoveryCohorts.Contains("trending"));
+        Assert.Equal(bound ? 1 : (int?)null, row.TrendingFeedPosition);
+        Assert.Equal(bound ? Revision : null, row.TrendingFeedRevision);
+        Assert.Equal(bound ? now : (DateTime?)null, catalog.LastConfirmedBoundedTrendingUtc);
+        Assert.Equal(bound ? Array.Empty<string>() : new[] { "trending" }, catalog.IncompleteBroadRepositoryCohorts);
+        var pick = new CandidateUtilityComparisonRequest(row.Key, "model.gguf");
+        Assert.Equal(bound, CandidateTrendingShortlist.Capture(catalog, [pick], now) is not null);
+        Assert.Single(handler.Requests, uri => uri.Contains("blobs=true", StringComparison.Ordinal));
+        Assert.Equal(5, handler.Requests.Count);
+
+        // A byte-identical old cache can remain browsable but cannot supply the receipt.
+        if (bound)
+        {
+            row.TrendingFeedRevision = null;
+            store.Save(catalog);
+            var prior = store.Load();
+            Assert.NotNull(prior.Candidates.Single().DeclaredSha256);
+            Assert.Null(CandidateTrendingShortlist.Capture(prior, [pick], now));
+        }
+    }
+
+    private static string PinnedTrending(string id, string? revision = null) =>
+        JsonSerializer.Serialize(new { id, sha = revision ?? Revision });
+
     private static HttpResponseMessage Reply(HttpRequestMessage request, Dictionary<string, string[]> feeds)
     {
         string path = request.RequestUri!.AbsolutePath;
@@ -1011,7 +1095,7 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
             json = query.Contains("sort=trendingScore&", StringComparison.Ordinal)
                 ? JsonSerializer.Serialize(ids.Select((id, rank) => new
                 {
-                    id, trendingScore = ids.Length - rank + 0.5,
+                    id, sha = Revision, trendingScore = ids.Length - rank + 0.5,
                     pipeline_tag = "text-generation", tags = new[] { "gguf" }
                 }))
                 : JsonSerializer.Serialize(ids.Select(id => new { id }));
