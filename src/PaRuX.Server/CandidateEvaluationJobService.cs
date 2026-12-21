@@ -501,7 +501,9 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             {
                 status = performance.Status == "Unavailable" ? "Unavailable"
                     : performance.Status == "Cancelled" ? "Cancelled" : "Failed";
-                errorCode = status == "Cancelled" ? "cancelled" : "performance_not_completed";
+                errorCode = status == "Cancelled"
+                    ? performance.PowerRefusal is OnBattery or PowerUnknown ? performance.PowerRefusal : "cancelled"
+                    : "performance_not_completed";
                 return;
             }
             lock (_gate)

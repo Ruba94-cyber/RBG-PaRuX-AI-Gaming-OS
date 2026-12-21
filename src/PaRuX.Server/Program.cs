@@ -374,7 +374,9 @@ builder.Services.AddHostedService(services => new RecommendationReconcileHostedS
 builder.Services.AddSingleton(services => new CandidateTextPerformanceRunner(
     services.GetRequiredService<CandidateEvidenceService>(),
     services.GetRequiredService<ITextPerformanceRuntime>(),
-    () => services.GetRequiredService<LocalAiProcessManager>().GamingActive));
+    () => services.GetRequiredService<LocalAiProcessManager>().GamingActive,
+    services.GetRequiredService<ModelDiscoveryCatalogStore>(),
+    isOnBattery: SystemPower.IsOnBattery));
 builder.Services.AddSingleton<ICandidateTextQualityRunner>(services =>
     services.GetRequiredService<CandidateTextQualityRunner>());
 builder.Services.AddSingleton<ICandidateTextPerformanceRunner>(services =>

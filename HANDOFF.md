@@ -1,3 +1,9 @@
+## 2026-12-21 — Withhold reviewed Standard measurements after observed AC loss
+
+The existing publisher-pinned Standard General Chat run reuses its established power observation before/after each repetition and inside the positive ledger publication fence. Observed battery/unknown or changed scope withholds positive output; no uninterrupted intersample claim, new launch, retry, promotion or previous-ledger mutation. Actual linked runner and disposable durable ledger 31/31; exact prior comparable 20/21 and writes the stale positive record. Six C# sources parse. Native power/hardware, model runtime and full suite NOT RUN.
+
+Integration parent 8c13280c.
+
 ## 2026-12-21 — Use the exact reviewed source for ordinary image Edit and Variation
 
 The ordinary Edit/Variation action admits one ticket before a bounded held read, requires the already-previewed source length/digest plus exact current mode, revision and controls, and holds the original review through consent, retry, transport and output admission. No substitute source or successor project link; native and other paths remain outside the change. Actual synthetic PNG/read 7/7, extracted UI 12/12 vs exact prior 0/12 new requirements, actual staged transport 12/12; three C# sources parse. Same inherited five failures in 21/26 exact prior comparison; Windows renderer, selected drive and full suite NOT RUN.

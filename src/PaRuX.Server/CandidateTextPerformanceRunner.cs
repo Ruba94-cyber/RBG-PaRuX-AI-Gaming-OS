@@ -39,7 +39,10 @@ internal interface ITextPerformanceRuntime
 }
 
 internal sealed record CandidateTextPerformanceRunResult(string Status, bool Committed,
-    CandidatePerformanceEvidence? Evidence, string? LaunchRefusal = null, TextLaunchDescriptor? Launch = null);
+    CandidatePerformanceEvidence? Evidence, string? LaunchRefusal = null, TextLaunchDescriptor? Launch = null)
+{
+    internal string? PowerRefusal { get; init; }
+}
 
 internal interface ICandidateTextPerformanceRunner
 {
@@ -115,13 +118,17 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
     private readonly CandidateEvidenceService _evidence;
     private readonly ITextPerformanceRuntime _runtime;
     private readonly Func<bool> _gamingActive;
+    private readonly Func<bool?> _isOnBattery;
+    private readonly ModelDiscoveryCatalogStore _catalog;
 
     internal CandidateTextPerformanceRunner(CandidateEvidenceService evidence, ITextPerformanceRuntime runtime,
-        Func<bool> gamingActive)
+        Func<bool> gamingActive, ModelDiscoveryCatalogStore catalog, Func<bool?> isOnBattery)
     {
         _evidence = evidence;
         _runtime = runtime;
         _gamingActive = gamingActive;
+        _catalog = catalog;
+        _isOnBattery = isOnBattery;
     }
 
     public Task<CandidateTextPerformanceRunResult> RunAsync(string candidateKey, string managedFileName,
@@ -209,14 +216,22 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         runCts.CancelAfter(TimeSpan.FromMinutes(5));
         using var monitorCts = new CancellationTokenSource();
         Task monitor = MonitorGamingAsync(runCts, monitorCts.Token);
+        EvaluationPowerFence? power = null;
         try
         {
-            if (_gamingActive()) return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+            // Only the existing exact, publisher-reviewed, Standard General
+            // Chat measurement receives AC sampling. Cold and legacy evidence
+            // are separate; an advanced lane cannot turn into Standard mid-run.
+            if (!_gamingActive() && coldRecipe is null && reviewedPublisherPin is not null && profile.ActualLaunchScope
+                && profile.Capability == CandidateGeneralChatQualitySuite.Capability)
+                power = new(_isOnBattery, () => CandidateStandardMeasuredScope.Includes(_catalog, identity));
+            if (power?.Lost() == true) return power.Withheld();
+            if (_gamingActive()) return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             string modelPath = Path.GetFullPath(Path.Combine(_evidence.ModelsDirectory, identity.ManagedFileName));
             if (CandidateRequestParity.CheckLive(CandidateTextPerformanceWorkload.Prompt, modelPath) is { } parityRefusal)
             {
                 refuse(parityRefusal);
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             }
             (TextQualityRuntimeSpec? spec, string? specRefusal) = await ResolveSpecAsync(profile, modelPath, runCts.Token)
                 .ConfigureAwait(false);
@@ -225,7 +240,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 || profile.ActualLaunchScope != (spec.Launch is not null))
             {
                 refuse(specRefusal ?? "evaluation_environment_unavailable");
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             }
             record.Environment = coldRecipe?.BindEnvironment(spec.Environment) ?? spec.Environment;
             launched(spec.Launch?.Descriptor);
@@ -236,23 +251,26 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             if (lockedHash != identity.LocalSha256)
             {
                 record.FailureReason = "model_hash_mismatch";
-                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             }
+            if (power?.Lost() == true) return power.Withheld();
             if (!_evidence.TryBeginEvaluation(identity,
                 () => coldRecipe is null ? _runtime.StartAsync(spec, modelPath, runCts.Token)
                     : _runtime.StartColdAsync(spec, modelPath, runCts.Token),
                 out Task<ITextPerformanceSession>? startTask, reviewedPublisherPin) || startTask is null)
-                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+                return await CommitAsync(record, "Unavailable", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             await using (ITextPerformanceSession session = await startTask.ConfigureAwait(false))
             {
                 for (int repetition = 1; repetition <= CandidateTextPerformanceWorkload.Repetitions; repetition++)
                 {
                     runCts.Token.ThrowIfCancellationRequested();
                     if (_gamingActive()) throw new OperationCanceledException(runCts.Token);
+                    if (power?.Lost() == true) return power.Withheld();
                     using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(runCts.Token);
                     requestCts.CancelAfter(TimeSpan.FromSeconds(60));
                     TextPerformanceCompletion measured = await (coldRecipe is null ? session.MeasureAsync(requestCts.Token)
                         : session.MeasureAsync(coldRecipe, requestCts.Token)).ConfigureAwait(false);
+                    if (power?.Lost() == true) return power.Withheld();
                     if (!Valid(measured))
                         throw PerformanceStreamException.Create("measurement_invalid", "Invalid performance measurement.");
                     record.Samples.Add(new CandidatePerformanceSample
@@ -271,7 +289,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 || !SameEnvironment(after.Environment, spec.Environment))
             {
                 record.FailureReason = "runtime_changed";
-                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+                return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
             }
             int promptTokens = record.Samples.Sum(s => s.PromptTokens);
             int generatedTokens = record.Samples.Sum(s => s.GeneratedTokens);
@@ -286,23 +304,23 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
                 new() { Name = CandidatePerformanceMetric.CompletionMillisecondsId, Unit = CandidatePerformanceMetric.MillisecondsUnit, Value = record.Samples.Average(s => s.CompletionMilliseconds) },
                 new() { Name = CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId, Unit = CandidatePerformanceMetric.MillisecondsUnit, Value = record.Samples.Average(s => s.TimeToFirstTokenMilliseconds) }
             };
-            return await CommitAsync(record, "Completed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+            return await CommitAsync(record, "Completed", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!runCts.IsCancellationRequested)
         {
             record.FailureReason = "request_timeout";
-            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return await CommitAsync(record, "Cancelled", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+            return await CommitAsync(record, "Cancelled", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or HttpRequestException or TimeoutException or JsonException or InvalidOperationException
             or System.ComponentModel.Win32Exception)
         {
             record.FailureReason = FailureCode(ex);
-            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication).ConfigureAwait(false);
+            return await CommitAsync(record, "Failed", runCts.Token, coldWriter, coldPublication, power).ConfigureAwait(false);
         }
         finally
         {
@@ -359,16 +377,54 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         && a.BinaryFingerprint == b.BinaryFingerprint && a.ConfigurationFingerprint == b.ConfigurationFingerprint
         && a.WorkloadFingerprint == b.WorkloadFingerprint;
 
+    private sealed class EvaluationPowerFence(Func<bool?> isOnBattery, Func<bool> isStandard)
+    {
+        private readonly bool _standardAtStart = isStandard();
+        private string? _refusal;
+        internal bool Refused => _refusal is not null;
+        internal bool ScopeRetired { get; private set; }
+
+        internal bool Lost()
+        {
+            if (!_standardAtStart) return false;
+            if (_refusal is not null) return true;
+            bool? battery;
+            try { battery = isOnBattery(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                or System.ComponentModel.Win32Exception)
+            { battery = null; }
+            _refusal = battery switch
+            {
+                false => null,
+                true => CandidateEvaluationJobService.OnBattery,
+                null => CandidateEvaluationJobService.PowerUnknown
+            };
+            return _refusal is not null;
+        }
+
+        internal bool BlockPositivePublication()
+        {
+            if (ScopeRetired || Refused) return true;
+            ScopeRetired = isStandard() != _standardAtStart;
+            // Keep the AC observation last inside the existing ledger fence.
+            return ScopeRetired || Lost();
+        }
+
+        internal CandidateTextPerformanceRunResult Withheld() => new("Cancelled", false, null) { PowerRefusal = _refusal };
+    }
+
     private async Task<CandidateTextPerformanceRunResult> CommitAsync(CandidatePerformanceEvidence record,
         string status, CancellationToken runToken,
         Func<CandidatePerformanceEvidence, CancellationToken, Func<bool>?, Task<bool>>? coldWriter,
-        CandidateColdPublicationGate? coldPublication)
+        CandidateColdPublicationGate? coldPublication, EvaluationPowerFence? power)
     {
         Task<bool> WriteAsync(CancellationToken token, Func<bool>? stop = null) =>
             coldWriter is null ? _evidence.TryCommitPerformanceAsync(record, token, stop) : coldWriter(record, token, stop);
         bool gamingObserved = false;
         bool GamingObserved() => gamingObserved |= _gamingActive();
-        bool StopObserved() => runToken.IsCancellationRequested || coldPublication?.StopRequested == true || GamingObserved();
+        bool PowerOrGamingObserved() => GamingObserved() || power?.Lost() == true;
+        bool StopPositivePublication() => GamingObserved() || power?.BlockPositivePublication() == true;
+        bool StopObserved() => runToken.IsCancellationRequested || coldPublication?.StopRequested == true || PowerOrGamingObserved();
         void SetStatus(string value)
         {
             record.ExecutionStatus = value;
@@ -376,7 +432,9 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             record.Cancelled = value == "Cancelled";
         }
 
+        if (power?.Lost() == true) return power.Withheld();
         if (status == "Completed" && StopObserved()) status = "Cancelled";
+        if (power?.Refused == true) return power.Withheld();
         SetStatus(status);
         record.Repetitions = record.Samples.Count;
         record.TokenCount = record.Samples.Sum(s => (long)s.GeneratedTokens);
@@ -389,7 +447,9 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
             if (record.Completed && StopObserved())
                 return await RetainLateCancellationAsync().ConfigureAwait(false);
             bool committed = await WriteAsync(commitToken,
-                record.Completed ? (coldPublication is null ? GamingObserved : StopObserved) : null).ConfigureAwait(false);
+                record.Completed ? (coldPublication is null ? StopPositivePublication : StopObserved) : null).ConfigureAwait(false);
+            if (!committed && power?.Refused == true) return power.Withheld();
+            if (!committed && power?.ScopeRetired == true) return new("Unavailable", false, null);
             if (!committed && record.Completed && StopObserved())
                 return await RetainLateCancellationAsync().ConfigureAwait(false);
             return new(status, committed, record);
@@ -409,6 +469,7 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
 
         async Task<CandidateTextPerformanceRunResult> RetainLateCancellationAsync()
         {
+            if (power?.Refused == true) return power.Withheld();
             // The positive write was refused before replacement. Make only one
             // bounded non-positive write for these exact observations, without
             // retrying the workload or supplying a fresh positive sample.

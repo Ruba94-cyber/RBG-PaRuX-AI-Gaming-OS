@@ -57,6 +57,119 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData("pre", true, 0)]
+    [InlineData("after-sample", true, 1)]
+    [InlineData("after-sample", null, 1)]
+    [InlineData("before-next-sample", true, 1)]
+    [InlineData("final-ledger-fence", true, 3)]
+    [InlineData("final-ledger-fence", null, 3)]
+    public async Task Reviewed_Standard_power_loss_does_not_replace_the_durable_performance_ledger(
+        string transition, bool? changedPower, int expectedCalls)
+    {
+        var pin = EnablePublisherPin();
+        var legacy = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+        Assert.True((await Runner(legacy).RunAsync(_candidate.Key, "model.gguf", default)).Committed);
+        string directory = Path.Combine(_root, "state");
+        string path = Path.Combine(directory, CandidateEvidenceStore.FileName);
+        byte[] before = File.ReadAllBytes(path);
+        int lostObservations = 0, afterFirst = 0;
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+
+        bool? Power()
+        {
+            bool lost = transition switch
+            {
+                "pre" => true,
+                "after-sample" => runtime.Calls == 1,
+                "before-next-sample" => runtime.Calls == 1 && ++afterFirst == 2,
+                // The scoped temporary exists only during the actual final
+                // store observation, not the pre-hash or runner checks.
+                "final-ledger-fence" => Directory.GetFiles(directory, CandidateEvidenceStore.FileName + ".*.tmp").Length > 0,
+                _ => false
+            };
+            // Restore AC on the next query, proving one observed loss latches.
+            return lost && ++lostObservations == 1 ? changedPower : false;
+        }
+
+        CandidateTextPerformanceRunResult result = await Runner(runtime, power: Power).RunReviewedProfileAsync(
+            _candidate.Key, "model.gguf", CandidateEvaluationScope.GeneralChatQualityProfileId, pin, default);
+        Assert.Equal("Cancelled", result.Status);
+        Assert.Equal(changedPower == true ? CandidateEvaluationJobService.OnBattery : CandidateEvaluationJobService.PowerUnknown,
+            result.PowerRefusal);
+        Assert.False(result.Committed);
+        Assert.Null(result.Evidence);
+        Assert.Equal(expectedCalls, runtime.Calls);
+        Assert.Equal(expectedCalls != 0, runtime.Disposed);
+        Assert.Equal(1, lostObservations);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Single(_ledger.Load().Performance);
+        Assert.Empty(Directory.GetFiles(directory, CandidateEvidenceStore.FileName + ".*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("standard")]
+    [InlineData("advanced")]
+    [InlineData("legacy")]
+    [InlineData("cold")]
+    public async Task Confirmed_Standard_keeps_all_three_samples_and_other_lanes_do_not_use_the_new_fence(string scope)
+    {
+        var pin = EnablePublisherPin();
+        if (scope == "advanced")
+        {
+            var catalog = _catalog.Load();
+            catalog.Candidates.Single().DeclaredTags = ["uncensored"];
+            _catalog.Save(catalog);
+        }
+        int observations = 0;
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+        var runner = Runner(runtime, power: () => { observations++; return false; });
+        if (scope == "cold")
+        {
+            var store = new CandidateColdReceiptStore(Path.Combine(_root, "state"));
+            var cold = await runner.RunColdDiagnosticAsync(Guid.NewGuid(), _candidate.Key, "model.gguf", pin, store, default);
+            Assert.True(cold.Committed);
+            Assert.Empty(_ledger.Load().Performance);
+        }
+        else
+        {
+            var result = scope == "legacy"
+                ? await runner.RunAsync(_candidate.Key, "model.gguf", default)
+                : await runner.RunReviewedProfileAsync(_candidate.Key, "model.gguf",
+                    CandidateEvaluationScope.GeneralChatQualityProfileId, pin, default);
+            Assert.True(result.Committed);
+            Assert.Equal(3, Assert.Single(_ledger.Load().Performance).Samples.Count);
+        }
+        Assert.Equal(3, runtime.Calls);
+        if (scope == "standard") Assert.True(observations >= 7);
+        else Assert.Equal(0, observations);
+    }
+
+    [Fact]
+    public async Task An_advanced_run_reclassified_as_Standard_cannot_enter_the_positive_ledger_by_drift()
+    {
+        var pin = EnablePublisherPin();
+        var advanced = _catalog.Load();
+        advanced.Candidates.Single().DeclaredTags = ["uncensored"];
+        _catalog.Save(advanced);
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()))
+        {
+            OnResolve = count =>
+            {
+                if (count != 2) return;
+                var catalog = _catalog.Load();
+                catalog.Candidates.Single().DeclaredTags = [];
+                _catalog.Save(catalog);
+            }
+        };
+        var result = await Runner(runtime).RunReviewedProfileAsync(_candidate.Key, "model.gguf",
+            CandidateEvaluationScope.GeneralChatQualityProfileId, pin, default);
+        Assert.Equal("Unavailable", result.Status);
+        Assert.False(result.Committed);
+        Assert.Equal(3, runtime.Calls);
+        Assert.Empty(_ledger.Load().Performance);
+    }
+
     [Fact]
     public async Task ThreeSerialSamplesCommitMeasuredAggregatesWithoutResponseText()
     {
@@ -1200,8 +1313,8 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         }
     }
 
-    private CandidateTextPerformanceRunner Runner(FakeRuntime runtime, Func<bool>? gaming = null) =>
-        new(_service, runtime, gaming ?? (() => false));
+    private CandidateTextPerformanceRunner Runner(FakeRuntime runtime, Func<bool>? gaming = null, Func<bool?>? power = null) =>
+        new(_service, runtime, gaming ?? (() => false), _catalog, power ?? (() => false));
 
     private static TextPerformanceCompletion Valid() => new(20, 100, 30, 300, 450, 90);
     private static string Hash(string value) => Convert.ToHexString(

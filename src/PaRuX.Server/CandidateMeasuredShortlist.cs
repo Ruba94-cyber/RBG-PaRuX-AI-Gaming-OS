@@ -89,18 +89,8 @@ internal sealed partial class CandidateEvidenceService
         && selection.Select(item => item.CandidateKey).Distinct(StringComparer.Ordinal).Count() == selection.Count
         && selection.Select(item => item.ManagedFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == selection.Count;
 
-    private bool IsStandardShortlistChallenger(CandidateEvidenceIdentity identity)
-    {
-        // A previously acknowledged custom licence or a manually installed model can
-        // still be reviewed individually; neither is a default shortlist candidate.
-        ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item =>
-            item.Key == identity.CandidateKey && item.Lifecycle == "Candidate" && item.Disposition == "active");
-        return candidate is not null
-            && GeneralChatPublisherPipeline.AllowsGeneralChat(candidate.DeclaredPipelineTag)
-            && ModelLaneClassifier.Assign(candidate.RepoId, identity.ManagedFileName, candidate.DeclaredTags).Lane
-                == ModelLaneClassifier.Standard
-            && !ModelLicenseReviewRules.RequiresReview(candidate.DeclaredLicense, metadataRetrieved: true);
-    }
+    private bool IsStandardShortlistChallenger(CandidateEvidenceIdentity identity) =>
+        CandidateStandardMeasuredScope.Includes(_catalog, identity);
 
     /// <summary>Point-in-time, read-only proof over one cohort. Never launches, writes or reserves
     /// promotion. The caller applies a single-flight deadline and request/Gaming cancellation.</summary>
