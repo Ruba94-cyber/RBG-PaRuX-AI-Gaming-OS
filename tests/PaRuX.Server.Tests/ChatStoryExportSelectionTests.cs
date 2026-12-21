@@ -432,6 +432,111 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
             "later" => "missing", _ => scenario }, error.Code);
     }
 
+    [Theory]
+    [InlineData("Export storyboard clips with narration in this order: 4, 2, 6.", "assemble-narrated-ordered")]
+    [InlineData("Esporta le clip dello storyboard con narrazione in questo ordine: 4,2,6", "assemble-narrated-ordered")]
+    [InlineData("/character story assemble-narrated-ordered 4, 2, 6", "assemble-narrated-ordered")]
+    [InlineData("Export storyboard clips with narration in this order: 4, 4", "invalid")]
+    [InlineData("Export storyboard clips with narration in this order: 4, 02", "invalid")]
+    [InlineData("Export storyboard clips with narration in this order: 4, 2 without audio", "invalid")]
+    [InlineData("Export storyboard clips with narration in this order: 4, 2?", null)]
+    public void Narrated_order_has_its_own_local_command_and_never_switches_to_silent(string text, string? action)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin: true);
+        if (action is null) { Assert.Null(route.Action); return; }
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal(action, command.Operation);
+        if (action != "invalid")
+            Assert.Equal(new[]{4,2,6}, ChatCharacterReferencePolicy.StorySceneOrder.Read(command.Text)!.Ordinals);
+    }
+
+    [Theory]
+    [InlineData("vacant", true)]
+    [InlineData("current-voice", true)]
+    [InlineData("explicit-detach", true)]
+    [InlineData("unselected-corrupt", true)]
+    [InlineData("no-selected-track", false)]
+    [InlineData("orphan-detach", false)]
+    [InlineData("orphaned-voice-receipt", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("foreign-current", false)]
+    [InlineData("corrupt", false)]
+    [InlineData("previous-revision-voice", false)]
+    [InlineData("previous-undo-revision-voice", false)]
+    [InlineData("protected", false)]
+    [InlineData("fork", false)]
+    public void Narrated_order_requires_a_positive_current_voice_or_genuine_silence(string scenario, bool allowed)
+    {
+        var (chat, board, _) = OrderedFixture();
+        var order = ChatCharacterReferencePolicy.StorySceneOrder.Read("4,2,6")!;
+        var placeholder = new PaRuX.Models.StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        if (scenario != "no-selected-track") Attach(chat, board, 4, placeholder);
+        if (scenario is "current-voice" or "explicit-detach" or "duplicate" or "foreign-current" or "protected")
+        {
+            var attached = Attach(chat, board, 2, placeholder);
+            if (scenario == "duplicate") Attach(chat, board, 2, placeholder).MessageId = attached.MessageId;
+            if (scenario == "foreign-current") attached.CharacterReferenceOwnerId = Guid.NewGuid().ToString("N");
+            if (scenario == "protected") attached.SwitchedToUncensored = true;
+        }
+        if (scenario is "explicit-detach" or "orphan-detach")
+            Attach(chat, board, 2, null).CharacterReferenceAction = ChatCharacterReferencePolicy.StoryNarrationClear;
+        if (scenario == "orphaned-voice-receipt")
+            Attach(chat, board, 2, placeholder).CharacterReferenceAction = "unknown";
+        if (scenario is "corrupt" or "unselected-corrupt")
+            Attach(chat, board, scenario == "corrupt" ? 2 : 1, null);
+        if (scenario is "previous-revision-voice" or "previous-undo-revision-voice")
+        {
+            string stableId = board.Scenes[1].Id;
+            if (scenario == "previous-undo-revision-voice")
+            {
+                var provisional = Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Provisional still | Move", scene: stableId);
+                provisional.CharacterStoryScopeId = board.ScopeId;
+                var undo = Add(chat, ChatCharacterReferencePolicy.StoryUndoPromptEdit, "undo-prompt-edit", digest: StartDigest, scene: stableId);
+                undo.CharacterStoryScopeId = board.ScopeId;
+                undo.CharacterStoryLifecycleParentId = board.ScopeId;
+                undo.CharacterStoryPromptEditId = provisional.MessageId;
+                board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+                Assert.Equal(undo.MessageId, board.Scenes[1].RevisionId);
+            }
+            Attach(chat, board, 2, placeholder);
+            Add(chat, ChatCharacterReferencePolicy.StoryEdit, "Second | Revised still | Move", scene: stableId)
+                .CharacterStoryScopeId = board.ScopeId;
+            board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+            Assert.NotEqual(board.Scenes[1].Id, board.Scenes[1].RevisionId);
+        }
+        if (scenario == "fork") chat.ParentConversationId = Guid.NewGuid().ToString("N");
+        string before = JsonSerializer.Serialize(chat);
+        var selection = ChatCharacterReferencePolicy.CaptureNarrationExport(chat, board, exportOrder: order);
+        Assert.Equal(allowed, selection is not null);
+        if (selection is not null)
+        {
+            var revisions = new[] { board.Scenes[3].RevisionId, board.Scenes[1].RevisionId, board.Scenes[5].RevisionId };
+            Assert.Equal(revisions, selection.Select(entry => entry.Target.RevisionId));
+            Assert.Equal(scenario == "current-voice", selection[1].Receipt is not null);
+            Assert.Null(selection[2].Receipt);
+            Assert.True(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, selection, exportOrder: order));
+            Assert.True(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, revisions, null, order));
+            Assert.False(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, revisions.Reverse(), null, order));
+            Assert.False(ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, revisions, new(2, 4), order));
+            Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, selection,
+                exportOrder: ChatCharacterReferencePolicy.StorySceneOrder.Read("2,4,6")));
+            Assert.Equal(before, JsonSerializer.Serialize(chat));
+            Attach(chat, board, 6, placeholder);
+            Assert.False(ChatCharacterReferencePolicy.MatchesNarrationExport(chat, board, selection, exportOrder: order));
+        }
+    }
+
+    internal static ChatMessage Attach(Conversation chat, ChatCharacterReferencePolicy.Storyboard board, int ordinal,
+        PaRuX.Models.StoryNarrationReceipt? receipt)
+    {
+        var row = Add(chat, ChatCharacterReferencePolicy.StoryNarration, "Local voice", scene: board.Scenes[ordinal - 1].RevisionId);
+        row.Role = "assistant";
+        row.CharacterStoryScopeId = board.ScopeId;
+        row.CharacterStoryNarration = receipt;
+        return row;
+    }
+
     internal string Root => _root.FullName;
 
     internal (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, (ChatMessage Reply, ChatAttachment Clip)[] Clips) OrderedFixture()

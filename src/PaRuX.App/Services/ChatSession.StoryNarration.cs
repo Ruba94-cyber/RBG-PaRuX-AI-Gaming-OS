@@ -444,10 +444,12 @@ public sealed partial class ChatSession
     private async Task<StoryNarratedExportRequest> ReadNarratedStoryExportAsync(Conversation owner,
         StoryClipCheckRequest selection, IReadOnlyList<ChatCharacterReferencePolicy.NarrationExportEntry> frozen,
         CancellationToken ct, ChatCharacterReferencePolicy.NarrationTarget? omitted = null,
-        ChatCharacterReferencePolicy.StorySceneRange? exportRange = null)
+        ChatCharacterReferencePolicy.StorySceneRange? exportRange = null,
+        ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null, Action? checkOrderedSelection = null)
     {
         if (owner.IsIncognito || !ReferenceEquals(owner, Conversation) || frozen.Count != selection.Clips.Count
-            || (exportRange.HasValue && omitted is not null))
+            || (exportRange.HasValue && omitted is not null)
+            || (exportOrder is not null && (exportRange is not null || omitted is not null || checkOrderedSelection is null)))
             throw new StoryMediaException("invalid_story_narration");
         var parts = new List<StoryNarrationClipInput>();
         long total = 0;
@@ -467,7 +469,9 @@ public sealed partial class ChatSession
                 throw new StoryMediaException("invalid_story_narration");
             try
             {
+                checkOrderedSelection?.Invoke();
                 byte[]? bytes = await ReadStoryNarrationAsync(marker, ct);
+                checkOrderedSelection?.Invoke();
                 if (bytes == null || bytes.LongLength != receipt.SizeBytes) throw new StoryMediaException("invalid_story_narration");
                 total += bytes.Length;
                 parts.Add(new(target.RevisionId, receipt.Sha256, bytes));
@@ -479,9 +483,12 @@ public sealed partial class ChatSession
         }
         var board = ChatCharacterReferencePolicy.ReadStoryboard(owner);
         if (omissions != (omitted is null ? 0 : 1)
-            || parts.Count == 0 || !ReferenceEquals(owner, Conversation) || board == null || board.ScopeId != selection.ScopeId
-            || !ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, selection.Clips.Select(clip => clip.RevisionId), exportRange))
+            || parts.Count == 0 || !ReferenceEquals(owner, Conversation) || board == null || board.ScopeId != selection.ScopeId)
             throw new StoryMediaException("invalid_story_narration");
+        bool matchesOrder = exportOrder is null
+            ? ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, selection.Clips.Select(clip => clip.RevisionId), exportRange)
+            : ChatCharacterReferencePolicy.MatchesNarratedClipOrder(board, selection.Clips.Select(clip => clip.RevisionId), null, exportOrder);
+        if (!matchesOrder) throw new StoryMediaException("invalid_story_narration");
         return new(selection, parts);
     }
 

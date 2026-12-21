@@ -429,19 +429,23 @@ internal static class ChatCharacterReferencePolicy
         && value == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     internal const string ExportStoryboardInOrder = "assemble-ordered";
+    internal const string ExportNarratedStoryboardInOrder = "assemble-narrated-ordered";
 
     private static string? TryStoryboardOrderedExportFollowUp(string text)
     {
         const string english = "Export storyboard clips in this order";
         const string italian = "Esporta le clip dello storyboard in questo ordine";
-        int prefix = PrefixLength(text, english, italian);
+        const string narratedEnglish = "Export storyboard clips with narration in this order";
+        const string narratedItalian = "Esporta le clip dello storyboard con narrazione in questo ordine";
+        int narratedPrefix = PrefixLength(text, narratedEnglish, narratedItalian);
+        int prefix = narratedPrefix != 0 ? narratedPrefix : PrefixLength(text, english, italian);
         if (prefix == 0 || text.EndsWith('?') || (text.Length > prefix
             && text[prefix] is not ':' && !char.IsWhiteSpace(text[prefix]))) return null;
         if (!IsBoundedLine(text, 128) || text.Length <= prefix || text[prefix] != ':') return "invalid";
         ReadOnlySpan<char> ordered = text.AsSpan(prefix + 1).Trim();
         if (!ordered.IsEmpty && ordered[^1] == '.') ordered = ordered[..^1];
         return StorySceneOrder.Read(ordered.ToString()) is { } sequence
-            ? ExportStoryboardInOrder + " " + sequence.Text : "invalid";
+            ? (narratedPrefix != 0 ? ExportNarratedStoryboardInOrder : ExportStoryboardInOrder) + " " + sequence.Text : "invalid";
     }
 
     private static string? TryStoryboardMediaFollowUp(string text)
@@ -2144,7 +2148,7 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
         }
-        if (command == ExportStoryboardInOrder)
+        if (command is ExportStoryboardInOrder or ExportNarratedStoryboardInOrder)
             return !input.Any(char.IsControl) && StorySceneOrder.Read(value) is { } order
                 ? new(command, order.Text) : new("invalid", string.Empty);
         if (command is "assemble-range" or "assemble-narrated-range" or CheckStoryboardRange)
@@ -2884,18 +2888,24 @@ internal static class ChatCharacterReferencePolicy
         StoryNarrationReceipt? Receipt);
 
     internal static IReadOnlyList<NarrationExportEntry>? CaptureNarrationExport(Conversation chat, Storyboard board,
-        StorySceneRange? exportRange = null)
+        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null)
     {
         if (chat.IsIncognito || !MatchesRenderStoryboard(chat, board) || board.Scenes.Count == 0
-            || (exportRange is { } interval && !interval.Fits(board.Scenes.Count))) return null;
+            || (exportRange is { } interval && !interval.Fits(board.Scenes.Count))
+            || (exportOrder is not null && (exportRange is not null || !exportOrder.Fits(board.Scenes.Count)
+                || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+                || chat.Messages.Count > 10_000))) return null;
         int first = exportRange?.First ?? 1;
         int last = exportRange?.Last ?? board.Scenes.Count;
-        var entries = new List<NarrationExportEntry>(last - first + 1);
-        for (int i = first - 1; i < last; i++)
+        IReadOnlyList<int> ordinals = exportOrder?.Ordinals ?? Enumerable.Range(first, last - first + 1).ToArray();
+        var entries = new List<NarrationExportEntry>(ordinals.Count);
+        foreach (int ordinal in ordinals)
         {
-            Scene scene = board.Scenes[i];
+            Scene scene = board.Scenes[ordinal - 1];
             var target = new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
             var marker = LatestNarrationMarker(chat, target);
+            if (exportOrder is not null && !HasExactOrderedNarrationEvidence(chat, target, marker))
+                return null;
             var action = marker?.CharacterReferenceAction;
             var receipt = marker?.CharacterStoryNarration;
             // Silence must mean no marker or an explicit detach, not an unreadable
@@ -2907,10 +2917,52 @@ internal static class ChatCharacterReferencePolicy
         return entries.Any(entry => entry.Receipt is not null) ? entries.AsReadOnly() : null;
     }
 
-    internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen,
-        StorySceneRange? exportRange = null)
+    // A selected scene can be silent only when its current revision has no
+    // voice history for this scene or has the exact active explicit detach.
+    // An earlier-revision voice is never quietly omitted or reused.
+    private static bool HasExactOrderedNarrationEvidence(Conversation chat, NarrationTarget target, ChatMessage? marker)
     {
-        if (CaptureNarrationExport(chat, board, exportRange) is not { } current || current.Count != frozen.Count) return false;
+        var current = chat.Messages.Where(row => string.Equals(row.CharacterStoryScopeId, target.ScopeId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(row.CharacterStorySceneId, target.RevisionId, StringComparison.OrdinalIgnoreCase)
+            && ObservesVoice(row)).ToArray();
+        if (current.Any(row => row.CharacterStoryScopeId != target.ScopeId || row.CharacterStorySceneId != target.RevisionId
+                || row.CharacterReferenceAction is not (StoryNarration or StoryNarrationClear)
+                || row.CharacterReferenceOwnerId != chat.Id || row.Role != "assistant"
+                || row.IsError || row.IsStreaming || row.SwitchedToUncensored || row.TextInterruption is not null
+                || !LocalStoryboardRenderArchive.IsCanonicalId(row.MessageId)
+                || (row.CharacterReferenceAction == StoryNarration
+                    ? !StoryNarrationWav.IsReceipt(row.CharacterStoryNarration) : row.CharacterStoryNarration is not null)))
+            return false;
+        if (current.Length != 0)
+        {
+            var currentIds = current.Select(row => row.MessageId!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return ReferenceEquals(current[^1], marker) && currentIds.Count == current.Length
+                && chat.Messages.Count(row => row.MessageId is not null && currentIds.Contains(row.MessageId)) == current.Length
+                && (marker!.CharacterReferenceAction != StoryNarrationClear
+                    || (current.Length >= 2 && current[^2].CharacterReferenceAction == StoryNarration));
+        }
+
+        // Story edits keep the scene ID and use their row IDs as new revision
+        // IDs. Treat any observed attached voice for those earlier IDs as
+        // unconfirmed for a fresh revision, even if an old track was detached.
+        var priorRevisions = chat.Messages.Where(row => row.Role == "user" && IsOwnedBy(chat, row)
+            && (row.CharacterStoryScopeId is null || row.CharacterStoryScopeId == target.ScopeId)
+            && row.CharacterStorySceneId == target.SceneId
+            && row.CharacterReferenceAction is StoryEdit or StoryUndoPromptEdit
+            && LocalStoryboardRenderArchive.IsCanonicalId(row.MessageId))
+            .Select(row => row.MessageId!).Append(target.SceneId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return marker is null && !chat.Messages.Any(row => string.Equals(row.CharacterStoryScopeId, target.ScopeId, StringComparison.OrdinalIgnoreCase)
+            && row.CharacterStorySceneId is { } revision && priorRevisions.Contains(revision)
+            && ObservesVoice(row));
+
+        static bool ObservesVoice(ChatMessage row) =>
+            row.CharacterStoryNarration is not null || row.CharacterReferenceAction is StoryNarration or StoryNarrationClear;
+    }
+
+    internal static bool MatchesNarrationExport(Conversation chat, Storyboard board, IReadOnlyList<NarrationExportEntry> frozen,
+        StorySceneRange? exportRange = null, StorySceneOrder? exportOrder = null)
+    {
+        if (CaptureNarrationExport(chat, board, exportRange, exportOrder) is not { } current || current.Count != frozen.Count) return false;
         for (int i = 0; i < current.Count; i++)
             if (current[i].Target != frozen[i].Target || current[i].Action != frozen[i].Action
                 || !ReferenceEquals(current[i].Marker, frozen[i].Marker)
@@ -2920,8 +2972,11 @@ internal static class ChatCharacterReferencePolicy
     }
 
     internal static bool MatchesNarratedClipOrder(Storyboard board, IEnumerable<string> revisionIds,
-        StorySceneRange? exportRange)
+        StorySceneRange? exportRange, StorySceneOrder? exportOrder = null)
     {
+        if (exportOrder is not null)
+            return exportRange is null && exportOrder.Fits(board.Scenes.Count)
+                && exportOrder.Ordinals.Select(number => board.Scenes[number - 1].RevisionId).SequenceEqual(revisionIds);
         if (exportRange is { } interval && !interval.Fits(board.Scenes.Count)) return false;
         int start = (exportRange?.First ?? 1) - 1;
         int end = exportRange?.Last ?? board.Scenes.Count;

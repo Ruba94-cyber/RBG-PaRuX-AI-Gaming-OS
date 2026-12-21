@@ -1,3 +1,9 @@
+## 2026-12-21 — Export a narrated montage in an explicit scene order
+
+A localized ordinary Chat command selects the current exact scene clips and previously saved voice tracks in a requested unique order. Verified vacant slots can remain silent, while stale, orphaned, ambiguous or corrupt claimed voice evidence refuses. The existing guarded assembly and history commit leave the storyboard, clips and tracks unchanged. Replayed 194 actual source-linked cases including real Linux FFmpeg decoded color and separately detected 704 Hz, silence and 432 Hz placement, and disposable SQLite exact save and refusal. Native Windows, WinUI, live Core transport, voice/video generation and GPU: NOT RUN.
+
+Integration parent d251bc9b.
+
 ## 2026-12-21 — Keep the existing read-only clip range source assertion exact
 
 The read-only range-report source assertion now delimits its own method, so the adjacent explicit silent export does not count as an action of the report. The genuine no-assembly and no-Core-receipt assertions remain. The isolated check failed previously and passes against identical production code with the corrected extraction. Native Windows reporting: NOT RUN.
