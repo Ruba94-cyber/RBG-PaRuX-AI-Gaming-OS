@@ -1,3 +1,9 @@
+## 2026-12-21 — Report verified buffered Anthropic-compatible cache reads without inferring tokens
+
+The buffered Anthropic-compatible Messages path derives only the canonical cache-read subset of the exact already-returned, whole bounded ordinary text response for the actual dispatched model. When its counts match, uncached input is the reported input minus the observed subset; unavailable creation, pricing and savings are never inferred. Malformed, ambiguous or different-model evidence leaves existing accounting and text unchanged. Streaming Anthropic, other APIs and routing are unchanged. The mapping follows the official usage distinction: https://platform.claude.com/docs/en/build-with-claude/prompt-caching. Actual semantic Core/Contracts/Intelligence and 163 focused checks passed, including 25 new scenarios with inert provider transport. Native Windows, real provider/SDK and Anthropic streaming cache accounting: NOT RUN.
+
+Integration parent 0e722699.
+
 ## 2026-12-21 — Preview the exact competitive inference schedule without making any requests
 
 The existing benchmark now accepts an explicit ScheduleOnly query. It reports the planned order, bounded public synthetic workload digests and phase/count matrix plus conservative endpoint pairing without exposing endpoints, model names, credentials or paths. It returns before transport compilation, requests, handoff, launch or evidence output. The same schedule drives the actual dispatch loops, without weakening any qualification. 156 new offline preview/actual-dispatch-slot tests with inert transport, 311 inference evidence regressions and 49 inert target/transport checks passed. The transport C# was compiled offline; real benchmarking on Windows, GPU and providers: NOT RUN.

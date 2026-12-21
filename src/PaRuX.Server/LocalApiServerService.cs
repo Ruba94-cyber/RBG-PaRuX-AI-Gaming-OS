@@ -365,13 +365,21 @@ public sealed partial class LocalApiServerService
             .ConfigureAwait(false);
     }
 
-    public async Task<LocalApiCompletionResult> CompleteAsync(string rawBody, CancellationToken cancellationToken)
+    public Task<LocalApiCompletionResult> CompleteAsync(string rawBody, CancellationToken cancellationToken) =>
+        CompleteBufferedAsync(rawBody, observeAnthropicCache: false, cancellationToken);
+
+    internal Task<LocalApiCompletionResult> CompleteAnthropicBufferedAsync(string rawBody, CancellationToken cancellationToken) =>
+        CompleteBufferedAsync(rawBody, observeAnthropicCache: true, cancellationToken);
+
+    private async Task<LocalApiCompletionResult> CompleteBufferedAsync(
+        string rawBody, bool observeAnthropicCache, CancellationToken cancellationToken)
     {
         (PreparedCompletion? prepared, LocalApiCompletionResult? error) =
             await PrepareAsync(rawBody, requireStreaming: false, cancellationToken);
         if (error != null) return error;
         using HttpRequestMessage upstream = BuildUpstreamRequest(prepared!);
-        return await CompletePreparedAsync(prepared!, upstream, _http, expectedProviderAlias: null, cancellationToken);
+        return await CompletePreparedAsync(prepared!, upstream, _http, expectedProviderAlias: null, cancellationToken,
+            observeAnthropicCache);
     }
 
     internal Task<LocalApiCompletionResult> CompleteOllamaReasoningReplayAsync(
@@ -499,11 +507,13 @@ public sealed partial class LocalApiServerService
         + "or explicitly omit prior thinking from the client history.");
 
     private async Task<LocalApiCompletionResult> CompletePreparedAsync(PreparedCompletion prepared,
-        HttpRequestMessage upstream, HttpClient http, string? expectedProviderAlias, CancellationToken cancellationToken)
+        HttpRequestMessage upstream, HttpClient http, string? expectedProviderAlias, CancellationToken cancellationToken,
+        bool observeAnthropicCache = false)
     {
         using var deadline = StartBufferedProviderDeadline(cancellationToken);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         string payload;
+        AnthropicPromptCacheRead? cache = null;
         try
         {
             using HttpResponseMessage response = await http.SendAsync(
@@ -511,7 +521,12 @@ public sealed partial class LocalApiServerService
             if (!response.IsSuccessStatusCode)
                 return await ReadProviderErrorAsync(response, deadline.Token);
 
+            var whole = observeAnthropicCache && prepared.Body["model"] is JsonValue model && model.TryGetValue<string>(out string? dispatchedAlias)
+                ? AnthropicPromptCacheRead.Capture(response, dispatchedAlias) : null;
             payload = await ReadBoundedProviderBodyAsync(response.Content, MaximumBufferedProviderBytes, deadline.Token);
+            if (whole is not null)
+                cache = await AnthropicPromptCacheRead.ObserveBufferedAsync(whole, response.Content, payload, deadline.Token,
+                    cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -551,7 +566,7 @@ public sealed partial class LocalApiServerService
             || !string.Equals(expectedProviderAlias, alias, StringComparison.Ordinal)))
             return LocalApiCompletionResult.UpstreamFailure("The exact managed reasoning-replay model was not confirmed.");
         resultObj["model"] = prepared.RequestedModel;
-        return LocalApiCompletionResult.Ok(resultObj.ToJsonString());
+        return LocalApiCompletionResult.Ok(resultObj.ToJsonString()) with { PromptCacheRead = cache };
     }
 
     private CancellationTokenSource StartBufferedProviderDeadline(CancellationToken caller)
@@ -1284,6 +1299,8 @@ public enum LocalApiOutcome { Ok, BadRequest, UpstreamFailure }
 
 public sealed record LocalApiCompletionResult(LocalApiOutcome Outcome, int StatusCode, string Body)
 {
+    internal AnthropicPromptCacheRead? PromptCacheRead { get; init; }
+
     public static LocalApiCompletionResult Ok(string json) => new(LocalApiOutcome.Ok, 200, json);
 
     public static LocalApiCompletionResult BadRequest(string message) =>

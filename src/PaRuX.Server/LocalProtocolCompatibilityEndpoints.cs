@@ -161,7 +161,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
                     return;
                 }
 
-                LocalApiCompletionResult result = await localApi.CompleteAsync(normalized.ToJsonString(), linked.Token).ConfigureAwait(false);
+                LocalApiCompletionResult result = await localApi.CompleteAnthropicBufferedAsync(normalized.ToJsonString(), linked.Token).ConfigureAwait(false);
                 if (result.Outcome != LocalApiOutcome.Ok)
                 {
                     await WriteAnthropicErrorAsync(response, result.StatusCode,
@@ -172,7 +172,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
                 ChatAssistantOutput output = ExtractChatAnswer(result.Body);
                 response.StatusCode = StatusCodes.Status200OK;
                 response.ContentType = "application/json; charset=utf-8";
-                await response.WriteAsync(BuildAnthropicPayload(id, requestedModel, output).ToJsonString(), ct).ConfigureAwait(false);
+                await response.WriteAsync(BuildAnthropicPayload(id, requestedModel, output, result.PromptCacheRead).ToJsonString(), ct).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1351,7 +1351,8 @@ public static partial class LocalProtocolCompatibilityEndpoints
         return true;
     }
 
-    private static JsonObject BuildAnthropicPayload(string id, string model, ChatAssistantOutput answer)
+    private static JsonObject BuildAnthropicPayload(string id, string model, ChatAssistantOutput answer,
+        AnthropicPromptCacheRead? cache = null)
     {
         var content = new JsonArray();
         if (!string.IsNullOrEmpty(answer.Text))
@@ -1383,7 +1384,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
             ["content"] = content,
             ["stop_reason"] = answer.ToolCalls.Count > 0 ? "tool_use" : answer.FinishReason == "length" ? "max_tokens" : "end_turn",
             ["stop_sequence"] = null,
-            ["usage"] = BuildAnthropicUsage(answer.Usage)
+            ["usage"] = BuildAnthropicUsage(answer.Usage, cache: cache)
         };
     }
 
@@ -1393,18 +1394,28 @@ public static partial class LocalProtocolCompatibilityEndpoints
         return BuildResponsesPayload("resp_test", "parux-main", answer);
     }
 
-    internal static JsonObject TranslateChatAnswerToAnthropicForTest(string body)
+    internal static JsonObject TranslateChatAnswerToAnthropicForTest(string body, AnthropicPromptCacheRead? cache = null)
     {
         ChatAssistantOutput answer = ExtractChatAnswer(body);
-        return BuildAnthropicPayload("msg_test", "parux-main", answer);
+        return BuildAnthropicPayload("msg_test", "parux-main", answer, cache);
     }
 
-    private static JsonObject BuildAnthropicUsage(JsonNode? usage, bool includeInput = true, bool includeOutput = true)
+    private static JsonObject BuildAnthropicUsage(JsonNode? usage, bool includeInput = true, bool includeOutput = true,
+        AnthropicPromptCacheRead? cache = null)
     {
         int input = ReadInt(usage?["prompt_tokens"]);
         int output = ReadInt(usage?["completion_tokens"]);
         var result = new JsonObject();
-        if (includeInput) result["input_tokens"] = input;
+        if (includeInput)
+        {
+            if (cache is { } exact && exact.Prompt == input && exact.Output == output
+                && exact.Cached >= 0 && exact.Cached <= input)
+            {
+                result["input_tokens"] = input - exact.Cached;
+                result["cache_read_input_tokens"] = exact.Cached;
+            }
+            else result["input_tokens"] = input;
+        }
         if (includeOutput) result["output_tokens"] = output;
         return result;
     }
