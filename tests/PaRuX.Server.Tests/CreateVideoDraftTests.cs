@@ -69,7 +69,7 @@ public sealed class CreateVideoDraftTests
         int review = client.IndexOf("ReadReviewedVideoJobAsync", StringComparison.Ordinal);
         Assert.Contains("verifyBeforeCreate: verifyBeforeCreate", client[entry..review]);
         int check = client.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal);
-        int post = client.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal);
+        int post = client.IndexOf("await transport.SendAsync(create, completion, createToken)", StringComparison.Ordinal);
         Assert.True(check >= 0 && check < post);
         Assert.DoesNotContain("await ", client[check..post]);
     }

@@ -1,3 +1,9 @@
+## 2026-12-21 — Update the existing Create dispatch source witness
+
+The source-only Create draft assertion now recognizes its existing retained transport boundary. It still requires a successful ownership check immediately before the first POST and no intervening await. The isolated assertion failed against the older literal and passed with the correction against identical production code. No dispatch or runtime behavior changed. Native Windows and real Create remain NOT RUN.
+
+Integration parent 7992cc6a.
+
 ## 2026-12-21 — Inspect the exact Corporate offline package without running it
 
 The existing Corporate measurement harness now has an explicit archive-only mode. It requires a plain local ZIP, independently reviewed expected digest and full commit and reuses the held-archive member and strict offline startup validation. Mixed runtime and report options are refused before opening the artifact. Output is redacted stdout only; no extraction, application launch, install, signature or native package acceptance. Replayed 59 actual command and package-binding checks and 99 wrapper planner and receipt checks with inert fixture archives. Real Windows candidate, signing and native lifecycle: NOT RUN.
