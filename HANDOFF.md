@@ -1,3 +1,9 @@
+## 2026-12-21 — Batch the existing saved history staging writes
+
+Actual linked SQLite and typed repository history replay passed 21/21 on candidate and exact prior. One synthetic 257-observation reconciliation executed 3 staging INSERTs versus 257, preserving scoped results, saved identities and ordinary topology. Syntax checks passed for two sources. Git invocation, elapsed benchmark, live LSP, native Windows and 50000-file acceptance were NOT RUN. BIC-10 stays PARTIAL.
+
+Integration parent 1cbe4f05.
+
 ## 2026-12-21 — Reuse immutable saved diff search coordinates across pages
 
 Portable semantics passed 157/157 on both candidate and exact prior. One deterministic synthetic search of 1000 matches followed by seven jumps scanned 1000 instead of 8000 records with identical results. A 1025-match case goes through the normal scan. Two sources parsed. No source reopening, actual editor execution, Windows, WinUI or elapsed benchmark ran; BIC-09 stays PARTIAL.

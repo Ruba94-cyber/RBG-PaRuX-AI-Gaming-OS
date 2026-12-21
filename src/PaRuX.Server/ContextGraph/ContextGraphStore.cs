@@ -807,22 +807,42 @@ DELETE FROM current_repo_git_history;";
             }
 
             using (SqliteTransaction transaction = connection.BeginTransaction())
-            using (SqliteCommand insert = connection.CreateCommand())
             {
-                insert.Transaction = transaction;
-                insert.CommandText = @"INSERT OR REPLACE INTO current_repo_git_history(source, commit_count, last_commit_unix)
-VALUES ($source, $commits, $last);";
-                SqliteParameter sourceParameter = insert.Parameters.Add("$source", SqliteType.Text);
-                SqliteParameter commitsParameter = insert.Parameters.Add("$commits", SqliteType.Integer);
-                SqliteParameter lastParameter = insert.Parameters.Add("$last", SqliteType.Integer);
+                // Three bound values per entry, below SQLite's historical
+                // 999-parameter limit; keep the existing staging transaction.
+                const int batchSize = 128;
+                var batch = new (string Source, int Commits, long Last)[batchSize];
+                int count = 0;
                 foreach ((string relativePath, int commitCount, long lastCommitUnix) in history)
                 {
-                    sourceParameter.Value = sourcePrefix + relativePath.Replace('\\', '/');
-                    commitsParameter.Value = Math.Max(0, commitCount);
-                    lastParameter.Value = Math.Max(0L, lastCommitUnix);
-                    insert.ExecuteNonQuery();
+                    batch[count++] = (sourcePrefix + relativePath.Replace('\\', '/'),
+                        Math.Max(0, commitCount), Math.Max(0L, lastCommitUnix));
+                    if (count == batchSize) WriteBatch();
                 }
+                WriteBatch();
                 transaction.Commit();
+
+                void WriteBatch()
+                {
+                    if (count == 0) return;
+                    using SqliteCommand insert = connection.CreateCommand();
+                    insert.Transaction = transaction;
+                    var values = new string[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        string ordinal = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        values[i] = "($source" + ordinal + ",$commits" + ordinal + ",$last" + ordinal + "," + ordinal + ")";
+                        insert.Parameters.AddWithValue("$source" + ordinal, batch[i].Source);
+                        insert.Parameters.AddWithValue("$commits" + ordinal, batch[i].Commits);
+                        insert.Parameters.AddWithValue("$last" + ordinal, batch[i].Last);
+                    }
+                    // Ordered input is significant for normalized duplicates:
+                    // INSERT OR REPLACE must keep the original last observation.
+                    insert.CommandText = @"INSERT OR REPLACE INTO current_repo_git_history(source, commit_count, last_commit_unix)
+SELECT column1, column2, column3 FROM (VALUES " + string.Join(",", values) + ") ORDER BY column4;";
+                    insert.ExecuteNonQuery();
+                    count = 0;
+                }
             }
 
             using SqliteCommand query = connection.CreateCommand();
