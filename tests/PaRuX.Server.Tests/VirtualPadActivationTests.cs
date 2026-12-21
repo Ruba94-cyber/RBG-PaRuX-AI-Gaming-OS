@@ -712,6 +712,77 @@ public sealed class VirtualPadActivationTests : IDisposable
     }
 
     [Fact]
+    public async Task Retired_hotplug_notifications_cannot_touch_a_new_same_device_visit()
+    {
+        await using var rig = MakeRig();
+        object current = new();
+        object first = current;
+        Func<bool> oldVisit = () => ReferenceEquals(current, first);
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.StartAsync(Identity(), true, null)).Phase);
+        Assert.Equal(VirtualPadPhase.Idle, (await rig.Service.StopAsync()).Phase);
+        current = new();
+        object second = current;
+        Func<bool> liveVisit = () => ReferenceEquals(current, second);
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.StartAsync(Identity(), true, null)).Phase);
+        int disposals = rig.Backend.Pad.Disposals;
+
+        await rig.Service.OnDeviceRemovedAsync(Pad, oldVisit);
+        Assert.Equal(VirtualPadPhase.Running, rig.Service.Status.Phase);
+        Assert.Equal(disposals, rig.Backend.Pad.Disposals);
+
+        await rig.Service.OnDeviceRemovedAsync(Pad, liveVisit);
+        Assert.Equal(VirtualPadPhase.PausedRemoved, rig.Service.Status.Phase);
+        Assert.Equal(disposals + 1, rig.Backend.Pad.Disposals);
+        await rig.Service.OnDeviceAddedAsync(Pad, oldVisit);
+        Assert.False(rig.Service.Status.CanRearm);
+        await rig.Service.OnDeviceAddedAsync(Pad, liveVisit);
+        Assert.True(rig.Service.Status.CanRearm);
+        Assert.Equal(2, rig.Backend.Attempts); // Added itself never re-arms.
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Hotplug_rechecks_ownership_after_waiting_for_the_service_operation(bool removal)
+    {
+        await using var rig = MakeRig();
+        Assert.Equal(VirtualPadPhase.Running, (await rig.Service.StartAsync(Identity(), true, null)).Phase);
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseDispose = new ManualResetEventSlim(false);
+        rig.Backend.Pad.BeforeDispose = () =>
+        {
+            disposing.TrySetResult();
+            if (!releaseDispose.Wait(TimeSpan.FromSeconds(4))) throw new TimeoutException("Fixture disposal not released.");
+        };
+        Task firstRemoval = rig.Service.OnDeviceRemovedAsync(Pad);
+        Task? queued = null;
+        bool stillCurrent = true;
+        int ownershipReads = 0;
+        bool Owns() { Interlocked.Increment(ref ownershipReads); return stillCurrent; }
+        try
+        {
+            await disposing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            queued = removal ? rig.Service.OnDeviceRemovedAsync(Pad, Owns) : rig.Service.OnDeviceAddedAsync(Pad, Owns);
+            Assert.False(queued.IsCompleted);
+            Assert.Equal(0, Volatile.Read(ref ownershipReads));
+            // Change while the callback waits for the existing gate.
+            stillCurrent = false;
+        }
+        finally
+        {
+            releaseDispose.Set();
+            await firstRemoval.WaitAsync(TimeSpan.FromSeconds(3));
+            if (queued is not null) await queued.WaitAsync(TimeSpan.FromSeconds(3));
+            rig.Backend.Pad.BeforeDispose = null;
+        }
+        Assert.Equal(1, ownershipReads);
+        Assert.Equal(VirtualPadPhase.PausedRemoved, rig.Service.Status.Phase);
+        Assert.False(rig.Service.Status.CanRearm);
+        Assert.Equal(1, rig.Backend.Pad.Disposals);
+        Assert.Equal(1, rig.Backend.Attempts);
+    }
+
+    [Fact]
     public async Task Matching_reconnect_during_neutralization_is_offered_after_cleanup_only()
     {
         await using var rig = MakeRig();

@@ -19,7 +19,7 @@ internal sealed class VirtualPadActivationController
     public static VirtualPadActivationController Current { get; } = new();
 
     private readonly object _gate = new();
-    private bool _subscribed;
+    private HotplugVisit? _hotplug;
     private readonly ManualGamePadSessionTracker _manualPadSessions;
     private CancellationTokenSource? _playniteWatch;
 
@@ -69,7 +69,8 @@ internal sealed class VirtualPadActivationController
             {
                 // A Start queued behind a successful Stop must subscribe after
                 // that Stop retires its own listeners, not before.
-                Subscribe();
+                Subscribe(renewVisit: Service.CanTrackNewGameSession &&
+                    Service.Status.Phase is not (VirtualPadPhase.Running or VirtualPadPhase.Starting));
                 try
                 {
                     return await Service.StartAsync(IdentityFor(device), consentToHide, gameId, default, allowUnhidden)
@@ -131,16 +132,24 @@ internal sealed class VirtualPadActivationController
         Changed?.Invoke();
     }
 
-    private void Subscribe()
+    private void Subscribe(bool renewVisit)
     {
         lock (_gate)
         {
-            if (_subscribed) return;
-            RawGameController.RawGameControllerAdded += OnAdded;
-            RawGameController.RawGameControllerRemoved += OnRemoved;
-            _subscribed = true;
-            _playniteWatch = new CancellationTokenSource();
-            _ = WatchPlayniteAsync(_playniteWatch);
+            if (_hotplug is { } previous)
+            {
+                if (!renewVisit) return;
+                RetireHotplugLocked(previous);
+            }
+            var visit = new HotplugVisit(this);
+            Volatile.Write(ref _hotplug, visit);
+            RawGameController.RawGameControllerAdded += visit.OnAdded;
+            RawGameController.RawGameControllerRemoved += visit.OnRemoved;
+            if (_playniteWatch is null)
+            {
+                _playniteWatch = new CancellationTokenSource();
+                _ = WatchPlayniteAsync(_playniteWatch);
+            }
         }
     }
 
@@ -148,14 +157,19 @@ internal sealed class VirtualPadActivationController
     {
         lock (_gate)
         {
-            if (!_subscribed) return;
-            RawGameController.RawGameControllerAdded -= OnAdded;
-            RawGameController.RawGameControllerRemoved -= OnRemoved;
-            _subscribed = false;
+            if (_hotplug is { } visit) RetireHotplugLocked(visit);
             var previous = _playniteWatch;
             _playniteWatch = null;
             previous?.Cancel();
         }
+    }
+
+    private void RetireHotplugLocked(HotplugVisit visit)
+    {
+        // WinRT can still invoke an already captured delegate after removal.
+        Volatile.Write(ref _hotplug, null);
+        RawGameController.RawGameControllerAdded -= visit.OnAdded;
+        RawGameController.RawGameControllerRemoved -= visit.OnRemoved;
     }
 
     private async Task WatchPlayniteAsync(CancellationTokenSource watch)
@@ -177,24 +191,37 @@ internal sealed class VirtualPadActivationController
         }
     }
 
-    private async void OnAdded(object? sender, RawGameController controller)
+    private sealed class HotplugVisit(VirtualPadActivationController owner)
     {
-        try
-        {
-            await Service.OnDeviceAddedAsync(controller.NonRoamableId).ConfigureAwait(false);
-            Changed?.Invoke();
-        }
-        catch (Exception) { }
-    }
+        private bool IsCurrent() => ReferenceEquals(Volatile.Read(ref owner._hotplug), this);
 
-    private async void OnRemoved(object? sender, RawGameController controller)
-    {
-        try
+        internal async void OnAdded(object? sender, RawGameController controller)
         {
-            await Service.OnDeviceRemovedAsync(controller.NonRoamableId).ConfigureAwait(false);
-            Changed?.Invoke();
+            try
+            {
+                if (!IsCurrent()) return;
+                await owner.Service.OnDeviceAddedAsync(controller.NonRoamableId, IsCurrent).ConfigureAwait(false);
+                NotifyIfCurrent();
+            }
+            catch (Exception) { }
         }
-        catch (Exception) { /* the worker also ends by itself when the reader reports the pad gone */ }
+
+        internal async void OnRemoved(object? sender, RawGameController controller)
+        {
+            try
+            {
+                if (!IsCurrent()) return;
+                await owner.Service.OnDeviceRemovedAsync(controller.NonRoamableId, IsCurrent).ConfigureAwait(false);
+                NotifyIfCurrent();
+            }
+            catch (Exception) { /* the worker also ends by itself when the reader reports the pad gone */ }
+        }
+
+        private void NotifyIfCurrent()
+        {
+            lock (owner._gate)
+                if (IsCurrent()) owner.Changed?.Invoke();
+        }
     }
 
     private sealed class CoreIsolation : IPadIsolation

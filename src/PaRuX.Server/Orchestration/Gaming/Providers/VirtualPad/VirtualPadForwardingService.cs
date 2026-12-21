@@ -341,12 +341,14 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     // ------------------------------------------------------------------ hot-plug
 
     /// <summary>Windows reported the pad as removed: neutralise, unplug the virtual pad, pause. Never keeps a ghost pad.</summary>
-    public async Task OnDeviceRemovedAsync(string deviceId)
+    public Task OnDeviceRemovedAsync(string deviceId) => OnDeviceRemovedAsync(deviceId, null);
+
+    internal async Task OnDeviceRemovedAsync(string deviceId, Func<bool>? stillOwned)
     {
         await _op.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!IsActiveDevice(deviceId)) return;
+            if (stillOwned?.Invoke() == false || !IsActiveDevice(deviceId)) return;
             lock (_gate)
             {
                 _rearmOffered = false;
@@ -365,7 +367,9 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
     }
 
     /// <summary>The pad came back: only OFFERS a re-arm; forwarding never resumes by itself.</summary>
-    public async Task OnDeviceAddedAsync(string deviceId)
+    public Task OnDeviceAddedAsync(string deviceId) => OnDeviceAddedAsync(deviceId, null);
+
+    internal async Task OnDeviceAddedAsync(string deviceId, Func<bool>? stillOwned)
     {
         // A fast reconnect can arrive while the removal path is neutralizing
         // the previous virtual pad. Wait for that transition before offering
@@ -373,6 +377,7 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         await _op.WaitAsync().ConfigureAwait(false);
         try
         {
+            if (stillOwned?.Invoke() == false) return;
             lock (_gate)
             {
                 _ = Status; // lets a worker that already ended on its own become "paused" first

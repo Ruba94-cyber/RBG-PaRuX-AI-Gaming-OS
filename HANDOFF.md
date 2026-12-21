@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep queued pad events on the exact forwarding visit
+
+Each current virtual-pad forwarding visit has its own existing WinRT subscription callbacks with immutable ownership. A queued add or remove from an earlier visit is refused inside the service’s operation gate and cannot redraw a newer UI visit. Current unplug, explicit rearm, neutralization and failed stop handling remain. Replayed 58 actual source-linked service cases and six extracted App host scenarios with inert WinRT/input. Native Windows, real controller, HidHide, ViGEm and Playnite: NOT RUN.
+
+Integration parent 068453f5.
+
 ## 2026-12-21 — Prepare exact Standard Media companion requirements without downloading
 
 The existing current Standard Media workflow dialog now labels each connected packaged loader target, distinguishing canonical reviewed publisher revision and digest and known recorded bytes from unapproved or manual companion requirements. It reports a declared model-file total only when the exact complete set has known sizes, no host paths, local inventory, download or activation. The unchanged legacy review still works without preparation evidence. Replayed 143 actual linked graph, catalogue and inert modal checks, including all 117 inherited cases. Native Windows, installed assets, provider downloads or rendering and GPU: NOT RUN.
