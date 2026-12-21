@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the controller Playnite switch with one exact Core
+
+Portable checks passed 18/18 versus 6/18 on the exact prior using actual extracted controller action and typed DTO, reviewed and bootstrap logic with inert transport. The previous positive flow entered EnsureRunning twice; no actual launches were made. Five C# sources parsed. Playnite, native Core startup, TV, Windows and physical controller were NOT RUN.
+
+Integration parent 74037090.
+
 ## 2026-12-21 — Keep the primary Model Hub search usable at narrow widths
 
 Portable checks passed 21/22 versus 16/22 on the same extracted builder, measured panel and Enter fixtures. Five narrow/accessibility/wiring cases turn green. One unrelated pre-existing failure remains unchanged on both: Media_search_reuses_the_measured_layout_without_changing_the_action still expects refreshLine, while the actual media action uses its existing separate receiptLine. Two C# sources parsed. No Windows, DPI, FlaUI or live online search was run; BIC-06 stays PARTIAL.

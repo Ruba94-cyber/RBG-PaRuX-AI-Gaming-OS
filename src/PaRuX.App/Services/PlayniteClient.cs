@@ -116,9 +116,45 @@ namespace PaRuX.Services
                 : GamingCallResult<PlayniteLaunchResultDto>.Fail("The reviewed TV startup was not confirmed.");
         }
 
+        internal async Task<WorkflowQueueIdentity?> AdmitControllerSwitchCoreAsync(Func<bool> mayDispatch, CancellationToken ct)
+        {
+            if (!mayDispatch()) return null;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is { } running)
+                return mayDispatch() && PaRuXServerController.TryReadReviewedCoreIdentity() == running ? running : null;
+            try
+            {
+                // Preserve the controller's original cold first press. Once
+                // this startup answers, its exact peer must own the entire switch.
+                if (!mayDispatch()) return null;
+                ServerBootstrap started = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
+                WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
+                return mayDispatch() && WorkflowAuthoringSnapshot.MatchesBootstrap(peer, started) ? peer : null;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or LocalAiException
+                or JsonException or InvalidOperationException or OperationCanceledException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+
+        internal Task<PlayniteStatusDto?> ReadControllerSwitchStatusAsync(WorkflowQueueIdentity peer, Func<bool> mayDispatch,
+            CancellationToken ct = default) =>
+            SendReviewedStartupRequestAsync<PlayniteStatusDto>(peer, HttpMethod.Get, Root + "/status?live=true",
+                null, PlayniteReturnObservation.ForegroundResponseLimit, TimeSpan.FromSeconds(40),
+                requireNoStore: false, mayDispatch, ct);
+
+        internal Task<PlayniteLaunchResultDto?> SwitchControllerAtReviewedCoreAsync(
+            WorkflowQueueIdentity peer, string? displayId, PlayniteSwitchReturnAnchor source, Func<bool> mayDispatch,
+            CancellationToken ct = default) =>
+            SendReviewedStartupRequestAsync<PlayniteLaunchResultDto>(peer, HttpMethod.Post,
+                Root + "/switch-reviewed", new PlayniteReviewedSwitchRequest(displayId, source), 8192, TimeSpan.FromSeconds(40),
+                requireNoStore: false, mayDispatch, ct,
+                acceptConflict: value => value is { Ok: false, Outcome: "refused" });
+
         private static async Task<T?> SendReviewedStartupRequestAsync<T>(WorkflowQueueIdentity peer, HttpMethod method,
             string route, object? body, int maximumBytes, TimeSpan timeout, bool requireNoStore,
-            Func<bool> mayDispatch, CancellationToken ct) where T : class
+            Func<bool> mayDispatch, CancellationToken ct, Func<T, bool>? acceptConflict = null) where T : class
         {
             bool SamePeer() => PaRuXServerController.TryReadReviewedCoreIdentity() == peer;
             if (!mayDispatch() || !SamePeer()) return null;
@@ -135,11 +171,13 @@ namespace PaRuX.Services
                 if (body is not null) request.Content = JsonContent.Create(body);
                 if (!mayDispatch() || !SamePeer()) return null;
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
-                if (!SamePeer() || response.StatusCode != HttpStatusCode.OK
+                bool rejected = response.StatusCode == HttpStatusCode.Conflict;
+                if (!SamePeer() || (response.StatusCode != HttpStatusCode.OK && !(rejected && acceptConflict is not null))
                     || response.Headers.NonValidated.Contains("Content-Range") || response.Content.Headers.ContentEncoding.Count != 0
                     || (requireNoStore && response.Headers.CacheControl?.NoStore != true)) return null;
-                var result = await ReviewedAuditHttpBody.ReadAsync<T>(response, maximumBytes, budget.Token).ConfigureAwait(false);
-                return SamePeer() ? result : null;
+                var result = await ReviewedAuditHttpBody.ReadAsync<T>(response, maximumBytes, budget.Token,
+                    expectedStatus: rejected ? HttpStatusCode.Conflict : HttpStatusCode.OK).ConfigureAwait(false);
+                return SamePeer() && (!rejected || (result is not null && acceptConflict!(result))) ? result : null;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or LocalAiException
                 or JsonException or InvalidOperationException or OperationCanceledException)

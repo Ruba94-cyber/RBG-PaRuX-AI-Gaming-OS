@@ -208,21 +208,37 @@ public sealed class PlayniteConsoleReturnTests
         string action = view[from..to];
         Assert.Contains("consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)", action);
         Assert.Contains("!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()", action);
-        Assert.Contains("GetLiveStatusAsync();\n        if (!IsCurrent()) return;", action);
-        Assert.Contains("!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)", action);
-        const string displayGuard = "!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)";
-        int read = action.IndexOf("GetLiveStatusAsync()", StringComparison.Ordinal);
-        int beforeDisplay = action.IndexOf(displayGuard, StringComparison.Ordinal);
-        int dispatch = action.IndexOf("SwitchReviewedAsync(displayId, reviewedSource);\n        if (!IsCurrent()) return;", StringComparison.Ordinal);
-        int afterDisplay = action.IndexOf("if (" + displayGuard + ") return;", StringComparison.Ordinal);
-        int receipt = action.IndexOf("ConfirmSwitchReturn(before.Value, result.Value)", StringComparison.Ordinal);
-        Assert.True(read >= 0 && read < beforeDisplay && beforeDisplay < dispatch
-            && dispatch < afterDisplay && afterDisplay < receipt,
-            "The exact original display must still match after Switch returns, before consuming its receipt.");
-        Assert.Equal(2, action.Split(displayGuard, StringSplitOptions.None).Length - 1);
+        Assert.Contains("bool SameDisplay() => string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)", action);
+        Assert.Contains("bool OwnsAction() => IsCurrent() && SameDisplay();", action);
+        Assert.Contains("bool SameCore() => peer is not null && PaRuXServerController.TryReadReviewedCoreIdentity() == peer;", action);
+        Assert.Contains("bool CanDispatch() => OwnsAction() && SameCore();", action);
+        int admission = action.IndexOf("AdmitControllerSwitchCoreAsync(OwnsAction, CancellationToken.None)", StringComparison.Ordinal);
+        int read = action.IndexOf("ReadControllerSwitchStatusAsync(peer, CanDispatch)", StringComparison.Ordinal);
+        int validate = action.IndexOf("if (!IsCurrent() || !SameCore()) return;", StringComparison.Ordinal);
+        int display = action.IndexOf("if (!SameDisplay())", StringComparison.Ordinal);
+        const string send = "SwitchControllerAtReviewedCoreAsync(peer, displayId, reviewedSource, CanDispatch)";
+        int dispatch = action.IndexOf(send, StringComparison.Ordinal);
+        int consume = action.IndexOf("if (!CanDispatch()) return;", dispatch, StringComparison.Ordinal);
+        int receipt = action.IndexOf("ConfirmSwitchReturn(before, result)", StringComparison.Ordinal);
+        Assert.True(admission >= 0 && read > admission && validate > read && display > validate
+            && dispatch > display && consume > dispatch && receipt > consume);
+        Assert.Equal(1, action.Split(send, StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("GetLiveStatusAsync", action);
+        Assert.DoesNotContain("SwitchReviewedAsync", action);
         Assert.Contains("if (anchor is null)", action);
         Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
-        Assert.Equal(1, action.Split("SwitchReviewedAsync(displayId, reviewedSource)", StringSplitOptions.None).Length - 1);
+
+        string client = Src("src", "PaRuX.App", "Services", "PlayniteClient.cs");
+        int begin = client.IndexOf("AdmitControllerSwitchCoreAsync", StringComparison.Ordinal);
+        int routes = client.IndexOf("ReadControllerSwitchStatusAsync", begin, StringComparison.Ordinal);
+        int transport = client.IndexOf("private static async Task<T?> SendReviewedStartupRequestAsync", routes, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && routes > begin && transport > routes);
+        string coldBoundary = client[begin..routes];
+        Assert.Contains("MatchesBootstrap(peer, started)", coldBoundary);
+        Assert.Equal(1, coldBoundary.Split("EnsureRunningAsync", StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("EnsureRunningAsync", client[routes..transport]);
+        Assert.Contains("Root + \"/switch-reviewed\"", client[routes..transport]);
+        Assert.Contains("Outcome: \"refused\"", client[routes..transport]);
     }
 
     private static PlayniteStatusDto OwnedSwitchStatus(Guid epoch, string mode, long counter)

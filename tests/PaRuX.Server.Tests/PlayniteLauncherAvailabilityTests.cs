@@ -153,7 +153,8 @@ public sealed class PlayniteLauncherAvailabilityTests
         string startup = File.ReadAllText(Path.Combine(app, "MainWindow.PlayniteStartup.cs"));
         int padSwitch = startup.IndexOf("private async Task PadSwitchPlayniteAsync()", StringComparison.Ordinal);
         Assert.True(padSwitch >= 0);
-        AssertOrdered(startup[padSwitch..], "GetLiveStatusAsync()", "PlayniteLauncherAvailability.ReviewSwitch(before.Value)", "PlayniteClient.Current.SwitchReviewedAsync(");
+        AssertOrdered(startup[padSwitch..], "AdmitControllerSwitchCoreAsync(", "ReadControllerSwitchStatusAsync(",
+            "PlayniteLauncherAvailability.ReviewSwitch(before)", "PlayniteClient.Current.SwitchControllerAtReviewedCoreAsync(");
     }
 
     private static void AssertOrdered(string source, params string[] probes)

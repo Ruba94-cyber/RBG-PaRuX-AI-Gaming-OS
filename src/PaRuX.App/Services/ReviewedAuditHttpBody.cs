@@ -19,11 +19,12 @@ internal static class ReviewedAuditHttpBody
         RespectRequiredConstructorParameters = true
     };
 
-    internal static async Task<T> ReadAsync<T>(HttpResponseMessage response, int limit, CancellationToken ct)
+    internal static async Task<T> ReadAsync<T>(HttpResponseMessage response, int limit, CancellationToken ct,
+        HttpStatusCode expectedStatus = HttpStatusCode.OK)
     {
         ct.ThrowIfCancellationRequested();
         HttpContent content = response.Content;
-        if (response.StatusCode != HttpStatusCode.OK
+        if (response.StatusCode != expectedStatus
             || content.Headers.NonValidated.Contains("Content-Range")
             || !string.Equals(content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
             throw Unavailable();
