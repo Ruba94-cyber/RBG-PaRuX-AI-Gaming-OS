@@ -91,7 +91,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
                     return;
                 }
 
-                ChatAssistantOutput output = ExtractChatAnswer(result.Body);
+                ChatAssistantOutput output = ExtractBufferedResponsesAnswer(result.Body);
                 stateMessages.Add(BuildChatAssistantMessage(output));
                 SaveResponseState(id, requestedModel, stateMessages);
                 response.StatusCode = StatusCodes.Status200OK;
@@ -1217,6 +1217,12 @@ public static partial class LocalProtocolCompatibilityEndpoints
         catch { return new ChatAssistantOutput("", null, new JsonArray(), null); }
     }
 
+    private static ChatAssistantOutput ExtractBufferedResponsesAnswer(string body)
+    {
+        ChatAssistantOutput answer = ExtractChatAnswer(body);
+        return answer with { Usage = ResponsesBufferedUsageWitness.Read(body, answer.Text, answer.FinishReason) };
+    }
+
     private static JsonObject BuildChatAssistantMessage(ChatAssistantOutput output)
     {
         var message = new JsonObject
@@ -1390,7 +1396,7 @@ public static partial class LocalProtocolCompatibilityEndpoints
 
     internal static JsonObject TranslateChatAnswerToResponsesForTest(string body)
     {
-        ChatAssistantOutput answer = ExtractChatAnswer(body);
+        ChatAssistantOutput answer = ExtractBufferedResponsesAnswer(body);
         return BuildResponsesPayload("resp_test", "parux-main", answer);
     }
 
