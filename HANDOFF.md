@@ -1,3 +1,9 @@
+## 2026-12-21 — Export a silent montage in an explicit scene order
+
+A localized ordinary Chat command selects two to twelve distinct ordinals in the user’s specified order from the exact current ordinary storyboard. The existing attested assembly and guarded history write bind the selected clip receipts, bytes and current board; no fallback, board mutation or narration change. Replayed 152 source-linked checks from the exact patched checkout, including real disposable SQLite and Linux FFmpeg synthetic 4, 2, 6 decoded color order across 72 frames. Native Windows, WinUI, live Core transport, renderer and GPU: NOT RUN.
+
+Integration parent f8573107.
+
 ## 2026-12-21 — Validate the exact offline Corporate marker and launcher templates
 
 Fresh strict held archives require the current canonical marker and three existing launcher templates, allowing exact whole-script LF or CRLF representations. The producer emits deterministic ASCII CRLF without changing the existing default, CPU and explicitly separate download behavior. The verifier never executes commands, and historical identity-only paths remain unchanged. Replayed 106 actual held archive and CLI cases and 12 source-linked producer and shell guard checks. Native Windows, launcher execution, clean first boot and signing: NOT RUN.

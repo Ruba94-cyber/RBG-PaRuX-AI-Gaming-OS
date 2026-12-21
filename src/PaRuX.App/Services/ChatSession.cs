@@ -1542,6 +1542,15 @@ namespace PaRuX.Services
                     exportRange: new ChatCharacterReferencePolicy.StorySceneRange(command.Number, command.Destination));
                 return;
             }
+            if (command.Operation == ChatCharacterReferencePolicy.ExportStoryboardInOrder)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision)
+                    return;
+                if (ChatCharacterReferencePolicy.StorySceneOrder.Read(command.Text) is not { } exact)
+                    return;
+                await CheckCharacterStoryAsync(assemble: true, narrated: false, exportOrder: exact);
+                return;
+            }
             if (command.Operation == "assemble-narrated-range")
             {
                 await CheckCharacterStoryAsync(assemble: true, narrated: true,
@@ -2230,11 +2239,12 @@ namespace PaRuX.Services
             "Esci dalla modalità Gaming prima di verificare questa scena con il Core locale.");
 
         private async Task CheckCharacterStoryAsync(bool assemble, bool narrated, int sceneNumber = 0, int omittedNarrationScene = 0,
-            ChatCharacterReferencePolicy.StorySceneRange? exportRange = null)
+            ChatCharacterReferencePolicy.StorySceneRange? exportRange = null,
+            ChatCharacterReferencePolicy.StorySceneOrder? exportOrder = null)
         {
             Conversation owner = Conversation;
             var reviewedBoard = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-            var reportPin = assemble ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            var reportPin = assemble && exportOrder is null ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
             string ownerId = owner.Id;
             long ownerVisit = ConversationRevision;
             string? reportPinId = reportPin?.MessageId, reportPinDigest = reportPin?.CharacterReferenceDigest;
@@ -2306,38 +2316,64 @@ namespace PaRuX.Services
                 }
                 var exportPeer = assemble ? PaRuXServerController.TryReadReviewedCoreIdentity() : null;
                 if (assemble && exportPeer is null) throw new StoryMediaException("story_export_core_unavailable");
+                bool OwnsOrderedExport() => !cts.IsCancellationRequested && OwnsStoryVisit() && !gaming.IsActive
+                    && owner.ParentConversationId is null && owner.ParentMessageId is null
+                    && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer
+                    && reportPin is not null && LocalStoryboardRenderArchive.IsCanonicalId(reportPinId)
+                    && ChatCharacterReferencePolicy.IsDigest(reportPinDigest) && ReferenceEquals(reportPin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+                    && reportPin.MessageId == reportPinId && reportPin.CharacterReferenceDigest == reportPinDigest
+                    && reportPin.CharacterReferenceIndex == reportPinIndex
+                    && reviewedBoard is not null && ChatCharacterReferencePolicy.ReadStoryboard(owner)?.Title == reviewedBoard.Title
+                    && ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, reviewedBoard);
+                HistoryStore.NamedStoryboardCheckpoint? orderedCheckpoint = null;
+                if (exportOrder is not null)
+                {
+                    if (!assemble || narrated || exportRange is not null || sceneNumber != 0 || omittedNarrationScene != 0
+                        || reviewedBoard is null || !exportOrder.Fits(reviewedBoard.Scenes.Count))
+                        throw new StoryMediaException("invalid_story_scene_order");
+                    if (!OwnsOrderedExport() ||
+                        (orderedCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)) is null
+                        || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, orderedCheckpoint))
+                        throw new StoryMediaException("story_export_history_unavailable");
+                }
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
-                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble);
+                    AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange, exactLiveHandoff: assemble,
+                    exportOrder: exportOrder, ownsOrderedRead: exportOrder is not null ? OwnsOrderedExport : null);
                 RequireStoryOperation();
                 if (assemble)
                 {
                     if (exportPeer is null || reviewedBoard is null || !Guid.TryParseExact(reviewedBoard.ScopeId, "N", out _))
                         throw new StoryMediaException("missing_clip_receipt");
-                    var exportCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
+                    var exportCheckpoint = orderedCheckpoint ?? HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
                     if (exportCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, exportCheckpoint))
                         throw new StoryMediaException("story_export_history_unavailable");
 
                     bool MatchesClips() => ChatCharacterReferencePolicy.MatchesStoryExportSelection(
-                        owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true);
+                        owner, reviewedBoard, manifest, CharacterImageLimit, exportRange, exactLiveHandoff: true, exportOrder: exportOrder);
                     bool MatchesNarration() => reviewedNarration is null
                         || ChatCharacterReferencePolicy.MatchesNarrationExport(owner, reviewedBoard, reviewedNarration, exportRange);
                     bool CanCommitExport() => !cts.IsCancellationRequested && OwnsStoryVisit() && !gaming.IsActive
                         && PaRuXServerController.TryReadReviewedCoreIdentity() == exportPeer
-                        && MatchesClips() && MatchesNarration();
+                        && (exportOrder is null || OwnsOrderedExport()) && MatchesClips() && MatchesNarration();
 
                     void CheckExportSelection()
                     {
                         RequireStoryOperation();
                         if (PaRuXServerController.TryReadReviewedCoreIdentity() != exportPeer)
                             throw new StoryMediaException("story_export_core_unavailable");
-                        if (!MatchesClips()) throw new StoryMediaException("story_export_selection_changed");
+                        if (!MatchesClips() || (exportOrder is not null && (!OwnsOrderedExport()
+                            || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)?.Identity != exportCheckpoint.Identity)))
+                            throw new StoryMediaException("story_export_selection_changed");
                         if (!MatchesNarration()) throw new StoryMediaException("story_export_narration_changed");
                     }
 
                     CheckExportSelection();
                     var selection = new PaRuX.Contracts.StoryClipCheckRequest(reviewedBoard.ScopeId!, manifest.Clips.Select(clip =>
                         new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256)).ToList());
-                    string text = exportRange is { } exported && narrated
+                    string text = exportOrder is { } ordered
+                            ? T($"Exported storyboard clips locally in this order: {ordered.Text}. No audio. The storyboard and its source clips were not changed.",
+                                $"Clip dello storyboard esportate in locale in questo ordine: {ordered.Text}. Senza audio. Lo storyboard e le clip originali non sono cambiati.")
+                            : exportRange is { } exported && narrated
                             ? T($"Exported storyboard scenes {exported.First} to {exported.Last} locally with their attached narration. Scenes without narration are silent.",
                                 $"Esportate in locale le scene dalla {exported.First} alla {exported.Last} dello storyboard con la narrazione allegata. Le scene senza narrazione sono mute.")
                             : exportRange is { } silent
@@ -2506,6 +2542,8 @@ namespace PaRuX.Services
                 string detail = ex.Code switch
                 {
                     "range" => T("The selected scene range is no longer available.", "L’intervallo di scene selezionato non è più disponibile."),
+                    "selection-changed" => T("The reviewed storyboard selection changed. No movie was attached.",
+                        "La selezione verificata dello storyboard è cambiata. Nessun filmato allegato."),
                     "empty" => T("Add at least one scene before running the check.", "Aggiungi almeno una scena prima del controllo."),
                     "missing" => T("Generate a completed clip for the current version of this scene.", "Genera una clip completa per la versione corrente di questa scena."),
                     "path" => T("The clip is missing or outside PaRuX’s managed video folder.", "La clip manca o non è nella cartella video gestita da PaRuX."),
@@ -2515,7 +2553,7 @@ namespace PaRuX.Services
                     "changed" => T("The clip’s SHA-256 or size no longer matches the original output.", "Lo SHA-256 o la dimensione della clip non corrisponde più all’output originale."),
                     _ => T("PaRuX could not read the clip.", "PaRuX non ha potuto leggere la clip.")
                 };
-                RecordStoryNotice(ex.Order > 0 ? T($"Scene {ex.Order}: ", $"Scena {ex.Order}: ") + detail : detail, error: true);
+                RecordStoryNotice(ex.Order > 0 ? T($"Scene {ex.Order}: ", $"Scena {ex.Order}: ") + detail : detail, error: true, persist: exportOrder is null);
             }
             catch (StoryMediaException ex)
             {
@@ -2533,6 +2571,8 @@ namespace PaRuX.Services
                 {
                     "story_export_core_unavailable" => T("The reviewed local Core is no longer available. Start it explicitly and review the current storyboard before exporting.",
                         "Il Core locale verificato non è più disponibile. Avvialo esplicitamente e rivedi lo storyboard prima di esportare."),
+                    "invalid_story_scene_order" => T("Choose two or more different scene numbers from the current storyboard, in the order you want in the film.",
+                        "Scegli almeno due numeri di scena diversi dello storyboard attuale, nell’ordine in cui li vuoi nel film."),
                     "invalid_story_scene_range" => T("Choose two or more consecutive scenes from the current storyboard, in increasing order.",
                         "Scegli due o più scene consecutive dello storyboard corrente, in ordine crescente."),
                     "story_runtime_unavailable" => T("Set up the offline story encoder with /character story runtime in the main desktop chat.",
@@ -2562,21 +2602,23 @@ namespace PaRuX.Services
                         "Il montaggio ha superato il limite di tempo. Nessun file è stato pubblicato."),
                     _ => T("The montage could not be saved or verified. No movie was published.",
                         "Il montaggio non ha potuto essere salvato o verificato. Nessun filmato pubblicato.")
-                }, error: true);
+                }, error: true, persist: exportOrder is null);
             }
             catch (OperationCanceledException)
             {
                 if (OwnsStoryVisit())
                     RecordStoryNotice(assemble ? T("Story assembly stopped. No movie was published.",
                         "Montaggio interrotto. Nessun filmato pubblicato.")
-                        : T("Story clip check stopped. No report was created.", "Controllo delle clip interrotto. Nessun report creato."));
+                        : T("Story clip check stopped. No report was created.", "Controllo delle clip interrotto. Nessun report creato."),
+                        persist: exportOrder is null);
             }
             catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException
                 or System.Net.Http.HttpRequestException or LocalAiException)
             {
                 if (OwnsStoryVisit())
                     RecordStoryNotice(assemble ? T("Local story assembly did not complete.", "Il montaggio locale non è stato completato.")
-                        : T("The local check could not write a report.", "Il controllo locale non ha potuto scrivere il report."), error: true);
+                        : T("The local check could not write a report.", "Il controllo locale non ha potuto scrivere il report."),
+                        error: true, persist: exportOrder is null);
             }
             finally
             {

@@ -345,6 +345,110 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         Assert.DoesNotContain("owner.Messages.Add(result);", store);
     }
 
+    [Theory]
+    [InlineData("Export storyboard clips in this order: 4, 2, 6.")]
+    [InlineData("Esporta le clip dello storyboard in questo ordine: 4,2,6")]
+    [InlineData("/character story assemble-ordered 4, 2, 6")]
+    public void Ordered_export_uses_exact_user_order_in_the_local_story_route(string prompt)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(prompt, RouteKind.ChatNormal, hasPin: false);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt);
+        Assert.Equal(ChatCharacterReferencePolicy.ExportStoryboardInOrder, command.Operation);
+        var selection = Assert.IsType<ChatCharacterReferencePolicy.StorySceneOrder>(
+            ChatCharacterReferencePolicy.StorySceneOrder.Read(command.Text));
+        Assert.Equal(new[] { 4, 2, 6 }, selection.Ordinals);
+    }
+
+    [Theory]
+    [InlineData("Export storyboard clips in this order: 4, 2, 4")]
+    [InlineData("Export storyboard clips in this order: 4")]
+    [InlineData("Export storyboard clips in this order: 04, 2")]
+    [InlineData("Export storyboard clips in this order: 4, +2")]
+    [InlineData("Export storyboard clips in this order: 4, 13")]
+    [InlineData("Export storyboard clips in this order: 4, 2 with narration")]
+    [InlineData("Export storyboard clips in this order: 4,\n2")]
+    [InlineData("Export storyboard clips in this order: 4, 2,")]
+    [InlineData("/character story assemble-ordered 4,4")]
+    public void Ambiguous_and_mixed_ordered_commands_never_materialize_any_other_route(string prompt)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(prompt, RouteKind.Video, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Quoted_examples_or_questions_about_the_order_remain_ordinary_chat()
+    {
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Export storyboard clips in this order: 4, 2?", RouteKind.ChatNormal, true).Action);
+        Assert.Null(ChatCharacterReferencePolicy.Parse("“Export storyboard clips in this order: 4, 2”", RouteKind.ChatNormal, true).Action);
+    }
+
+    [Fact]
+    public async Task Ordered_subset_skips_unfinished_neighbors_and_keeps_montage_order_without_editing_the_board()
+    {
+        var fixture = OrderedFixture();
+        string before = JsonSerializer.Serialize(fixture.Chat);
+        var order = ChatCharacterReferencePolicy.StorySceneOrder.Read("4,2,6")!;
+        var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit,
+            _root.FullName, default, exactLiveHandoff: true, exportOrder: order, ownsOrderedRead: () => true);
+        Assert.Equal(new[] { 4, 2, 6 }, manifest.Clips.Select(row => row.Order));
+        Assert.Equal(new[] { fixture.Clips[1].Clip.LocalPath, fixture.Clips[0].Clip.LocalPath, fixture.Clips[2].Clip.LocalPath },
+            manifest.LocalSelection.Select(row => row.Path));
+        Assert.True(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit,
+            exactLiveHandoff: true, exportOrder: order));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit,
+            exactLiveHandoff: true, exportOrder: ChatCharacterReferencePolicy.StorySceneOrder.Read("2,4,6")));
+        Assert.False(ChatCharacterReferencePolicy.MatchesStoryExportSelection(fixture.Chat, fixture.Board, manifest, ImageLimit,
+            exactLiveHandoff: true));
+        Assert.Equal(before, JsonSerializer.Serialize(fixture.Chat));
+    }
+
+    [Theory]
+    [InlineData("missing", 3)]
+    [InlineData("changed", 4)]
+    [InlineData("later", 4)]
+    [InlineData("fork", 0)]
+    [InlineData("retired", 0)]
+    [InlineData("no-ownership", 0)]
+    [InlineData("conflicting-range", 0)]
+    public async Task Ordered_export_refuses_stale_or_ambiguous_scope_without_trying_a_different_clip(string scenario, int ordinal)
+    {
+        var fixture = OrderedFixture();
+        var order = ChatCharacterReferencePolicy.StorySceneOrder.Read(scenario == "missing" ? "4,3,2" : "4,2,6")!;
+        if (scenario == "changed")
+            await File.WriteAllBytesAsync(fixture.Clips[1].Clip.LocalPath, [.. (await File.ReadAllBytesAsync(fixture.Clips[1].Clip.LocalPath))[..^1], 0]);
+        if (scenario == "later")
+            Add(fixture.Chat, ChatCharacterReferencePolicy.Video, "unconfirmed", scene: fixture.Board.Scenes[3].RevisionId)
+                .CharacterStoryScopeId = fixture.Board.ScopeId;
+        if (scenario == "fork") fixture.Chat.ParentConversationId = Guid.NewGuid().ToString("N");
+        int visits = 0;
+        var error = await Assert.ThrowsAsync<ChatCharacterReferencePolicy.StoryClipCheckException>(() =>
+            ChatCharacterReferencePolicy.BuildClipManifestAsync(fixture.Chat, ImageLimit, _root.FullName, default,
+                exportRange: scenario == "conflicting-range" ? new(2, 3) : null, exactLiveHandoff: true, exportOrder: order,
+                ownsOrderedRead: scenario == "no-ownership" ? null : () => scenario != "retired" || ++visits < 6));
+        Assert.Equal(ordinal, error.Order);
+        Assert.Equal(scenario switch { "fork" or "conflicting-range" => "range", "retired" or "no-ownership" => "selection-changed",
+            "later" => "missing", _ => scenario }, error.Code);
+    }
+
+    internal string Root => _root.FullName;
+
+    internal (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, (ChatMessage Reply, ChatAttachment Clip)[] Clips) OrderedFixture()
+    {
+        var chat = new Conversation();
+        var pin = Image();
+        Add(chat, ChatCharacterReferencePolicy.Pin, "Pin", pin, StartDigest);
+        Add(chat, ChatCharacterReferencePolicy.StoryStart, "Local ordered fixture");
+        for (int i = 1; i <= 6; i++)
+            Add(chat, ChatCharacterReferencePolicy.StoryScene, $"Scene {i} | Still | Move");
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var clips = new[] { MakeClip(chat, board.Scenes[1].RevisionId, pin, 2, board),
+            MakeClip(chat, board.Scenes[3].RevisionId, pin, 4, board),
+            MakeClip(chat, board.Scenes[5].RevisionId, pin, 6, board) };
+        return (chat, board, clips);
+    }
+
     private sealed record Fixture(Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board,
         ChatCharacterReferencePolicy.StoryClipManifest Manifest, (ChatMessage Reply, ChatAttachment Clip)[] Clips);
 

@@ -133,6 +133,8 @@ internal static class ChatCharacterReferencePolicy
         if (TryRenderNamedSceneFollowUp(trimmed) is { } namedRender) return (Story, namedRender);
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardRangeCheckFollowUp(trimmed) is { } rangeCheck) return (Story, rangeCheck);
+        if (TryStoryboardOrderedExportFollowUp(trimmed) is { } orderedExport)
+            return (Story, orderedExport);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryPreviousClipPreviewNumber(trimmed) is not null
             || StoryboardStillComparison.Parse(trimmed) is not null)
@@ -425,6 +427,22 @@ internal static class ChatCharacterReferencePolicy
     private static bool TryCanonicalFocusedSceneNumber(string value, out int number) =>
         TrySceneNumber(value, out number)
         && value == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    internal const string ExportStoryboardInOrder = "assemble-ordered";
+
+    private static string? TryStoryboardOrderedExportFollowUp(string text)
+    {
+        const string english = "Export storyboard clips in this order";
+        const string italian = "Esporta le clip dello storyboard in questo ordine";
+        int prefix = PrefixLength(text, english, italian);
+        if (prefix == 0 || text.EndsWith('?') || (text.Length > prefix
+            && text[prefix] is not ':' && !char.IsWhiteSpace(text[prefix]))) return null;
+        if (!IsBoundedLine(text, 128) || text.Length <= prefix || text[prefix] != ':') return "invalid";
+        ReadOnlySpan<char> ordered = text.AsSpan(prefix + 1).Trim();
+        if (!ordered.IsEmpty && ordered[^1] == '.') ordered = ordered[..^1];
+        return StorySceneOrder.Read(ordered.ToString()) is { } sequence
+            ? ExportStoryboardInOrder + " " + sequence.Text : "invalid";
+    }
 
     private static string? TryStoryboardMediaFollowUp(string text)
     {
@@ -2126,6 +2144,9 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
         }
+        if (command == ExportStoryboardInOrder)
+            return !input.Any(char.IsControl) && StorySceneOrder.Read(value) is { } order
+                ? new(command, order.Text) : new("invalid", string.Empty);
         if (command is "assemble-range" or "assemble-narrated-range" or CheckStoryboardRange)
         {
             string[] exact = value.Split(' ');
@@ -3598,39 +3619,90 @@ internal static class ChatCharacterReferencePolicy
         internal bool Fits(int sceneCount) => First >= 1 && Last > First && Last <= sceneCount && Last <= MaximumScenes;
     }
 
+    internal sealed class StorySceneOrder
+    {
+        private StorySceneOrder(int[] ordinals)
+        {
+            Ordinals = Array.AsReadOnly(ordinals);
+            Text = string.Join(", ", ordinals.Select(value => value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        internal IReadOnlyList<int> Ordinals { get; }
+        internal string Text { get; }
+        internal bool Fits(int count) => Ordinals.All(value => value <= count);
+
+        internal static StorySceneOrder? Read(string text)
+        {
+            if (!IsBoundedLine(text, 80)) return null;
+            string[] fields = text.Split(',');
+            if (fields.Length is < 2 or > MaximumScenes) return null;
+            var exact = new HashSet<int>();
+            var ordered = new int[fields.Length];
+            for (int i = 0; i < fields.Length; i++)
+            {
+                string field = fields[i].Trim(' ');
+                if (!TryCanonicalFocusedSceneNumber(field, out int number) || !exact.Add(number)) return null;
+                ordered[i] = number;
+            }
+            return new(ordered);
+        }
+    }
+
+    private static IReadOnlyList<int>? StoryClipOrdinals(Conversation chat, Storyboard board, StorySceneRange? exportRange,
+        StorySceneOrder? exportOrder, string? revisionId = null)
+    {
+        if (exportOrder is not null)
+        {
+            if (chat.IsIncognito || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+                || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+                || exportRange is not null || revisionId is not null || !exportOrder.Fits(board.Scenes.Count))
+                return null;
+            return exportOrder.Ordinals;
+        }
+        if (exportRange is { } interval && (revisionId != null || !interval.Fits(board.Scenes.Count))) return null;
+        int first = exportRange?.First ?? 1;
+        int last = exportRange?.Last ?? board.Scenes.Count;
+        return Enumerable.Range(first, last - first + 1).ToArray();
+    }
+
     internal const long MaximumStoryClipBytes = 256L * 1024 * 1024;
 
     internal static async Task<StoryClipManifest> BuildClipManifestAsync(Conversation chat, long imageLimit,
         string managedVideoRoot, CancellationToken ct, string? revisionId = null, StorySceneRange? exportRange = null,
-        bool exactLiveHandoff = false)
+        bool exactLiveHandoff = false, StorySceneOrder? exportOrder = null, Func<bool>? ownsOrderedRead = null)
     {
         var board = ReadStoryboard(chat);
         if (board == null || board.Scenes.Count == 0) throw new StoryClipCheckException("empty", 0);
-        if (exportRange is { } interval && (revisionId != null || !interval.Fits(board.Scenes.Count)))
+        if (StoryClipOrdinals(chat, board, exportRange, exportOrder, revisionId) is not { } ordinals)
             throw new StoryClipCheckException("range", 0);
+        void RequireOrderedRead()
+        {
+            if (exportOrder is not null && (!exactLiveHandoff || ownsOrderedRead?.Invoke() != true
+                || !MatchesRenderStoryboard(chat, board))) throw new StoryClipCheckException("selection-changed", 0);
+        }
+        RequireOrderedRead();
         var inputs = new List<SceneClipInput>();
         var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var jobs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
-        int first = exportRange?.First ?? 1;
-        int last = exportRange?.Last ?? board.Scenes.Count;
-        for (int i = first - 1; i < last; i++)
+        foreach (int ordinal in ordinals)
         {
             ct.ThrowIfCancellationRequested();
-            Scene scene = board.Scenes[i];
+            RequireOrderedRead();
+            Scene scene = board.Scenes[ordinal - 1];
             if (revisionId != null && scene.RevisionId != revisionId) continue;
-            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, i + 1,
+            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, ordinal,
                 exactLiveHandoff: exactLiveHandoff);
             if (!IsManagedSource(clip, managedVideoRoot, managedVideoRoot))
-                throw new StoryClipCheckException("path", i + 1);
+                throw new StoryClipCheckException("path", ordinal);
             string expectedExtension = receipt.MediaType == "video/mp4" ? ".mp4" : ".webm";
             if (!string.Equals(Path.GetExtension(clip.LocalPath), expectedExtension, StringComparison.OrdinalIgnoreCase))
-                throw new StoryClipCheckException("format", i + 1);
+                throw new StoryClipCheckException("format", ordinal);
             string path = Path.GetFullPath(clip.LocalPath);
             if (!paths.Add(path) || !jobs.Add(receipt.JobId))
-                throw new StoryClipCheckException("duplicate", i + 1);
+                throw new StoryClipCheckException("duplicate", ordinal);
             if (receipt.SizeBytes < 12 || receipt.SizeBytes > MaximumStoryClipBytes - total)
-                throw new StoryClipCheckException("size", i + 1);
+                throw new StoryClipCheckException("size", ordinal);
             total += receipt.SizeBytes;
             inputs.Add(new SceneClipInput(receipt, path, clip.Id, clip.LocalPath));
         }
@@ -3639,6 +3711,7 @@ internal static class ChatCharacterReferencePolicy
         foreach (SceneClipInput input in inputs)
         {
             ct.ThrowIfCancellationRequested();
+            RequireOrderedRead();
             try
             {
                 await VerifyClipAsync(input, managedVideoRoot, ct).ConfigureAwait(false);
@@ -3649,6 +3722,7 @@ internal static class ChatCharacterReferencePolicy
                 throw new StoryClipCheckException("unreadable", input.Receipt.Order);
             }
         }
+        RequireOrderedRead();
         return new StoryClipManifest(1, "verified-ordered-local-clips", "not-run",
             inputs.ConvertAll(item => item.Receipt).AsReadOnly()) { LocalSelection = inputs.AsReadOnly() };
     }
@@ -3683,17 +3757,15 @@ internal static class ChatCharacterReferencePolicy
     // Recheck the selected records without opening a second time or claiming current-byte proof.
     // The local preflight and Core each independently verify the bytes they actually read.
     internal static bool MatchesStoryExportSelection(Conversation chat, Storyboard before, StoryClipManifest manifest, long imageLimit,
-        StorySceneRange? exportRange = null, bool exactLiveHandoff = false)
+        StorySceneRange? exportRange = null, bool exactLiveHandoff = false, StorySceneOrder? exportOrder = null)
     {
         if (before.Scenes.Count == 0 || !MatchesRenderStoryboard(chat, before)
-            || (exportRange is { } interval && !interval.Fits(before.Scenes.Count))) return false;
-        int first = exportRange?.First ?? 1;
-        int last = exportRange?.Last ?? before.Scenes.Count;
-        int count = last - first + 1;
-        if (manifest.LocalSelection.Count != count || manifest.Clips.Count != count) return false;
-        for (int i = 0; i < count; i++)
+            || exportOrder is not null && !exactLiveHandoff
+            || StoryClipOrdinals(chat, before, exportRange, exportOrder) is not { } ordinals
+            || manifest.LocalSelection.Count != ordinals.Count || manifest.Clips.Count != ordinals.Count) return false;
+        for (int i = 0; i < ordinals.Count; i++)
         {
-            int order = first + i;
+            int order = ordinals[i];
             SceneClipInput expected = manifest.LocalSelection[i];
             try
             {
