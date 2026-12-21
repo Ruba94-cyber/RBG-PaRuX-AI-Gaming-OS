@@ -102,7 +102,7 @@ internal static class GoalResearchBatch
     // This is a conservative suppression rule, not evidence that the excerpts
     // left over are independent. Compare only bounded text already fetched.
     private sealed record ExcerptComparison(string Text, HashSet<string> Sequences,
-        IReadOnlyList<string> NumericObservations)
+        IReadOnlyList<string> NumericObservations, IReadOnlyList<string> NegationContexts)
     {
         private const int WordsPerSequence = 5;
         private const int MinimumDistinctSequences = 24;
@@ -145,7 +145,18 @@ internal static class GoalResearchBatch
             string[] numbers = NumericToken.Matches(comparisonText).Select(match =>
                 match.Value.Replace("−", "-", StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal))
                 .ToArray();
-            return new(comparisonText, sequences, numbers);
+            var negations = new List<string>();
+            for (int i = 0; i < words.Count; i++)
+            {
+                if (words[i] is not ("not" or "never" or "non" or "mai")) continue;
+                int start = Math.Max(0, i - 2);
+                int end = Math.Min(words.Count, i + 3);
+                // Include the marker's relative slot: moving the same word within
+                // the same short span can attach it to a different assertion.
+                negations.Add((i - start).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + ":" + string.Join(" ", words.GetRange(start, end - start)));
+            }
+            return new(comparisonText, sequences, numbers, negations);
         }
 
         internal bool LooksCopiedFrom(ExcerptComparison other)
@@ -153,7 +164,10 @@ internal static class GoalResearchBatch
             if (string.Equals(Text, other.Text, StringComparison.OrdinalIgnoreCase)) return true;
             // Even overwhelming shared prose cannot make contradictory or additional
             // numeric observations redundant. Both exact pages retain their own dates.
-            if (!NumericObservations.SequenceEqual(other.NumericObservations, StringComparer.Ordinal)) return false;
+            if (!NumericObservations.SequenceEqual(other.NumericObservations, StringComparer.Ordinal)
+                || !NegationContexts.SequenceEqual(other.NegationContexts, StringComparer.Ordinal)) return false;
+            // Deliberately only explicit tokens in bounded lexical contexts, not
+            // a claim of contradiction or independent corroboration.
 
             var (shorter, longer) = Sequences.Count <= other.Sequences.Count
                 ? (Sequences, other.Sequences)

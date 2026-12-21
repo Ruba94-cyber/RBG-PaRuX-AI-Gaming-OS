@@ -231,6 +231,61 @@ public sealed class GoalResearchBatchTests
         Assert.Equal(duplicate ? 0 : 1, extractionCalls);
     }
 
+    [Theory]
+    [InlineData("The printed frame met the reviewed acceptance standard.", "The printed frame did not meet the reviewed acceptance standard.", false, false)]
+    [InlineData("The printed frame never held the full weight in testing.", "The printed frame held the full weight in testing.", true, false)]
+    [InlineData("Il telaio ha superato la prova locale.", "Il telaio non ha superato la prova locale.", false, false)]
+    [InlineData("Il telaio non ha mai superato la prova locale.", "Il telaio ha superato la prova locale.", true, false)]
+    [InlineData("The local group did not approve the frame but accepted the mount.", "The local group did approve the frame but did not accept the mount.", false, false)]
+    [InlineData("The printed frame did not meet the reviewed acceptance standard.", "The printed frame did not meet the reviewed acceptance standard!", true, true)]
+    public async Task Fuzzy_reprints_preserve_changed_explicit_negation_and_exact_recent_evidence(
+        string olderClaim, string recentClaim, bool recentFirst, bool duplicate)
+    {
+        string olderExcerpt = Report + " " + olderClaim;
+        string recentExcerpt = "Another publisher presents the findings. " + Report.ToUpperInvariant() + " " + recentClaim;
+        var fetched = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var scope = new GoalResearchScope("report design trends", ["one.example.com", "second.example.com"], 2);
+        int reads = 0;
+        var collected = await GoalResearchBatch.RunAsync(new(scope, true), (phrase, _, _) =>
+            Task.FromResult(new List<WebSearchResult> { new() { Url = $"https://{phrase.Split("site:")[1]}/story" } }),
+            (request, _) =>
+            {
+                reads++;
+                bool recent = (request.ApprovedHost == "one.example.com") == recentFirst;
+                return Task.FromResult(new GoalResearchPage(request.Url, "Fixture", recent ? recentExcerpt : olderExcerpt,
+                    false, fetched, new GoalResearchDeclaredPublication(recent ? "2026-11-26" : "2026-10-01", "date")));
+            }, default);
+        Assert.Equal(2, reads);
+        int calls = 0;
+        int sourceIndex = recentFirst ? 1 : 2;
+        var result = await new GoalResearchDraftPipeline((stage, _, _, prompt, _) =>
+        {
+            calls++;
+            Assert.False(duplicate);
+            if (stage == GoalResearchStage.ExtractEvidence)
+            {
+                using var json = JsonDocument.Parse(prompt);
+                var passages = json.RootElement.GetProperty("passages").EnumerateArray().ToArray();
+                var claim = Assert.Single(passages.Where(row => row.GetProperty("text").GetString() == recentClaim));
+                Assert.Equal(sourceIndex, claim.GetProperty("page").GetInt32());
+                Assert.All(passages, row => Assert.Equal(sourceIndex, row.GetProperty("page").GetInt32()));
+                return Task.FromResult<GoalResearchStageOutput?>(new(
+                    "[" + claim.GetProperty("id").GetInt32() + "]", "evidence.gguf", "fast", false, "text-vulkan"));
+            }
+
+            Assert.Equal(GoalResearchStage.SynthesizeDraft, stage);
+            return Task.FromResult<GoalResearchStageOutput?>(new(
+                """[{"idea":"Review the design with a sample.","uncertainty":"The report does not measure popularity.","evidence":[1]}]""",
+                "draft.gguf", "reasoning", false, "text-vulkan"));
+        }).RunAsync(new GoalResearchDraftRecipe(1, "Local fixture task", 1), collected, fetched.AddMinutes(1), default);
+        Assert.Equal(duplicate ? GoalResearchDraftOutcome.NoEvidence : GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(duplicate ? 0 : 2, calls);
+        Assert.Equal(duplicate ? 1 : 0, collected.DuplicateExcerpts);
+        Assert.Equal(duplicate ? 1 : 2, collected.Pages.Count);
+        if (duplicate) Assert.Equal(olderExcerpt, Assert.Single(collected.Pages).Excerpt);
+        if (!duplicate) Assert.Equal(new GoalResearchDraftQuote(sourceIndex, recentClaim), Assert.Single(result.Draft!.Evidence));
+    }
+
     [Fact]
     public async Task Canonical_comparison_does_not_strip_accents_or_punctuation_from_distinct_sources()
     {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Preserve recent trend evidence that differs by explicit negation
+
+Portable checks passed 122/122 versus 117/122 on the exact prior. Five former NoEvidence cases now retain the admissible recent source through the actual linked batch and draft pipeline with inert collection and stages. Same-polarity duplicate, numeric and recency controls stayed green. No live websites, provider, model or Windows was run.
+
+Integration parent 8c49cb7a.
+
 ## 2026-12-21 — Reuse a verified same-chat still across reviewed storyboard scenes
 
 Portable verification passed 167/167, including ten actual SQLite cases with held valid synthetic PNG and three reopened scenes resolving the original bytes and existing animation input stage. Exact prior passed 145/145 existing cases; wiring 5/5 vs 1/5; six C# sources parsed. Invalid, stale, narrated, duplicate, changed or retired selections refuse without partial application. No native Windows, WinUI, hardware, models or animation execution was run.
