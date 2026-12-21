@@ -48,6 +48,7 @@ if ($PSBoundParameters.ContainsKey('EvidenceInvocationId') -and
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Net.Http
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
+. (Join-Path $repoRoot 'scripts/app-local-vc-runtime-roster.ps1')
 
 # Keep the evidence checks conservative: a retrieved source is not itself a citation,
 # and an answer to a multi-part question must contain every requested fact.
@@ -296,6 +297,30 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
     } finally { $hasher.Dispose() }
 }
 
+function Assert-CorporateAppLocalVcRuntime([IO.Compression.ZipArchive]$Archive, $Manifest,
+    [string]$CpuFolder, [string]$VulkanFolder) {
+    $prefix = 'PaRuX-Corporate-Lite/'
+    $digests = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    # This runs only after every manifest row has been independently matched
+    # to the archive path, exact size and content SHA-256.
+    foreach ($row in $Manifest.files) { $digests.Add($row.path, $row.sha256) }
+    foreach ($name in (Get-PaRuXAppLocalVcRuntimeNames)) {
+        $donorDigest = $null
+        foreach ($folder in @('app', 'app/PaRuX.Server', $CpuFolder, $VulkanFolder)) {
+            $relative = "$folder/$name"
+            $entry = $Archive.GetEntry($prefix + $relative)
+            if ($null -eq $entry -or $entry.Length -le 0 -or -not $digests.ContainsKey($relative)) {
+                throw 'Strict Corporate acceptance requires the full app-local Visual C++ runtime beside each engine.'
+            }
+            $digest = $digests[$relative]
+            if ($null -eq $donorDigest) { $donorDigest = $digest }
+            elseif ($digest -cne $donorDigest) {
+                throw 'Strict Corporate app-local Visual C++ runtime copies disagree.'
+            }
+        }
+    }
+}
+
 function Assert-CorporateOfflineStartupInventory([IO.Compression.ZipArchive]$Archive, $Manifest) {
     foreach ($flag in @('modelIncluded', 'embeddingIncluded', 'rerankerIncluded')) {
         if ($Manifest.$flag -isnot [bool] -or -not $Manifest.$flag) {
@@ -312,12 +337,26 @@ function Assert-CorporateOfflineStartupInventory([IO.Compression.ZipArchive]$Arc
             throw 'Strict Corporate acceptance lacks a nonempty settings or retrieval startup file.'
         }
     }
-    $cpu = @($Archive.Entries | Where-Object {
-        $_.FullName -cmatch '^PaRuX-Corporate-Lite/PaRuXData/LocalAI/runtime/llama\.cpp-[^/]+-cpu/llama-server\.exe$'
-    } | Select-Object -First 2)
-    if ($cpu.Count -ne 1 -or $cpu[0].Length -lt 4096) {
-        throw 'Strict Corporate acceptance requires one bundled CPU runtime executable.'
+    $runtimeRoot = $prefix + 'PaRuXData/LocalAI/runtime/'
+    $cpuPattern = '^PaRuX-Corporate-Lite/PaRuXData/LocalAI/runtime/llama\.cpp-[^/]+-cpu/llama-server\.exe$'
+    $vulkanPattern = '^PaRuX-Corporate-Lite/PaRuXData/LocalAI/runtime/llama\.cpp-[^/]+-vulkan/llama-server\.exe$'
+    $cpu = @($Archive.Entries | Where-Object { $_.FullName -imatch $cpuPattern } | Select-Object -First 2)
+    if ($cpu.Count -ne 1 -or $cpu[0].FullName -cnotmatch $cpuPattern -or $cpu[0].Length -lt 4096) {
+        throw 'Strict Corporate acceptance requires one canonical bundled CPU runtime executable.'
     }
+    $vulkan = @($Archive.Entries | Where-Object { $_.FullName -imatch $vulkanPattern } | Select-Object -First 2)
+    if ($vulkan.Count -ne 1 -or $vulkan[0].FullName -cnotmatch $vulkanPattern -or $vulkan[0].Length -lt 4096 -or
+        $Manifest.vulkanRuntimeIncluded -isnot [bool] -or -not $Manifest.vulkanRuntimeIncluded -or
+        $Manifest.vulkanRuntimeTag -isnot [string] -or $Manifest.vulkanRuntimeTag -cnotmatch '\Ab[0-9]{1,12}\z' -or
+        $Manifest.vulkanRuntimeFolder -isnot [string] -or
+        $Manifest.vulkanRuntimeFolder -cne "llama.cpp-$($Manifest.vulkanRuntimeTag)-vulkan" -or
+        $vulkan[0].FullName -cne "$runtimeRoot$($Manifest.vulkanRuntimeFolder)/llama-server.exe") {
+        throw 'Strict Corporate acceptance requires one canonical declared Vulkan runtime executable.'
+    }
+    $launcherLeaf = '/llama-server.exe'
+    $cpuFolder = $cpu[0].FullName.Substring($prefix.Length, $cpu[0].FullName.Length - $prefix.Length - $launcherLeaf.Length)
+    $vulkanFolder = $vulkan[0].FullName.Substring($prefix.Length, $vulkan[0].FullName.Length - $prefix.Length - $launcherLeaf.Length)
+    Assert-CorporateAppLocalVcRuntime $Archive $Manifest $cpuFolder $vulkanFolder
 
     # The release producer writes a bounded UTF-8 marker. Resolve exactly
     # one existing top-level package member, never a fallback model or a path.

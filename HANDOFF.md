@@ -1,3 +1,9 @@
+## 2026-12-21 — Check the app-local runtime roster before Corporate clean-machine acceptance
+
+The strict fresh archive check now validates the same seven app-local CRT files that the existing producer stages beside Desktop, Core, bundled CPU and canonical Vulkan runtimes. Required canonical members must have nonempty matched content and the same per-name digest. Identity-only historical checks remain unchanged. Replayed 93 actual PowerShell and inert ZIP cases and 25 producer guards with no real runtime load. Native clean Windows first boot, dependency ABI, signatures and release: NOT RUN.
+
+Integration parent 1f9d04e2.
+
 ## 2026-12-21 — Animate one exact numbered reference without repinning the character
 
 A localized ordinary Chat command can use one explicitly numbered image in the exact existing same-chat pin set for one video attempt. A bounded current receipt ties its chosen ordinal, pin set witness, source, prompt and exact request and reply to the existing scoped guarded history transition; ordinary active-reference behavior remains unchanged. Retry and result cannot silently change the original reference or adopt a competing job. Replayed 82 actual linked policy, selected-handoff callbacks, synthetic PNG and SQLite start, acceptance, result and retry cases. Native Windows, real restart, production renderer, WinUI and GPU: NOT RUN.

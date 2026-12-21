@@ -21,7 +21,11 @@ This works in PowerShell on a workstation without the target runtime. It
 requires the explicit local archive and refuses linked/deferred inputs and any
 runtime, report, or work-directory options. It hashes the held ZIP, matches
 the embedded commit, verifies all declared member sizes and hashes, and
-checks the required offline startup bundle. It rejects known machine-local
+checks the required offline startup bundle. That includes all seven app-local
+Visual C++ runtime DLLs beside the desktop App, Core, bundled CPU engine and
+the single declared Vulkan engine. The copies of each name must have the same
+verified bytes. This detects a missing or diverging packaged copy before a
+clean PC test without attesting signatures, loader behavior or the host. It rejects known machine-local
 state by member name (including browser/Core bootstrap state, local account
 anchors, vault files, and their sidecars). The producer checks the same names
 before preparing the candidate's file hashes. This is not a content audit for

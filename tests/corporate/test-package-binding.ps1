@@ -2,11 +2,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repoRoot 'scripts/corporate-package-member-policy.ps1')
+. (Join-Path $repoRoot 'scripts/app-local-vc-runtime-roster.ps1')
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate runner does not parse: $errors" }
-foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInventory', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
+foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInventory', 'Assert-CorporateAppLocalVcRuntime', 'Read-CorporateBoundManifest', 'Expand-CorporateHeldPackage', 'New-CorporateRunSummary')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -300,20 +301,37 @@ try {
     $checked++
 } finally { $ordinary.Dispose() }
 
-$strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu)
+$vulkanTag = 'b10549'
+$vulkanName = "llama.cpp-$vulkanTag-vulkan"
+$vulkanRoot = "PaRuXData/LocalAI/runtime/$vulkanName"
+$vulkanExe = "$vulkanRoot/llama-server.exe"
+$dllNames = @(Get-PaRuXAppLocalVcRuntimeNames)
+$testRoster = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll',
+    'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll')
+if ($dllNames.Count -ne 7 -or ($dllNames -join '/') -cne ($testRoster -join '/')) {
+    throw 'The packaged app-local CRT roster must be checked exactly, not by filename wildcard.'
+}
+$checked++
+$crtFolders = @('app', 'app/PaRuX.Server', $cpu.Substring(0, $cpu.LastIndexOf('/')), $vulkanRoot)
+$crtPaths = @(foreach ($folder in $crtFolders) { foreach ($dll in $dllNames) { "$folder/$dll" } })
+$strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu, $vulkanExe) + $crtPaths
 $defects = @()
 $inspectionZip = $null
 $invalidInspectionZip = $null
 $machineStateInspectionZip = $null
+$missingRuntimeInspectionZip = $null
 foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker',
     'missing-cpu', 'short-cpu', 'multiple-cpu', 'missing-marker', 'invalid-utf8-marker',
-    'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag')) {
+    'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag',
+    'missing-app-crt', 'missing-core-crt', 'missing-cpu-crt', 'missing-vulkan-crt', 'empty-crt', 'wrong-copy-crt',
+    'case-aliased-crt', 'missing-vulkan', 'ambiguous-vulkan', 'wrong-declared-vulkan-root', 'nonstring-vulkan-root')) {
     $paths = $strictPaths
     $utf8 = [Text.UTF8Encoding]::new($true)
     $payloads = @{
         $marker = [byte[]]($utf8.GetPreamble() + $utf8.GetBytes("synthetic.gguf`r`n"))
         $gguf = $ggufPayload
         $cpu = [byte[]]::new(4096)
+        $vulkanExe = [byte[]]::new(4096)
     }
     switch ($case) {
         'missing-settings' { $paths = @($paths | Where-Object { $_ -cne $retrieval[0] }) }
@@ -329,11 +347,35 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
         'case-aliased-pinned-member' { $payloads[$marker] = $utf8.GetBytes('SYNTHETIC.gguf') }
         'short-model' { $payloads[$gguf] = [Text.Encoding]::ASCII.GetBytes('GGUF') }
         'wrong-gguf-header' { $payloads[$gguf] = [byte[]]::new(65536) }
+        'missing-app-crt' { $paths = @($paths | Where-Object { $_ -cne "app/$($dllNames[0])" }) }
+        'missing-core-crt' { $paths = @($paths | Where-Object { $_ -cne "app/PaRuX.Server/$($dllNames[1])" }) }
+        'missing-cpu-crt' { $paths = @($paths | Where-Object { $_ -cne "$($crtFolders[2])/$($dllNames[2])" }) }
+        'missing-vulkan-crt' { $paths = @($paths | Where-Object { $_ -cne "$vulkanRoot/$($dllNames[3])" }) }
+        'empty-crt' { $payloads["app/$($dllNames[4])"] = [byte[]]::new(0) }
+        'wrong-copy-crt' { $payloads["$vulkanRoot/$($dllNames[5])"] = [byte[]]@(2) }
+        'case-aliased-crt' {
+            $paths = @($paths | ForEach-Object {
+                if ($_ -ceq "app/PaRuX.Server/$($dllNames[6])") { "app/PaRuX.Server/$($dllNames[6].ToUpperInvariant())" } else { $_ }
+            })
+        }
+        'missing-vulkan' { $paths = @($paths | Where-Object { $_ -cne $vulkanExe }) }
+        'ambiguous-vulkan' {
+            $other = 'PaRuXData/LocalAI/runtime/llama.cpp-b12345-VULKAN/llama-server.exe'
+            $paths += $other
+            $payloads[$other] = [byte[]]::new(4096)
+        }
     }
     $metadata = New-InertManifest $source $paths
     $metadata.modelIncluded = $true
     $metadata.embeddingIncluded = $true
     $metadata.rerankerIncluded = if ($case -ceq 'string-flag') { 'true' } else { $true }
+    $metadata.vulkanRuntimeIncluded = $true
+    $metadata.vulkanRuntimeTag = $vulkanTag
+    $metadata.vulkanRuntimeFolder = switch ($case) {
+        'wrong-declared-vulkan-root' { 'llama.cpp-b123-vulkan' }
+        'nonstring-vulkan-root' { ,@($vulkanName) }
+        default { $vulkanName }
+    }
     foreach ($row in $metadata.files) {
         if (-not $payloads.ContainsKey($row.path)) { continue }
         $bytes = $payloads[$row.path]
@@ -348,6 +390,9 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
             $reserved = 'docs/corporate-human-accounts.db-journal'
             $withState = New-InertManifest $source ($paths + @($reserved))
             $withState.modelIncluded = $withState.embeddingIncluded = $withState.rerankerIncluded = $true
+            $withState.vulkanRuntimeIncluded = $true
+            $withState.vulkanRuntimeTag = $vulkanTag
+            $withState.vulkanRuntimeFolder = $vulkanName
             foreach ($row in $withState.files) {
                 if (-not $payloads.ContainsKey($row.path)) { continue }
                 $row.size = $payloads[$row.path].Length
@@ -357,6 +402,7 @@ foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker
             try { $machineStateInspectionZip = $withStateArchive.ToArray() } finally { $withStateArchive.Dispose() }
         }
         elseif ($case -ceq 'wrong-gguf-header') { $invalidInspectionZip = $zip.ToArray() }
+        elseif ($case -ceq 'missing-vulkan-crt') { $missingRuntimeInspectionZip = $zip.ToArray() }
         $diagnostic = @{}
         $null = Read-CorporateBoundManifest $zip $sha $source $diagnostic
         if ($diagnostic.bindingStatus -cne 'PASS') { throw 'Identity-only verification was changed.' }
@@ -384,13 +430,16 @@ try {
     $package = Join-Path $inspectionRoot.FullName 'private fixture.zip'
     $invalid = Join-Path $inspectionRoot.FullName 'invalid startup.zip'
     $machineState = Join-Path $inspectionRoot.FullName 'private machine state.zip'
+    $incompleteRuntime = Join-Path $inspectionRoot.FullName 'private incomplete runtime.zip'
     $noResults = Join-Path $inspectionRoot.FullName 'must-not-write'
     [IO.File]::WriteAllBytes($package, $inspectionZip)
     [IO.File]::WriteAllBytes($invalid, $invalidInspectionZip)
     [IO.File]::WriteAllBytes($machineState, $machineStateInspectionZip)
+    [IO.File]::WriteAllBytes($incompleteRuntime, $missingRuntimeInspectionZip)
     $digest = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
     $badDigest = (Get-FileHash -LiteralPath $invalid -Algorithm SHA256).Hash.ToLowerInvariant()
     $machineStateDigest = (Get-FileHash -LiteralPath $machineState -Algorithm SHA256).Hash.ToLowerInvariant()
+    $incompleteRuntimeDigest = (Get-FileHash -LiteralPath $incompleteRuntime -Algorithm SHA256).Hash.ToLowerInvariant()
     $runner = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
     $shell = (Get-Process -Id $PID).Path
     function Assert-Inspection([int]$Exit, [string]$Status, [string]$Label, [string[]]$Arguments) {
@@ -399,7 +448,7 @@ try {
         $result = ConvertFrom-Json -InputObject $raw
         if ($result.archiveValidation -cne $Status -or $result.nativeAcceptance -cne 'NOT RUN' -or
             $result.signing -cne 'NOT RUN' -or $result.releaseReadiness -cne 'NOT EVALUATED' -or
-            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write|private machine state|corporate-human-accounts') {
+            $raw -match 'private fixture|invalid startup|synthetic.gguf|parux-corporate-inspection-fixture|must-not-write|private machine state|corporate-human-accounts|private incomplete runtime|msvcp140') {
             throw "Archive inspection reported incorrect or non-redacted evidence for $Label."
         }
         if ($Status -ceq 'PASS' -and ($result.sha256 -cne $digest -or $result.expectedSourceCommit -cne $source -or
@@ -412,6 +461,7 @@ try {
     Assert-Inspection 1 'FAIL' 'different declared source' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $otherSource)
     Assert-Inspection 1 'FAIL' 'bound archive missing valid strict startup' @('-ZipPath', $invalid, '-ExpectedZipSha256', $badDigest, '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'FAIL' 'bound held archive with named machine state' @('-ZipPath', $machineState, '-ExpectedZipSha256', $machineStateDigest, '-ExpectedSourceCommit', $source)
+    Assert-Inspection 1 'FAIL' 'digest-bound ZIP with incomplete app-local CRT' @('-ZipPath', $incompleteRuntime, '-ExpectedZipSha256', $incompleteRuntimeDigest, '-ExpectedSourceCommit', $source)
     Assert-Inspection 1 'BLOCKED' 'missing exact inputs' @('-ZipPath', $package)
     Assert-Inspection 1 'BLOCKED' 'mixed report path' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-ResultsDir', $noResults)
     Assert-Inspection 1 'BLOCKED' 'mixed runtime option' @('-ZipPath', $package, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source, '-EnforceAcceptance')
@@ -424,7 +474,7 @@ try {
             Assert-Inspection 1 'BLOCKED' 'symbolic alias' @('-ZipPath', $link, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
         } finally { [IO.File]::Delete($link) }
     }
-    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 3 -or (Test-Path -LiteralPath $noResults)) {
+    if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 4 -or (Test-Path -LiteralPath $noResults)) {
         throw 'Archive inspection wrote an unexpected file or directory.'
     }
     $checked++

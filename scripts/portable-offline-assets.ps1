@@ -4,6 +4,7 @@
  Native dependencies are shipped INSIDE the package, never installed on the target.
 #>
 . (Join-Path $PSScriptRoot "llama-cpu-pin.ps1")
+. (Join-Path $PSScriptRoot "app-local-vc-runtime-roster.ps1")
 $ProgressPreference = "SilentlyContinue"   # see build-corporate-lite.ps1: the 5.1 progress bar makes large downloads ~10x slower
 
 function Assert-PaRuXPinnedAsset {
@@ -64,8 +65,7 @@ function Test-PaRuXNativeX64Dll {
 # Visual Studio Redist folder. Every copied file must carry a valid Microsoft signature.
 function Copy-PaRuXVcRuntime {
     param([string[]]$Destinations)
-    $names = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
-               "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll")
+    $names = @(Get-PaRuXAppLocalVcRuntimeNames)
     $candidates = @()
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
         if ([string]::IsNullOrWhiteSpace($root)) { continue }
