@@ -74,3 +74,76 @@ internal sealed class GamingShutdownRetry
         LastVramUsedChangeMib = null;
     }
 }
+
+/// <summary>In-process custody for the existing persisted Gaming marker. Native stop runs outside the
+/// marker gate so a successor GameStart closes AI immediately; old GameStop cannot clear its marker.</summary>
+internal sealed class GamingMarkerTransition
+{
+    internal enum ReleaseResult { Released, StopUnconfirmed, MarkerChanged, MarkerUnconfirmed }
+
+    private readonly object _gate = new();
+    private object _generation = new();
+    internal readonly record struct MarkerStamp(long Bytes, DateTime CreatedUtc, DateTime ModifiedUtc);
+
+    internal bool Enter(Action writeMarker, Func<bool> stop, CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            _generation = new object();
+            writeMarker();
+        }
+        // Keep the existing hard-off process cleanup after publishing the marker.
+        return stop();
+    }
+
+    internal ReleaseResult TryLeave(string path, Func<bool> stop, CancellationToken ct) =>
+        TryLeave(() => Observe(path), () => File.Delete(path), stop, ct);
+
+    internal ReleaseResult TryLeave(Func<MarkerStamp?> observe, Action remove, Func<bool> stop, CancellationToken ct)
+    {
+        object generation;
+        MarkerStamp? held;
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            generation = _generation;
+            try { held = observe(); }
+            catch (Exception ex) when (IsObservationFailure(ex)) { return ReleaseResult.MarkerUnconfirmed; }
+        }
+
+        // The guard may sample the marker while cleanup runs. Do not remove
+        // it, claim success, or reopen a workload until both stops confirm.
+        if (!stop()) return ReleaseResult.StopUnconfirmed;
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(generation, _generation)) return ReleaseResult.MarkerChanged;
+            try
+            {
+                if (observe() != held) return ReleaseResult.MarkerChanged;
+                if (held is not null) remove();
+                return observe() is null ? ReleaseResult.Released : ReleaseResult.MarkerUnconfirmed;
+            }
+            catch (Exception ex) when (IsObservationFailure(ex)) { return ReleaseResult.MarkerUnconfirmed; }
+        }
+    }
+
+    private static MarkerStamp? Observe(string path)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            throw new IOException("The Gaming marker is not an ordinary file.");
+        // This supplements the in-process generation. It is not a native
+        // held-handle guarantee against an unrelated writer of the same path.
+        var info = new FileInfo(path);
+        return new MarkerStamp(info.Length, info.CreationTimeUtc, info.LastWriteTimeUtc);
+    }
+
+    private static bool IsObservationFailure(Exception error) =>
+        error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+}

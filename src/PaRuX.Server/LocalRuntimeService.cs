@@ -139,7 +139,7 @@ public sealed class LocalRuntimeService
     /// may start again. The workload orchestrator's Return to AI never did this, so after one use
     /// of Settings > Enter Gaming every AI request stayed refused, even across restarts.
     /// </summary>
-    /// <returns>False when the marker was lifted but a local AI process did not stop; the result is never discarded.</returns>
+    /// <returns>False when shutdown or release of the existing marker could not be confirmed.</returns>
     public async Task<bool> EndGamingAsync(CancellationToken cancellationToken)
     {
         var result = await _process.RunActionAsync("GameStop", cancellationToken).ConfigureAwait(false);

@@ -45,7 +45,7 @@ public sealed class GamingRestoreConfirmationTests
             {
                 EndGamingForTests = _ =>
                 {
-                    // GameStop removes the marker even when child shutdown is not confirmed.
+                    // Simulate an earlier marker removal without child shutdown confirmation.
                     File.Delete(marker);
                     return Task.FromResult(++endAttempts > 1);
                 }

@@ -1008,13 +1008,13 @@ public sealed class WorkloadOrchestrator : BackgroundService
         if (!_jobs.CanReopenAfterGaming)
             throw new InvalidOperationException(mediaStillDraining);
 
-        // GameStop removes the hard-off marker inside EndGamingAsync, before
-        // SetGamingState below. A Playnite veto must precede that first operation.
+        // GameStop may release the hard-off marker after child exit is confirmed,
+        // before SetGamingState below. A Playnite veto must precede that operation.
         if (confirmIdle?.Invoke() == false) return false;
         bool stopped = await (EndGamingForTests?.Invoke(ct) ?? _runtime.EndGamingAsync(ct)).ConfigureAwait(false);
         if (!stopped)
             throw new InvalidOperationException(
-                "A PaRuX AI process did not confirm it stopped. Retry Return to AI before resuming paused work.");
+                "A PaRuX AI process did not confirm it stopped, or the Gaming hard-off marker could not be released. Retry Return to AI before resuming paused work.");
         if (!_jobs.TryReopenAfterGaming())
             throw new InvalidOperationException(mediaStillDraining);
         CancellationToken desktopEpoch = _runtime.SetGamingStateAndCaptureEpoch(false);

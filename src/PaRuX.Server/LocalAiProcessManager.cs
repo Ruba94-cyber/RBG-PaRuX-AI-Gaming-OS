@@ -545,6 +545,7 @@ public sealed class LocalAiProcessManager
         catch { }
     }
 
+    private static readonly GamingMarkerTransition GamingMarker = new();
     public bool GamingActive => File.Exists(LocalAiPaths.GameMarkerFile);
     public string GetMode() => ReadTrimmedUpper(LocalAiPaths.ModeFile, "AUTO", "ON", "OFF", "AUTO");
     public void SetMode(string value) => WriteState(LocalAiPaths.ModeFile, value.ToUpperInvariant());
@@ -3906,22 +3907,25 @@ public sealed class LocalAiProcessManager
                     ? new RuntimeResult(true, "Stopped.")
                     : new RuntimeResult(false, "A local AI process did not stop and is still running.");
             case "GameStart":
-                RememberTextForGaming();
-                Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!);
-                File.WriteAllText(LocalAiPaths.GameMarkerFile, JsonSerializer.Serialize(new { started = DateTime.UtcNow, source = "Playnite" }));
-                // The marker is written first so nothing can restart AI while this runs, but the
-                // result must reflect what actually happened: Gaming Mode is a hard-off, and
-                // reporting success while a llama-server survived (still holding VRAM the game
-                // needs) is exactly the fake success this codebase forbids.
-                return StopAll()
+                return GamingMarker.Enter(() =>
+                {
+                    RememberTextForGaming();
+                    Directory.CreateDirectory(Path.GetDirectoryName(LocalAiPaths.GameMarkerFile)!);
+                    File.WriteAllText(LocalAiPaths.GameMarkerFile, JsonSerializer.Serialize(new { started = DateTime.UtcNow, source = "Playnite" }));
+                }, StopAll, ct)
                     ? new RuntimeResult(true, "Game mode on.")
                     : new RuntimeResult(false,
                         "Game mode is on and no new AI work can start, but a local AI process did not stop and is still holding resources.");
             case "GameStop":
-                TryDelete(LocalAiPaths.GameMarkerFile);
-                return StopAll()
-                    ? new RuntimeResult(true, "Game mode off.")
-                    : new RuntimeResult(false, "Game mode is off, but a local AI process did not stop.");
+                return GamingMarker.TryLeave(LocalAiPaths.GameMarkerFile, StopAll, ct) switch
+                {
+                    GamingMarkerTransition.ReleaseResult.Released => new RuntimeResult(true, "Game mode off."),
+                    GamingMarkerTransition.ReleaseResult.StopUnconfirmed => new RuntimeResult(false,
+                        "A local AI process did not confirm exit. The Gaming hard-off marker was not cleared."),
+                    GamingMarkerTransition.ReleaseResult.MarkerChanged => new RuntimeResult(false,
+                        "The Gaming state changed while children stopped. The current hard-off marker was not cleared."),
+                    _ => new RuntimeResult(false, "Could not confirm Gaming marker release. Retry Return to AI.")
+                };
             default: return new RuntimeResult(false, "Unsupported runtime action.");
         }
     }

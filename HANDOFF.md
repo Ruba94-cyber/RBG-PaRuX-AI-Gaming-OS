@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the Gaming marker until the existing process closure is confirmed
+
+The currently owned Gaming hard-off marker remains through the existing targeted StopAll attempt and is only released after confirmed stop and matching point-in-time marker evidence. A new in-process entry can retire a late leave; an unavailable marker does not pretend success. It does not establish a held native cross-process guarantee or change stop targets. Replayed eleven linked lifecycle fixtures and two extracted actual GameStart and GameStop switch cases with inert process operations. Native Windows, real process control, Playnite and hardware: NOT RUN.
+
+Integration parent f6338283.
+
 ## 2026-12-21 — Separate landed-file verification from resuming a download
 
 The existing Downloads action now sends explicit verify-only intent on the same attested Core for the exact paused fully-landed whole-set job and monotonic verification attempt. The current lock and plan admission must confirm that intent before dispatch; old Core or an unconfirmed reply cannot resume generic download. Local queued, checking, paused and observed verification statuses are separate from transfer bytes or speed. Replayed 75 actual linked Core and App cases (40 exact inherited) with disposable bytes and inert UI/transport. Native Windows, real socket, publisher/download and full-size file timing: NOT RUN.
