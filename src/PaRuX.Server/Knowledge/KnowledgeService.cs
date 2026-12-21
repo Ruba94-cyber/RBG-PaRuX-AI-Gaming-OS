@@ -525,6 +525,7 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     private readonly object _reembedGate = new();
     private CancellationTokenSource? _reembedCts;
+    private Guid _reembedRevision;
     private Task? _reembedTask;
     private volatile KnowledgeReembedStatus _reembed = new("idle", 0, 0, 0, 0, 0, null, false, DateTime.UtcNow);
 
@@ -557,6 +558,7 @@ public sealed partial class KnowledgeJobService : IDisposable
             Index.UpdateOptions(BuildOptions());
             var cts = new CancellationTokenSource();
             _reembedCts = cts;
+            _reembedRevision = Guid.NewGuid();
             _reembedAutomatic = automatic;
             _reembed = new KnowledgeReembedStatus("running", 0, 0, 0, 0, 0, null, false, DateTime.UtcNow, automatic);
             void Publish(KnowledgeReembedStatus status)
@@ -634,11 +636,25 @@ public sealed partial class KnowledgeJobService : IDisposable
     public bool TryBeginBenchmark() => Interlocked.CompareExchange(ref _benchmarkRunning, 1, 0) == 0;
     public void EndBenchmark() => Interlocked.Exchange(ref _benchmarkRunning, 0);
 
-    public bool CancelReembed()
+    internal KnowledgeReembedStatus ObserveReviewedReembed()
     {
         lock (_reembedGate)
         {
-            if (_reembedTask is not { IsCompleted: false } || _reembedCts is not { } cts || _reembed.State != "running") return false;
+            return !_disposed && _reembedTask is { IsCompleted: false } && _reembedCts is { IsCancellationRequested: false }
+                && _reembed.State == "running" && _reembedRevision != Guid.Empty
+                ? _reembed with { ControlRevision = _reembedRevision } : _reembed;
+        }
+    }
+
+    public bool CancelReembed() => CancelReembedCore(null);
+    internal bool CancelReviewedReembed(Guid revision) => revision != Guid.Empty && CancelReembedCore(revision);
+
+    private bool CancelReembedCore(Guid? revision)
+    {
+        lock (_reembedGate)
+        {
+            if (_reembedTask is not { IsCompleted: false } || _reembedCts is not { } cts || _reembed.State != "running"
+                || (revision.HasValue && (_disposed || cts.IsCancellationRequested || revision != _reembedRevision))) return false;
             if (_reembedAutomatic) NoteAutoRecoveryCancelledByPerson();   // a person's Cancel is respected: no automatic restart
             cts.Cancel();
             return true;
@@ -849,7 +865,11 @@ internal static class KnowledgeSourceRemovalResponses
 }
 
 public sealed record KnowledgeReembedStatus(string State, int Processed, int Updated, int Failed, int Total, int Remaining, string? Error,
-    bool RecoveredFromCorruption, DateTime UpdatedUtc, bool Automatic = false);
+    bool RecoveredFromCorruption, DateTime UpdatedUtc, bool Automatic = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ControlRevision { get; init; }
+}
 
 public sealed class KnowledgeRetrievalUpdate
 {
@@ -875,7 +895,7 @@ public sealed class KnowledgeSettingsUpdate
 
 public static class KnowledgeEndpoints
 {
-    private static object DescribePlan(KnowledgeJobService svc, string? workspace)
+    private static object DescribePlan(KnowledgeJobService svc, string? workspace, bool reviewReembed = false)
     {
         KnowledgeSettings s = svc.Settings.Get();
         KnowledgeEffectiveSearch effective = svc.ResolveSearch(workspace);
@@ -888,11 +908,29 @@ public static class KnowledgeEndpoints
             embedders = svc.Embedders.Options(s.EmbedderId),
             rerankerInstalled = svc.Reranker is { IsAvailable: true },
             embedding = new { state.EmbedderAvailable, state.TotalChunks, state.Current, state.Stale, state.Missing, needsReembed = state.NeedsReembed },
-            reembed = svc.ReembedStatus,
+            reembed = reviewReembed ? svc.ObserveReviewedReembed() : svc.ReembedStatus,
             ann = svc.Index.AnnStatus(svc.EnabledSourceIds()),
             recovery = svc.RecoveryStatus,
             offlineBlocked = OfflinePolicy.IsBlocked(svc.Settings)
         };
+    }
+
+    internal static void MapReviewedReembedRoutes(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/v1/knowledge/retrieval/plan",
+            (string? workspace, bool? reviewReembed, KnowledgeJobService svc, HttpContext http) =>
+            {
+                bool reviewed = reviewReembed == true && DesktopOwnerRouteExtensions.IsDesktopOwner(http);
+                if (reviewed) http.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(DescribePlan(svc, workspace, reviewed));
+            });
+        app.MapPost("/api/v1/knowledge/reembed/cancel-reviewed",
+            (Guid revision, KnowledgeJobService svc, HttpContext http) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return svc.CancelReviewedReembed(revision)
+                    ? Results.NoContent() : Results.Conflict(new { error = "That re-embedding run changed or ended." });
+            }).RequireDesktopOwner();
     }
 
     public static void MapKnowledgeEndpoints(this WebApplication app)
@@ -1039,7 +1077,7 @@ public static class KnowledgeEndpoints
             Results.Ok(KnowledgeRetrieval.Describe(svc.Settings.Get().SearchMethod, svc.Embedder,
                 svc.Reranker is { IsAvailable: true }, OfflinePolicy.IsBlocked(svc.Settings))));
         // Embedder picker + per-workspace retrieval mode + embedding state, in one truthful read.
-        app.MapGet("/api/v1/knowledge/retrieval/plan", (string? workspace, KnowledgeJobService svc) => Results.Ok(DescribePlan(svc, workspace)));
+        MapReviewedReembedRoutes(app);
         app.MapPut("/api/v1/knowledge/retrieval", (KnowledgeRetrievalUpdate update, KnowledgeJobService svc) =>
         {
             if (svc.ReembedRunning) return Results.Json(new { error = "A re-embed is running; cancel it or wait before changing the search model.", code = "reembed_running" }, statusCode: 409);

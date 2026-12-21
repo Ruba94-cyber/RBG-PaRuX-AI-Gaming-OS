@@ -40,6 +40,16 @@ internal static class ReviewedRunControlTransport
         return new(registration.GetString(), stamp.GetString());
     }
 
+    internal static Guid? ReadReembedRevision(JsonElement response)
+    {
+        if (!Unique(response, "reembed", out var job) || !Unique(job, "state", out var state)
+            || state.ValueKind != JsonValueKind.String || state.GetString() != "running"
+            || !Unique(job, "controlRevision", out var revision) || revision.ValueKind != JsonValueKind.String
+            || revision.GetString() is not { Length: 36 } token || !Guid.TryParseExact(token, "D", out Guid parsed)
+            || parsed == Guid.Empty || parsed.ToString("D") != token) return null;
+        return parsed;
+    }
+
     private static bool Unique(JsonElement owner, string name, out JsonElement value)
     {
         value = default;

@@ -8,6 +8,8 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
+    internal sealed record ReviewedReembedCancellation(WorkflowQueueIdentity Core, Guid Revision);
+
     public sealed record KnowledgeHitView(string FileName, string FilePath, string Citation, string Text, string Match,
         int? Page = null, string? Sheet = null, string? CellRange = null, int? Slide = null, string? Heading = null,
         bool IsPreviousIndexedVersion = false, string? ReturnedDocumentGroup = null, string? IndexedPositionSha256 = null);
@@ -39,7 +41,10 @@ namespace PaRuX.Services
     public sealed record KnowledgeRetrievalPlanView(string Workspace, string RequestedMode, string EffectiveMode, string? DegradedReason,
         IReadOnlyList<KnowledgeEmbedderView> Embedders, bool RerankerInstalled, int TotalChunks, int CurrentVectors, int StaleVectors, int MissingVectors,
         bool NeedsReembed, string ReembedState, int ReembedProcessed, int ReembedTotal, int ReembedRemaining,
-        string RecoveryState = "idle", int RecoveryMissing = 0, string? RecoveryReason = null, bool ReembedAutomatic = false);
+        string RecoveryState = "idle", int RecoveryMissing = 0, string? RecoveryReason = null, bool ReembedAutomatic = false)
+    {
+        internal ReviewedReembedCancellation? CancelReview { get; init; }
+    }
 
     public sealed record KnowledgeAnnView(bool Active, int Vectors, int TopK, double? RecallAtK, double? Speedup, string Reason,
         string Strategy = "exact", int Partitions = 0);
@@ -113,7 +118,7 @@ namespace PaRuX.Services
         private static async Task<JsonElement> ReadReviewedSearchAsync(WorkflowQueueIdentity core, HttpMethod method,
             string path, object? body, bool enabledSourcesSearch, CancellationToken ct,
             JsonValueKind resultKind = JsonValueKind.Array, System.Net.HttpStatusCode? exactStatus = null,
-            int maximumResponseBytes = 8 * 1024 * 1024, bool requireNoStore = false)
+            int maximumResponseBytes = 8 * 1024 * 1024, bool requireNoStore = false, Action<bool>? observeCachePolicy = null)
         {
             ct.ThrowIfCancellationRequested();
             var peer = new PaRuX.Server.ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
@@ -138,6 +143,7 @@ namespace PaRuX.Services
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != core || document.RootElement.ValueKind != resultKind)
                 throw new LocalAiException("The reviewed local Core changed or returned an invalid result.");
+            observeCachePolicy?.Invoke(response.Headers.CacheControl?.NoStore == true);
             return document.RootElement.Clone();
         }
 
@@ -370,6 +376,37 @@ namespace PaRuX.Services
 
         public async Task<KnowledgeRetrievalPlanView> GetRetrievalPlanAsync(string? workspace, CancellationToken ct) =>
             ParsePlan(await SendAsync(HttpMethod.Get, "/api/v1/knowledge/retrieval/plan" + (string.IsNullOrEmpty(workspace) ? string.Empty : "?workspace=" + Uri.EscapeDataString(workspace)), ct).ConfigureAwait(false));
+
+        internal async Task<KnowledgeRetrievalPlanView> GetReviewedRetrievalPlanAsync(WorkflowQueueIdentity core,
+            string? workspace, CancellationToken ct)
+        {
+            bool noStore = false;
+            string path = "/api/v1/knowledge/retrieval/plan?reviewReembed=true"
+                + (string.IsNullOrEmpty(workspace) ? string.Empty : "&workspace=" + Uri.EscapeDataString(workspace));
+            JsonElement value = await ReadReviewedSearchAsync(core, HttpMethod.Get, path, null, false, ct,
+                JsonValueKind.Object, System.Net.HttpStatusCode.OK, maximumResponseBytes: 1024 * 1024,
+                observeCachePolicy: observed => noStore = observed).ConfigureAwait(false);
+            KnowledgeRetrievalPlanView plan = ParsePlan(value);
+            Guid? revision = noStore && plan.ReembedState == "running" ? ReviewedRunControlTransport.ReadReembedRevision(value) : null;
+            return revision is Guid exact ? plan with { CancelReview = new(core, exact) } : plan;
+        }
+
+        internal async Task CancelReviewedReembedAsync(ReviewedReembedCancellation review, CancellationToken ct)
+        {
+            if (review.Revision == Guid.Empty) throw new LocalAiException("The reviewed re-embedding run is unavailable.");
+            var core = review.Core;
+            var peer = new PaRuX.Server.ExpectedPeerIdentity(core.ProcessId, core.ProcessStartUtcTicks, core.ImagePath);
+            using var http = new HttpClient(PaRuX.Server.AttestedLoopbackHttp.CreateHandler(
+                endpoint => endpoint.Port == core.Endpoint.Port ? new[] { peer } : Array.Empty<PaRuX.Server.ExpectedPeerIdentity>(),
+                allowUnattestedWhenPlatformUnsupported: false))
+                { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1024 };
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(core.Endpoint,
+                "/api/v1/knowledge/reembed/cancel-reviewed?revision=" + review.Revision.ToString("D")));
+            request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true };
+            request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
+            await ReviewedRunControlTransport.SendAsync(http, request,
+                () => PaRuXServerController.TryReadReviewedCoreIdentity() == core, ct).ConfigureAwait(false);
+        }
 
         public async Task<KnowledgeRetrievalPlanView> SetRetrievalAsync(string? workspace, string? mode, string? embedderId, CancellationToken ct) =>
             ParsePlan(await SendAsync(HttpMethod.Put, "/api/v1/knowledge/retrieval", ct, new { workspace, mode, embedderId }).ConfigureAwait(false));

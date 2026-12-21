@@ -49,6 +49,20 @@ public sealed class ReviewedRunControlTransportTests
         Assert.Equal(expected, ReviewedRunControlTransport.ReadProof(parsed.RootElement) is not null);
     }
 
+    [Theory]
+    [InlineData("running", "controlRevision", "956c0512-a1a2-42d2-ac2d-523bac36e47a", false, true)]
+    [InlineData("done", "controlRevision", "956c0512-a1a2-42d2-ac2d-523bac36e47a", false, false)]
+    [InlineData("running", "ControlRevision", "956c0512-a1a2-42d2-ac2d-523bac36e47a", false, false)]
+    [InlineData("running", "controlRevision", "956c0512-a1a2-42d2-ac2d-523bac36e47a", true, false)]
+    [InlineData("running", "controlRevision", "00000000-0000-0000-0000-000000000000", false, false)]
+    public void WholeReembeddingProofRequiresCanonicalCurrentGeneration(string state, string name, string token,
+        bool duplicate, bool expected)
+    {
+        string extra = duplicate ? $",\"ControlRevision\":\"{token}\"" : "";
+        using var parsed = JsonDocument.Parse($"{{\"reembed\":{{\"state\":\"{state}\",\"{name}\":\"{token}\"{extra}}}}}");
+        Assert.Equal(expected, ReviewedRunControlTransport.ReadReembedRevision(parsed.RootElement).HasValue);
+    }
+
     private sealed class InertHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
     {
         public int Calls { get; private set; }

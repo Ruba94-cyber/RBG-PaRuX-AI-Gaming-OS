@@ -285,6 +285,8 @@ namespace PaRuX.Views
         };
 
         /// <summary>Embedder picker, per-workspace retrieval mode, bounded re-embed and the in-app retrieval check. The Core owns every state.</summary>
+        private long _knowledgeReembedCategoryVisit;
+
         private async Task<UIElement[]> BuildRetrievalControlsAsync()
         {
             const string workspace = "default";
@@ -303,6 +305,9 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(reembed, "Settings_Rag_Reembed_Button");
             var cancel = new Button { Content = KT("Cancel", "Annulla"), Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(cancel, "Settings_Rag_ReembedCancel_Button");
+            var cancelStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            ApplyCaptionStyle(cancelStatus);
+            AutomationProperties.SetAutomationId(cancelStatus, "Settings_Rag_ReembedCancelStatus");
             var reembedStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
             ApplyCaptionStyle(reembedStatus);
             AutomationProperties.SetAutomationId(reembedStatus, "Settings_Rag_ReembedStatus");
@@ -414,6 +419,85 @@ namespace PaRuX.Views
             };
             Unloaded += (_, _) => annCts?.Cancel();
             DispatcherTimer? poll = null;
+            bool polling = false;
+            RoutedEventHandler? cancelHandler = null;
+            ReviewedReembedCancellation? displayedCancellation = null;
+            long displayedCategoryVisit = -1;
+            long cancelEpoch = 0;
+            object? cancellationPending = null;
+
+            Task<KnowledgeRetrievalPlanView> ReadEmbeddingPlanAsync(bool allowOrdinaryStartup) =>
+                PaRuXServerController.TryReadReviewedCoreIdentity() is { } reviewedCore
+                    ? KnowledgeClient.Current.GetReviewedRetrievalPlanAsync(reviewedCore, workspace, CancellationToken.None)
+                    : allowOrdinaryStartup ? KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None)
+                    : Task.FromException<KnowledgeRetrievalPlanView>(new LocalAiException("The reviewed local Core is unavailable."));
+
+            void BindCancellation(ReviewedReembedCancellation? review)
+            {
+                long categoryVisit = _knowledgeReembedCategoryVisit;
+                if (displayedCancellation == review && displayedCategoryVisit == categoryVisit) return;
+                if (cancelHandler is not null) cancel.Click -= cancelHandler;
+                cancelHandler = null;
+                displayedCancellation = review;
+                displayedCategoryVisit = categoryVisit;
+                long epoch = ++cancelEpoch;
+                cancellationPending = null;
+                cancel.IsEnabled = true;
+                cancelStatus.Text = string.Empty;
+                cancel.Visibility = review is null ? Visibility.Collapsed : Visibility.Visible;
+                if (review is null) return;
+
+                cancelHandler = async (_, _) =>
+                {
+                    XamlRoot? root = cancel.XamlRoot;
+                    bool OnCard() => !App.IsShuttingDown && IsLoaded && Visibility == Visibility.Visible
+                        && _selectedSettingsCategory == "Chat Behavior" && _knowledgeReembedCategoryVisit == categoryVisit
+                        && root is not null && cancel.IsLoaded && cancel.Visibility == Visibility.Visible
+                        && ReferenceEquals(cancel.XamlRoot, root) && XamlRoot == root
+                        && cancelEpoch == epoch && displayedCancellation == review;
+                    bool Current() => OnCard() && PaRuXServerController.TryReadReviewedCoreIdentity() == review.Core;
+                    if (!Current() || cancellationPending is not null) return;
+                    object pending = new();
+                    cancellationPending = pending;
+                    cancel.IsEnabled = false;
+                    try
+                    {
+                        var confirm = new ContentDialog
+                        {
+                            XamlRoot = root,
+                            Title = KT("Stop this re-embedding run?", "Interrompere questa rigenerazione?"),
+                            Content = KT("This requests a stop for the displayed run. Committed work stays indexed.",
+                                "La richiesta riguarda solo l’esecuzione visualizzata. Il lavoro già salvato resta nell’indice."),
+                            PrimaryButtonText = KT("Request stop", "Chiedi interruzione"),
+                            CloseButtonText = KT("Keep running", "Continua"),
+                            DefaultButton = ContentDialogButton.Close
+                        };
+                        if (await confirm.ShowAsync() != ContentDialogResult.Primary || !Current() || cancellationPending != pending) return;
+                        await KnowledgeClient.Current.CancelReviewedReembedAsync(review, CancellationToken.None);
+                        if (!Current() || cancellationPending != pending) return;
+                        cancelStatus.Text = KT("Stop requested. Wait for the index status to confirm it has stopped.",
+                            "Interruzione richiesta. Attendi che lo stato dell’indice confermi l’arresto.");
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        if (OnCard() && cancellationPending == pending)
+                            cancelStatus.Text = KT("Stop not confirmed. Check the current index status before retrying.",
+                                "Interruzione non confermata. Controlla lo stato attuale dell’indice prima di riprovare.");
+                    }
+                    finally
+                    {
+                        if (OnCard() && cancellationPending == pending)
+                        {
+                            cancellationPending = null;
+                            cancel.IsEnabled = true;
+                        }
+                    }
+                };
+                cancel.Click += cancelHandler;
+            }
+
+            cancel.Unloaded += (_, _) => BindCancellation(null);
+
 
             static string RecoveryText(KnowledgeRetrievalPlanView plan)
             {
@@ -461,11 +545,13 @@ namespace PaRuX.Views
                 note.Text = text;
                 bool running = plan.ReembedState == "running";
                 reembed.Visibility = plan.NeedsReembed && !running ? Visibility.Visible : Visibility.Collapsed;
-                cancel.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+                BindCancellation(running ? plan.CancelReview : null);
                 reembedStatus.Text = plan.ReembedState switch
                 {
                     "running" when plan.ReembedAutomatic => KT("Missing vectors: repair in progress, ", "Vettori mancanti: ripristino in corso, ") + plan.ReembedProcessed + "/" + plan.ReembedTotal
-                        + KT(" (automatic, low priority; you can cancel it)", " (automatico, a bassa priorità; puoi annullarlo)"),
+                        + (plan.CancelReview is not null
+                            ? KT(" (automatic, low priority; you can cancel it)", " (automatico, a bassa priorità; puoi annullarlo)")
+                            : KT(" (automatic, low priority)", " (automatico, a bassa priorità)")),
                     "running" => KT("Re-embedding: ", "Rigenerazione: ") + plan.ReembedProcessed + "/" + plan.ReembedTotal,
                     "deferred" when !plan.ReembedAutomatic => PaRuX.Contracts.KnowledgeRetrievalText.ManualReembedGamingDeferred(italian),
                     "cancelled" => KT("Re-embed stopped. Nothing was lost; run it again to finish.", "Rigenerazione interrotta. Nulla è andato perso; riavviala per completare."),
@@ -484,15 +570,24 @@ namespace PaRuX.Views
                     poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
                     poll.Tick += async (a, b) =>
                     {
+                        if (polling || _selectedSettingsCategory != "Chat Behavior" || !IsLoaded) return;
+                        long visit = _knowledgeReembedCategoryVisit;
+                        polling = true;
                         try
                         {
-                            KnowledgeRetrievalPlanView p = await KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None);
+                            KnowledgeRetrievalPlanView p = await ReadEmbeddingPlanAsync(allowOrdinaryStartup: false);
+                            if (visit != _knowledgeReembedCategoryVisit || !IsLoaded) return;
                             Apply(p);
                             if (p.ReembedState != "running") { poll?.Stop(); poll = null; }
                         }
-                        catch (Exception) { poll?.Stop(); poll = null; }
+                        catch (Exception)
+                        {
+                            if (visit == _knowledgeReembedCategoryVisit) BindCancellation(null);
+                            poll?.Stop(); poll = null;
+                        }
+                        finally { polling = false; }
                     };
-                    Unloaded += (a, b) => poll?.Stop();
+                    Unloaded += (a, b) => { poll?.Stop(); poll = null; };
                     poll.Start();
                 }
             }
@@ -530,7 +625,7 @@ namespace PaRuX.Views
                             try
                             {
                                 await KnowledgeClient.Current.StartReembedAsync(CancellationToken.None);
-                                Apply(await KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None));
+                                Apply(await ReadEmbeddingPlanAsync(allowOrdinaryStartup: true));
                             }
                             catch (Exception ex) { reembedStatus.Text = KT("Could not start: ", "Impossibile avviare: ") + ex.Message; }
                         }
@@ -545,13 +640,9 @@ namespace PaRuX.Views
                 try
                 {
                     await KnowledgeClient.Current.StartReembedAsync(CancellationToken.None);
-                    Apply(await KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None));
+                    Apply(await ReadEmbeddingPlanAsync(allowOrdinaryStartup: true));
                 }
                 catch (Exception ex) { reembedStatus.Text = KT("Could not start: ", "Impossibile avviare: ") + ex.Message; }
-            };
-            cancel.Click += async (a, b) =>
-            {
-                try { await KnowledgeClient.Current.CancelReembedAsync(CancellationToken.None); } catch (Exception ex) { reembedStatus.Text = ex.Message; }
             };
             bench.Click += async (a, b) =>
             {
@@ -568,10 +659,10 @@ namespace PaRuX.Views
                 finally { bench.IsEnabled = true; }
             };
 
-            try { Apply(await KnowledgeClient.Current.GetRetrievalPlanAsync(workspace, CancellationToken.None)); }
+            try { Apply(await ReadEmbeddingPlanAsync(allowOrdinaryStartup: true)); }
             catch (Exception ex) { Log.Write("BuildRetrievalControlsAsync failed: " + ex.Message); note.Text = KT("Search status unavailable: ", "Stato della ricerca non disponibile: ") + ex.Message; loading = false; }
             await RefreshAnn();
-            return new UIElement[] { embedder, mode, note, reembed, cancel, reembedStatus, bench, benchResult,
+            return new UIElement[] { embedder, mode, note, reembed, cancel, cancelStatus, reembedStatus, bench, benchResult,
                 annCompare, annCancel, annRelease, annRefresh, annNote };
         }
     }

@@ -1,3 +1,8 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using System.Collections;
 using PaRuX.Server.Knowledge;
 using Xunit;
@@ -88,6 +93,106 @@ public sealed class KnowledgeReembedGamingBoundaryTests : IDisposable
 
         rig.Gaming = false;
         Assert.False(rig.Service.TryAutoRecoverTick());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reviewed_route_is_owner_only_and_cannot_stop_a_successor_reembed(bool owner)
+    {
+        using Rig rig = await CreateRigAsync();
+        using var releaseAutomatic = new ManualResetEventSlim(false);
+        using var releaseManual = new ManualResetEventSlim(false);
+        var startedAutomatic = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startedManual = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Provider.OnBatch = batch =>
+        {
+            if (batch == 1) { startedAutomatic.TrySetResult(); releaseAutomatic.Wait(TimeSpan.FromSeconds(15)); }
+            if (batch == 2) { startedManual.TrySetResult(); releaseManual.Wait(TimeSpan.FromSeconds(15)); }
+        };
+        Assert.True(rig.Service.TryAutoRecoverTick());
+        try
+        {
+            await startedAutomatic.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Guid first = Assert.IsType<Guid>(rig.Service.ObserveReviewedReembed().ControlRevision);
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Services.AddSingleton(rig.Service);
+            await using var app = builder.Build();
+            app.Use(async (http, next) =>
+            {
+                http.Items["PaRuXOwner"] = owner ? "desktop" : "paired";
+                http.Connection.RemoteIpAddress = IPAddress.Loopback;
+                await next();
+            });
+            KnowledgeEndpoints.MapReviewedReembedRoutes(app);
+            await app.StartAsync();
+            using var client = app.GetTestClient();
+            string planRoute = "/api/v1/knowledge/retrieval/plan?reviewReembed=true";
+            string cancel = "/api/v1/knowledge/reembed/cancel-reviewed?revision=";
+            using var plan = await client.GetAsync(planRoute);
+            using var parsed = JsonDocument.Parse(await plan.Content.ReadAsStringAsync());
+            bool projected = parsed.RootElement.GetProperty("reembed").TryGetProperty("controlRevision", out var revision);
+            Assert.Equal(owner, projected);
+            if (!owner)
+            {
+                using var denied = await client.PostAsync(cancel + first.ToString("D"), null);
+                Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+                Assert.Equal(first, rig.Service.ObserveReviewedReembed().ControlRevision);
+                Assert.NotEqual("cancelled", rig.Service.RecoveryStatus.State);
+                return;
+            }
+            Assert.Equal(first, revision.GetGuid());
+            Assert.True(plan.Headers.CacheControl?.NoStore == true);
+            using var ordinary = await client.GetAsync(planRoute[..planRoute.IndexOf('?')]);
+            using var ordinaryBody = JsonDocument.Parse(await ordinary.Content.ReadAsStringAsync());
+            Assert.False(ordinaryBody.RootElement.GetProperty("reembed").TryGetProperty("controlRevision", out _));
+
+            Assert.True(rig.Service.StartReembed(out _)); // Current manual job waits behind its cancelled predecessor.
+            Guid second = Assert.IsType<Guid>(rig.Service.ObserveReviewedReembed().ControlRevision);
+            Assert.NotEqual(first, second);
+            using var stale = await client.PostAsync(cancel + first.ToString("D"), null);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Equal(second, rig.Service.ObserveReviewedReembed().ControlRevision);
+            Assert.False(rig.Service.ObserveReviewedReembed().Automatic);
+            releaseAutomatic.Set();
+            await startedManual.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            using var exact = await client.PostAsync(cancel + second.ToString("D"), null);
+            Assert.Equal(HttpStatusCode.NoContent, exact.StatusCode);
+            Assert.True(exact.Headers.CacheControl?.NoStore == true);
+            Assert.True(rig.Service.ReembedRunning);
+            Assert.Equal("running", rig.Service.ReembedStatus.State);
+            Assert.Null(rig.Service.ObserveReviewedReembed().ControlRevision);
+            using var duplicate = await client.PostAsync(cancel + second.ToString("D"), null);
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        }
+        finally
+        {
+            releaseAutomatic.Set();
+            releaseManual.Set();
+            await Settle(rig.Service);
+        }
+        Assert.Equal("cancelled", rig.Service.ReembedStatus.State);
+        Assert.Equal(rig.InitialMissing, rig.Index.EmbeddingState().Missing);
+    }
+
+    [Fact]
+    public async Task Reviewed_automatic_stop_alone_preserves_existing_retry_suppression()
+    {
+        using Rig rig = await CreateRigAsync();
+        rig.Provider.OnBatch = _ =>
+        {
+            Guid exact = Assert.IsType<Guid>(rig.Service.ObserveReviewedReembed().ControlRevision);
+            Assert.False(rig.Service.CancelReviewedReembed(Guid.NewGuid()));
+            Assert.NotEqual("cancelled", rig.Service.RecoveryStatus.State);
+            Assert.True(rig.Service.CancelReviewedReembed(exact));
+        };
+        Assert.True(rig.Service.TryAutoRecoverTick());
+        await Settle(rig.Service);
+        Assert.Equal("cancelled", rig.Service.RecoveryStatus.State);
+        Assert.False(rig.Service.TryAutoRecoverTick());
+        Assert.Equal(rig.InitialMissing, rig.Index.EmbeddingState().Missing);
     }
 
     private static async Task Settle(KnowledgeJobService service)

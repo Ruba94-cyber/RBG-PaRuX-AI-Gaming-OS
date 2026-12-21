@@ -1,3 +1,9 @@
+## 2026-12-21 — Cancel only the reviewed whole-index re-embedding generation
+
+The existing Settings cancellation workflow now requires the same already-running socket-attested Core, exact visible category/launch and an owner-reviewed active re-embedding generation. The separate reviewed command rechecks it inside the existing lock before applying the existing stop and automatic-retry suppression effects. Changed, duplicate, retired or legacy-unconfirmed attempts never fall back or wake Core. A current empty no-store acknowledgment does not certify completion; the passive plan remains authoritative. Genuine semantic Core/Contracts/Intelligence plus 48 actual SQLite/TestServer/transport/regression and 12 extracted inert Settings tests passed. Native WinUI, OS socket attestation and Windows execution: NOT RUN.
+
+Integration parent cf18d6fa.
+
 ## 2026-12-21 — Scope fresh media suggestions to the installed managed ComfyUI package
 
 The existing catalogue and discovery views now bound a recognized managed ComfyUI marker observation around the existing inventory read and use only a single compatible vendor's dedicated capacity estimate for fresh Standard media suggestions. Ambiguous, changed or unverified inputs withhold that claim; a larger unrelated GPU never supplies the estimate. The observer does not attest package binaries, active/free memory, runtime compatibility, speed or rendering quality. Cold-bootstrap, curated/manual and existing transfer and automatic lanes stay unchanged. Actual Core/Contracts/Intelligence and 65 linked Core/App tests including 22 new passed; two App sources parsed. Native WinUI, RTX, ComfyUI, actual media download and rendering: NOT RUN.

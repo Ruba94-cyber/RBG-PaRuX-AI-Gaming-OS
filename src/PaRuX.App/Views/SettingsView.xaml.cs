@@ -192,6 +192,7 @@ namespace PaRuX.Views
             if (!categories.Contains(_selectedSettingsCategory, StringComparer.Ordinal))
             {
                 if (_selectedSettingsCategory == "Data") _backupSnapshotDeletionCategoryVisit++;
+                _knowledgeReembedCategoryVisit++;
                 if (_selectedSettingsCategory == "Models") RetireRecommendedModelsRefresh();
                 _selectedSettingsCategory = categories.FirstOrDefault() ?? "General";
             }
@@ -369,6 +370,7 @@ namespace PaRuX.Views
             if (_selectedSettingsCategory != category)
             {
                 _benchmarkReviewVisit++;
+                _knowledgeReembedCategoryVisit++;
                 RetireBenchmarkTargetDisplay();
             }
             if (_selectedSettingsCategory == "Data" && category != "Data")
