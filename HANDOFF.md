@@ -1,3 +1,9 @@
+## 2026-12-21 — Open the exact containing saved hunk from a Coding search result
+
+The bounded in-memory snapshot joins the selected owned match to its original hunk and page and preserves the current before/after display choice. Unscoped multi-file, stale/foreign or retired results cannot dispatch; no live source read, Apply, Git or source scope change. Actual focused managed and extracted review callbacks 167/167, same matrix 160/167 on the earlier code. Five sources parse. Native WinUI, accessibility and Windows acceptance: NOT RUN.
+
+Integration parent 01e69168.
+
 ## 2026-12-21 — Move an independent selected GLB part in a separately reviewed copy
 
 The explicit selected-part preview uses only XYZ offsets for a unique static scene-root leaf with one primitive. It re-decodes candidate bytes and proves the selected referenced vertices moved within 0.05 mm while unaffected vertices and geometry data remain unchanged. Ambiguous/shared/parented, non-supported animated or extended and rounded-away requests refuse; separate-copy review remains required. Managed geometry and saved-view contracts: 173/173. Exact former source with the new save-scope wiring test: 164 pass and the expected targeted failure. Two whole sources parse; native WinUI, actual save and slicer: NOT RUN.

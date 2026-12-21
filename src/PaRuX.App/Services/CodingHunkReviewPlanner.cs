@@ -943,8 +943,24 @@ namespace PaRuX.Services
 
             internal SavedDiffHunkReviewPage? OpenContainingSourceHunk(string lineText, int fileScope, bool oldSide)
             {
-                if (FindExactSourceLine(lineText, fileScope, oldSide) is not { } match
-                    || !_matchLocations.TryGetValue(match, out var location)
+                var match = FindExactSourceLine(lineText, fileScope, oldSide);
+                return match is null ? null : OpenContainingMatchHunk(match, fileScope);
+            }
+
+            internal bool CanOpenContainingSearchHunk(SavedDiffChangedLine match, int fileScope) =>
+                match.EscapedRecord is not null && ReadOwnedMatchLocation(match, fileScope) is not null;
+
+            internal SavedDiffHunkReviewPage? OpenContainingSearchHunk(SavedDiffChangedLine match, int fileScope) =>
+                match.EscapedRecord is null ? null : OpenContainingMatchHunk(match, fileScope);
+
+            private MatchLocation? ReadOwnedMatchLocation(SavedDiffChangedLine match, int fileScope) =>
+                _matchLocations.TryGetValue(match, out var location)
+                && string.Equals(location.Hunk.RelativePath, HunkReviewFilePath(fileScope), StringComparison.Ordinal)
+                    ? location : null;
+
+            private SavedDiffHunkReviewPage? OpenContainingMatchHunk(SavedDiffChangedLine match, int fileScope)
+            {
+                if (ReadOwnedMatchLocation(match, fileScope) is not { } location
                     || ReadHunkReviewFrames(fileScope) is not { } frames) return null;
                 for (int h = 0; h < frames.Count; h++)
                 {
@@ -1024,11 +1040,13 @@ namespace PaRuX.Services
             internal bool OwnsHunkReviewPage(SavedDiffHunkReviewPage page, int fileScope) =>
                 _hunkReviewLocations.TryGetValue(page, out var location) && location.FileScope == fileScope;
 
+            private string? HunkReviewFilePath(int fileScope) => NavigationFiles is { } files
+                ? fileScope > 0 && fileScope <= files.Count ? files[fileScope - 1].Path : null
+                : fileScope == 0 && _fileLabels.Count == 1 ? _fileLabels.Keys.Single() : null;
+
             private IReadOnlyList<HunkReviewFrame>? ReadHunkReviewFrames(int fileScope)
             {
-                string? selectedFile = NavigationFiles is { } files
-                    ? fileScope > 0 && fileScope <= files.Count ? files[fileScope - 1].Path : null
-                    : fileScope == 0 && _fileLabels.Count == 1 ? _fileLabels.Keys.Single() : null;
+                string? selectedFile = HunkReviewFilePath(fileScope);
                 if (selectedFile is null) return null;
                 var frames = new List<HunkReviewFrame>();
                 foreach (CodingReviewHunk hunk in _hunks)

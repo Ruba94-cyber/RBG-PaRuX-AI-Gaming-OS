@@ -154,6 +154,17 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.Contains("if (contextView.Visibility == Visibility.Visible) RenderMatchContext(match);", search[render..events]);
         Assert.Contains("snapshot.ReadMatchContext(match)", search[toggleResolve..]);
         Assert.Contains("ClearMatchContext();", search[search.IndexOf("void ClearResults()", StringComparison.Ordinal)..render]);
+        int openHunk = search.IndexOf("reviewHunk.Click +=", StringComparison.Ordinal);
+        int contextRendering = search.IndexOf("void RenderMatchContext(", openHunk, StringComparison.Ordinal);
+        string exactMatchJump = search[openHunk..contextRendering];
+        Assert.Contains("!OwnsPanel() || !panel.IsLoaded || !panel.IsExpanded || !reviewHunk.IsLoaded", exactMatchJump);
+        Assert.Contains("snapshot.OpenContainingSearchHunk(match, scope)", exactMatchJump);
+        Assert.Contains("ReferenceEquals(found, page)", exactMatchJump);
+        Assert.Contains("ReferenceEquals(match, page.Results[selected])", exactMatchJump);
+        Assert.Contains("fileScope.SelectedIndex != scope", exactMatchJump);
+        Assert.Contains("openHunk(hunk);", exactMatchJump);
+        Assert.DoesNotContain("fileScope.SelectedIndex =", exactMatchJump);
+        Assert.DoesNotContain("FindMatches(", exactMatchJump);
         Assert.Contains("panel.Collapsed += (_, _) => { if (OwnsPanel()) ClearResults(); };", search);
         Assert.DoesNotContain("readOnly.Text", search);
         Assert.DoesNotContain("Clipboard", search);
@@ -162,7 +173,9 @@ public sealed class CodingSavedDiffSearchWiringTests
         Assert.DoesNotContain("await ", search);
         int accepted = view.IndexOf("string.Equals(expectedDiff, exact, StringComparison.Ordinal)", saved, StringComparison.Ordinal);
         int capture = view.IndexOf("CodingHunkReviewPlanner.ReadSavedDiffSnapshot(exact)", saved, StringComparison.Ordinal);
-        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview)", saved, StringComparison.Ordinal);
+        int use = view.IndexOf("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview,", saved, StringComparison.Ordinal);
         Assert.True(accepted >= 0 && capture > accepted && use > capture);
+        Assert.Contains("exact => openHunk(exact, true)", view[use..]);
+        Assert.Contains("exact => openHunk(exact, false)", view[use..]);
     }
 }

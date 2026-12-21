@@ -920,7 +920,8 @@ namespace PaRuX.Views
         }
 
         private static Expander BuildSavedDiffChangedSearch(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
-            ComboBox fileScope, Func<bool> current, Action retire)
+            ComboBox fileScope, Func<bool> current, Action retire,
+            Action<CodingHunkReviewPlanner.SavedDiffHunkReviewPage> openHunk)
         {
             var query = AutoId(new TextBox
             {
@@ -984,6 +985,19 @@ namespace PaRuX.Views
             {
                 Content = T("Show surrounding saved lines", "Mostra le righe salvate circostanti"), IsEnabled = false
             }, "Chat_CodingTask_SavedDiff_ShowMatchContext");
+            var reviewHunk = AutoId(new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = T("Open containing saved hunk", "Apri il blocco salvato che contiene la riga"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                IsEnabled = false, Visibility = Visibility.Collapsed
+            }, "Chat_CodingTask_SavedDiff_OpenMatchHunk");
+            AutomationProperties.SetName(reviewHunk, T("Open containing saved hunk", "Apri il blocco salvato che contiene la riga"));
+            AutomationProperties.SetHelpText(reviewHunk, T(
+                "Opens the selected match in the saved hunk review without changing the search.",
+                "Apre il risultato selezionato nel blocco salvato senza cambiare la ricerca."));
             var contextRows = AutoId(new TextBlock
             {
                 IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, FontFamily = row.FontFamily
@@ -1000,7 +1014,7 @@ namespace PaRuX.Views
                 Content = new StackPanel
                 {
                     Spacing = 6, Children =
-                        { query, side, ignoreCase, find, matchingFiles, narrow, widen, navigation, jumpControls, status, row, contextButton, contextView }
+                        { query, side, ignoreCase, find, matchingFiles, narrow, widen, navigation, jumpControls, status, row, reviewHunk, contextButton, contextView }
                 }
             }, "Chat_CodingTask_SavedDiff_Search");
             CodingHunkReviewPlanner.SavedDiffSearchResult? found = null;
@@ -1027,7 +1041,8 @@ namespace PaRuX.Views
                 jump.IsEnabled = false;
                 status.Text = row.Text = string.Empty;
                 ClearMatchContext();
-                contextButton.IsEnabled = false;
+                contextButton.IsEnabled = reviewHunk.IsEnabled = false;
+                reviewHunk.Visibility = Visibility.Collapsed;
                 previous.IsEnabled = next.IsEnabled = false;
                 matchingFiles.Items.Clear();
                 matchingFiles.Visibility = narrow.Visibility = Visibility.Collapsed;
@@ -1040,6 +1055,8 @@ namespace PaRuX.Views
             {
                 if (found is null || found.Results.Count == 0) return;
                 var match = found.Results[selected];
+                reviewHunk.IsEnabled = snapshot.CanOpenContainingSearchHunk(match, fileScope.SelectedIndex);
+                reviewHunk.Visibility = reviewHunk.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 contextButton.IsEnabled = true;
                 if (contextView.Visibility == Visibility.Visible) RenderMatchContext(match);
                 string location = match.OldContextLine is int oldContext
@@ -1181,6 +1198,23 @@ namespace PaRuX.Views
                 selected = target.Index;
                 RenderMatch();
             };
+            reviewHunk.Click += (_, _) =>
+            {
+                if (!OwnsPanel() || !panel.IsLoaded || !panel.IsExpanded || !reviewHunk.IsLoaded
+                    || !reviewHunk.IsEnabled || reviewHunk.Visibility != Visibility.Visible
+                    || found is not { } page || selected < 0 || selected >= page.Results.Count) return;
+                int scope = fileScope.SelectedIndex;
+                var match = page.Results[selected];
+                if (snapshot.OpenContainingSearchHunk(match, scope) is not { } hunk)
+                {
+                    status.Text = T("The complete containing hunk could not be verified in this saved diff.",
+                        "Non è stato possibile verificare l’intero blocco nel diff salvato.");
+                    return;
+                }
+                if (!OwnsPanel() || !ReferenceEquals(found, page) || selected < 0 || selected >= page.Results.Count
+                    || !ReferenceEquals(match, page.Results[selected]) || fileScope.SelectedIndex != scope) return;
+                openHunk(hunk);
+            };
             void RenderMatchContext(CodingHunkReviewPlanner.SavedDiffChangedLine match)
             {
                 var entries = snapshot.ReadMatchContext(match);
@@ -1290,7 +1324,7 @@ namespace PaRuX.Views
 
         private static Expander BuildSavedDiffHunkReview(CodingHunkReviewPlanner.SavedDiffSnapshot snapshot,
             ComboBox fileScope, Func<bool> ownsVisit, Action retire,
-            out Action<CodingHunkReviewPlanner.SavedDiffHunkReviewPage> openHunk)
+            out Action<CodingHunkReviewPlanner.SavedDiffHunkReviewPage, bool> openHunk)
         {
             var previousHunk = AutoId(new Button { Content = T("Previous hunk", "Blocco precedente") },
                 "Chat_CodingTask_SavedDiff_PreviousHunk");
@@ -1472,12 +1506,13 @@ namespace PaRuX.Views
             nextHunk.Click += (_, _) => Move(nextHunk, hunk: true, forward: true);
             previousRows.Click += (_, _) => Move(previousRows, hunk: false, forward: false);
             nextRows.Click += (_, _) => Move(nextRows, hunk: false, forward: true);
-            openHunk = exact =>
+            openHunk = (exact, keepComparison) =>
             {
                 if (!OwnsPanel() || !panel.IsLoaded || !snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex))
                     return;
-                // The jump is to a record page, even if comparison was open.
-                compare.IsOn = false;
+                // Coordinate jumps keep their original highlighted-record
+                // behavior. Search jumps retain the current comparison mode.
+                if (!keepComparison) compare.IsOn = false;
                 if (!panel.IsExpanded)
                 {
                     pendingJump = exact;
@@ -1486,6 +1521,7 @@ namespace PaRuX.Views
                 if (!OwnsPanel() || !panel.IsLoaded || !panel.IsExpanded
                     || !snapshot.OwnsHunkReviewPage(exact, fileScope.SelectedIndex)) return;
                 Render(exact, true);
+                if (keepComparison && OwnsPanel()) panel.StartBringIntoView();
             };
             Render(null, false);
             return panel;
@@ -1752,7 +1788,6 @@ namespace PaRuX.Views
                     RenderSavedSnapshotView();
                 };
                 RenderSavedSnapshotView();
-                var searchPanel = snapshot is null ? null : BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview);
                 dialog = new ContentDialog
                 {
                     XamlRoot = anchor, Title = T("Saved verified diff", "Diff verificato salvato"),
@@ -1784,11 +1819,14 @@ namespace PaRuX.Views
                     }
                 };
                 dialog.Closed += (_, _) => reviewClosed = true;
-                if (snapshot is not null && searchPanel is not null && dialog.Content is StackPanel snapshotContent)
+                if (snapshot is not null && dialog.Content is StackPanel snapshotContent)
                 {
-                    snapshotContent.Children.Insert(1, searchPanel);
                     var hunkReview = BuildSavedDiffHunkReview(snapshot, fileScope, OwnsReview, RetireReview, out var openHunk);
-                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview, openHunk));
+                    var searchPanel = BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview,
+                        exact => openHunk(exact, true));
+                    snapshotContent.Children.Insert(1, searchPanel);
+                    snapshotContent.Children.Insert(2, BuildSavedDiffSourceLineLocator(snapshot, fileScope,
+                        OwnsReview, RetireReview, exact => openHunk(exact, false)));
                     snapshotContent.Children.Insert(3, hunkReview);
                     snapshotContent.Children.Insert(4, BuildSavedDiffFileOverview(snapshot, fileScope, OwnsReview, RetireReview));
                 }

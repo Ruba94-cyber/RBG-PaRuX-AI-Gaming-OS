@@ -65,8 +65,8 @@ public sealed class CodingSavedHunkReviewWiringTests
         Assert.Contains("&& PaRuXServerController.TryReadReviewedCoreIdentity() == peer;", dialog);
         Assert.Contains("bool OwnsAdmission() => !admission.IsCancellationRequested && OwnsReview();", dialog);
         Assert.Contains("if (OwnsReview()) await dialog.ShowAsync();", dialog);
-        Assert.Contains("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview)", dialog);
-        Assert.Contains("BuildSavedDiffSourceLineLocator(snapshot, fileScope, OwnsReview, RetireReview, openHunk)", dialog);
+        Assert.Contains("BuildSavedDiffChangedSearch(snapshot, fileScope, OwnsReview, RetireReview,", dialog);
+        Assert.Contains("BuildSavedDiffSourceLineLocator(snapshot, fileScope,", dialog);
         Assert.Contains("if (!OwnsReview()) { RetireReview(); return; }", dialog);
         Assert.Contains("IsVisibleSavedDiffTrigger(trigger) ? trigger.XamlRoot : null", dialog);
         Assert.Contains("node is UIElement { Visibility: not Visibility.Visible }", dialog);
