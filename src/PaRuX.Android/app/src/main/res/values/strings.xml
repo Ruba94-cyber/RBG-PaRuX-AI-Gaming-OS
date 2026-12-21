@@ -85,6 +85,7 @@
     <string name="chat_incognito_on">Incognito chat is on: nothing is saved</string>
     <string name="chat_incognito_off">Start an incognito chat (not saved)</string>
     <string name="chat_incognito_banner">Incognito text: history is not saved or synced. Requests use a verified PaRuX-managed text model on your paired PC. This chat does not change shared model settings.</string>
+    <string name="chat_incognito_window_unavailable">Private chat is hidden because Android window protection could not be confirmed.</string>
     <string name="chat_incognito_upgrade_core">Update your paired PaRuX PC to use incognito chat. No message was sent.</string>
     <string name="chat_incognito_capability_unavailable">Could not check incognito support on your paired PC. Your message was not sent. Check the connection and try again.</string>
     <string name="chat_not_connected">Local PaRuX PC not connected. Pair in Settings; your unsent text stays here.</string>

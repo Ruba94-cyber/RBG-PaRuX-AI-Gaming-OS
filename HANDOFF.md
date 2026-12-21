@@ -1,3 +1,9 @@
+## 2026-12-21 — Guard the Android Incognito window before drawing private text
+
+The existing exact Incognito view requires the scoped applied Activity flag and an acknowledged protected blank draw before private UI or composer actions. Replaced views cannot grant or clear a successor flag, and ordinary content replacement is awaited before clearing a flag owned here. Scope is Android capture/task preview/nonsecure display, not protection against external photography or a physical validation result. 19/19 source-linked Kotlin, Android API 35 driver and extracted Compose 1.7.2 admission compile, six sources and locale XML checked. Exact prior isolated wiring 6/7. Physical phone/screenshots/screen projection, APK/emulator, actual pairing and Windows: NOT RUN.
+
+Integration parent ac7921a0.
+
 ## 2026-12-21 — Check exact Windows validation source before expensive work
 
 Early read-only source admission refuses missing/dirty/mismatched exact source before the lease, evidence directories and expensive SDK/build, then rechecks through normal full-run/child/end. Default dirty diagnostic behavior remains. Actual extracted PowerShell prefix and disposable Git: 10/10; prior wrong SHA reached the lease. Linked inherited wrapper-only plus 36 smoke facts passed; the broader pre-existing test-msi lexical guard assertion fails identically before and after and was not altered. Native Windows/UAC/MSI/FlaUI/full suite/sign/release: NOT RUN.

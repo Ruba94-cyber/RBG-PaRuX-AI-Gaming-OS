@@ -75,7 +75,8 @@ class ChatPrivateDisplayVisitTest {
             .first { File(it, "ChatScreen.kt").isFile }
         val view = File(source, "ChatScreen.kt").readText()
         val model = File(source, "ChatViewModel.kt").readText()
-        assertTrue(view.contains("val privateChatVisible = state.incognito && privateDisplayVisit?.allows(localCore) == true"))
+        assertTrue(view.contains("val privateLaneCurrent = state.incognito && privateDisplayVisit?.allows(localCore) == true"))
+        assertTrue(view.contains("val privateChatVisible = privateLaneCurrent && windowAdmitted == true && windowLease.permits(windowVisit, privateView)"))
         assertTrue(view.contains("state.incognito && privateChatVisible -> state.current.messages"))
         assertTrue(view.contains("!state.incognito && ordinaryChatVisible -> state.current.messages"))
         assertTrue(view.contains("savedComposer = rememberSaveable"))

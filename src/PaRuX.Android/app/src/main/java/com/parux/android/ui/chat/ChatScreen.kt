@@ -68,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.parux.android.core.network.ChatRoutingPreference
@@ -78,7 +79,7 @@ import com.parux.android.ui.jobs.CreateJobDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(viewModel: ChatViewModel) {
+internal fun ChatScreen(viewModel: ChatViewModel, privateChatWindow: AndroidPrivateChatWindow) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
     val regenerateVisit = remember(viewModel) { ChatRegenerateVisit() }
@@ -89,7 +90,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     val ordinaryChatVisible = localCore != null && state.ordinaryDisplayClient?.get() === localCore
     val privateDisplayVisit = state.privateDisplayVisit
-    val privateChatVisible = state.incognito && privateDisplayVisit?.allows(localCore) == true
+    val privateView = LocalView.current
+    val windowLease = privateChatWindow.lease
+    val privateLaneCurrent = state.incognito && privateDisplayVisit?.allows(localCore) == true
+    val windowVisit = remember(privateView, windowLease, localCore, privateLaneCurrent,
+        privateDisplayVisit, state.attachmentComposerVisit) { Any() }
+    var windowAdmitted by remember(windowVisit, privateLaneCurrent) { mutableStateOf<Boolean?>(null) }
+    DisposableEffect(windowLease, windowVisit, privateLaneCurrent) {
+        if (privateLaneCurrent) {
+            if (windowLease.acquire(windowVisit, privateView))
+                windowLease.confirmAfterProtectedFrame(windowVisit, privateView) { windowAdmitted = it }
+            else windowAdmitted = false
+        }
+        onDispose { windowLease.retire(windowVisit) }
+    }
+    val privateChatVisible = privateLaneCurrent && windowAdmitted == true && windowLease.permits(windowVisit, privateView)
     val visibleMessages = when {
         state.incognito && privateChatVisible -> state.current.messages
         !state.incognito && ordinaryChatVisible -> state.current.messages
@@ -109,7 +124,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
         val latest = viewModel.state.value
         return privateComposerVisit.admits() && latest.incognito && latest.current.id == composerChatId &&
             latest.attachmentComposerVisit === composerVisit && latest.privateDisplayVisit === privateDisplayVisit &&
-            privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true
+            privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true &&
+            windowAdmitted == true && windowLease.permits(windowVisit, privateView)
     }
     val attachmentPicker = remember(viewModel) { ChatAttachmentPickerVisit() }
     DisposableEffect(attachmentPicker) { onDispose(attachmentPicker::retire) }
@@ -253,6 +269,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
+                if (privateLaneCurrent && windowAdmitted == false)
+                    Text(stringResource(R.string.chat_incognito_window_unavailable),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (localCore == null) {
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant,
@@ -285,7 +305,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     sharedRoutingScope?.let { viewModel.setForcedSkill(id, label, it) }
                 }
             }
-            if (state.voiceModeEnabled) {
+            if (!state.incognito && state.voiceModeEnabled) {
                 LiveVoiceStatusBar(state.voicePhase, state.voiceLastTranscript, viewModel::interruptVoicePlayback, viewModel::stopVoiceMode)
             }
 

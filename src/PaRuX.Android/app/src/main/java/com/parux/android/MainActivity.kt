@@ -47,6 +47,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.parux.android.core.AppContainer
 import com.parux.android.ui.PaRuXViewModelFactory
+import com.parux.android.ui.chat.AndroidPrivateChatWindow
 import com.parux.android.ui.chat.ChatScreen
 import com.parux.android.ui.chat.ChatViewModel
 import com.parux.android.ui.goals.GoalsScreen
@@ -73,6 +74,7 @@ private enum class PaRuXTab(@androidx.annotation.StringRes val label: Int) {
 
 class MainActivity : ComponentActivity() {
     private val openPcRequests = MutableStateFlow(0L)
+    private val privateChatWindow by lazy(LazyThreadSafetyMode.NONE) { AndroidPrivateChatWindow(window) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +100,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             PaRuXTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    PaRuXApp(container, openPcRequests)
+                    PaRuXApp(container, openPcRequests, privateChatWindow)
                 }
             }
         }
@@ -122,7 +124,9 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PaRuXApp(container: AppContainer, openPcRequests: StateFlow<Long>) {
+private fun PaRuXApp(container: AppContainer, openPcRequests: StateFlow<Long>,
+    privateChatWindow: AndroidPrivateChatWindow,
+) {
     val client by container.client.collectAsState()
     val context = LocalContext.current
     val openPcRequest by openPcRequests.collectAsState()
@@ -226,7 +230,7 @@ private fun PaRuXApp(container: AppContainer, openPcRequests: StateFlow<Long>) {
         // keyboard height on top of it, so with the keyboard open Chat lost the whole transcript to blank space.
         Surface(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
-                PaRuXTab.Chat -> ChatScreen(chatViewModel)
+                PaRuXTab.Chat -> ChatScreen(chatViewModel, privateChatWindow)
                 PaRuXTab.PC -> PcStudioScreen(pcStudioViewModel)
                 PaRuXTab.Goals -> GoalsScreen(goalsViewModel)
                 PaRuXTab.Media -> MediaScreen(jobsViewModel, container)
