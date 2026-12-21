@@ -1,3 +1,9 @@
+## 2026-12-21 — Separate before and after restart paired privacy controls
+
+The existing owner-guided paired acceptance shows separate fresh ordinary controls after verified restarts and same-pair confirmation. If the restart was not confirmed it withholds fresh markers, records those two positive controls blocked and still allows reported private visibility failures. Eight ephemeral markers remain absent from metadata; archive inspection retains the exact original six. Portable tests 17/17 guided and 14/14 assessor against synthetic evidence; exact prior runner fails the new cases. No paired phone/Windows, live route, or actual export was exercised.
+
+Integration parent 86fad54b.
+
 ## 2026-12-21 — Use elapsed time for existing media recovery watches
 
 Existing reattach timeout and poll now follow TimeProvider monotonic elapsed time; the final exact status probe still decides completion before timeout settlement. No new cancellation targets or calls. Six source-linked reattach/real recovery logic cases passed over controlled HTTP; exact prior failed the new injected elapsed-clock cases. Added two repository controlled-clock cases; both changed C# files parsed, full Windows test class and real ComfyUI/video NOT RUN.

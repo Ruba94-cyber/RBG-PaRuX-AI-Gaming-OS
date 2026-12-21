@@ -67,6 +67,14 @@ MARKER_LABELS = {
     "privateWindowsFollowUp": "Private follow-up on Windows",
 }
 
+RESTART_FIELDS = ("windowsRestarted", "androidRestarted", "sameAuthorizedPair")
+RESTART_CONTROLS = {
+    "ordinaryPhoneToWindows": ("restartOrdinaryPhone", "Post-restart ordinary on phone",
+                               "Did the new post-restart ordinary phone marker appear in Windows history/search?"),
+    "ordinaryWindowsToPhone": ("restartOrdinaryWindows", "Post-restart ordinary on Windows",
+                               "Did the new post-restart ordinary Windows marker appear in phone history/search?"),
+}
+
 OUTCOME = {"p": "PASS", "f": "FAIL", "b": "BLOCKED", "n": "NOT RUN"}
 
 
@@ -124,9 +132,17 @@ def reviewed_digest(path):
 
 
 def generate_markers():
-    markers = dict(zip(inspector.FIELDS, ("PARUX-TEST-" + uuid.uuid4().hex.upper() for _ in inspector.FIELDS)))
-    # Reuse the production helper's strict fixed shape and uniqueness admission.
-    inspector.markers_from(json.dumps(markers).encode("ascii"))
+    fields = (*inspector.FIELDS, *(control[0] for control in RESTART_CONTROLS.values()))
+    markers = {}
+    seen = set()
+    for field in fields:
+        marker = "PARUX-TEST-" + uuid.uuid4().hex.upper()
+        if marker in seen:
+            raise InvalidLocalArgument
+        markers[field] = marker
+        seen.add(marker)
+    # The archive inspector retains its existing six-marker admission shape.
+    inspector.markers_from(json.dumps({field: markers[field] for field in inspector.FIELDS}).encode("ascii"))
     return markers
 
 
@@ -141,7 +157,7 @@ def control_backed_status(receipt, phase, field, status):
             or sent[origin + "PrivateFollowUp"] != "PASS"):
         return "BLOCKED"
     if phase == "afterRestart" and any(controls[key] != "PASS" for key in
-                                        ("windowsRestarted", "androidRestarted", "sameAuthorizedPair")):
+                                        RESTART_FIELDS):
         return "BLOCKED"
     return status
 
@@ -161,9 +177,16 @@ def run_observations(receipt, markers, read, emit, inspect_archive=None):
                 # Record both private follow-up controls before checking either absence.
                 fields = tuple(field for field in fields if field not in assessor.CROSS_DEVICE_ABSENCE) + assessor.CROSS_DEVICE_ABSENCE
             for field in fields:
+                question = QUESTIONS[field]
+                if phase == "afterRestart" and field in RESTART_CONTROLS:
+                    if any(receipt[phase][key] != "PASS" for key in RESTART_FIELDS):
+                        receipt[phase][field] = "BLOCKED"
+                        continue
+                    marker, label, question = RESTART_CONTROLS[field]
+                    emit(f"{label}: {markers[marker]}")
                 # A mistyped/freeform answer is neither echoed nor accepted. No default can be PASS.
                 for _ in range(3):
-                    answer = read(QUESTIONS[field] + " [p/f/b/n/q] ").strip().lower()
+                    answer = read(question + " [p/f/b/n/q] ").strip().lower()
                     if answer == "q":
                         return
                     if answer in OUTCOME:

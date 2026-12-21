@@ -54,7 +54,7 @@ class WorkflowTests(unittest.TestCase):
             return runner.inspector.result((True, True), (False, False))
 
         self.assertEqual(self.drive(ask_all("yes"), inspect)["status"], "MANUAL RECORD COMPLETE")
-        self.assertEqual(calls, [tuple(self.markers.values())])
+        self.assertEqual(calls, [tuple(self.markers[field] for field in runner.inspector.FIELDS)])
         encoded = json.dumps(self.receipt) + json.dumps(runner.assessor.assess(self.receipt))
         self.assertTrue(all(marker not in encoded for marker in self.markers.values()))
         self.assertEqual(runner.assessor.assess(self.receipt)["nativeAcceptance"], "NOT CERTIFIED")
@@ -73,7 +73,7 @@ class WorkflowTests(unittest.TestCase):
             "new ordinary phone": "b", "BOTH phone private markers absent": "f"}))["status"], "FAIL")
 
     def test_broken_control_blocks_only_its_relevant_absence(self):
-        self.drive(ask_all(replacements={"new ordinary phone": "b"}))
+        self.drive(ask_all(replacements={"new ordinary phone": "b", "new post-restart ordinary phone": "b"}))
         for phase in ("immediate", "afterRestart"):
             self.assertEqual(self.receipt[phase]["phonePrivateAbsentOnWindows"], "BLOCKED")
             self.assertEqual(self.receipt[phase]["windowsPrivateAbsentOnPhone"], "PASS")
@@ -82,6 +82,43 @@ class WorkflowTests(unittest.TestCase):
         self.drive(ask_all(replacements={"phone's same private chat": "n", "both restarts": "b"}))
         self.assertEqual(self.receipt["immediate"]["phonePrivateAbsentOnWindows"], "BLOCKED")
         self.assertEqual(self.receipt["afterRestart"]["windowsPrivateAbsentOnPhone"], "BLOCKED")
+
+    def test_post_restart_controls_use_distinct_markers_only_after_pair_confirmation(self):
+        order = []
+
+        def observe(line):
+            order.append(line)
+
+        def ask(prompt):
+            observe(prompt)
+            return "p"
+
+        runner.run_observations(self.receipt, self.markers, ask, observe)
+        confirmed = next(i for i, line in enumerate(order) if "both restarts" in line)
+        self.assertEqual(len(set(self.markers.values())), 8)
+        for marker, label, question in runner.RESTART_CONTROLS.values():
+            emitted = order.index(f"{label}: {self.markers[marker]}")
+            self.assertLess(confirmed, emitted)
+            self.assertEqual(order[emitted + 1], question + " [p/f/b/n/q] ")
+        self.assertEqual(self.receipt["afterRestart"]["ordinaryPhoneToWindows"], "PASS")
+        self.assertEqual(self.receipt["afterRestart"]["ordinaryWindowsToPhone"], "PASS")
+        self.assertNotIn(self.markers["restartOrdinaryPhone"], json.dumps(self.receipt))
+
+    def test_successful_before_restart_controls_cannot_credit_new_ones(self):
+        self.drive(ask_all(replacements={"new post-restart ordinary phone": "n"}))
+        self.assertEqual(self.receipt["before"]["ordinaryPhoneToWindows"], "PASS")
+        self.assertEqual(self.receipt["afterRestart"]["ordinaryPhoneToWindows"], "NOT RUN")
+        self.assertEqual(self.receipt["afterRestart"]["phonePrivateAbsentOnWindows"], "BLOCKED")
+        self.assertEqual(self.receipt["afterRestart"]["windowsPrivateAbsentOnPhone"], "PASS")
+
+    def test_unconfirmed_restart_withholds_fresh_markers_but_reports_observed_leak(self):
+        report = self.drive(ask_all(replacements={
+            "both restarts": "b", "originating phone's history": "f"}))
+        for marker, _, _ in runner.RESTART_CONTROLS.values():
+            self.assertNotIn(self.markers[marker], "\n".join(self.local_prompts))
+        self.assertEqual(self.receipt["afterRestart"]["ordinaryPhoneToWindows"], "BLOCKED")
+        self.assertEqual(self.receipt["afterRestart"]["ordinaryWindowsToPhone"], "BLOCKED")
+        self.assertEqual(report["status"], "FAIL")
 
     def test_pair_refusal_stops_before_measuring(self):
         self.drive(ask_all(replacements={"owner-authorized": "b"}))

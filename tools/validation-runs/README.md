@@ -206,9 +206,11 @@ that option if you cannot authorize/inspect the portable backup.
 python tools/validation-runs/run-paired-incognito.py --windows-client $clientExe --android-apk $reviewedApk --core $coreExe --receipt $newLocalReceipt --inspect-synthetic-archive $newSyntheticZip
 ```
 
-The runner hashes the reviewed artifacts, generates six distinct synthetic
-markers and guides the observations below. Use the markers in the indicated
-turns only; append a request that relies on the preceding private turn when
+The runner hashes the reviewed artifacts and guides the observations below.
+Use the six initial synthetic markers only in the indicated turns. After both
+clients restart and the same pair is confirmed, use the two separate ordinary
+markers that are then shown, not the earlier ones. The archive inspection still
+checks the six initial markers. Append a request that relies on the preceding private turn when
 sending a private follow-up. Keep the terminal private: its prompts display
 these synthetic markers locally, but the new receipt and standard output
 contain metadata only. Do not capture or share the terminal transcript. The
