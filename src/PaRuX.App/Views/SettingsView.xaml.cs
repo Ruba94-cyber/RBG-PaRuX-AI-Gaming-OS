@@ -7,6 +7,7 @@ using System.Text;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
 using System.Threading;
@@ -6670,11 +6671,20 @@ namespace PaRuX.Views
         // ------------------------------------------------------------------
 
         private long _agentTasksViewRevision;
+        private readonly ConditionalWeakTable<Border, Action> _retireAgentReceiptPresentation = new();
+
+        private void RetireDisplayedAgentReceiptReviews()
+        {
+            foreach (UIElement child in AgentTasksList.Children)
+                if (child is Border card && _retireAgentReceiptPresentation.TryGetValue(card, out Action? retire))
+                    retire();
+        }
 
         private async Task RefreshAgentTasksAsync()
         {
             if (AgentTasksList == null) return;
             long revision = Interlocked.Increment(ref _agentTasksViewRevision);
+            RetireDisplayedAgentReceiptReviews();
             if (AgentTasksCountLabel != null)
                 AgentTasksCountLabel.Text = T("Refreshing tasks…", "Aggiornamento delle attività…");
             AgentTaskListResponse response;
@@ -7618,6 +7628,13 @@ namespace PaRuX.Views
                     long actionReviewRevision = Interlocked.Read(ref _agentTasksViewRevision);
                     AutomationProperties.SetAutomationId(verifyActions, "Settings_CommandCenter_VerifyActions");
                     AutomationProperties.SetLiveSetting(actionEvidence, AutomationLiveSetting.Polite);
+                    _retireAgentReceiptPresentation.Add(card, () =>
+                    {
+                        evidenceLine.Text = guiReceiptLine + T(" · Current local signature not confirmed",
+                            " · Firma locale attuale non confermata");
+                        actionEvidence.Text = string.Empty;
+                        verifyActions.IsEnabled = false;
+                    });
                     bool IsReviewCurrent() => actionReviewRevision == Interlocked.Read(ref _agentTasksViewRevision)
                         && IsLoaded && Visibility == Visibility.Visible && _selectedSettingsCategory == "Agents"
                         && verifyActions.IsLoaded && AgentTasksList?.Children.Contains(card) == true

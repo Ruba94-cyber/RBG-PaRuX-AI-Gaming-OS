@@ -28,17 +28,42 @@ public sealed class AgentTaskReceiptViewContractTests
         Assert.DoesNotContain("ex.Message", source);
     }
 
+    [Fact]
+    public void Refresh_retires_already_displayed_receipt_positive_before_waiting_for_new_tasks()
+    {
+        string refresh = ReadTaskRefresh();
+        int revision = refresh.IndexOf("Interlocked.Increment(ref _agentTasksViewRevision)", StringComparison.Ordinal);
+        int retire = refresh.IndexOf("RetireDisplayedAgentReceiptReviews();", StringComparison.Ordinal);
+        int request = refresh.IndexOf("await AgentOrchestratorClient.Current.ListAsync", StringComparison.Ordinal);
+        Assert.True(revision >= 0 && revision < retire && retire < request);
+
+        string source = ReadTaskView();
+        int registered = source.IndexOf("_retireAgentReceiptPresentation.Add(card, () =>", StringComparison.Ordinal);
+        int click = registered < 0 ? -1 : source.IndexOf("verifyActions.Click +=", registered, StringComparison.Ordinal);
+        Assert.True(registered >= 0 && click > registered);
+        string retirement = source[registered..click];
+        Assert.Contains("Current local signature not confirmed", retirement, StringComparison.Ordinal);
+        Assert.Contains("actionEvidence.Text = string.Empty;", retirement, StringComparison.Ordinal);
+        Assert.Contains("verifyActions.IsEnabled = false;", retirement, StringComparison.Ordinal);
+        Assert.DoesNotContain("CheckAsync", retirement, StringComparison.Ordinal);
+    }
+
     private static string ReadTaskRefresh()
+    {
+        string source = ReadTaskView();
+        int start = source.IndexOf("private async Task RefreshAgentTasksAsync()", StringComparison.Ordinal);
+        int end = source.IndexOf("private void RefreshAgentTasks_Click(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        return source[start..end];
+    }
+
+    private static string ReadTaskView()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
         {
             string path = Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "SettingsView.xaml.cs");
             if (!File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) || !File.Exists(path)) continue;
-            string source = File.ReadAllText(path);
-            int start = source.IndexOf("private async Task RefreshAgentTasksAsync()", StringComparison.Ordinal);
-            int end = source.IndexOf("private void RefreshAgentTasks_Click(", StringComparison.Ordinal);
-            Assert.True(start >= 0 && end > start);
-            return source[start..end];
+            return File.ReadAllText(path);
         }
         throw new DirectoryNotFoundException("PaRuX checkout not found.");
     }
