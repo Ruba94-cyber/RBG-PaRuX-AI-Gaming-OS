@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep automatic-TV post-attempt observation passive
+
+Portable verification passed 121/121 vs 114/121 on exact prior extracted queue and probe with inert transport. Accepted and failed attempts, stopped or replaced Core, retirement during reads, incomplete observations and a fresh OS connection were covered. Two C# sources parsed. No Core, Playnite, native Windows, TV or controller was run.
+
+Integration parent 1024843e.
+
 ## 2026-12-21 — Check the exact Corporate MiniLM leaf on approved removable installations
 
 Portable verification passed 17/17 vs 12/17 exact prior with actual linked role/root/held admission and inert native boundaries, plus 11/11 xUnit. No model contents, launch, credentials, data root changes, real Windows/removable volume or native ACL and DPAPI tests ran.

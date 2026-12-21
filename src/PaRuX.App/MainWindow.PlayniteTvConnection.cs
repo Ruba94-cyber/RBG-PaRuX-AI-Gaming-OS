@@ -266,8 +266,11 @@ public sealed partial class MainWindow
         && ReferenceEquals(_armedTvConnection, SettingsStore.Current.CommittedTvConnection);
 
     private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger, bool retryUnavailableInitialBaseline = false,
-        StartupTvAbsence? startupAbsence = null)
+        StartupTvAbsence? startupAbsence = null, WorkflowQueueIdentity? postDispatchCore = null)
     {
+        if (postDispatchCore is not null && (trigger != PlayniteTvProbeTrigger.ReadOnlyBaseline
+            || retryUnavailableInitialBaseline || startupAbsence is not null
+            || PaRuXServerController.TryReadReviewedCoreIdentity() != postDispatchCore)) return;
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
         if (_tvAutomaticDispatchActive || _tvConnectionWatcher is not { } watcher
@@ -297,16 +300,18 @@ public sealed partial class MainWindow
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
         TvConnectionObservationChanged?.Invoke();
-        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, binding, retryUnavailableInitialBaseline, startupAbsence);
+        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, binding, retryUnavailableInitialBaseline, startupAbsence, postDispatchCore);
     }
 
     private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch,
-        PlayniteTvProbeBinding binding, bool retryUnavailableInitialBaseline, StartupTvAbsence? startupAbsence)
+        PlayniteTvProbeBinding binding, bool retryUnavailableInitialBaseline, StartupTvAbsence? startupAbsence,
+        WorkflowQueueIdentity? postDispatchCore)
     {
         bool startupBridgeAdmitted = false;
         bool OwnsProbe() => binding.IsCurrent(_tvConnectionWatcher, _tvConnectionProbe,
             _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey(), SettingsStore.Current.CommittedTvConnection)
             && string.Equals(_tvConnectionSelectionKey, LiveTvConnectionSelectionKey(), StringComparison.Ordinal)
+            && (postDispatchCore is null || PaRuXServerController.TryReadReviewedCoreIdentity() == postDispatchCore)
             && (!startupBridgeAdmitted || startupAbsence is { } held
                 && ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 && PlayniteTvConnectionGate.IsStartupAbsenceFresh(
@@ -316,6 +321,20 @@ public sealed partial class MainWindow
             CancellationToken ct = ticket.Token;
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
             if (!OwnsProbe()) return;
+            if (postDispatchCore is not null)
+            {
+                var before = await GamingOrchestratorClient.Current.ReadRunningDisplayTopologyAsync(ct);
+                if (!OwnsProbe() || before is not { Supported: true, InventoryIncomplete: false }) return;
+                await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+                if (!OwnsProbe()) return;
+                var after = await GamingOrchestratorClient.Current.ReadRunningDisplayTopologyAsync(ct);
+                if (!OwnsProbe() || after is not { Supported: true, InventoryIncomplete: false }) return;
+                // Do not feed even the first observation into the baseline if
+                // the held Core or watcher retired while collecting the pair.
+                _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, before, canLaunch: false);
+                _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, after, canLaunch: false);
+                return;
+            }
             GamingDisplaySnapshotDto? first = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!OwnsProbe()) return;
             // This is the original boot absence, including when a real connection event
@@ -371,6 +390,7 @@ public sealed partial class MainWindow
 
             if (request == null || !CanLaunchForTvConnection() || !PlayniteTvConnectionGate.Matches(latest, request)) return;
 
+            var dispatchCore = PaRuXServerController.TryReadReviewedCoreIdentity();
             _consoleRoutingInProgress = true;
             _tvAutomaticDispatchActive = true;
             try
@@ -382,10 +402,10 @@ public sealed partial class MainWindow
             {
                 _tvAutomaticDispatchActive = false;
                 _consoleRoutingInProgress = false;
-                // Resample without launching to consume any topology changes caused by
-                // Playnite (or a new watcher armed while the launch was being acknowledged).
-                if (_tvConnectionWatcher != null && _tvInitialEnumerationCompleted && !App.IsShuttingDown)
-                    QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline);
+                // Only the already-running Core may supply the passive baseline.
+                // A failed or retired launch is never a reason to start Core again.
+                if (dispatchCore is not null && _tvConnectionWatcher != null && _tvInitialEnumerationCompleted && !App.IsShuttingDown)
+                    QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, postDispatchCore: dispatchCore);
             }
         }
         catch (OperationCanceledException) { }
