@@ -35,12 +35,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +61,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.parux.android.core.AppContainer
 import com.parux.android.core.network.MediaJobStatus
+import com.parux.android.core.network.EndpointRouter
 import com.parux.android.ui.jobs.JobsViewModel
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -92,6 +96,8 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
     }
     var viewingId by remember(transport) { mutableStateOf<String?>(null) }
     var viewingVideo by remember(transport) { mutableStateOf<GalleryVideoSelection?>(null) }
+    var viewingStill by remember(transport) { mutableStateOf<GalleryStillResizeSelection?>(null) }
+    fun closeViewer() { viewingId = null; viewingVideo = null; viewingStill = null }
 
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.media_title)) }) }) { padding ->
         if (completed.isEmpty()) {
@@ -120,6 +126,7 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                     transport?.let { bound ->
                         MediaTile(job, bound) {
                             viewingVideo = null
+                            viewingStill = null
                             val owner = localCore
                             val capturedSource = currentSource
                             val receipt = GalleryVideoReceipt.from(job)
@@ -137,6 +144,18 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
                                             ?.let(GalleryVideoReceipt::from) == receipt
                                 }
                             }
+                            val still = GalleryStillResizeReceipt.from(job)
+                            if (owner != null && capturedSource != null && router != null && still != null &&
+                                route?.selected == EndpointRouter.Route.LAN && capturedSource.isFor(owner, route.selected)) {
+                                viewingStill = GalleryStillResizeSelection(still) {
+                                    val current = viewModel.state.value
+                                    // Observes only the originally opened LAN row and route; no request, probe, or fallback.
+                                    container.client.value === owner && container.ownsCurrentClient(owner) &&
+                                        current.queueSource === capturedSource && bound.stillCurrent() && router.ownsStopRoute(route) &&
+                                        current.jobs.singleOrNull { it.id.equals(still.id, ignoreCase = true) }
+                                            ?.let(GalleryStillResizeReceipt::from) == still
+                                }
+                            }
                             viewingId = job.id
                         }
                     }
@@ -149,12 +168,12 @@ fun MediaScreen(viewModel: JobsViewModel, container: AppContainer) {
         viewingId?.let { id ->
             // Use the fresh exact-owner queue, not the status captured when the viewer opened.
             val job = completed.singleOrNull { it.id == id }
-            if (job != null) MediaViewerDialog(job, transport, viewingVideo, onDismiss = { viewingId = null; viewingVideo = null })
+            if (job != null) MediaViewerDialog(job, transport, viewingVideo, viewingStill, onDismiss = ::closeViewer)
             else androidx.compose.material3.AlertDialog(
-                onDismissRequest = { viewingId = null },
+                onDismissRequest = ::closeViewer,
                 text = { Text(stringResource(R.string.media_result_no_longer_available)) },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { viewingId = null }) {
+                    androidx.compose.material3.TextButton(onClick = ::closeViewer) {
                         Text(stringResource(R.string.common_close))
                     }
                 }
@@ -191,7 +210,8 @@ private fun AuthenticatedAsyncImage(
     okHttp: okhttp3.OkHttpClient,
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier,
-    onImageSize: (Size) -> Unit = {},
+    onImageDecoded: (Any, Size) -> Unit = { _, _ -> },
+    onImageNotReady: () -> Unit = {},
     description: String? = null,
 ) {
     val context = LocalContext.current
@@ -212,18 +232,26 @@ private fun AuthenticatedAsyncImage(
         imageLoader = imageLoader,
         contentDescription = description,
         contentScale = contentScale,
-        onSuccess = { onImageSize(it.painter.intrinsicSize) },
+        onLoading = { onImageNotReady() },
+        onError = { onImageNotReady() },
+        onSuccess = { onImageDecoded(it.painter, it.painter.intrinsicSize) },
         modifier = modifier.fillMaxSize()
     )
 }
 
 @Composable
-private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
+private fun GalleryImageReview(url: String, transport: OwnedMediaTransport, resizeSelection: GalleryStillResizeSelection?) {
+    val visit = remember { GalleryStillResizeVisit() }
+    val owner by rememberUpdatedState(resizeSelection)
+    DisposableEffect(visit) { onDispose { visit.retire() } }
     var pose by remember { mutableStateOf(GalleryImageViewport()) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var imageSize by remember { mutableStateOf(Size.Zero) }
+    var decoded by remember { mutableStateOf<Any?>(null, referentialEqualityPolicy()) }
+    // Changing custody resets only view geometry. It never replaces the image request or key.
+    LaunchedEffect(resizeSelection) { pose = GalleryImageViewport() }
     fun adjust(zoom: Float, x: Float = 0f, y: Float = 0f) {
-        if (!transport.stillCurrent()) return
+        if (!visit.isLive() || !transport.stillCurrent()) return
         pose = pose.transform(viewport.width, viewport.height, imageSize.width, imageSize.height, zoom, x, y)
     }
     val ready = imageSize.width > 0f && imageSize.height > 0f &&
@@ -234,9 +262,10 @@ private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
         Box(
             Modifier.fillMaxSize().weight(1f).clipToBounds()
                 .onSizeChanged {
-                    if (viewport != it) {
+                    if (visit.isLive() && viewport != it) {
+                        pose = visit.resize(owner, decoded, pose, viewport.width, viewport.height,
+                            it.width, it.height, imageSize.width, imageSize.height)
                         viewport = it
-                        pose = GalleryImageViewport()
                     }
                 }
                 .transformable(gestures, enabled = ready)
@@ -249,9 +278,19 @@ private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
                     translationX = pose.x
                     translationY = pose.y
                 },
-                onImageSize = {
-                    if (transport.stillCurrent() && imageSize != it) {
-                        imageSize = it
+                onImageDecoded = { painter, size ->
+                    if (visit.isLive() && transport.stillCurrent()) {
+                        if (visit.decoded(painter) || imageSize != size)
+                            pose = GalleryImageViewport()
+                        decoded = painter
+                        imageSize = size
+                    }
+                },
+                onImageNotReady = {
+                    if (visit.isLive()) {
+                        visit.decoded(null)
+                        decoded = null
+                        imageSize = Size.Zero
                         pose = GalleryImageViewport()
                     }
                 },
@@ -264,7 +303,7 @@ private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
                     Text(stringResource(R.string.media_zoom_image))
                 }
                 TextButton(
-                    onClick = { if (transport.stillCurrent()) pose = GalleryImageViewport() },
+                    onClick = { if (visit.isLive() && transport.stillCurrent()) pose = GalleryImageViewport() },
                     enabled = pose.scale > 1f
                 ) { Text(stringResource(R.string.media_fit_image)) }
             }
@@ -274,7 +313,7 @@ private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
 
 @Composable
 private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTransport,
-    selectedVideo: GalleryVideoSelection?, onDismiss: () -> Unit) {
+    selectedVideo: GalleryVideoSelection?, selectedStill: GalleryStillResizeSelection?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val mediaUrl = transport.url(job.id)
     val scope = rememberCoroutineScope()
@@ -294,7 +333,10 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.align(Alignment.End).padding(8.dp)) { MediaViewerActions(onDismiss, save, share) }
                 Box(Modifier.weight(1f).fillMaxSize()) {
-                    key(transport, job.id, format.mime) { GalleryImageReview(mediaUrl, transport) }
+                    key(transport, job.id, format.mime) {
+                        val sameStill = selectedStill?.takeIf { it.isCurrent(GalleryStillResizeReceipt.from(job)) }
+                        GalleryImageReview(mediaUrl, transport, sameStill)
+                    }
                 }
             }
         } else {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Keep the inspected Android image region during live resize
+
+Portable K2 and Compose-linked verification passed 13/13, including actual tap and resize callbacks. The exact baseline passed 5/6 and reset a 3x zoom to 1x. Native Android, real Coil device lifecycle, physical foldable and paired Windows were NOT RUN. No API, new request, persisted state or media permission changed.
+
+Integration parent 61208794.
+
 ## 2026-12-21 — Retire stale receipt verdicts during task-list refresh
 
 Portable checks passed 8/8 versus 5/8 on exact prior extracted Settings callbacks, and 3/3 versus 2/3 on permanent source contracts. No key, certificate, actual signature operation, native verification, live transport or full suite was run.

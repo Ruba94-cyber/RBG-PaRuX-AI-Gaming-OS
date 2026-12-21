@@ -8,6 +8,28 @@ internal data class GalleryImageViewport(
     val x: Float = 0f,
     val y: Float = 0f,
 ) {
+    fun reflow(
+        oldWidth: Int,
+        oldHeight: Int,
+        newWidth: Int,
+        newHeight: Int,
+        imageWidth: Float,
+        imageHeight: Float,
+    ): GalleryImageViewport {
+        if (scale !in 1f..4f || !x.isFinite() || !y.isFinite() ||
+            oldWidth <= 0 || oldHeight <= 0 || newWidth <= 0 || newHeight <= 0 ||
+            !imageWidth.isFinite() || !imageHeight.isFinite() || imageWidth <= 0f || imageHeight <= 0f)
+            return GalleryImageViewport()
+        val oldFit = min(oldWidth / imageWidth.toDouble(), oldHeight / imageHeight.toDouble())
+        val newFit = min(newWidth / imageWidth.toDouble(), newHeight / imageHeight.toDouble())
+        // Translation is in output pixels. Keep the point in the original image
+        // under the view center, unless the new viewport necessarily clamps it.
+        val nextX = (x * newFit / oldFit).toFloat()
+        val nextY = (y * newFit / oldFit).toFloat()
+        if (!nextX.isFinite() || !nextY.isFinite()) return GalleryImageViewport()
+        return GalleryImageViewport(scale).transform(newWidth, newHeight, imageWidth, imageHeight, 1f, nextX, nextY)
+    }
+
     fun transform(
         viewWidth: Int,
         viewHeight: Int,
