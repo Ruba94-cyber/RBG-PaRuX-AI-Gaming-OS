@@ -61,3 +61,18 @@ function Get-FrozenPromptDigests([int[]]$contexts, [int]$outputLimit) {
     }
     return $digests
 }
+
+# Only for validated HTTP(S) chat completion targets: no DNS or listener probe.
+# Multiple paths or schemes at one canonical loopback address and effective
+# port cannot attest distinct stacks. Keep exact URI comparison for other
+# targets; even a distinct key proves targets, not separate runtimes.
+function Get-CompetitiveTargetIdentity([Uri]$uri, [string]$canonicalPath) {
+    $hostName = $uri.IdnHost.TrimEnd('.').ToLowerInvariant()
+    $ip = $null
+    if ([Net.IPAddress]::TryParse($hostName, [ref]$ip)) {
+        if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+        $hostName = if ([Net.IPAddress]::IsLoopback($ip)) { 'localhost' } else { $ip.ToString() }
+    }
+    if ($hostName -ceq 'localhost') { return "loopback-listener|$($uri.Port)" }
+    return ($uri.Scheme, $hostName, $uri.Port, $canonicalPath -join '|')
+}

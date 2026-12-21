@@ -1027,8 +1027,14 @@ Check-Report 'IPv4-mapped loopback cannot certify a second endpoint' @($won) 1 0
     -left 'http://[::ffff:127.0.0.1]:9001' -right 'http://localhost:9001/v1/chat/completions/' -pairingCode 'same_endpoint'
 Check-Report 'an ambiguous query does not certify target independence' @($won) 1 0 0 $false `
     -left 'http://localhost:9001' -right 'http://localhost:9002?mode=fixture' -pairingCode 'endpoint_identity_unverified'
-Check-Report 'separately routed paths remain comparable by the ordinary gate' @($won) 1 0 0 $true `
-    -left 'http://localhost:9001/left' -right 'http://localhost:9001/right' -pairingCode 'distinct_endpoints_not_runtime_attestation'
+Check-Report 'different routing paths cannot certify two targets on one loopback listener' @($won) 1 0 0 $false `
+    -left 'http://localhost:9001/left' -right 'http://127.0.0.1:9001/right' -pairingCode 'same_endpoint'
+Check-Report 'different schemes on one effective loopback port cannot certify two targets' @($won) 1 0 0 $false `
+    -left 'http://[::ffff:127.0.0.1]:443/left' -right 'https://localhost./right' -pairingCode 'same_endpoint'
+Check-Report 'distinct effective loopback ports still distinguish targets, not runtimes' @($won) 1 0 0 $true `
+    -left 'http://localhost/left' -right 'https://127.0.0.1/right' -pairingCode 'distinct_endpoints_not_runtime_attestation'
+Check-Report 'non-loopback route comparison is unchanged and does not resolve addresses' @($won) 1 0 0 $true `
+    -left 'http://reference-a.invalid:9001/left' -right 'http://reference-a.invalid:9001/right' -pairingCode 'distinct_endpoints_not_runtime_attestation'
 Check-Report 'an empty matrix is never proof' @() 0 0 0 $false
 
 # Execute the exact writer and invocation stem blocks over inert rows only.

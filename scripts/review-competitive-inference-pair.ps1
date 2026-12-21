@@ -5,7 +5,8 @@
 .DESCRIPTION
     No benchmark, network, model, or output artifact is started. Only explicit local reports and
     their exact adjacent request CSVs are read. Prompt digests must match the published
-    deterministic v17 synthetic workload. A matched pair only
+    deterministic v17 synthetic workload. Distinct routes on the same normalized loopback listener
+    do not establish independent targets. A matched pair only
     establishes internal receipt consistency, not a winner or physical runtime/hardware parity.
     The review accepts at most 100,000 scheduled requests and 64 MiB per request CSV.
     Exit 0: matched receipts. Exit 2: incomplete, incompatible or invalid receipts.
@@ -207,16 +208,10 @@ function Read-SavedRequestTarget([string]$endpoint) {
         $uri.Scheme -notin @('http','https') -or -not $uri.IdnHost -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
         Refuse 'invalid_target_or_model'
     }
-    $hostName = $uri.IdnHost.TrimEnd('.').ToLowerInvariant()
-    $ip = $null
-    if ([Net.IPAddress]::TryParse($hostName, [ref]$ip)) {
-        if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
-        $hostName = if ([Net.IPAddress]::IsLoopback($ip)) { 'localhost' } else { $ip.ToString() }
-    }
     $suffix = '/v1/chat/completions'
     if (-not $uri.AbsolutePath.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { Refuse 'invalid_target_or_model' }
     $path = $uri.AbsolutePath.Substring(0, $uri.AbsolutePath.Length - $suffix.Length) + $suffix
-    return ($uri.Scheme, $hostName, $uri.Port, $path -join '|')
+    return (Get-CompetitiveTargetIdentity $uri $path)
 }
 
 function New-PhaseCoverage([long]$scheduled) {

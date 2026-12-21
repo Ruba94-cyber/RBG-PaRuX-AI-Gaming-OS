@@ -49,6 +49,13 @@ function CandidateRun([string]$order, [int]$time, [string]$fault = '', [int]$pla
     $CompetitorAuthHeader = if ($fault -ceq 'auth-header-changed') { 'private-other-header' } else { 'private-right-header' }
     $parux = 'http://127.0.0.1:9411/private-fixture/v1/chat/completions'
     $competitor = 'http://127.0.0.1:9412/private-fixture/v1/chat/completions'
+    if ($fault -ceq 'same-loopback-alt-path') {
+        $competitor = 'http://localhost.:9411/private-fixture-alt/v1/chat/completions'
+    }
+    if ($fault -ceq 'same-loopback-alt-scheme') {
+        $parux = 'http://127.0.0.1:443/private-fixture/v1/chat/completions'
+        $competitor = 'https://[::ffff:127.0.0.1]/private-fixture-alt/v1/chat/completions'
+    }
     if ($fault -ceq 'target-changed') { $parux = 'http://127.0.0.1:9413/private-fixture/v1/chat/completions' }
     $all = [Collections.Generic.List[object]]::new()
     foreach ($stack in $stackOrder) {
@@ -101,6 +108,11 @@ function CandidateRun([string]$order, [int]$time, [string]$fault = '', [int]$pla
     # The benchmark writer emitted its current real wall clock; deterministic
     # fixture instances represent separate previously completed intervals.
     $summary.completedUtc = $started.AddSeconds($(if ($fault -ceq 'overlapping') { 1800 } else { 5 })).ToString('o')
+    # Legacy files could claim that alternative routes on the same listener
+    # were independent. Prove the reviewer checks actual companion targets.
+    if ($fault -cin @('same-loopback-alt-path','same-loopback-alt-scheme')) {
+        $summary.fairness.endpointPairingCode = 'distinct_endpoints_not_runtime_attestation'
+    }
     [IO.File]::Delete($json)
     Write-CompetitiveEvidenceFile $json { $summary | ConvertTo-Json -Depth 16 }
     return [pscustomobject]@{Report=$json; Raw=$csv; Summary=$summary}
@@ -175,6 +187,8 @@ try {
     Check $first $ignoredWinner MATCHED_RECEIPTS $matched
     Check $first (CandidateRun right 4 mixed-target) REFUSED mixed_stack_target_or_model
     Check $first (CandidateRun right 4 same-target) REFUSED unverified_endpoint_pair
+    Check (CandidateRun left 2 same-loopback-alt-path) (CandidateRun right 4 same-loopback-alt-path) REFUSED unverified_endpoint_pair
+    Check (CandidateRun left 2 same-loopback-alt-scheme) (CandidateRun right 4 same-loopback-alt-scheme) REFUSED unverified_endpoint_pair
     Check $first (CandidateRun right 4 missing-slot) INCOMPLETE_RECEIPTS $incomplete {
         param($e) $e.secondReport.measurement.missing -eq 1 -and $e.secondReport.warmup.missing -eq 0
     }

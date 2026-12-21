@@ -44,7 +44,9 @@ Confirm (-not (Test-Path -LiteralPath 'private-fixture-artifact')) 'Preview crea
 
 foreach ($target in @(
     @{value='http://localhost:9411/private-fixture/v1/CHAT/COMPLETIONS/'; code='same_endpoint'}
-    @{value='http://localhost:9411/PRIVATE-FIXTURE/v1/chat/completions'; code='distinct_endpoints_not_runtime_attestation'}
+    @{value='http://localhost:9411/PRIVATE-FIXTURE/v1/chat/completions'; code='same_endpoint'}
+    @{value='https://localhost.:9411/private-fixture-alt/v1/chat/completions'; code='same_endpoint'}
+    @{value='http://localhost:9412/private-fixture/v1/chat/completions'; code='distinct_endpoints_not_runtime_attestation'}
     @{value='https://invalid.invalid/path?secret=private-query'; code='endpoint_identity_unverified'}
     @{value='not-a-url-private'; code='endpoint_identity_unverified'}
 )) {

@@ -1,3 +1,9 @@
+## 2026-12-21 — Reject same-listener pairs as independent benchmark evidence
+
+Portable checks passed 8/8 focused (4/8 exact prior), 314/314 inert producer (312/314 prior), 31/31 saved pair and 162/162 preview. The exact predecessor wrongly classified the same-listener saved pair and preview. No DNS, sockets, external providers, GPU, actual benchmarks or Windows were run; BIC-03 remains PARTIAL.
+
+Integration parent 05422248.
+
 ## 2026-12-21 — Keep the exact saved diff search hit visible during comparison
 
 Portable checks passed 171/171 vs 168/171 on the exact prior in the actual extracted review and search controls and saved-diff planner. Covers immediate and delayed search hits, removed-only rows and retirement across hunks, files and modes. Two C# files parsed. Native WinUI, actual file mutation and full suite were NOT RUN.
