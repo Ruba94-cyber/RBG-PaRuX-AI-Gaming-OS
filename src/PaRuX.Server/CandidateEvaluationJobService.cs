@@ -67,6 +67,8 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         internal string? QualityProfileId;
         internal int? QualityProfileVersion;
         internal string? QualityInvocationId;
+        // An in-process observation key only. Persisted job summaries never recreate it.
+        internal CandidateEvidenceService.RepetitionReceiptSeal? RepetitionSeal;
         internal string? PerformanceWorkloadId;
         internal int? PerformanceWorkloadVersion;
         internal string? Eligibility;
@@ -266,6 +268,35 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
             EnsureSummaryStoreAvailable();
             if (Prune()) PersistLocked();
             return _jobs.TryGetValue(id, out Job? job) ? Snapshot(job) : null;
+        }
+    }
+
+    internal CandidateEvaluationJobStatus? GetWithObservedRepetitions(string id)
+    {
+        Job? reviewed;
+        CandidateEvaluationJobStatus snapshot;
+        CandidateEvidenceService.RepetitionReceiptSeal seal;
+        lock (_gate)
+        {
+            EnsureSummaryStoreAvailable();
+            if (Prune()) PersistLocked();
+            if (!_jobs.TryGetValue(id, out reviewed)) return null;
+            snapshot = Snapshot(reviewed);
+            if (reviewed.RepetitionSeal is not { } exact || snapshot is not { Status: "Completed", Phase: "Done" })
+                return snapshot;
+            seal = exact;
+        }
+        // Never hold the Job gate while taking or reading the independent evidence gates.
+        CandidateObservedRepetitions? observation = _evidence.ReadRecordedRepetitions(id, seal);
+        lock (_gate)
+        {
+            EnsureSummaryStoreAvailable();
+            if (Prune()) PersistLocked();
+            if (!_jobs.TryGetValue(id, out Job? current) || !ReferenceEquals(current, reviewed)) return null;
+            snapshot = Snapshot(current);
+            if (ReferenceEquals(current.RepetitionSeal, seal) && observation?.Matches(snapshot) == true)
+                snapshot.ObservedRepetitions = observation;
+            return snapshot;
         }
     }
 
@@ -489,9 +520,14 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 quality.Evidence!, performance.Evidence!, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (StopForPower()) return;
+            var repetitionSeal = job.QualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId
+                && job.ReviewedPublisherPin is { } reviewedPin
+                ? _evidence.TryCreateRepetitionSeal(job.CandidateKey, job.ManagedFileName, reviewedPin, quality, performance)
+                : null;
             lock (_gate)
             {
                 job.Eligibility = eligibility;
+                job.RepetitionSeal = repetitionSeal;
                 PersistLocked();
             }
             status = "Completed";

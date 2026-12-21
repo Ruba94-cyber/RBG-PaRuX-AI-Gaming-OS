@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -172,8 +173,54 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
                 && (!property.NameEquals(canonical) || !seen.Add(canonical)))
                 throw new JsonException("Core returned ambiguous evaluation status fields.");
         }
-        return root.Deserialize<CandidateEvaluationJobStatus>(JsonSerializerOptions.Web)
+        if (!root.TryGetProperty("observedRepetitions", out var nested))
+            return root.Deserialize<CandidateEvaluationJobStatus>(JsonSerializerOptions.Web)
+                ?? throw new JsonException("Core did not confirm this evaluation status.");
+
+        // Do not let an optional receipt change the existing validated job status.
+        // Parse the receipt independently and hide it if it is absent or ambiguous.
+        using var baseline = new System.IO.MemoryStream(bytes.Length);
+        using (var writer = new Utf8JsonWriter(baseline))
+        {
+            writer.WriteStartObject();
+            foreach (var property in root.EnumerateObject())
+                if (!property.NameEquals("observedRepetitions")) property.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+        var status = JsonSerializer.Deserialize<CandidateEvaluationJobStatus>(
+            baseline.GetBuffer().AsSpan(0, (int)baseline.Length), JsonSerializerOptions.Web)
             ?? throw new JsonException("Core did not confirm this evaluation status.");
+        if (response.Headers.CacheControl?.NoStore == true && ValidObservedRepetitionWire(nested))
+        {
+            try
+            {
+                if (nested.Deserialize<CandidateObservedRepetitions>(JsonSerializerOptions.Web) is { } summary
+                    && summary.Matches(status)) status.ObservedRepetitions = summary;
+            }
+            catch (JsonException) { /* An optional malformed receipt is not a malformed job status. */ }
+        }
+        return status;
+    }
+
+    private static bool ValidObservedRepetitionWire(JsonElement nested)
+    {
+        if (nested.ValueKind != JsonValueKind.Object) return false;
+        var known = typeof(CandidateObservedRepetitions).GetProperties().Select(property =>
+            JsonNamingPolicy.CamelCase.ConvertName(property.Name)).ToHashSet(StringComparer.Ordinal);
+        foreach (var field in nested.EnumerateObject())
+        {
+            if (!known.Remove(field.Name)) return false;
+            if (field.Name is "jobId" or "recordedUtc")
+            {
+                if (field.Value.ValueKind != JsonValueKind.String) return false;
+            }
+            else if (field.Name == "observedReuseVaries")
+            {
+                if (field.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            }
+            else if (field.Value.ValueKind != JsonValueKind.Number) return false;
+        }
+        return known.Count == 0;
     }
 
     private static bool IsCanonicalJobId(string? value) =>

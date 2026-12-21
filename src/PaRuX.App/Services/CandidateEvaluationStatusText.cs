@@ -29,6 +29,28 @@ internal static class CandidateEvaluationStatusText
         return metrics.Count == 0 ? string.Empty : " · " + string.Join(" · ", metrics);
     }
 
+    /// <summary>Historical receipt for one exact run. Not a current speed, cache-temperature or comparison claim.</summary>
+    internal static string FormatObservedRepetitions(CandidateEvaluationJobStatus status, bool italian)
+    {
+        if (status.ObservedRepetitions is not { } sample || !sample.Matches(status)) return string.Empty;
+        string T(string en, string it) => italian ? it : en;
+        var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        string Range(double a, double b, string format) => a.ToString(format, culture) + "–" + b.ToString(format, culture);
+        return "\n" + T("Recorded repetitions for this job", "Ripetizioni registrate per questa valutazione")
+            + " · " + sample.RecordedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+            + " · " + sample.Count
+            + "\nTTFT: " + Range(sample.MinimumTtftMilliseconds, sample.MaximumTtftMilliseconds, "0.##") + " ms"
+            + " · " + T("decode: ", "decodifica: ") + Range(sample.MinimumDecodeTokensPerSecond, sample.MaximumDecodeTokensPerSecond, "0.##") + " tok/s"
+            + "\n" + T("Reported prompt reuse: ", "Riutilizzo del prompt riportato: ")
+            + T("zero ", "zero ") + sample.ZeroReuse + " · " + T("positive ", "positivo ") + sample.PositiveReuse
+            + " · " + T("unknown ", "sconosciuto ") + sample.UnknownReuse
+            + (sample.ObservedReuseVaries ? T(" · observed shares differ", " · quote osservate diverse") : string.Empty)
+            + (sample.Capped > 0 ? "\n" + T("Capped answers (completion lower bounds): ",
+                "Risposte limitate (durate minime): ") + sample.Capped : string.Empty)
+            + "\n" + T("This is not a comparable-pair result or a recommendation.",
+                "Non è il risultato di un confronto tra due modelli né una raccomandazione.");
+    }
+
     /// <summary>Saved run coordinates for owner review. Never an evidence or recommendation decision.</summary>
     internal static string FormatTrace(CandidateEvaluationJobStatus status, bool italian)
     {

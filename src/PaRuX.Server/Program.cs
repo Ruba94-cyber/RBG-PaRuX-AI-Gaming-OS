@@ -3631,8 +3631,12 @@ app.MapGet("/api/v1/models/evaluation-jobs/{id}", (string id,
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     try
     {
-        return Guid.TryParseExact(id, "N", out _)
-            && jobs.Get(id) is { } status ? Results.Ok(status) : Results.NotFound();
+        bool includeRepetitions = context.Request.Query.TryGetValue("includeRepetitions", out var requested)
+            && requested.Count == 1 && string.Equals(requested[0], "true", StringComparison.Ordinal);
+        if (includeRepetitions) context.Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParseExact(id, "N", out _)) return Results.NotFound();
+        return (includeRepetitions ? jobs.GetWithObservedRepetitions(id) : jobs.Get(id)) is { } status
+            ? Results.Ok(status) : Results.NotFound();
     }
     catch (InvalidDataException)
     {

@@ -1028,6 +1028,99 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         await Assert.ThrowsAsync<TimeoutException>(() => notified.Task.WaitAsync(TimeSpan.FromMilliseconds(250)));
     }
 
+    [Theory]
+    [InlineData("observed")]
+    [InlineData("capped")]
+    [InlineData("ambiguous")]
+    [InlineData("provenance-retired")]
+    [InlineData("restart")]
+    [InlineData("launch-mismatch")]
+    [InlineData("launch-other-file")]
+    public async Task Exact_current_boot_job_reads_only_its_retained_recorded_repetitions(string scenario)
+    {
+        string path = Path.Combine(_root, "models", "model.gguf");
+        File.SetLastWriteTimeUtc(path, _now);
+        TextLaunchDescriptor launch = TextLaunchDescriptor.Create("text-cuda", ["--model", path, "--ctx-size", "4096"],
+            new Dictionary<string, string>()).Descriptor!;
+        Assert.NotNull(launch);
+        TextLaunchDescriptor otherLaunch = scenario == "launch-mismatch"
+            ? TextLaunchDescriptor.Create("text-cuda", ["--model", path, "--ctx-size", "8192"],
+                new Dictionary<string, string>()).Descriptor!
+            : scenario == "launch-other-file"
+                ? launch with { ModelPath = Path.Combine(_root, "models", "other.gguf") } : launch;
+        var quality = new ProfiledFakeQuality(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidateQualityEvidence record = CandidateEvidenceServiceTests.GeneralChatQuality(identity);
+            record.Environment!.ConfigurationFingerprint = launch.Fingerprint;
+            bool committed = await _evidence.TryCommitQualityAsync(record, ct);
+            return new("Completed", committed, record, record.InvocationId, Launch: launch);
+        });
+        CandidatePerformanceEvidence? measured = null;
+        var performance = new ProfiledFakePerformance(async ct =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidatePerformanceEvidence record = CandidateEvidenceServiceTests.Performance(identity);
+            record.Environment.ConfigurationFingerprint = otherLaunch.Fingerprint;
+            record.Samples[1].CachedPromptTokens = 20;
+            record.Samples[1].WholePromptTokens = 40;
+            record.Samples[1].TimeToFirstTokenMilliseconds = 110;
+            record.Samples[1].DecodeMilliseconds = 600;
+            record.Samples[2].CachedPromptTokens = null;
+            if (scenario == "capped")
+            {
+                record.Samples[2].FinishReason = "length";
+                record.Samples[2].GeneratedTokens = CandidateEvaluationProfileCatalog.GeneralChat.MaximumPerformanceGeneratedTokens;
+                record.TokenCount = record.Samples.Sum(sample => (long)sample.GeneratedTokens);
+            }
+            record.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
+                1000d * record.TokenCount / record.Samples.Sum(sample => sample.DecodeMilliseconds);
+            record.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId).Value =
+                record.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
+            bool committed = await _evidence.TryCommitPerformanceAsync(record, ct);
+            measured = record;
+            return new("Completed", committed, record, Launch: otherLaunch);
+        });
+        int promotions = 0;
+        using var jobs = new CandidateEvaluationJobService(_catalog, _evidence, quality, performance,
+            default, () => false, () => _now, _jobStore,
+            onCompleted: (_, _, _) => { Interlocked.Increment(ref promotions); return Task.CompletedTask; });
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", default,
+            CandidateEvaluationScope.GeneralChatQualityProfileId, FixturePin, evaluationOnly: true).JobId);
+        await Terminal(jobs, id);
+        Assert.Equal("Completed", jobs.Get(id)!.Status);
+        Assert.Null(jobs.Get(id)!.ObservedRepetitions);
+        Assert.Null(Assert.Single(_jobStore.Load()).ObservedRepetitions);
+        if (scenario == "ambiguous")
+        {
+            measured!.Samples[0].CachedPromptTokens = null;
+            new CandidateEvidenceStore(_state).AddPerformance(measured);
+        }
+        else if (scenario == "provenance-retired")
+            File.SetLastWriteTimeUtc(path, _now.AddSeconds(1));
+        if (scenario == "restart")
+        {
+            using var restored = Jobs(quality, performance);
+            Assert.Null(restored.GetWithObservedRepetitions(id)!.ObservedRepetitions);
+        }
+        else if (scenario is not ("observed" or "capped"))
+            Assert.Null(jobs.GetWithObservedRepetitions(id)!.ObservedRepetitions);
+        else
+        {
+            var status = jobs.GetWithObservedRepetitions(id)!;
+            var receipt = Assert.IsType<CandidateObservedRepetitions>(status.ObservedRepetitions);
+            Assert.Equal((3, 1, 1, 1), (receipt.Count, receipt.ZeroReuse, receipt.PositiveReuse, receipt.UnknownReuse));
+            Assert.True(receipt.ObservedReuseVaries);
+            Assert.True(receipt.Matches(status));
+            Assert.Equal((90d, 110d), (receipt.MinimumTtftMilliseconds, receipt.MaximumTtftMilliseconds));
+            Assert.Equal(50d, receipt.MinimumDecodeTokensPerSecond);
+            Assert.Equal(scenario == "capped" ? Math.Max(100d, 1000d * CandidateEvaluationProfileCatalog.GeneralChat.MaximumPerformanceGeneratedTokens / 300d) : 100d,
+                receipt.MaximumDecodeTokensPerSecond);
+            Assert.Equal(scenario == "capped" ? 1 : 0, receipt.Capped);
+        }
+        Assert.Equal(0, promotions);
+    }
+
     private sealed class ProfiledFakePerformance(
         Func<CancellationToken, Task<CandidateTextPerformanceRunResult>> run) : IProfiledCandidateTextPerformanceRunner
     {

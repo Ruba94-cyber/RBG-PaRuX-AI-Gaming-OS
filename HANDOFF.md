@@ -1,3 +1,9 @@
+## 2026-12-21 — Read recorded repetitions from an exact completed Model Hub evaluation
+
+The active Core seals only the exact existing completed actual-launch General Chat evaluation and independently rejoins its unique saved quality/performance records and current candidate metadata before returning optional historical details. Both execution paths must identify the exact model and runtime scope. The dated view displays actual time-to-first-token and decode ranges, positively observed zero/positive versus unknown cache reuse and capped output notes, never a current speed, fit, comparison win or activation. The opt-in same-Core status read refuses incomplete, ambiguous or stale optional detail without changing default status, persisted job format or scoring. Actual semantic Core/Contracts/Intelligence with genuine Acornima and 97 linked checks including 17 new passed; three App files parsed. Physical Windows, real inference, model recommendation and native UI acceptance: NOT RUN.
+
+Integration parent 0c127577.
+
 ## 2026-12-21 — Distinguish confirmed cached MSI byte mismatch without changing update authorization
 
 The existing cache reviews now show a fixed result only when the exact held local MSI positively differs from the already confirmed signed length or SHA-256. Missing, inaccessible, altered during observation or unconfirmed signature/metadata and retired scopes retain their separate refusal outcomes. The underlying package verifier still refuses mismatches, and the independent installer, repair admission, authority and download behavior are unchanged. Actual linked tests with disposable files and inert trust fixtures: 112 passed plus seven extracted localized card and scope cases. Native Windows Authenticode, installer, UAC, actual package repair and Windows acceptance: NOT RUN.

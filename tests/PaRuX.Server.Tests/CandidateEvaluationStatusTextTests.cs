@@ -6,6 +6,80 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CandidateEvaluationStatusTextTests
 {
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("replaced-job")]
+    [InlineData("future-observation")]
+    [InlineData("impossible-count")]
+    [InlineData("reversed-range")]
+    public void Repetition_receipt_formatter_reports_only_an_exact_dated_completed_observation(string scenario)
+    {
+        var status = RepetitionJobFixture();
+        CandidateObservedRepetitions review = status.ObservedRepetitions!;
+        status.ObservedRepetitions = scenario switch
+        {
+            "replaced-job" => review with { JobId = Guid.NewGuid().ToString("N") },
+            "future-observation" => review with { RecordedUtc = review.RecordedUtc.AddDays(1) },
+            "impossible-count" => review with { UnknownReuse = int.MaxValue },
+            "reversed-range" => review with { MinimumTtftMilliseconds = 111 },
+            _ => review
+        };
+        string display = CandidateEvaluationStatusText.FormatObservedRepetitions(status, italian: true);
+        if (scenario != "valid") Assert.Empty(display);
+        else
+        {
+            Assert.Contains("positive", CandidateEvaluationStatusText.FormatObservedRepetitions(status, italian: false));
+            Assert.Contains("zero 1 · positivo 1 · sconosciuto 1", display);
+            Assert.Contains("durate minime", display);
+            Assert.Contains("non", display, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Theory]
+    [InlineData("canonical", true)]
+    [InlineData("cached-header", false)]
+    [InlineData("nested-duplicate", false)]
+    [InlineData("numeric-overflow", false)]
+    [InlineData("string-number", false)]
+    public async Task Repetition_wire_receipt_requires_strict_nested_shape_and_no_store_without_changing_original_status(
+        string scenario, bool accepted)
+    {
+        string json = System.Text.Json.JsonSerializer.Serialize(RepetitionJobFixture(), System.Text.Json.JsonSerializerOptions.Web);
+        json = scenario switch
+        {
+            "nested-duplicate" => json.Replace("\"zeroReuse\":1", "\"zeroReuse\":1,\"zeroReuse\":1", StringComparison.Ordinal),
+            "numeric-overflow" => json.Replace("\"zeroReuse\":1", "\"zeroReuse\":10000000000", StringComparison.Ordinal),
+            "string-number" => json.Replace("\"zeroReuse\":1", "\"zeroReuse\":\"1\"", StringComparison.Ordinal),
+            _ => json
+        };
+        using var response = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        { Content = new System.Net.Http.StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        response.Headers.CacheControl = new() { NoStore = scenario != "cached-header" };
+        CandidateEvaluationJobStatus status = await PaRuX.Services.SimpleCandidateEvaluation.ReadStatusResponseAsync(response, default);
+        Assert.Equal("Completed", status.Status);
+        Assert.Equal(accepted, status.ObservedRepetitions is not null);
+    }
+
+    private static CandidateEvaluationJobStatus RepetitionJobFixture()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        DateTime ended = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        return new()
+        {
+            JobId = id, Status = "Completed", Phase = "Done", QualityStatus = "Completed",
+            PerformanceStatus = "Completed", StartedUtc = ended.AddMinutes(-1), CompletedUtc = ended,
+            Capability = CandidateEvaluationScope.GeneralChatCapability,
+            QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId, QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion,
+            QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+            QualityProfileVersion = CandidateEvaluationScope.GeneralChatQualityProfileVersion,
+            PerformanceWorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            PerformanceWorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
+            RequestParity = "production-chat-request-v1", EvaluationLaunchFingerprint = "ld1-sha256:" + new string('a', 64),
+            Repetitions = 3, CompletionLatencyIsLowerBound = true,
+            ObservedRepetitions = new(id, ended.AddSeconds(-1), 3, 1, 1, 1, 1, true, 90, 110, 50, 100)
+        };
+    }
+
     [Fact]
     public void FormatsFirstVisibleTokenDecodeAndCompletionLatency()
     {

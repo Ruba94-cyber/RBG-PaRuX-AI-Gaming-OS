@@ -176,4 +176,42 @@ public sealed class CandidateEvaluationJobStatus
     /// <summary>True when at least one latency sample hit the answer-token cap, so the completion time is
     /// only a lower bound (and cannot win a latency comparison).</summary>
     public bool? CompletionLatencyIsLowerBound { get; set; }
+    /// <summary>Optional same-Core read of a retained exact completed job. Never a comparison or recommendation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateObservedRepetitions? ObservedRepetitions { get; set; }
+}
+
+/// <summary>Bounded historical ranges and reported reuse coverage for one recorded performance stage.</summary>
+public sealed record CandidateObservedRepetitions(
+    string JobId, DateTime RecordedUtc, int Count, int ZeroReuse, int PositiveReuse, int UnknownReuse,
+    int Capped, bool ObservedReuseVaries, double MinimumTtftMilliseconds, double MaximumTtftMilliseconds,
+    double MinimumDecodeTokensPerSecond, double MaximumDecodeTokensPerSecond)
+{
+    public bool Matches(CandidateEvaluationJobStatus status) => status.Status == "Completed" && status.Phase == "Done"
+        && status.QualityStatus == "Completed" && status.PerformanceStatus == "Completed"
+        && status.Capability == CandidateEvaluationScope.GeneralChatCapability
+        && status.QualitySuiteId == CandidateEvaluationScope.GeneralChatSuiteId
+        && status.QualitySuiteVersion == CandidateEvaluationScope.GeneralChatSuiteVersion
+        && status.QualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId
+        && status.QualityProfileVersion == CandidateEvaluationScope.GeneralChatQualityProfileVersion
+        && status.PerformanceWorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
+        && status.PerformanceWorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
+        && status.EvaluationLaunchRefusal is null && status.RequestParity == "production-chat-request-v1"
+        && status.EvaluationLaunchFingerprint is { Length: 75 } launch
+        && launch.StartsWith("ld1-sha256:", StringComparison.Ordinal)
+        && launch[11..].All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+        && Guid.TryParseExact(JobId, "N", out Guid id) && id != Guid.Empty && JobId == id.ToString("N")
+        && JobId == status.JobId && RecordedUtc.Kind == DateTimeKind.Utc
+        && status.StartedUtc.Kind == DateTimeKind.Utc && status.CompletedUtc is { Kind: DateTimeKind.Utc } completed
+        && RecordedUtc >= status.StartedUtc && RecordedUtc <= completed
+        && Count is >= 2 and <= 16 && Count == status.Repetitions && Capped >= 0 && Capped <= Count
+        && status.CompletionLatencyIsLowerBound == (Capped > 0)
+        && ZeroReuse >= 0 && PositiveReuse >= 0 && UnknownReuse >= 0
+        && (long)ZeroReuse + PositiveReuse + UnknownReuse == Count
+        && (!ObservedReuseVaries || PositiveReuse > 0 && ZeroReuse + PositiveReuse >= 2)
+        && BoundedRange(MinimumTtftMilliseconds, MaximumTtftMilliseconds)
+        && BoundedRange(MinimumDecodeTokensPerSecond, MaximumDecodeTokensPerSecond);
+
+    private static bool BoundedRange(double lower, double upper) =>
+        double.IsFinite(lower) && double.IsFinite(upper) && lower > 0 && lower <= upper && upper <= 1_000_000_000;
 }

@@ -484,6 +484,125 @@ internal sealed partial class CandidateEvidenceService
         return null;
     }
 
+    internal sealed record RepetitionReceiptSeal(
+        string CandidateKey, string ManagedFileName, string QualityInvocationId, string QualityDigest,
+        DateTime RecordedUtc, string PerformanceDigest, string ProvenanceDigest);
+
+    // Optional observation of an actual local run. Do not use this proof for any result,
+    // policy or authorization decision, and do not let an unavailable advisory fail a job.
+    internal RepetitionReceiptSeal? TryCreateRepetitionSeal(string key, string file,
+        CandidateEvaluationReviewedPublisherPin pin, CandidateTextQualityRunResult quality, CandidateTextPerformanceRunResult performance)
+    {
+        if (quality is not { Status: "Completed", Committed: true, LaunchRefusal: null,
+                Evidence: { Environment: { } qualityEnv } q, Launch: { } qualityLaunch }
+            || performance is not { Status: "Completed", Committed: true, LaunchRefusal: null,
+                Evidence: { Environment: { } performanceEnv } p, Launch: { } performanceLaunch }
+            || !TextLaunchDescriptor.IsActualLaunchFingerprint(qualityLaunch.Fingerprint)
+            || qualityLaunch.Fingerprint != performanceLaunch.Fingerprint
+            || qualityLaunch.Fingerprint != qualityEnv.ConfigurationFingerprint
+            || !SameExecutionEnvironment(qualityEnv, performanceEnv)
+            || !SameIdentity(q.Identity, p.Identity) || q.Identity.CandidateKey != key || q.Identity.ManagedFileName != file
+            || !pin.Matches(q.Identity.Revision, q.Identity.LocalSha256, q.Identity.SizeBytes)
+            || !CandidateLaunchScope.SamePath(qualityLaunch.ModelPath, Path.Combine(_modelsDirectory, file))
+            || !CandidateLaunchScope.SamePath(performanceLaunch.ModelPath, Path.Combine(_modelsDirectory, file))
+            || q.RecordVersion != 3 || p.RecordVersion != 3 || q.RecordedUtc > p.RecordedUtc
+            || !CandidateEvaluationProfileCatalog.TryResolveCapability(CandidateEvaluationScope.GeneralChatCapability, out var profile)
+            || !profile.MatchesQuality(q) || !profile.MatchesPerformance(p))
+            return null;
+
+        if (!Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot)) return null;
+        try
+        {
+            if (CurrentRepetitionProvenance(q.Identity) is not string source) return null;
+            return new(key, file, q.InvocationId, CandidateUtilityProofDigest.QualityCohort([q]),
+                p.RecordedUtc, CandidateUtilityProofDigest.Performance(p), source);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
+            or System.Text.Json.JsonException or NotSupportedException)
+        { return null; }
+        finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
+    }
+
+    internal CandidateObservedRepetitions? ReadRecordedRepetitions(string jobId, RepetitionReceiptSeal seal)
+    {
+        try
+        {
+            lock (CandidateEvidenceMetadataGate.SyncRoot)
+            {
+                return CandidateEvidenceStore.TryWithGate<CandidateObservedRepetitions>(() =>
+                {
+                    CandidateEvidenceLedger ledger = _ledger.Load();
+                    CandidateQualityEvidence[] quality = ledger.Quality.Where(item => item.InvocationId == seal.QualityInvocationId)
+                        .Take(2).ToArray();
+                    CandidatePerformanceEvidence[] performance = ledger.Performance.Where(item => item.RecordedUtc == seal.RecordedUtc
+                        && item.Identity.CandidateKey == seal.CandidateKey && item.Identity.ManagedFileName == seal.ManagedFileName)
+                        .Take(2).ToArray();
+                    if (quality is not [{ } q] || performance is not [{ } p] || !SameIdentity(q.Identity, p.Identity)
+                        || CandidateUtilityProofDigest.QualityCohort([q]) != seal.QualityDigest
+                        || CandidateUtilityProofDigest.Performance(p) != seal.PerformanceDigest
+                        || CurrentRepetitionProvenance(p.Identity) != seal.ProvenanceDigest)
+                        return null;
+                    return SummarizeRecordedRepetitions(jobId, p);
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
+            or System.Text.Json.JsonException or NotSupportedException)
+        { return null; }
+    }
+
+    private string? CurrentRepetitionProvenance(CandidateEvidenceIdentity exact)
+    {
+        if (!IsManagedFilePathCurrent(exact.ManagedFileName, exact.SizeBytes)
+            || !IsProvenanceSnapshotCurrent(exact, requireGeneralChatPipeline: true) || !HasVerifiedPublisherPin(exact))
+            return null;
+        ModelDiscoveryCandidate? candidate = _catalog.Load().Candidates.SingleOrDefault(item => item.Key == exact.CandidateKey);
+        ModelDownloadProvenance? provenance = ModelDownloadProvenanceManifestStore.Get(_modelsDirectory, exact.ManagedFileName);
+        if (candidate is null || provenance is null || provenance.FileLastWriteUtc
+            != File.GetLastWriteTimeUtc(Path.Combine(_modelsDirectory, exact.ManagedFileName))) return null;
+        // This is historical evidence guarded by current metadata, not a byte-at-use receipt.
+        return CandidateUtilityProofDigest.Provenance(candidate, provenance);
+    }
+
+    private static CandidateObservedRepetitions? SummarizeRecordedRepetitions(string jobId, CandidatePerformanceEvidence evidence)
+    {
+        if (evidence is not { RecordVersion: 3, Completed: true, ExecutionStatus: "Completed",
+                Cancelled: false, Truncated: false, ExternalFallbackUsed: false }
+            || evidence.Samples.Count != evidence.ExpectedRepetitions || evidence.Repetitions != evidence.Samples.Count
+            || evidence.Samples.Count is < 2 or > 16)
+            return null;
+
+        // The ledger already validates ordinals, native sample coherence and workload.
+        // Do not infer hidden or unobserved prompt tokens from timed prompt counts.
+        int zero = 0, positive = 0, capped = 0;
+        bool varies = false;
+        (int Cached, int Whole)? first = null;
+        double minRate = double.PositiveInfinity, maxRate = 0;
+        foreach (var sample in evidence.Samples)
+        {
+            if (sample.FinishReason == "length") capped++;
+            (int Cached, int Whole)? ratio = sample.CachedPromptTokens switch
+            {
+                0 => (0, 1),
+                > 0 and int count when sample.WholePromptTokens is > 0 and int whole => (count, whole),
+                _ => null
+            };
+            if (ratio is { } known)
+            {
+                if (known.Cached == 0) zero++; else positive++;
+                first ??= known;
+                varies |= (long)first.Value.Cached * known.Whole != (long)known.Cached * first.Value.Whole;
+            }
+            double rate = 1000d * sample.GeneratedTokens / sample.DecodeMilliseconds;
+            if (!double.IsFinite(rate) || rate is <= 0 or > 1_000_000_000) return null;
+            minRate = Math.Min(minRate, rate);
+            maxRate = Math.Max(maxRate, rate);
+        }
+        return new(jobId, evidence.RecordedUtc, evidence.Samples.Count, zero, positive, evidence.Samples.Count - zero - positive,
+            capped, varies, evidence.Samples.Min(s => s.TimeToFirstTokenMilliseconds),
+            evidence.Samples.Max(s => s.TimeToFirstTokenMilliseconds), minRate, maxRate);
+    }
+
     internal bool IsProvenanceSnapshotCurrent(CandidateEvidenceIdentity expected, bool requireGeneralChatPipeline = false)
     {
         ArgumentNullException.ThrowIfNull(expected);

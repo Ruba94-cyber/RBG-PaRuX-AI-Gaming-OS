@@ -247,8 +247,13 @@ public sealed partial class ModelHubView
 
     private static Task<CandidateEvaluationJobStatus> ReadSimpleEvaluationStatusAsync(
         SimpleCandidateEvaluation.Receipt receipt, CancellationToken ct) =>
+        ReadSimpleEvaluationStatusAsync(receipt, ct, includeRepetitions: false);
+
+    private static Task<CandidateEvaluationJobStatus> ReadSimpleEvaluationStatusAsync(
+        SimpleCandidateEvaluation.Receipt receipt, CancellationToken ct, bool includeRepetitions) =>
         MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
-            "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
+            "/api/v1/models/evaluation-jobs/" + receipt.JobId + (includeRepetitions ? "?includeRepetitions=true" : string.Empty),
+            null, ct, method: HttpMethod.Get,
             maximumResponseBytes: SimpleCandidateEvaluation.MaximumStatusResponseBytes, timeout: TimeSpan.FromSeconds(10),
             readResponse: SimpleCandidateEvaluation.ReadStatusResponseAsync);
 
@@ -334,7 +339,8 @@ public sealed partial class ModelHubView
         {
             if (!SameCore()) { PublishSimpleEvaluationComparison(null); result.Text = unavailable; return; }
             var observed = await SimpleEvaluationComparison.ReadStatusAsync(receipt, _simpleEvaluationComparison,
-                ct => ReadSimpleEvaluationStatusAsync(receipt, ct), SameCore, ExactFile, () => DateTime.UtcNow, operation.Token);
+                ct => ReadSimpleEvaluationStatusAsync(receipt, ct, includeRepetitions: true), SameCore, ExactFile,
+                () => DateTime.UtcNow, operation.Token);
             if (!CanShow()) return;
             if (SameCore() && _simpleEvaluationStopRequest is { } stop && stop.Receipt == receipt)
             {
@@ -343,6 +349,14 @@ public sealed partial class ModelHubView
             }
             PublishSimpleEvaluationComparison(observed.Comparison, observed.ReadOnly);
             result.Text = receipt.Matches(observed.Status) ? FormatCandidateJobStatus(observed.Status) : unavailable;
+            if (SameCore() && observed.Comparison is { } checkedRun && ExactFile(checkedRun)
+                && observed.Status is { } status && receipt.Matches(status))
+            {
+                string repetitions = CandidateEvaluationStatusText.FormatObservedRepetitions(status, StartItalian);
+                result.Text += repetitions.Length > 0 ? repetitions
+                    : "\n" + T("Recorded repetitions could not be confirmed for this exact evaluation.",
+                        "Le ripetizioni registrate non sono confermate per questa valutazione esatta.");
+            }
             if (observed.ReadOnly)
                 result.Text += "\n" + T("An earlier check confirmed this exact run. You can request a read-only comparison, which must verify the run again. No recommendation is available from the earlier check.",
                     "Un controllo precedente ha confermato questa prova esatta. Puoi chiedere un confronto in sola lettura, che dovrà verificare di nuovo la prova. Il controllo precedente non abilita una raccomandazione.");
