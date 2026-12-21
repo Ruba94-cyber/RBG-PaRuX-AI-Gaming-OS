@@ -2615,58 +2615,15 @@ namespace PaRuX.Views
                 rangeActions.Children.Clear();
                 int remaining = WorkflowStepEditor.MaximumSteps - steps.Count;
                 if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 2)
-                {
-                    var first = new ComboBox { Header = T("First step", "Primo passaggio") };
-                    var last = new ComboBox { Header = T("Last step", "Ultimo passaggio") };
-                    var copyRange = new Button { Content = T("Copy selected range to end", "Copia intervallo in fondo"), IsEnabled = false };
-                    AutomationProperties.SetAutomationId(first, "Workflows_CopyRange_First");
-                    AutomationProperties.SetAutomationId(last, "Workflows_CopyRange_Last");
-                    AutomationProperties.SetAutomationId(copyRange, "Workflows_CopyRange_Apply");
-                    for (int i = 0; i < steps.Count - 1; i++) first.Items.Add(i + 1);
-                    first.SelectionChanged += (_, _) =>
-                    {
-                        last.Items.Clear();
-                        int start = first.SelectedIndex;
-                        if (rendered != editorRender || start < 0) return;
-                        for (int end = start + 1; end < Math.Min(steps.Count, start + remaining); end++)
-                            last.Items.Add(end + 1);
-                    };
-                    last.SelectionChanged += (_, _) => copyRange.IsEnabled = last.SelectedItem is int;
-                    copyRange.Click += (_, _) =>
-                    {
-                        if (!RangeVisitCurrent() || rendered != editorRender
-                            || first.SelectedItem is not int from || last.SelectedItem is not int to)
-                            return;
-                        if (WorkflowStepEditor.DuplicateRangeAtEndWithUndo(steps, from - 1, to - 1) is not { } rangeTicket)
+                    rangeActions.Children.Add(BuildRangeCopyEditor(steps, remaining,
+                        () => RangeVisitCurrent() && rendered == editorRender,
+                        rangeTicket =>
                         {
-                            error.Text = T("The range could not be copied. No draft steps were changed.",
-                                "Impossibile copiare l’intervallo. Nessun passaggio della bozza è stato modificato.");
-                            return;
-                        }
-                        lastRangeCopy = rangeTicket;
-                        error.Text = T($"Copied steps {from}–{to} into this draft. Nothing was saved or run.",
-                            $"Passaggi {from}–{to} copiati nella bozza. Nulla è stato salvato o eseguito.");
-                        RenderSteps(rangeTicket.FirstCopy, focusGoal: true);
-                    };
-                    rangeActions.Children.Add(new Expander
-                    {
-                        Header = T("Reuse a range of steps", "Riutilizza un intervallo di passaggi"),
-                        Content = new StackPanel
-                        {
-                            Spacing = 6,
-                            Children =
-                            {
-                                new TextBlock
-                                {
-                                    Text = T("Copies consecutive steps. Inputs inside the range point to the copies; inputs outside it keep pointing to the originals. Existing steps do not change.",
-                                        "Copia passaggi consecutivi. Gli input interni puntano alle copie; quelli esterni continuano a puntare agli originali. I passaggi esistenti non cambiano."),
-                                    TextWrapping = TextWrapping.Wrap
-                                },
-                                first, last, copyRange
-                            }
-                        }
-                    });
-                }
+                            lastRangeCopy = rangeTicket;
+                            error.Text = T("Copied the reviewed range into this draft. Nothing was saved or run.",
+                                "Intervallo verificato copiato nella bozza. Nulla è stato salvato o eseguito.");
+                            RenderSteps(rangeTicket.FirstCopy, focusGoal: true);
+                        }));
                 UpdateRangeMoveUndo();
                 if (!rangeVisitRetired && steps.Count >= 3)
                 {
@@ -3990,7 +3947,7 @@ namespace PaRuX.Views
             };
             undoRangeCopy.Click += (_, _) =>
             {
-                if (!RangeVisitCurrent() || lastRangeCopy is not { } ticket) return;
+                if (!RangeVisitCurrent() || !undoRangeCopy.IsLoaded || lastRangeCopy is not { } ticket) return;
                 lastRangeCopy = null;
                 if (!ticket.TryUndo(steps))
                 {
@@ -5024,6 +4981,110 @@ namespace PaRuX.Views
                 await RefreshAsync();
             }
             catch (Exception ex) { _status.Text = T("Workflow delete failed: ", "Eliminazione del workflow non riuscita: ") + ex.Message; }
+        }
+
+        private static Expander BuildRangeCopyEditor(List<WorkflowStepTemplate> steps, int remaining,
+            Func<bool> ownsVisit, Action<WorkflowStepEditor.DuplicatedDraftRange> accept)
+        {
+            var first = new ComboBox { Header = T("First step", "Primo passaggio") };
+            var last = new ComboBox { Header = T("Last step", "Ultimo passaggio") };
+            var after = new CheckBox { Content = T("Insert copies immediately after the source range",
+                "Inserisci le copie subito dopo l’intervallo sorgente"), IsChecked = false };
+            var recheck = new Button { Content = T("Review range copy", "Rivedi copia dell’intervallo"), IsEnabled = false };
+            var copyRange = new Button { Content = T("Copy reviewed range", "Copia intervallo verificato"), IsEnabled = false };
+            var preview = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(first, "Workflows_CopyRange_First");
+            AutomationProperties.SetAutomationId(last, "Workflows_CopyRange_Last");
+            AutomationProperties.SetAutomationId(after, "Workflows_CopyRange_After");
+            AutomationProperties.SetAutomationId(recheck, "Workflows_CopyRange_Review");
+            AutomationProperties.SetAutomationId(copyRange, "Workflows_CopyRange_Apply");
+            AutomationProperties.SetAutomationId(preview, "Workflows_CopyRange_Preview");
+            AutomationProperties.SetLiveSetting(preview, AutomationLiveSetting.Polite);
+            var editor = new Expander
+            {
+                Header = T("Reuse a range of steps", "Riutilizza un intervallo di passaggi"),
+                Content = new StackPanel
+                {
+                    Spacing = 6,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = T("Copies consecutive steps. Internal inputs point to the copies, and external inputs keep their original sources. Existing consumers keep their original inputs.",
+                                "Copia passaggi consecutivi. Gli input interni puntano alle copie e quelli esterni mantengono le sorgenti originali. I passaggi esistenti conservano gli input originali."),
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        first, last, after, recheck, preview, copyRange
+                    }
+                }
+            };
+            (WorkflowStepEditor.DraftRangeCopyReview Review, int First, int Last, bool After)? pending = null;
+            bool detached = false;
+            bool Owns() => !detached && ownsVisit() && editor.IsExpanded;
+            void Clear()
+            {
+                pending = null;
+                copyRange.IsEnabled = false;
+                recheck.IsEnabled = false;
+                preview.Text = string.Empty;
+            }
+            void Review(bool expanding = false)
+            {
+                Clear();
+                if (detached || !ownsVisit() || (!expanding && !editor.IsExpanded)
+                    || first.SelectedItem is not int from || last.SelectedItem is not int to) return;
+                recheck.IsEnabled = true;
+                bool immediatelyAfter = after.IsChecked == true;
+                if (WorkflowStepEditor.ReviewRangeCopy(steps, from - 1, to - 1, immediatelyAfter) is not { } exact)
+                {
+                    preview.Text = T("This range cannot be copied in the current draft. Nothing changed.",
+                        "Non puoi copiare l’intervallo nella bozza corrente. Non è stato modificato nulla.");
+                    return;
+                }
+                pending = (exact, from, to, immediatelyAfter);
+                int destination = exact.Destination + 1;
+                preview.Text = T($"Copy steps {from}–{to} starting at draft position {destination}. Nothing will be saved or run.",
+                    $"Copia i passaggi {from}–{to} a partire dalla posizione {destination} nella bozza. Nulla verrà salvato o eseguito.");
+                copyRange.IsEnabled = true;
+            }
+            for (int i = 0; i < steps.Count - 1; i++) first.Items.Add(i + 1);
+            first.SelectionChanged += (_, _) =>
+            {
+                Clear();
+                last.SelectedIndex = -1;
+                last.Items.Clear();
+                int start = first.SelectedIndex;
+                if (!Owns() || start < 0) return;
+                for (int end = start + 1; end < Math.Min(steps.Count, start + remaining); end++)
+                    last.Items.Add(end + 1);
+            };
+            last.SelectionChanged += (_, _) => Review();
+            after.Checked += (_, _) => Review();
+            after.Unchecked += (_, _) => Review();
+            recheck.Click += (_, _) => { if (Owns()) Review(); };
+            copyRange.Click += (_, _) =>
+            {
+                if (!Owns() || !copyRange.IsEnabled || pending is not { } exact
+                    || !Equals(first.SelectedItem, exact.First) || !Equals(last.SelectedItem, exact.Last)
+                    || (after.IsChecked == true) != exact.After) return;
+                Clear();
+                if (exact.Review.TryApply(steps) is not { } ticket)
+                {
+                    recheck.IsEnabled = true;
+                    preview.Text = T("The draft changed. Review the range again; no steps were copied.",
+                        "La bozza è cambiata. Rivedi l’intervallo: nessun passaggio è stato copiato.");
+                    return;
+                }
+                accept(ticket);
+            };
+            editor.Expanding += (_, _) => Review(expanding: true);
+            editor.Collapsed += (_, _) => Clear();
+            editor.Unloaded += (_, _) =>
+            {
+                detached = true;
+                Clear();
+            };
+            return editor;
         }
 
         private static List<WorkflowDto> BuildLineage(WorkflowDto leaf, IReadOnlyDictionary<string, WorkflowDto> byId)

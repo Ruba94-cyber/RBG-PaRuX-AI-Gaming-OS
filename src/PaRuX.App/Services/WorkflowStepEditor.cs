@@ -1710,56 +1710,109 @@ internal static class WorkflowStepEditor
     internal sealed class DuplicatedDraftRange
     {
         private readonly WorkflowStepTemplate[] _order;
-        private readonly List<WorkflowStepTemplate> _appended;
+        private readonly List<WorkflowStepTemplate> _copies;
         internal int FirstCopy { get; }
 
-        internal DuplicatedDraftRange(IReadOnlyList<WorkflowStepTemplate> steps, int firstCopy)
+        internal DuplicatedDraftRange(IReadOnlyList<WorkflowStepTemplate> steps, int firstCopy, int length)
         {
             FirstCopy = firstCopy;
             _order = steps.ToArray();
-            _appended = Copy(steps.Skip(firstCopy));
+            _copies = Copy(steps.Skip(firstCopy).Take(length));
         }
+
+        private bool IsCopy(int index) => index >= FirstCopy && index - FirstCopy < _copies.Count;
 
         internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps)
         {
             if (!steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance) || !HasCanonicalEdges(steps))
                 return false;
-            for (int i = 0; i < _appended.Count; i++)
+            for (int i = 0; i < _copies.Count; i++)
             {
                 var current = steps[FirstCopy + i];
-                var before = _appended[i];
+                var before = _copies[i];
                 if (current.Name != before.Name || current.Goal != before.Goal || current.Role != before.Role
                     || !current.DependsOnStepIndexes.SequenceEqual(before.DependsOnStepIndexes))
                     return false;
             }
+            // A later original card may have been edited to consume a copy.
+            // Undo must not quietly remove or retarget that new edge.
+            for (int i = FirstCopy + _copies.Count; i < steps.Count; i++)
+                if (steps[i].DependsOnStepIndexes.Any(IsCopy)) return false;
             return true;
         }
 
         internal bool TryUndo(List<WorkflowStepTemplate> steps)
         {
             if (!CanUndo(steps)) return false;
-            steps.RemoveRange(FirstCopy, _appended.Count);
+            int firstSurvivor = FirstCopy + _copies.Count;
+            var revised = steps.Skip(firstSurvivor).Select(card => card.DependsOnStepIndexes.Any(input => input >= firstSurvivor)
+                ? card.DependsOnStepIndexes.Select(input => input >= firstSurvivor ? input - _copies.Count : input).ToList()
+                : null).ToArray();
+            // Values are converted only when the corresponding original
+            // shifts back. Unrelated new edits and literal fields survive.
+            steps.RemoveRange(FirstCopy, _copies.Count);
+            for (int i = 0; i < revised.Length; i++)
+                if (revised[i] is { } inputs) steps[FirstCopy + i].DependsOnStepIndexes = inputs;
             return true;
         }
     }
 
-    // Only copy internal edges to the appended range. Inputs to the original
-    // range from earlier cards stay tied to those originals in the same slots.
-    internal static DuplicatedDraftRange? DuplicateRangeAtEndWithUndo(List<WorkflowStepTemplate> steps,
-        int first, int last)
+    internal sealed class DraftRangeCopyReview
     {
-        int initialCount = steps.Count;
-        if (first < 0 || last <= first || last >= initialCount || initialCount > MaximumSteps
-            || last - first + 1 > MaximumSteps - initialCount || !HasCanonicalEdges(steps))
-            return null;
+        private readonly ReconnectDraftEdges _before;
+        private readonly (string Name, string Goal, string? Role)[] _fields;
+        private readonly int _first, _last;
+        internal int Destination { get; }
 
-        var copies = Copy(steps.Skip(first).Take(last - first + 1));
+        internal DraftRangeCopyReview(IReadOnlyList<WorkflowStepTemplate> steps, int first, int last, int destination)
+        {
+            _before = new(steps);
+            _first = first;
+            _last = last;
+            Destination = destination;
+            _fields = steps.Skip(first).Take(last - first + 1).Select(card => (card.Name, card.Goal, card.Role)).ToArray();
+        }
+
+        internal DuplicatedDraftRange? TryApply(List<WorkflowStepTemplate> steps) =>
+            _before.Matches(steps) && steps.Skip(_first).Take(_fields.Length)
+                .Select(card => (card.Name, card.Goal, card.Role)).SequenceEqual(_fields)
+                ? DuplicateRange(steps, _first, _last, Destination) : null;
+    }
+
+    internal static DraftRangeCopyReview? ReviewRangeCopy(IReadOnlyList<WorkflowStepTemplate> steps,
+        int first, int last, bool immediatelyAfter)
+    {
+        int destination = immediatelyAfter ? last + 1 : steps.Count;
+        return CanCopyRange(steps, first, last, destination) ? new(steps, first, last, destination) : null;
+    }
+
+    internal static DuplicatedDraftRange? DuplicateRangeAtEndWithUndo(List<WorkflowStepTemplate> steps,
+        int first, int last) => DuplicateRange(steps, first, last, steps.Count);
+
+    private static bool CanCopyRange(IReadOnlyList<WorkflowStepTemplate> steps, int first, int last, int destination) =>
+        first >= 0 && last > first && last < steps.Count && destination > last && destination <= steps.Count
+        && last - first + 1 <= MaximumSteps - steps.Count && HasCanonicalEdges(steps);
+
+    private static DuplicatedDraftRange? DuplicateRange(List<WorkflowStepTemplate> steps, int first, int last, int destination)
+    {
+        if (!CanCopyRange(steps, first, last, destination)) return null;
+
+        int length = last - first + 1;
+        var copies = Copy(steps.Skip(first).Take(length));
         foreach (var copy in copies)
             copy.DependsOnStepIndexes = copy.DependsOnStepIndexes
-                .Select(input => input >= first ? initialCount + input - first : input).ToList();
+                .Select(input => input >= first ? destination + input - first : input).ToList();
 
-        steps.AddRange(copies);
-        return new DuplicatedDraftRange(steps, initialCount);
+        // Still the same original input cards, with unchanged order. Only
+        // ordinals at or after the insertion point shift by the copy length.
+        var suffix = steps.Skip(destination).Select(card => card.DependsOnStepIndexes.Any(input => input >= destination)
+            ? card.DependsOnStepIndexes.Select(input => input >= destination ? input + length : input).ToList()
+            : null).ToArray();
+        steps.InsertRange(destination, copies);
+        for (int i = 0; i < suffix.Length; i++)
+            if (suffix[i] is { } inputs) steps[destination + length + i].DependsOnStepIndexes = inputs;
+
+        return new DuplicatedDraftRange(steps, destination, length);
     }
 
     private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, int? duplicateIndex)

@@ -1,3 +1,9 @@
+## 2026-12-21 — Copy an exact reviewed workflow range beside the original
+
+The existing Copy Range review now optionally inserts clones immediately after the source rather than at the end. Exact live graph and source fields must still match. Only affected ordinals are translated: internal copied inputs refer to copies, external prerequisites stay on the original cards and existing consumers keep their input order. Exact Undo preserves unrelated draft edits and refuses edited copies or a new consumer of them. No save, workflow run, provider call or external publication. With the separate inherited fixture correction, 234 exact linked graph, disposable SQLite regressions and extracted inert desktop callbacks passed. Native WinUI and actual workflow execution: NOT RUN.
+
+Integration parent 6c5f7c08.
+
 ## 2026-12-21 — Repair the inherited workflow draft invalidation assertion
 
 The former linked test required an obsolete source adjacency between the input notice and its epoch update. It now verifies the production handler's actual ObserveJoinedInputDraftEdit call, exact epoch advance and subsequent review invalidation. The exact original suite reproduced one inherited fixture failure (225/226); the test-only correction kept the same production code and passed 226/226. Native WinUI: NOT RUN.
