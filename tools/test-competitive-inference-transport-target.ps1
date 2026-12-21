@@ -4,6 +4,10 @@ param(
     [switch]$VerifyProductionCompiler
 )
 $ErrorActionPreference = 'Stop'
+# Test the selected producer's exact workload definitions. An older
+# comparator may still define them inline.
+$workloadSource = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Source))) 'competitive-inference-workload.ps1'
+if (Test-Path -LiteralPath $workloadSource -PathType Leaf) { . $workloadSource }
 Set-StrictMode -Version Latest
 
 # Compile the production transport without executing the campaign entrypoint.

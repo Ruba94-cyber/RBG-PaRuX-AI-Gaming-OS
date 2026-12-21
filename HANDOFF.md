@@ -1,3 +1,9 @@
+## 2026-12-21 — Require the canonical workload for saved benchmark comparisons
+
+The offline reviewer recomputes expected synthetic prompt identity from the same existing bounded deterministic workload as the producer. Self-consistent receipts for a different workload now refuse; legitimate prior v17 receipts keep their prompt bytes, schema and metrics. Producer/reviewer focused 29/29; exact prior accepts the noncanonical fixture; 16 historical fingerprints unchanged; inherited cell, schedule and inert transport replays passed. No provider, hardware, real timing or Windows run was performed.
+
+Integration parent 4bbd2284.
+
 ## 2026-12-21 — Report observed video route labels for one exact saved scene
 
 The existing ordinary one-scene check can separately show the exact recorded submitted graph checkpoint basenames and runtime build label through the same active attested Core, after confirming the saved byte receipt. Missing, stale, malformed, contradictory or insufficient attribution leaves a byte-only receipt. No new runtime or job, private/fork attribution, or proof of loaded model bytes or inference. Actual portable 30/30 across mapped owner/store/file, parser and request callbacks; 14/15 prior comparable subset, 5 inherited source checks and 6 changed sources parse. Windows/Core GPU/ComfyUI/renderer NOT RUN.

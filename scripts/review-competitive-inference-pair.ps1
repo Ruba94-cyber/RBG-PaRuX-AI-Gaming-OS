@@ -4,7 +4,8 @@
     Review the local request receipts of two previously completed, opposite-order v17 campaigns.
 .DESCRIPTION
     No benchmark, network, model, or output artifact is started. Only explicit local reports and
-    their exact adjacent request CSVs are read. The JSON result is redacted. A matched pair only
+    their exact adjacent request CSVs are read. Prompt digests must match the published
+    deterministic v17 synthetic workload. A matched pair only
     establishes internal receipt consistency, not a winner or physical runtime/hardware parity.
     The review accepts at most 100,000 scheduled requests and 64 MiB per request CSV.
     Exit 0: matched receipts. Exit 2: incomplete, incompatible or invalid receipts.
@@ -19,6 +20,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'competitive-inference-workload.ps1')
 class SavedReceiptRefusal : System.Exception {
     SavedReceiptRefusal([string]$code) : base($code) { }
 }
@@ -170,7 +172,7 @@ function Read-RunPlan([string]$path) {
         $warm = Read-ReportInteger $fairness warmupRuns 0 10
         $limit = Read-ReportInteger $fairness maxOutputTokens 64 4096
         $sequence = Read-ReportInteger $fairness referenceSequenceLength 12 819
-        if ($sequence -ne [Math]::Max(12, [Math]::Floor($limit / 5.0))) { Refuse 'invalid_schedule' }
+        if ($sequence -ne (Get-ReferenceSequenceLength $limit)) { Refuse 'invalid_schedule' }
         $totalParallel = [long]($parallel | Measure-Object -Sum).Sum
         $slotsPerPhaseRound = $totalParallel * $contexts.Count * 2
         if ($slotsPerPhaseRound * ($measured + $warm) -gt 100000) { Refuse 'schedule_too_large' }
@@ -352,6 +354,14 @@ function Review-SavedPair([string]$leftPath, [string]$rightPath) {
         ($left.Parallel -join '/') -cne ($right.Parallel -join '/')) { Refuse 'schedule_mismatch' }
     foreach ($context in $left.Contexts) {
         if ($left.PromptByContext[$context] -cne $right.PromptByContext[$context]) { Refuse 'prompt_schedule_mismatch' }
+    }
+    # Both files could agree with each other while describing a different
+    # workload. Re-derive the exact published v17 bytes from bounded axes.
+    $canonicalPrompts = Get-FrozenPromptDigests $left.Contexts $left.Limit
+    foreach ($context in $left.Contexts) {
+        if ($left.PromptByContext[$context] -cne $canonicalPrompts[$context]) {
+            Refuse 'noncanonical_prompt_schedule'
+        }
     }
     $first = Read-RunRequests $left
     $second = Read-RunRequests $right

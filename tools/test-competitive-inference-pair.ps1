@@ -5,6 +5,10 @@ param(
     [string]$Review = (Join-Path $PSScriptRoot '../scripts/review-competitive-inference-pair.ps1')
 )
 $ErrorActionPreference = 'Stop'
+# Test the selected producer's exact workload definitions. An older
+# comparator may still define them inline.
+$workloadSource = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Source))) 'competitive-inference-workload.ps1'
+if (Test-Path -LiteralPath $workloadSource -PathType Leaf) { . $workloadSource }
 Set-StrictMode -Version Latest
 
 $tokens = $errors = $null
@@ -118,6 +122,14 @@ try {
     $first = CandidateRun left 0
     $second = CandidateRun right 1
     $existing = @($first.Report, $first.Raw, $second.Report, $second.Raw) | Get-FileHash
+    # Frozen synthetic examples from the prior inline v17 renderer.
+    $historic = Get-FrozenPromptDigests @(8192, 16384) 128
+    if ($historic[8192] -cne 'c0afcb1b1af34007ef1ae0952a871249f470551a3fe14323275eb327090cafad' -or
+        $historic[16384] -cne 'a78481dcc098ba3c4a6c3070cdf33c7867c0cadb032557c90b845950a2322a6b') {
+        throw 'The v17 published synthetic workload bytes changed.'
+    }
+    $script:passed++
+
     $matched = 'same_counterbalanced_schedule_and_request_identity'
     $incomplete = 'slot_or_request_evidence_incomplete'
     Check $first $second MATCHED_RECEIPTS $matched {
@@ -139,6 +151,20 @@ try {
         param($e) $e.firstReport.warmup.scheduled -eq 0 -and $e.firstReport.warmup.unique -eq 0
     }
     Check $first (CandidateRun right 4 different-prompt) REFUSED prompt_schedule_mismatch
+    # Two synthetic writer outputs can be internally consistent yet not
+    # represent the published fixed workload. Keep their companion hashes valid.
+    $noncanonical = @((CandidateRun left 3), (CandidateRun right 4))
+    foreach ($run in $noncanonical) {
+        $entry = $run.Summary.fairness.promptContentSchedule[0]
+        $original = $entry.promptContentSha256
+        $entry.promptContentSha256 = 'f' * 64
+        $csvText = [IO.File]::ReadAllText($run.Raw).Replace($original, $entry.promptContentSha256)
+        [IO.File]::WriteAllText($run.Raw, $csvText)
+        $run.Summary.requestEvidence.sha256 = (Get-FileHash -LiteralPath $run.Raw -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText($run.Report, ($run.Summary | ConvertTo-Json -Depth 16))
+    }
+    Check $noncanonical[0] $noncanonical[1] REFUSED noncanonical_prompt_schedule
+
     Check $first (CandidateRun right 4 target-changed) REFUSED target_or_requested_model_changed
     Check $first (CandidateRun right 4 model-changed) REFUSED target_or_requested_model_changed
     Check $first (CandidateRun right 4 auth-header-changed) REFUSED target_or_requested_model_changed

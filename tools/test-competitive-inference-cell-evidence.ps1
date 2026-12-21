@@ -3,6 +3,10 @@ param(
     [string]$Source = (Join-Path $PSScriptRoot '../scripts/benchmark-competitive-inference.ps1')
 )
 $ErrorActionPreference = 'Stop'
+# Test the selected producer's exact workload definitions. An older
+# comparator may still define them inline.
+$workloadSource = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Source))) 'competitive-inference-workload.ps1'
+if (Test-Path -LiteralPath $workloadSource -PathType Leaf) { . $workloadSource }
 Set-StrictMode -Version Latest
 
 # Compile only production evidence functions and the bounded summary block. Do not execute the
