@@ -402,7 +402,8 @@ public sealed class LocalRuntimeService
     /// ignoring the incoming media runtime. Call only after <see cref="PrepareForExclusiveMediaAsync"/>
     /// has drained active text readers and the caller owns the exclusive media lease.
     /// </summary>
-    internal async Task PrepareMediaRuntimeForAdmissionAsync(CancellationToken cancellationToken)
+    internal async Task PrepareMediaRuntimeForAdmissionAsync(CancellationToken cancellationToken,
+        StandardVideoPreflightLease? standardPreflight = null)
     {
         MediaExecutionCoordinator.Status scheduling = MediaExecutionCoordinator.Current.Snapshot();
         if (scheduling.ActiveOwner == null || scheduling.ActiveTextReaders != 0)
@@ -431,7 +432,9 @@ public sealed class LocalRuntimeService
                 _process.TryFreeMediaCachedModelsAsync,
                 _ => Task.FromResult(_process.StopMedia()),
                 cancellationToken),
-            () => _process.StartMediaAsync(cancellationToken)).ConfigureAwait(false);
+            () => standardPreflight is null ? _process.StartMediaAsync(cancellationToken)
+                : _process.StartMediaAsync(cancellationToken, explicitOwnerStart: false, standardPreflight: standardPreflight))
+            .ConfigureAwait(false);
     }
 
     internal static async Task<ExecutionResourceDecision> EvaluateRamWithMediaCacheEvictionAsync(

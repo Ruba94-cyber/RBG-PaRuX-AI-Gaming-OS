@@ -1388,7 +1388,8 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
     bool gamingRefused = false;
     IResult result = ConversationMediaEndpoints.AcceptJob(context, request, conversations, () =>
     {
-        try { return jobs.Create(request, RequestOwner(context)); }
+        try { return jobs.Create(request, RequestOwner(context), isOrdinaryLocalDesktopJob:
+            DesktopOwnerRouteExtensions.IsDesktopOwner(context)); }
         catch (InvalidDataException ex) when (ex.Message == MediaJobService.GamingAdmissionRefusal)
         {
             gamingRefused = true;

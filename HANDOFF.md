@@ -1,3 +1,9 @@
+## 2026-12-21 — Bind Standard single-clip Comfy catalogue validation to its owned runtime
+
+Portable checks passed 28/28 and product wiring 5/5 vs 0/5 on the exact baseline. Full cached managed Contracts, Intelligence and Server compiled offline; the final bounded Server update was recompiled with zero errors and inherited reference and FirstModelAdvisor nullable warnings. No process, endpoint, live inference, GPU, actual Windows or full test suite was run. BIC-13 stays PARTIAL.
+
+Integration parent 9057a68c.
+
 ## 2026-12-21 — Recheck the exact two-challenger recommendation before handoff
 
 Portable coverage passed 131/131, including 11 new intent scenarios and the exact extracted UI fence compiled with inert dependencies. The preceding implementation passed 119/120 and lacks the new UI gate. Three C# sources parsed. No real model load, provider, GPU inference, Windows UI or full native suite was run. BIC-16 stays P0 PARTIAL.

@@ -319,7 +319,8 @@ public sealed class ComfyWorkflowRunner
     internal async Task<MediaResult> RunVideoWithCheckpointAsync(string prompt, long seed, int width, int height,
         double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent,
         byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint,
-        QueuedVideoRouteObservation? queuedStartImageRoute = null)
+        QueuedVideoRouteObservation? queuedStartImageRoute = null,
+        StandardVideoPreflightLease? standardPreflight = null)
     {
         // Freeze the exact job family and reject impossible plans before starting the media runtime.
         MediaCheckpointEffective effective = startImageCheckpoint
@@ -345,7 +346,9 @@ public sealed class ComfyWorkflowRunner
         int requestedFrames = plan.RequestedFrames;
         IReadOnlyList<int> clipFrameCounts = plan.ClipFrameCounts;
         RequireQueuedStartImageRoute();
-        await EnsureMediaReadyAsync(ct);
+        var ownedPreflightScope = startImage is null && queuedStartImageRoute is null && plan.ClipFrameCounts.Count == 1
+            ? standardPreflight : null;
+        await EnsureMediaReadyAsync(ct, ownedPreflightScope);
         string frameTempDir = Path.Combine(MediaTempRoot, Guid.NewGuid().ToString("N"));
         var paths = new List<string>();
         string? resultPath = null;
@@ -392,7 +395,7 @@ public sealed class ComfyWorkflowRunner
                         if (clipIndex > 0)
                             VideoSubmissionModels.RequireSameContinuationLoaders(request, contract, continuationLoaders!);
                         submittedModels.Observe(request, contract);
-                    }).ConfigureAwait(false);
+                    }, standardPreflight: ownedPreflightScope).ConfigureAwait(false);
                 paths.Add(clipPath);
                 VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
 
@@ -606,7 +609,8 @@ public sealed class ComfyWorkflowRunner
 
     private async Task<string> RunVideoClipAsync(VideoFamilyContract contract, RegistryFamily family,
         MediaCheckpointEffective effective, VideoClipSettings clip, CancellationToken ct,
-        IProgress<int>? progressPercent, List<string>? submittedClientIds, Action<JsonObject>? observeSubmission = null)
+        IProgress<int>? progressPercent, List<string>? submittedClientIds, Action<JsonObject>? observeSubmission = null,
+        StandardVideoPreflightLease? standardPreflight = null)
     {
         if (clip.ClipIndex > 0 && clip.StartImageName is null)
             throw new InvalidDataException("A video continuation requires the preceding clip's last frame.");
@@ -627,7 +631,7 @@ public sealed class ComfyWorkflowRunner
                     contract.RequireSubmittedImageClipIntent(request, clip);
                 }
                 observeSubmission?.Invoke(request);
-            }).ConfigureAwait(false);
+            }, standardPreflight: standardPreflight).ConfigureAwait(false);
     }
 
     private static string VideoTemplatePath(VideoFamilyContract contract, RegistryFamily family, bool hasStartImage) =>
@@ -799,7 +803,7 @@ public sealed class ComfyWorkflowRunner
         return first;
     }
 
-    private async Task EnsureMediaReadyAsync(CancellationToken ct)
+    private async Task EnsureMediaReadyAsync(CancellationToken ct, StandardVideoPreflightLease? standardPreflight = null)
     {
         // A follow-up edit/regeneration commonly arrives seconds after the first result. Keep
         // ComfyUI and its media assistant warm for a short burst instead of loading the 27B text
@@ -813,7 +817,9 @@ public sealed class ComfyWorkflowRunner
         // Returning here then makes prompt refinement wake/load the 27B model and can overlap it
         // with diffusion, producing minute-scale stalls. StartMediaAsync is idempotent and checks
         // both halves in the safe order (media assistant first, then the existing ComfyUI).
-        LocalAiProcessManager.RuntimeResult result = await _runtime.StartMediaAsync(ct);
+        LocalAiProcessManager.RuntimeResult result = standardPreflight is null
+            ? await _runtime.StartMediaAsync(ct)
+            : await _runtime.StartMediaAsync(ct, explicitOwnerStart: false, standardPreflight: standardPreflight);
         if (!result.Success) throw new InvalidOperationException("Could not start the local media runtime: " + result.Message);
     }
 
@@ -1008,7 +1014,7 @@ public sealed class ComfyWorkflowRunner
         return name;
     }
 
-    internal async Task<string> SubmitAndWaitAsync(string templatePath, Action<JsonObject> mutate, string saveNode, TimeSpan timeout, CancellationToken ct, IProgress<int>? progressPercent = null, Func<string, string, string>? validateSavedOutput = null, List<string>? submittedClientIds = null, string? mediaType = null, int? videoClipIndex = null, Action<JsonObject>? observeSubmission = null)
+    internal async Task<string> SubmitAndWaitAsync(string templatePath, Action<JsonObject> mutate, string saveNode, TimeSpan timeout, CancellationToken ct, IProgress<int>? progressPercent = null, Func<string, string, string>? validateSavedOutput = null, List<string>? submittedClientIds = null, string? mediaType = null, int? videoClipIndex = null, Action<JsonObject>? observeSubmission = null, StandardVideoPreflightLease? standardPreflight = null)
     {
         ConfigAssets.EnsureAll();
         if (!File.Exists(templatePath)) ConfigAssets.Ensure(Path.GetFileName(templatePath));
@@ -1023,10 +1029,19 @@ public sealed class ComfyWorkflowRunner
         if (mediaType != null && CompanionResolutionEnabled) ApplyResolvedCompanionChoices(request, mediaType);
         // Live preflight: a missing file, node or offered value is refused here with one typed reason,
         // before anything is queued. It reads ComfyUI's own catalogue, so it sees what that server really has.
-        string? processIdentity = _runtime?.GetMediaProcessIdentityKey();
         if (LivePreflightEnabled)
-            await ComfyLivePreflight.EnsureSubmittableAsync(Http, CurrentComfyUiBaseAddress, request, ct,
-                MediaCompanionRegistry.Shipped.MinimumComfyUiVersionFor(Path.GetFileName(templatePath)), processIdentity);
+        {
+            Uri preflightAddress = CurrentComfyUiBaseAddress;
+            string? minimumVersion = MediaCompanionRegistry.Shipped.MinimumComfyUiVersionFor(Path.GetFileName(templatePath));
+            OwnedComfyVideoPreflight? owned = standardPreflight is not null && mediaType == "video" && videoClipIndex == 0
+                ? _runtime?.TrySelectOwnedComfyVideoPreflight(standardPreflight, preflightAddress, () => CurrentComfyUiBaseAddress, ct)
+                : null;
+            if (owned is null)
+                await ComfyLivePreflight.EnsureSubmittableAsync(Http, preflightAddress, request, ct,
+                    minimumVersion, _runtime?.GetMediaProcessIdentityKey());
+            else
+                await ComfyLivePreflight.EnsureOwnedVideoSubmittableAsync(owned, request, ct, minimumVersion);
+        }
 
         using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ClientWebSocket? progressSocket = null;

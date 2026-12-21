@@ -2531,10 +2531,14 @@ public sealed class LocalAiProcessManager
     }
 
     /// <summary>What an in-flight ComfyUI launch has done to the machine, so a failed or cancelled caller can undo exactly that.</summary>
+    private static readonly Uri StandardComfyVideoAddress = new("http://127.0.0.1:8188/");
+    private OwnedComfyVideoLaunch? _ownedComfyVideoLaunch;
+
     private sealed class ComfyLaunchState
     {
         public volatile bool ProcessStarted;
         public ManagedProcessRecord? ExactProcess;
+        public ComfyRuntimeStore.ActiveMediaOfferPackage? StandardVideoPackage;
     }
 
     private const int LaunchHealthPollMs = 500;
@@ -2542,7 +2546,7 @@ public sealed class LocalAiProcessManager
     public Task<RuntimeResult> StartMediaAsync(CancellationToken ct) => StartMediaAsync(ct, explicitOwnerStart: false);
 
     internal async Task<RuntimeResult> StartMediaAsync(CancellationToken ct, bool explicitOwnerStart,
-        Action? attestedReplacement = null)
+        Action? attestedReplacement = null, StandardVideoPreflightLease? standardPreflight = null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         ManagedProcessRecord? priorMedia = null;
@@ -2566,7 +2570,8 @@ public sealed class LocalAiProcessManager
             {
                 if (comfy != null) return;
                 comfyStartedAtMs = total.ElapsedMilliseconds;
-                comfy = Task.Run(() => EnsureComfyRunningAsync(comfyState, overlapCts.Token), CancellationToken.None);
+                comfy = Task.Run(() => EnsureComfyRunningAsync(comfyState, overlapCts.Token,
+                    standardPreflight: explicitOwnerStart ? null : standardPreflight), CancellationToken.None);
             }
 
             if (attestedReplacement != null && OperatingSystem.IsWindows())
@@ -2600,6 +2605,8 @@ public sealed class LocalAiProcessManager
             MediaSwapTimings.Record("media-runtime-start", total.Elapsed,
                 (overlapped ? "comfy overlapped with assistant, began at +" + comfyStartedAtMs + " ms; " : "comfy after assistant; ")
                 + (launched.Success ? "ready" : "failed"));
+            if (!explicitOwnerStart && launched.Success && standardPreflight is not null)
+                RecordStandardComfyVideoLaunch(comfyState, standardPreflight, ct);
             if (explicitOwnerStart && launched.Success)
             {
                 AdoptExplicitlyStartedPrewarm(ct);
@@ -2661,13 +2668,20 @@ public sealed class LocalAiProcessManager
 
     /// <summary>ComfyUI half of the media start: reuse a healthy one, replace a half-dead one, otherwise launch with the measured flags.</summary>
     private async Task<RuntimeResult> EnsureComfyRunningAsync(ComfyLaunchState state, CancellationToken ct,
-        bool capturePrewarmIdentity = false)
+        bool capturePrewarmIdentity = false, StandardVideoPreflightLease? standardPreflight = null)
     {
         if (await IsMediaHealthyAsync(ct).ConfigureAwait(false)) return new RuntimeResult(true, "Already running.");
         if (ManagedRuntimeMayBeRunning(LocalAiPaths.MediaPidFile, "python", "pythonw") && !StopMedia())
             return new RuntimeResult(false, "The media runtime did not stop, so it was not restarted.");
         if (!File.Exists(LocalAiPaths.ComfyPython) || !File.Exists(LocalAiPaths.ComfyMain))
             return new RuntimeResult(false, "ComfyUI is incomplete at " + LocalAiPaths.ComfyRoot);
+
+        // Clearing the in-memory evidence neither stops nor starts anything. A
+        // new child never inherits a previously admitted resident's witness.
+        Volatile.Write(ref _ownedComfyVideoLaunch, null);
+        if (!capturePrewarmIdentity && CanObserveStandardVideoLaunch(standardPreflight, ct))
+            state.StandardVideoPackage = ReadMarkedMediaVideoPackage();
+        bool recordExactProcess = capturePrewarmIdentity || state.StandardVideoPackage is not null;
 
         var comfyWatch = Stopwatch.StartNew();
         // Tuning flags: the ones measured faster AND output-equivalent on this PC for this exact ComfyUI + PyTorch (see
@@ -2678,20 +2692,76 @@ public sealed class LocalAiProcessManager
         state.ProcessStarted = true;
         RuntimeResult launched = await LaunchAndWaitAsync(LocalAiPaths.ComfyPython, BuildArgs(tuning.Arguments), LocalAiPaths.ComfyApp, null,
             LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct,
-            onMediaProcessRecorded: capturePrewarmIdentity ? record => state.ExactProcess = record : null).ConfigureAwait(false);
+            onMediaProcessRecorded: recordExactProcess ? record => state.ExactProcess = record : null).ConfigureAwait(false);
         if (!launched.Success && tuning.Source != "default" && !ct.IsCancellationRequested)
         {
             if (tuning.Fingerprint is not null) new ComfyOptimizationStore().Invalidate(tuning.Fingerprint, launched.Message);
             state.ExactProcess = null;
             launched = await LaunchAndWaitAsync(LocalAiPaths.ComfyPython, BuildArgs(ComfyLaunchArguments.Legacy), LocalAiPaths.ComfyApp, null,
                 LocalAiPaths.MediaPidFile, null, () => IsMediaHealthyAsync(ct), () => StopMedia(), TimeSpan.FromMinutes(3), ct,
-                onMediaProcessRecorded: capturePrewarmIdentity ? record => state.ExactProcess = record : null).ConfigureAwait(false);
+                onMediaProcessRecorded: recordExactProcess ? record => state.ExactProcess = record : null).ConfigureAwait(false);
         }
         MediaSwapTimings.Record("comfyui-launch", comfyWatch.Elapsed, launched.Success ? "ready" : "failed");
         // A freshly adopted ComfyUI build is on probation: its first real launches decide whether it stays or is rolled back.
         ManagedRuntimeLaunchObserver.Report(LocalAiPaths.ComfyRoot, launched.Success, launched.Message);
         return launched;
     }
+
+    private bool CanObserveStandardVideoLaunch(StandardVideoPreflightLease? standardPreflight, CancellationToken ct) =>
+        OperatingSystem.IsWindows() && MediaPortForTests == MediaPort && !GamingActive && !ct.IsCancellationRequested
+        && standardPreflight?.IsCurrent() == true && MediaContentLaneStore.Get() == MediaContentLanes.Standard;
+
+    private static ComfyRuntimeStore.ActiveMediaOfferPackage? ReadMarkedMediaVideoPackage()
+    {
+        try
+        {
+            var package = new ComfyRuntimeStore().ObserveActiveMediaOfferPackage();
+            return package is { HasManagedMarker: true, Identity: not null } ? package : null;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException
+            or InvalidOperationException or NotSupportedException or System.Security.SecurityException) { return null; }
+    }
+
+    private void RecordStandardComfyVideoLaunch(ComfyLaunchState state, StandardVideoPreflightLease scope, CancellationToken ct)
+    {
+        if (!state.ProcessStarted || state.StandardVideoPackage is not { } package
+            || state.ExactProcess is not { ImagePath: { Length: > 0 } path } record
+            || !CanObserveStandardVideoLaunch(scope, ct)) return;
+        var peer = new ExpectedPeerIdentity(record.ProcessId, record.StartTimeUtcTicks, path);
+        var witnessed = new OwnedComfyVideoLaunch(peer, package, StandardComfyVideoAddress);
+        if (MatchesOwnedComfyVideoLaunch(witnessed) && CanObserveStandardVideoLaunch(scope, ct))
+            Volatile.Write(ref _ownedComfyVideoLaunch, witnessed);
+    }
+
+    private static bool MatchesOwnedComfyVideoLaunch(OwnedComfyVideoLaunch launch)
+    {
+        try
+        {
+            if (launch.Peer.ProcessId <= 0 || launch.Peer.StartTimeUtcTicks <= 0
+                || !string.Equals(launch.Peer.ImagePath, LocalAiPaths.ComfyPython, StringComparison.OrdinalIgnoreCase)
+                || ReadMarkedMediaVideoPackage() != launch.Package) return false;
+
+            string pidFile = LocalAiPaths.MediaPidFile;
+            bool SameRecord()
+            {
+                using var identity = File.Open(IdentityPathFor(pidFile), FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var pid = File.Open(pidFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return OwnedComfyVideoPreflight.MatchesBoundedLaunchFiles(identity, pid, launch.Peer);
+            }
+            return SameRecord() && ConnectedPeerAttestation.TryCaptureIdentity(launch.Peer.ProcessId) is { } current
+                && current.ProcessId == launch.Peer.ProcessId && current.StartTimeUtcTicks == launch.Peer.StartTimeUtcTicks
+                && string.Equals(current.ImagePath, launch.Peer.ImagePath, StringComparison.OrdinalIgnoreCase)
+                && SameRecord() && ReadMarkedMediaVideoPackage() == launch.Package;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or JsonException or UnauthorizedAccessException
+            or InvalidOperationException or NotSupportedException or System.Security.SecurityException
+            or System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    internal OwnedComfyVideoPreflight? TrySelectOwnedComfyVideoPreflight(StandardVideoPreflightLease? standardPreflight,
+        Uri endpoint, Func<Uri> currentEndpoint, CancellationToken ct) =>
+        OwnedComfyVideoPreflight.TrySelect(endpoint, currentEndpoint, () => Volatile.Read(ref _ownedComfyVideoLaunch),
+            () => CanObserveStandardVideoLaunch(standardPreflight, ct), MatchesOwnedComfyVideoLaunch);
 
     /// <summary>
     /// Starts only ComfyUI, with no text swap, so the first image after text work does not pay ComfyUI's cold start. The caller's

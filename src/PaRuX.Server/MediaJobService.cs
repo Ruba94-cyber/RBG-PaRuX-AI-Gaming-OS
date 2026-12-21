@@ -220,7 +220,10 @@ public sealed class MediaJobService
     /// <summary>Set at startup by Character Studio: resolves a character id (or "active") for jobs that ask for a character's look.</summary>
     internal static Func<string, PaRuX.Contracts.CharacterProfile?>? CharacterLookup { get; set; }
 
-    public MediaJobStatus Create(MediaJobRequest request, string owner = "desktop")
+    public MediaJobStatus Create(MediaJobRequest request, string owner = "desktop") =>
+        Create(request, owner, isOrdinaryLocalDesktopJob: false);
+
+    internal MediaJobStatus Create(MediaJobRequest request, string owner, bool isOrdinaryLocalDesktopJob)
     {
         var work = new OwnedWork();
         lock (_activityGate)
@@ -229,11 +232,12 @@ public sealed class MediaJobService
             _activity.Add(work);
         }
         bool transferred = false;
-        try { return CreateOwned(request, owner, work, ref transferred); }
+        try { return CreateOwned(request, owner, work, ref transferred, isOrdinaryLocalDesktopJob); }
         finally { if (!transferred) ReleaseWork(work); }
     }
 
-    private MediaJobStatus CreateOwned(MediaJobRequest request, string owner, OwnedWork work, ref bool transferred)
+    private MediaJobStatus CreateOwned(MediaJobRequest request, string owner, OwnedWork work, ref bool transferred,
+        bool isOrdinaryLocalDesktopJob)
     {
         string type = request.Type.Trim().ToLowerInvariant();
         if (type is not ("image" or "video" or "edit" or "img2img" or "inpaint" or "upscale" or "custom" or "imported"))
@@ -323,7 +327,10 @@ public sealed class MediaJobService
         }
         PruneTerminalEntries();
         Persist();
-        _ = RunOwnedAsync(work, () => RunAsync(entry, request, videoReference, inpaintReference));
+        bool standardDesktopTextVideo = isOrdinaryLocalDesktopJob && owner == "desktop" && type == "video"
+            && !hasVideoStartImage && request.StoryClip is null && !request.StoryClipPreferStreaming
+            && MediaContentLaneStore.Get() == MediaContentLanes.Standard;
+        _ = RunOwnedAsync(work, () => RunAsync(entry, request, videoReference, inpaintReference, standardDesktopTextVideo));
         transferred = true;
         return Snapshot(entry, includePayload: true);
     }
@@ -519,7 +526,7 @@ public sealed class MediaJobService
     }
 
     private async Task RunAsync(Entry entry, MediaJobRequest request, VideoStartImageAdmission? videoReference,
-        MediaInpaintMask.Admission? inpaintReference)
+        MediaInpaintMask.Admission? inpaintReference, bool standardDesktopTextVideo)
     {
         Update(entry, "queued", "Waiting for another generation to finish", 0, null);
         try
@@ -558,7 +565,8 @@ public sealed class MediaJobService
             else if (_generateOverride != null)
                 asset = await _generateOverride(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
             else
-                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference, inpaintReference).ConfigureAwait(false);
+                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference,
+                    inpaintReference, standardDesktopTextVideo).ConfigureAwait(false);
 
             ThrowIfStopped(entry);
             if (outcome is { Succeeded: false })

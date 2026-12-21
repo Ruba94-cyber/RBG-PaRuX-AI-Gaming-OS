@@ -41,7 +41,8 @@ public sealed class MediaGenerationService
         MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress,
         CancellationToken ct,
-        VideoStartImageAdmission? videoReference, MediaInpaintMask.Admission? inpaintReference = null)
+        VideoStartImageAdmission? videoReference, MediaInpaintMask.Admission? inpaintReference = null,
+        bool standardDesktopTextVideo = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         // The same prompt scope as GenerateAsync, so the model named in the provenance is the one the router will pick for this request.
@@ -49,7 +50,7 @@ public sealed class MediaGenerationService
         MediaJobProvenance provenance = CreateManagedEngineProvenance(request);
         try
         {
-            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference, inpaintReference).ConfigureAwait(false);
+            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference, inpaintReference, standardDesktopTextVideo).ConfigureAwait(false);
             string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
             if (type == "video")
                 provenance = MediaJobProvenanceFactory.WithSubmittedVideoModels(provenance, submittedModel, secondaryModel);
@@ -97,7 +98,7 @@ public sealed class MediaGenerationService
 
     private async Task<(MediaAsset Asset, string? SubmittedModel, string? SecondaryModel)> GenerateWithSubmittedModelAsync(MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct,
-        VideoStartImageAdmission? videoReference = null, MediaInpaintMask.Admission? inpaintReference = null)
+        VideoStartImageAdmission? videoReference = null, MediaInpaintMask.Admission? inpaintReference = null, bool standardDesktopTextVideo = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
@@ -128,6 +129,7 @@ public sealed class MediaGenerationService
         byte[]? videoStartImage = null;
         VideoFamilyContract? reviewedFamily = null;
         VideoRenderPlan? reviewedPlan = null;
+        bool singleVideoClip = false;
         void RequireCurrentVideoRoute()
         {
             if (videoReference?.Route is { } reviewed)
@@ -144,6 +146,7 @@ public sealed class MediaGenerationService
             if (hasStartImage) videoCheckpoint = VideoFamilyContracts.RequireStartImageCheckpoint(videoCheckpoint);
             VideoFamilyContract family = VideoFamilyContracts.For(videoCheckpoint);
             VideoRenderPlan plan = family.PlanJob(width, height, duration, fps, hasStartImage);
+            singleVideoClip = plan.ClipFrameCounts.Count == 1;
             if (hasStartImage)
             {
                 videoStartImage = MediaStartImageValidator.DecodePayload(sourceImage!);
@@ -168,6 +171,13 @@ public sealed class MediaGenerationService
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
 
+        StandardVideoPreflightLease? standardPreflight =
+            StandardVideoPreflightLease.Eligible(standardDesktopTextVideo, "desktop", type,
+                standardDesktopTextVideo ? MediaContentLaneStore.Get() : string.Empty,
+                videoStartImage is not null, request.StoryClip is not null || request.StoryClipPreferStreaming,
+                singleVideoClip ? 1 : 0)
+                ? new(MediaExecutionCoordinator.Current, executionLease) : null;
+
         // The writer lease blocks new text inference, but already-admitted llama.cpp/ExLlama
         // responses are allowed to finish naturally. Prove they are quiescent before ComfyUI's
         // normal StartMediaAsync transition stops the text resident. This is what prevents a media
@@ -182,7 +192,8 @@ public sealed class MediaGenerationService
         // outgoing model would over-admit whenever the media runtime itself pushes the machine
         // over its RAM budget. Any failure after this transition schedules normal-profile restore.
         ExecutionResourceDecision resourceAdmission = await PrepareAndAdmitMediaAsync(
-            () => _runtime.PrepareMediaRuntimeForAdmissionAsync(ct),
+            () => standardPreflight is null ? _runtime.PrepareMediaRuntimeForAdmissionAsync(ct)
+                : _runtime.PrepareMediaRuntimeForAdmissionAsync(ct, standardPreflight),
             () => _runtime.CheckMediaWorkloadAdmissionAsync(ct),
             _comfy.ScheduleTextRestoreAfterFailedGeneration).ConfigureAwait(false);
 
@@ -223,7 +234,8 @@ public sealed class MediaGenerationService
                 "video" => await _comfy.RunVideoWithCheckpointAsync(request.Prompt.Trim(), seed, width, height, duration, fps, steps, runCt, liveProgress,
                     skipPromptRefinement: request.PromptAlreadyReviewed,
                     startImage: videoStartImage, mediaModelId: request.MediaModelId,
-                    startImageCheckpoint: videoCheckpoint, queuedStartImageRoute: videoReference?.Route),
+                    startImageCheckpoint: videoCheckpoint, queuedStartImageRoute: videoReference?.Route,
+                    standardPreflight: standardPreflight),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,

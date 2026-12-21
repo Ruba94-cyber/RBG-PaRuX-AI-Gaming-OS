@@ -160,6 +160,39 @@ internal static class ComfyLivePreflight
         ThrowFirstValidationError(errors);
     }
 
+    internal static async Task EnsureOwnedVideoSubmittableAsync(OwnedComfyVideoPreflight owned,
+        JsonObject body, CancellationToken ct, string? requiredComfyUiVersion,
+        Func<HttpClient>? createCatalogClient = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!owned.IsCurrent()) throw Unreachable("the selected managed video runtime changed");
+        // A selected owned launch never shares the generic PID-keyed cache.
+        // Perform the same two bounded reads only; this client cannot submit.
+        using HttpClient http = (createCatalogClient ?? owned.CreateCatalogClient)();
+        try
+        {
+            string objectInfo = await GetBoundedAsync(http, owned.Launch.Endpoint, "object_info", ct).ConfigureAwait(false);
+            if (!owned.IsCurrent()) throw Unreachable("the selected managed video runtime changed");
+            string stats = await GetBoundedAsync(http, owned.Launch.Endpoint, "system_stats", ct).ConfigureAwait(false);
+            if (!owned.IsCurrent() || JsonNode.Parse(stats) is not JsonObject statsRoot || statsRoot["system"] is not JsonObject)
+                throw Unreachable("the selected managed video runtime did not provide its catalogue evidence");
+
+            ComfyNodeCatalog catalog = ParseCatalog(objectInfo, ReadVersion(stats));
+            IReadOnlyList<MediaDependencyError> errors = ValidateForSubmission(body["prompt"] as JsonObject ?? body,
+                catalog, requiredComfyUiVersion);
+            if (!owned.IsCurrent()) throw Unreachable("the selected managed video runtime changed");
+            ThrowFirstValidationError(errors);
+        }
+        catch (MediaDependencyException ex) when (ex.Error.Reason == "comfyui_unreachable")
+        {
+            throw Unreachable("the selected managed video runtime catalogue could not be verified");
+        }
+        catch (JsonException)
+        {
+            throw Unreachable("the selected managed video runtime catalogue could not be verified");
+        }
+    }
+
     private static async Task<CachedCatalogRead> ReadCachedCatalogAsync(
         HttpClient http, Uri baseAddress, CatalogCacheKey key, CancellationToken ct)
     {
