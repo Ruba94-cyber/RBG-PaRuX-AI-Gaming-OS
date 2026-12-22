@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep unsent workflow input in the exact retained paired Android review
+
+Linked Kotlin passed 18/18 pure receipt/draft controls and 15/15 exact extracted ViewModel with inert transport. Exact Compose binder/dialog compiled. The preceding source stored the review and text solely in composition memory; no prior physical rotation was run. APK, physical Android/paired Windows, real workflow and full suite were NOT RUN. PRX-AUTO-005 stays PARTIAL.
+
+Integration parent 6c3e208d.
+
 ## 2026-12-22 — Keep pinned upgrade properties bound to the exact held MSI pair
 
 Actual linked PowerShell synthetic preflight passed 7/7 versus 4/7 exact prior, plus 46/46 permanent lifecycle guard, 18 existing portable pair and 66/66 payload checks. Three read-only command output/exit comparisons matched exact prior. No native MSI property read, Windows, installation, elevation, signing or full suite was run. BIC-07 stays PARTIAL.

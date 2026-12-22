@@ -128,6 +128,8 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
     private var refreshJob: Job? = null
     private var knowledgeJob: Job? = null
     private var workflowJob: Job? = null
+    private val workflowInputSession = PcStudioWorkflowInputSession<PaRuXHttpClient.AuthenticatedClient>()
+    internal val workflowInput = workflowInputSession.input
     private val studioReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, ActiveProjectSelection>()
     private val knowledgeReads = PcStudioReadFence<PaRuXHttpClient.AuthenticatedClient, Pair<String?, ActiveProjectSelection>>()
     private var observedClient = container.client.value
@@ -160,6 +162,7 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
         knowledgeJob?.cancel()
         workflowJob?.cancel()
         workflowJob = null
+        workflowInputSession.clear()
         // Route rotation for the same pairing can retain the last known snapshot while it refreshes.
         // A disconnect or another pairing must not display old remote status/approval prompts.
         // ActiveProjectStore is a separate owner preference and is not reset here.
@@ -243,8 +246,25 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
 
                 val tasks = (workflowTasks ?: api.listAgentTasks().tasks).sortedByDescending { it.updatedUtc }
                 val pendingApprovals = tasks.filter(PcComputerUseApproval::isPending)
-                val workflows = api.listWorkflows().sortedWith(
-                    compareBy<WorkflowDto> { it.name.lowercase() }.thenByDescending { it.versionNumber })
+                val workflows = try {
+                    api.listWorkflows().sortedWith(
+                        compareBy<WorkflowDto> { it.name.lowercase() }.thenByDescending { it.versionNumber })
+                } catch (e: HttpException) {
+                    if (canPublish() && e.code() in listOf(401, 403)) {
+                        workflowInputSession.clear()
+                        _state.value = _state.value.copy(workflows = emptyList())
+                    }
+                    throw e
+                }
+                if (!canPublish()) return@launch
+                if (!container.ownsCurrentClient(client)) {
+                    workflowInputSession.clear()
+                    return@launch
+                }
+                // A definitive withdrawal or changed saved version must not
+                // depend on the other Studio panels finishing their reads.
+                _state.value = _state.value.copy(workflows = workflows)
+                workflowInput.value?.review?.let(::ownsWorkflowInput)
                 val artifacts = api.listMobileArtifacts(selectedProject).artifacts.sortedByDescending { it.updatedUtc }
                 val timeline = api.getObservabilityTimeline(100).entries
                 if (!canPublish()) return@launch
@@ -299,7 +319,10 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!container.ownsCurrentClient(client)) observeWorkflowTasks(PcStudioWorkflowRefresh.AccessDenied)
+                if (!container.ownsCurrentClient(client)) {
+                    workflowInput.value?.review?.takeIf { it.client === client }?.let(workflowInputSession::retire)
+                    observeWorkflowTasks(PcStudioWorkflowRefresh.AccessDenied)
+                }
                 studioReads.publish(read, container.client.value, currentSelection()) {
                     val current = _state.value
                     if (!workflowAccessDenied) _state.value = current.copy(error = container.appContext.getString(R.string.studio_err_refresh))
@@ -675,6 +698,38 @@ class PcStudioViewModel(private val container: AppContainer) : ViewModel() {
         val review = PcStudioPrerequisiteReview(receipt, epoch, step)
         return review.takeIf { observedClient === client && container.ownsCurrentClient(client)
             && it.belongsTo(current.confirmedWorkflow, current.workflowEpoch) && receipt.hasPrerequisites(step) }
+    }
+
+    internal fun openWorkflowInput(workflow: WorkflowDto) {
+        reviewWorkflow(workflow)?.let(workflowInputSession::open)
+    }
+
+    internal fun attachWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, visit: Any): Boolean =
+        ownsWorkflowInput(review) && workflowInputSession.attach(review, visit)
+
+    internal fun detachWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, visit: Any) =
+        workflowInputSession.detach(review, visit)
+
+    internal fun editWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, visit: Any, text: String) {
+        if (ownsWorkflowInput(review)) workflowInputSession.edit(review, visit, text)
+    }
+
+    internal fun dismissWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, visit: Any) {
+        workflowInputSession.dismiss(review, visit)
+    }
+
+    internal fun confirmWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>, visit: Any) {
+        if (!ownsWorkflowInput(review) || _state.value.workflowSubmitting || workflowJob?.isActive == true) return
+        val input = workflowInputSession.consume(review, visit) ?: return
+        runWorkflow(review, input)
+    }
+
+    private fun ownsWorkflowInput(review: PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>): Boolean {
+        val state = _state.value
+        val owned = observedClient === review.client && review.belongsTo(container.client.value, state.workflowEpoch) &&
+            container.ownsCurrentClient(review.client) && review.matchesSavedVersion(state.workflows)
+        if (!owned) workflowInputSession.retire(review)
+        return owned
     }
 
     internal fun reviewWorkflow(workflow: WorkflowDto): PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>? {

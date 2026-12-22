@@ -32,11 +32,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +50,6 @@ import com.parux.android.core.network.PcComputerUseApproval
 import com.parux.android.core.network.ProjectDto
 import com.parux.android.core.network.TimelineEntry
 import com.parux.android.core.network.WorkflowDto
-import com.parux.android.core.network.PaRuXHttpClient
 
 /**
  * Mobile command center for the Windows PC. It is intentionally supervisory/orchestration-first:
@@ -61,11 +63,11 @@ import com.parux.android.core.network.PaRuXHttpClient
 fun PcStudioScreen(viewModel: PcStudioViewModel) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
-    var section by remember { mutableStateOf("Work") }
-    var showProjectDialog by remember { mutableStateOf(false) }
-    var workflowToRun by remember(state.workflowEpoch) {
-        mutableStateOf<PcStudioWorkflowReview<PaRuXHttpClient.AuthenticatedClient>?>(null)
+    val heldWorkflowInput by viewModel.workflowInput.collectAsState()
+    var section by remember(viewModel) {
+        mutableStateOf(if (heldWorkflowInput != null) "Workflows" else "Work")
     }
+    var showProjectDialog by remember { mutableStateOf(false) }
     var pendingArtifact by remember { mutableStateOf<MobileArtifactDto?>(null) }
     val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val artifact = pendingArtifact
@@ -184,7 +186,7 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
                     }
                 )
                 "Workflows" -> WorkflowSection(state,
-                    onRun = { workflowToRun = viewModel.reviewWorkflow(it) },
+                    onRun = viewModel::openWorkflowInput,
                     onReviewPrerequisites = viewModel::reviewWorkflowPrerequisites)
                 "Activity" -> ActivitySection(state.timeline)
                 else -> WorkSection(
@@ -216,18 +218,23 @@ fun PcStudioScreen(viewModel: PcStudioViewModel) {
         )
     }
 
-    workflowToRun?.let { review ->
-        TextInputDialog(
-            title = stringResource(R.string.studio_run_workflow, review.workflow.name, review.workflow.versionNumber),
-            label = stringResource(R.string.studio_input_optional),
-            confirmLabel = stringResource(R.string.common_run),
-            allowBlank = true,
-            onDismiss = { workflowToRun = null },
-            onConfirm = {
-                viewModel.runWorkflow(review, it)
-                workflowToRun = null
-            }
-        )
+    heldWorkflowInput?.let { input ->
+        val review = input.review
+        val visit = remember(viewModel, review) { Any() }
+        var attached by remember(visit) { mutableStateOf(false) }
+        DisposableEffect(visit) {
+            attached = viewModel.attachWorkflowInput(review, visit)
+            onDispose { viewModel.detachWorkflowInput(review, visit) }
+        }
+        if (attached) {
+            WorkflowInputDialog(
+                title = stringResource(R.string.studio_run_workflow, review.workflow.name, review.workflow.versionNumber),
+                value = input.text,
+                onValueChange = { viewModel.editWorkflowInput(review, visit, it) },
+                onDismiss = { viewModel.dismissWorkflowInput(review, visit) },
+                onConfirm = { viewModel.confirmWorkflowInput(review, visit) }
+            )
+        }
     }
 
     state.continuationParent?.let { parent ->
@@ -821,6 +828,32 @@ private fun formatBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024) return "%.1f MB".format(mb)
     return "%.2f GB".format(mb / 1024.0)
+}
+
+@Composable
+private fun WorkflowInputDialog(
+    title: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            // The held ViewModel value is the only recovery copy; do not
+            // allow this input subtree to enter Android's saved-instance state.
+            CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+                OutlinedTextField(
+                    value = value, onValueChange = onValueChange,
+                    label = { Text(stringResource(R.string.studio_input_optional)) }, minLines = 2,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.common_run)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }
 
 @Composable
