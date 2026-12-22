@@ -1,3 +1,9 @@
+## 2026-12-22 — Reject ambiguous local retrieval response slots
+
+The llama.cpp embedding and reranking decoders reject repeated request slots and duplicate index members instead of silently substituting another response. Supported unique out-of-order responses retain request order, incomplete scores stay unknown, and short embedding batches are still refused. Source-linked managed decoder tests passed 11/11 versus 4/11 on the exact previous implementation. Live llama.cpp inference, RAG fallback against a running provider, native Windows, and physical GPU are NOT RUN.
+
+Integration parent f7e29f61.
+
 ## 2026-12-22 — Bind new exact workspace document pins to committed body projections
 
 10/10 source-linked real SQLite and Open XML controls passed versus 7/10 exact prior. New pin retires on a same-byte controlled Word rescan, independent recreated database with reused numeric identities, or in-place middle body text/citation change; unrelated file updates, metadata/vector-only/no-op and rolled-back operations preserve it. Stable per-database epoch and bounded indexed observations do not require reading original files or backfilling existing content. Legacy v1 and ordinary basename behavior stay unchanged. No native Office/WinUI or real corpus was used.

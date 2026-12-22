@@ -414,22 +414,29 @@ public sealed class LlamaCppEmbeddingProvider : IAsyncRetrievalEmbeddingProvider
             ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-        if (!json.RootElement.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array)
+        return DecodeBatch(json.RootElement, texts.Count, Identity.Dimensions, ct);
+        }).ConfigureAwait(false);
+    }
+
+    internal static IReadOnlyList<float[]?> DecodeBatch(JsonElement root, int count, int dimensions, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("llama.cpp embeddings response did not contain a data array.");
 
-        var result = Enumerable.Repeat<float[]?>(null, texts.Count).ToArray();
+        var result = Enumerable.Repeat<float[]?>(null, count).ToArray();
+        Span<bool> claimed = stackalloc bool[count];
+        claimed.Clear();
         foreach (JsonElement item in data.EnumerateArray())
         {
-            if (!item.TryGetProperty("index", out JsonElement indexElement)
+            ct.ThrowIfCancellationRequested();
+            if (!RetrievalResponseSlot.TryClaim(item, claimed, out int index)
                 || !item.TryGetProperty("embedding", out JsonElement vectorElement)
-                || indexElement.ValueKind != JsonValueKind.Number
                 || vectorElement.ValueKind != JsonValueKind.Array) continue;
-            int index = indexElement.GetInt32();
-            if (index < 0 || index >= result.Length) continue;
             float[] vector = vectorElement.EnumerateArray().Select(value => value.GetSingle()).ToArray();
-            if (vector.Length != Identity.Dimensions)
+            if (vector.Length != dimensions)
                 throw new InvalidDataException(
-                    $"Embedding dimension mismatch: expected {Identity.Dimensions}, received {vector.Length}.");
+                    $"Embedding dimension mismatch: expected {dimensions}, received {vector.Length}.");
             if (vector.Any(value => !float.IsFinite(value)))
                 throw new InvalidDataException("Embedding response contained a non-finite component.");
             Normalize(vector);
@@ -438,7 +445,6 @@ public sealed class LlamaCppEmbeddingProvider : IAsyncRetrievalEmbeddingProvider
         if (result.Any(vector => vector == null))
             throw new InvalidDataException("llama.cpp embedding batch returned fewer vectors than requested.");
         return (IReadOnlyList<float[]?>)result;
-        }).ConfigureAwait(false);
     }
 
     private static void Normalize(float[] vector)
@@ -498,30 +504,32 @@ public sealed class LlamaCppRerankerProvider : IAsyncRetrievalRerankerProvider, 
         response.EnsureSuccessStatusCode();
         using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
 
-        JsonElement array = json.RootElement.ValueKind == JsonValueKind.Array
-            ? json.RootElement
-            : json.RootElement.TryGetProperty("results", out JsonElement results) && results.ValueKind == JsonValueKind.Array
+        return DecodeBatch(json.RootElement, documents.Count, ct);
+        }).ConfigureAwait(false);
+    }
+
+    internal static IReadOnlyList<float?> DecodeBatch(JsonElement root, int count, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        JsonElement array = root.ValueKind == JsonValueKind.Array
+            ? root
+            : root.TryGetProperty("results", out JsonElement results) && results.ValueKind == JsonValueKind.Array
                 ? results
                 : throw new InvalidDataException("llama.cpp reranker response did not contain a results array.");
 
-        var scores = Enumerable.Repeat<float?>(null, documents.Count).ToArray();
+        var scores = Enumerable.Repeat<float?>(null, count).ToArray();
+        Span<bool> claimed = stackalloc bool[count];
+        claimed.Clear();
         foreach (JsonElement item in array.EnumerateArray())
         {
-            if (!TryReadIndex(item, out int index) || index < 0 || index >= scores.Length) continue;
+            ct.ThrowIfCancellationRequested();
+            if (!RetrievalResponseSlot.TryClaim(item, claimed, out int index)) continue;
             if (!TryReadScore(item, out float score) || !float.IsFinite(score)) continue;
             scores[index] = score;
         }
         if (scores.All(score => !score.HasValue))
             throw new InvalidDataException("llama.cpp reranker response contained no usable scores.");
         return (IReadOnlyList<float?>)scores;
-        }).ConfigureAwait(false);
-    }
-
-    private static bool TryReadIndex(JsonElement item, out int index)
-    {
-        index = -1;
-        if (!item.TryGetProperty("index", out JsonElement value) || value.ValueKind != JsonValueKind.Number) return false;
-        return value.TryGetInt32(out index);
     }
 
     private static bool TryReadScore(JsonElement item, out float score)
@@ -539,4 +547,32 @@ public sealed class LlamaCppRerankerProvider : IAsyncRetrievalRerankerProvider, 
     }
 
     public ValueTask DisposeAsync() => _server.DisposeAsync();
+}
+
+
+// Both retrieval formats correlate results by request ordinal, not response
+// order. Claim the slot before decoding its value so a later row cannot
+// silently replace even an unusable first observation.
+internal static class RetrievalResponseSlot
+{
+    internal static bool TryClaim(JsonElement row, Span<bool> claimed, out int index)
+    {
+        index = -1;
+        if (row.ValueKind != JsonValueKind.Object) return false;
+        JsonElement value = default;
+        foreach (JsonProperty property in row.EnumerateObject())
+        {
+            if (!property.NameEquals("index")) continue;
+            if (value.ValueKind != JsonValueKind.Undefined)
+                throw new InvalidDataException("A retrieval response row declares its index more than once.");
+            value = property.Value;
+        }
+
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out index)
+            || (uint)index >= (uint)claimed.Length) return false;
+        if (claimed[index])
+            throw new InvalidDataException("The retrieval response contains more than one row for an input index.");
+        claimed[index] = true;
+        return true;
+    }
 }
