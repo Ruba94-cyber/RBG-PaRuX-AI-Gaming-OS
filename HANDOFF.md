@@ -1,3 +1,9 @@
+## 2026-12-22 — Reject ambiguous managed download ranges and validators
+
+Only a single complete range on HTTP 206 can append to a managed partial. When there is a saved ETag, a present remote validator must be a single valid match; an omitted one keeps existing compatibility. Rejected tails make only the existing authorized whole request, and whole responses carrying a range are refused before reading bytes. Source-linked HTTP framing passed 19/19 versus 12/19 prior. Five exact FakeHandler transfer cases passed after directly compiling the current tracked Contracts, Intelligence and Server against cached dependencies, versus 3/5 on the prior runnable Core; retry count, final bytes and partial cleanup were checked. Live downloads, external publishers, native Windows and package builds are NOT RUN.
+
+Integration parent b52a0037.
+
 ## 2026-12-22 — Keep a promoted managed reranker tied to its exact artifact
 
 The resolver verifies the current promoted artifact and will not admit a cached reranker wrapper under the same logical key if the exact full path or digest changed. Existing MiniLM fallback and in-flight delegates are preserved without launching a second resident wrapper or restarting Core. A fresh Core may resolve the new exact artifact through the established gates. Three test cases using the durable promotion store, synthetic file bytes and an inert factory passed 3/3 versus 0/3 on the extracted prior reuse branch, and the changed resolver compiled against current linked assemblies. Live llama.cpp/ONNX execution, Windows, physical GPU and warm fallback performance are NOT RUN.

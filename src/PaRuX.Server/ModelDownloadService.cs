@@ -3740,8 +3740,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 HttpResponseMessage rangeResponse = await SendTransferRequestAsync(request.DownloadUrl, alreadyDownloaded, hubToken, ct, entry.LoraLane,
                     savedValidator, entry.PairedPermit, entry.PlanInternet, entry.GuidedAnonymousText);
                 if (rangeResponse.StatusCode == HttpStatusCode.PartialContent &&
-                    (savedValidator is null || rangeResponse.Headers.ETag is not { } reportedTag || savedValidator.Equals(reportedTag)) &&
-                    TryReadCompleteModelTail(rangeResponse.Content.Headers, alreadyDownloaded, out long completeRangeTotal))
+                    TryReadCompleteModelTail(rangeResponse, alreadyDownloaded, savedValidator, out long completeRangeTotal))
                 {
                     response = rangeResponse;
                     resumedTotal = completeRangeTotal;
@@ -3776,7 +3775,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 throw StatusFailure(response, entry.LoraLane ? ResolveLoraToken() is not null : hubToken is not null, entry.LoraLane);
 
             bool resumed = resumedTotal is not null;
-            if (!resumed && (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range")))
+            if (!resumed && !IsWholeModelResponse(response))
                 throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent,
                     "The repository did not return a complete model response.",
                     "Retry with a source that serves the entire file. No incomplete model was published.");
@@ -3898,13 +3897,32 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         }
     }
 
-    private static bool TryReadCompleteModelTail(HttpContentHeaders headers, long alreadyDownloaded, out long total)
+    private static bool HasModelContentRange(HttpResponseMessage response) =>
+        response.Headers.NonValidated.Contains("Content-Range")
+        || response.Content.Headers.NonValidated.Contains("Content-Range");
+
+    internal static bool IsWholeModelResponse(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.OK && !HasModelContentRange(response);
+
+    internal static bool TryReadCompleteModelTail(HttpResponseMessage response, long alreadyDownloaded,
+        EntityTagHeaderValue? savedValidator, out long total)
     {
         total = 0;
-        if (alreadyDownloaded <= 0 || headers.ContentRange is not { From: long first, To: long last, Length: long length } range
+        var headers = response.Content.Headers;
+        if (response.StatusCode != HttpStatusCode.PartialContent || alreadyDownloaded <= 0
+            || response.Headers.NonValidated.Contains("Content-Range")
+            || !headers.NonValidated.TryGetValues("Content-Range", out var ranges) || ranges.Count != 1
+            || !ContentRangeHeaderValue.TryParse(ranges.Single(), out var parsed)
+            || parsed is not { From: long first, To: long last, Length: long length } range
             || !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
             || first != alreadyDownloaded || length <= first || last != length - 1
             || (headers.ContentLength is long offered && offered != length - first))
+            return false;
+        // An omitted response validator is permitted by existing resume clients.
+        // A present validator may not turn a conflicting or malformed field into "absent".
+        if (savedValidator is not null && response.Headers.NonValidated.TryGetValues("ETag", out var tags)
+            && (tags.Count != 1 || !EntityTagHeaderValue.TryParse(tags.Single(), out var reported)
+                || !savedValidator.Equals(reported)))
             return false;
         total = length;
         return true;
@@ -4373,7 +4391,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         if (response.StatusCode != HttpStatusCode.OK && !IsRedirect(response.StatusCode)) return;
         // A whole-file HEAD cannot carry range metadata, even if a linked
         // length matches. Check presence so malformed ranges do not count.
-        if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.Contains("Content-Range"))
+        if (response.StatusCode == HttpStatusCode.OK && HasModelContentRange(response))
             throw new InvalidDataException("The repository returned range metadata for the reviewed whole model file.");
         // Linked metadata also describes the artifact on an HF redirect; the redirect's own
         // Content-Length is not a model length. Validate every usable digest/linked-length claim.

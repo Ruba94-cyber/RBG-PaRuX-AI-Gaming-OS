@@ -448,6 +448,9 @@ public sealed class ModelDownloadResumeTests : IDisposable
     [InlineData("unexpected-unit")]
     [InlineData("mismatched-length")]
     [InlineData("changed-validator")]
+    [InlineData("duplicate-range")]
+    [InlineData("duplicate-validator")]
+    [InlineData("missing-validator")]
     [InlineData("exact-unknown-length")]
     [InlineData("truncated-unknown-length")]
     [InlineData("exact-tail")]
@@ -457,7 +460,11 @@ public sealed class ModelDownloadResumeTests : IDisposable
         Directory.CreateDirectory(ModelsDir);
         byte[] whole = Enumerable.Range(0, 16).Select(n => (byte)n).ToArray();
         await File.WriteAllBytesAsync(PartialPath, whole[..4]);
-        if (scenario == "changed-validator") ResumeValidator.Write(PartialPath, new EntityTagHeaderValue(System.Text.Json.JsonSerializer.Serialize("reviewed")));
+        bool hasSavedValidator = scenario is "changed-validator" or "duplicate-validator" or "missing-validator";
+        string savedTag = System.Text.Json.JsonSerializer.Serialize("reviewed");
+        string differentTag = System.Text.Json.JsonSerializer.Serialize("different");
+        if (hasSavedValidator)
+            ResumeValidator.Write(PartialPath, new EntityTagHeaderValue(savedTag));
         int resumedCalls = 0, fullCalls = 0;
         var handler = new FakeHandler
         {
@@ -488,11 +495,14 @@ public sealed class ModelDownloadResumeTests : IDisposable
                         : new ByteArrayContent(bytes)
                 };
                 response.Content.Headers.ContentRange = range;
+                if (hasSavedValidator)
+                    Assert.Equal(savedTag, request.Headers.IfRange?.EntityTag?.Tag);
                 if (scenario == "changed-validator")
-                {
-                    Assert.Equal(System.Text.Json.JsonSerializer.Serialize("reviewed"), request.Headers.IfRange?.EntityTag?.Tag);
-                    response.Headers.ETag = new EntityTagHeaderValue(System.Text.Json.JsonSerializer.Serialize("different"));
-                }
+                    response.Headers.ETag = new EntityTagHeaderValue(differentTag);
+                if (scenario == "duplicate-range")
+                    Assert.True(response.Content.Headers.TryAddWithoutValidation("Content-Range", "bytes 5-15/16"));
+                if (scenario == "duplicate-validator")
+                    Assert.True(response.Headers.TryAddWithoutValidation("ETag", new[] { savedTag, differentTag }));
                 return Task.FromResult(response);
             }
         };
@@ -506,7 +516,7 @@ public sealed class ModelDownloadResumeTests : IDisposable
         bool truncated = scenario == "truncated-unknown-length";
         var result = await WaitForStatusAsync(service, job.Id, truncated ? "failed" : "completed", TestTimeouts.JobCompletion);
         Assert.Equal(1, resumedCalls);
-        Assert.Equal(scenario == "exact-tail" || scenario.EndsWith("unknown-length", StringComparison.Ordinal) ? 0 : 1, fullCalls);
+        Assert.Equal(scenario is "exact-tail" or "missing-validator" || scenario.EndsWith("unknown-length", StringComparison.Ordinal) ? 0 : 1, fullCalls);
         if (truncated)
         {
             Assert.False(File.Exists(FinalPath));
