@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep NoWinner clear without stale speed evidence
+
+Actual linked publication guards passed 24/24 versus 18/24 exact prior; exact service/endpoint branch callbacks with inert evidence passed 6/6 versus 2/6. Valid current measured NoWinner and negative without speed remain unchanged. No live model, Windows, RTX, socket, benchmark or full suite was run. BIC-16 stays P0 PARTIAL.
+
+Integration parent 42867ca3.
+
 ## 2026-12-22 — Do not infer a live visual offer against an explicit publisher declaration
 
 Actual linked media discovery and Hugging Face adapter/store tests passed 318/318 versus 314/318 exact prior with inert transport. Four incompatible declared modalities each changed from four asset GETs and one persisted visual offer to zero. Declared supported and missing/blank fallback controls remained green. Live Hugging Face, downloads, native Windows, renderer and full suite were NOT RUN.

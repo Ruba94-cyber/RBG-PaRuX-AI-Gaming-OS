@@ -2,8 +2,9 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>Last read-only publication fence for an actual-launch positive pair. No runtime is
-/// started or reprobed. A previously observed live launch must remain the same process publication.</summary>
+/// <summary>Last read-only publication fence for an actual-launch positive pair or a negative
+/// pair with displayed measurements. No runtime is started or reprobed. A previously observed
+/// live launch must remain the same process publication.</summary>
 internal static class CandidatePairPositivePublication
 {
     internal sealed record Scope(TextLaunchBinding? Launch, long RoutingRevision, Func<bool> GamingEpochRetired);
@@ -16,7 +17,9 @@ internal static class CandidatePairPositivePublication
         Func<CandidateProofIdentity, bool> referenceCurrent, Func<bool> evidenceCurrent,
         IActiveTextModelIdentitySource active, CancellationToken ct)
     {
-        if (reviewedScope is null || response.Disposition != "CandidateMeetsReferenceMargin") return response;
+        bool publishesMeasuredRefusal = response is { Disposition: "NoWinner", DecodeSpeed: not null };
+        if (reviewedScope is null || (response.Disposition != "CandidateMeetsReferenceMargin" && !publishesMeasuredRefusal))
+            return response;
 
         ct.ThrowIfCancellationRequested();
         // Keep the established policy -> metadata lock order. An advisory read

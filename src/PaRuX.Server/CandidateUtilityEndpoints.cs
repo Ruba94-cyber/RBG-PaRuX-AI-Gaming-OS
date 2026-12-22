@@ -264,7 +264,9 @@ internal static class CandidateUtilityEndpoints
                 process.GetVerifiedCurrentTextLaunchBinding, () => ExecutionProfileStore.Current.RoutingRevision,
                 () => process.GamingActive, () => IsDesktopLoopbackOwner(context), PolicyCurrent,
                 () => evidence.IsReviewedComparisonPublisherPinCurrent(request.CandidateKey, request.ManagedFileName, reviewedPublisherPin),
-                ReferenceCurrent, () => evidence.IsCurrentPositiveComparisonEvidence(result, cancellationToken),
+                ReferenceCurrent, () => observed is { Disposition: "NoWinner", DecodeSpeed: { } speed }
+                    ? evidence.ReadCurrentComparisonDecodeSpeed(result, cancellationToken) == speed
+                    : evidence.IsCurrentPositiveComparisonEvidence(result, cancellationToken),
                 activeSource, cancellationToken));
         });
     }

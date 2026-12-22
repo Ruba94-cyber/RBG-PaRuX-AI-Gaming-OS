@@ -869,11 +869,14 @@ internal sealed partial class CandidateEvidenceService
             return NoUtilityWinner("comparison_reviewed_pin_changed");
         if (result.PositiveEvidenceLedger is not null && !IsCurrentPositiveComparisonEvidence(result, cancellationToken))
             return NoUtilityWinner("comparison_evidence_changed_during_comparison");
+        CandidateDecodeSpeedComparison? speed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken);
         return result with
         {
-            DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken),
+            DecodeSpeed = speed,
+            // Even a measured NoWinner publishes observations of this exact
+            // reference. Carry the identity only to its final read-only fence.
             VerifiedActiveReference = includeDecodeSpeed
-                && result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+                && (result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin || speed is not null)
                 ? CandidateProofIdentity.From(active) : null
         };
     }

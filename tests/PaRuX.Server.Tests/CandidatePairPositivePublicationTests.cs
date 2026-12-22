@@ -20,12 +20,53 @@ public sealed class CandidatePairPositivePublicationTests
         Assert.False(fixture.Positive.PromotionPerformed);
         Assert.True(fixture.Positive.RequiresHumanReview);
 
-        var negative = fixture.Positive with { Disposition = "NoWinner", ReasonCode = "evidence_unavailable" };
+        var negative = fixture.Negative with { DecodeSpeed = null, ReasonCode = "evidence_unavailable" };
         fixture.Owns = false;
         int reads = fixture.LiveChecks;
         Assert.Same(negative, fixture.Publish(negative));
         Assert.Same(fixture.Positive, fixture.Publish(legacy: true));
         Assert.Equal(reads, fixture.LiveChecks);
+    }
+
+    [Theory]
+    [InlineData("none", "candidate_does_not_meet_reference_margin", true)]
+    [InlineData("launcher_replaced", "active_runtime_changed_during_comparison", false)]
+    [InlineData("same_path_new_process", "active_runtime_changed_during_comparison", false)]
+    [InlineData("gaming_cycle", "gaming_active", false)]
+    [InlineData("ledger_changed", "comparison_evidence_changed_during_comparison", false)]
+    [InlineData("reference_pin_changed", "active_runtime_changed_during_comparison", false)]
+    [InlineData("missing_reference", "active_runtime_changed_during_comparison", false)]
+    public async Task Measured_refusal_retains_speed_only_for_the_exact_reviewed_launch_and_ledger(
+        string transition, string expected, bool stillMeasured)
+    {
+        var fixture = new Fixture();
+        var lastExistingAwait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<CandidateUtilityComparisonResponse> publication = CompleteAfterAwait();
+        Assert.False(publication.IsCompleted);
+        switch (transition)
+        {
+            case "launcher_replaced": fixture.CurrentLaunch = Launch(PathB, 9); break;
+            case "same_path_new_process": fixture.CurrentLaunch = Launch(PathA, 10); break;
+            case "gaming_cycle": fixture.GamingRetired = true; break;
+            case "ledger_changed": fixture.Evidence = false; break;
+            case "reference_pin_changed": fixture.ReferenceCurrent = false; break;
+            case "missing_reference": fixture.Verified = null; break;
+        }
+        lastExistingAwait.SetResult();
+
+        CandidateUtilityComparisonResponse response = await publication;
+        Assert.Equal("NoWinner", response.Disposition);
+        Assert.Equal(expected, response.ReasonCode);
+        Assert.Equal(stillMeasured, response.DecodeSpeed is not null);
+        Assert.Null(response.RecommendationProofWitness);
+        Assert.False(response.IsRecommendation || response.PromotionPerformed || response.RoutingChanged);
+        Assert.True(response.RequiresHumanReview);
+
+        async Task<CandidateUtilityComparisonResponse> CompleteAfterAwait()
+        {
+            await lastExistingAwait.Task;
+            return fixture.Publish(fixture.Negative);
+        }
     }
 
     [Theory]
@@ -110,6 +151,12 @@ public sealed class CandidatePairPositivePublicationTests
     {
         private readonly CandidatePairPositivePublication.Scope _scope;
         internal readonly CandidateUtilityComparisonResponse Positive;
+        internal CandidateUtilityComparisonResponse Negative => Positive with
+        {
+            Disposition = "NoWinner", ReasonCode = "candidate_does_not_meet_reference_margin",
+            RecommendationProofWitness = null, RecommendationProofStatus = null, EvidenceRecovery = null
+        };
+
         internal CandidateProofIdentity? Verified = Reference;
         internal TextLaunchBinding? CurrentLaunch = Launch(PathA, 8);
         internal bool Gaming, GamingRetired, Policy = true, Challenger = true, ReferenceCurrent = true,
