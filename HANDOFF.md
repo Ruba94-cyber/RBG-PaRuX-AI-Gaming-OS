@@ -1,3 +1,9 @@
+## 2026-12-22 — Yield online model-set review to existing foreground work
+
+Actual linked exact online and local review tests passed 56/56 versus 52/56 exact prior using small held shards and inert publisher HTTP. Four previous cases continued or published evidence despite transfer/generation, including a generation that already ended. Existing Internet permission revocation and valid whole-set controls passed. No live publisher, GPU, Windows, installation, inference or full suite was run. BIC-16 stays P0 PARTIAL.
+
+Integration parent 85ad03bb.
+
 ## 2026-12-22 — Stop future paged PDF embedding batches without publishing unfinished pages
 
 Actual linked PdfPig and SQLite tests passed 49/49 versus 47/49 exact prior, plus 2/2 separate repeated-cancellation replay on the same sealed source. Both normal returning and throwing provider cases retained the exact hidden 16-page prefix; only unfinished pages were later processed and published atomically. No native Windows, live ONNX, 8 GB/large-corpus validation or full suite ran. BIC-08 stays PARTIAL.

@@ -1171,7 +1171,8 @@ namespace PaRuX.Views
                 "publisher_layout_unavailable" => T("The publisher layout changed or is incomplete.", "La struttura dell’editore è cambiata o è incompleta."),
                 "internet_unavailable" => T("Current Internet permission is required for this check.", "Per questo controllo serve il consenso Internet attuale."),
                 "gaming" => T("This check is unavailable in Gaming Mode.", "Questo controllo non è disponibile in Modalità gioco."),
-                "busy" => T("Another whole-set check is in progress.", "È in corso un altro controllo di un set completo."),
+                "busy" => T("Core was busy, so the check did not start or finish. Try again when generation and transfers are idle.",
+                    "Core era occupato e la verifica non è partita o non è terminata. Riprova senza generazioni o trasferimenti attivi."),
                 _ => T("Current publisher evidence could not be verified.", "Impossibile verificare i metadati attuali dell’editore.")
             } + note;
         }

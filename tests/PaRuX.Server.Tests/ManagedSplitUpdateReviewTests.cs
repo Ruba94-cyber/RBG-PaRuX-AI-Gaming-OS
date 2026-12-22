@@ -222,6 +222,11 @@ public sealed class ManagedSplitUpdateReviewTests
     [InlineData("internet-off", "internet_unavailable", 0)]
     [InlineData("internet-retired", "internet_unavailable", 1)]
     [InlineData("gaming", "gaming", 0)]
+    [InlineData("online-transfer-active", "busy", 0)]
+    [InlineData("online-generation-active", "busy", 0)]
+    [InlineData("online-transfer-in-publisher", "busy", 2)]
+    [InlineData("online-short-generation-in-publisher", "busy", 2)]
+    [InlineData("online-short-generation-and-epoch-retired", "internet_unavailable", 2)]
     public async Task Whole_set_review_uses_held_managed_files_and_only_anonymous_verified_metadata(
         string scenario, string state, int expectedRequests)
     {
@@ -259,6 +264,9 @@ public sealed class ManagedSplitUpdateReviewTests
         }
         var internet = new InternetSettingsService(System.IO.Path.Combine(root.Path, "internet"));
         if (scenario != "internet-off") internet.SetEnabled(true);
+        var tracker = new GenerationActivityTracker();
+        using var activeInference = scenario == "online-generation-active" ? tracker.Begin() : null;
+        bool transfer = scenario == "online-transfer-active";
         var handled = new List<string>();
         var handler = new Handler(async (request, ct) =>
         {
@@ -274,6 +282,16 @@ public sealed class ManagedSplitUpdateReviewTests
             {
                 internet.SetEnabled(false);
                 internet.SetEnabled(true);
+            }
+            if (tree && scenario == "online-transfer-in-publisher") transfer = true;
+            if (tree && scenario is "online-short-generation-in-publisher" or "online-short-generation-and-epoch-retired")
+            {
+                using (tracker.Begin()) { } // Settled before the publisher callback returns.
+                if (scenario == "online-short-generation-and-epoch-retired")
+                {
+                    internet.SetEnabled(false);
+                    internet.SetEnabled(true);
+                }
             }
             if (scenario == "local-revoked-after-publisher" && tree)
                 ModelDownloadProvenanceManifestStore.Remove(root.Path, Next);
@@ -312,7 +330,7 @@ public sealed class ManagedSplitUpdateReviewTests
         var models = new ModelDownloadService(http, http, hubTokenProvider: () => { ++readsOfSavedToken; return "synthetic-token"; });
         int initialTokenReads = readsOfSavedToken;
         var service = new ManagedSplitUpdateReviewService(root.Path, internet, models.ReadVerifiedManagedSplitPublisherAsync,
-            () => scenario == "gaming");
+            () => scenario == "gaming", () => transfer, tracker);
         var selection = new ManagedSplitUpdateReviewRequest(First, Repo, Older,
             scenario == "local-wrong-first-pin" ? Sha(ChangedBody) : Sha(FirstBody), License,
             FirstBody.Length + NextBody.Length, 2, displayed?.InstalledSetFingerprint ?? new string('c', 64));

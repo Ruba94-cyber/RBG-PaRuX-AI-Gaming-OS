@@ -16,6 +16,8 @@ internal sealed class ManagedSplitUpdateReviewService(
     private const long MaximumLocalReviewBytes = ManagedSplitLocalReview.MaximumReviewBytes;
     private readonly SemaphoreSlim _readGate = new(1, 1);
 
+    private bool CompetingWork() => transferBusy?.Invoke() == true || generation?.IsIdle(TimeSpan.Zero) == false;
+
     internal async Task<ManagedSplitUpdateReview> ReadAsync(ManagedSplitUpdateReviewRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -27,35 +29,60 @@ internal sealed class ManagedSplitUpdateReviewService(
         if (gamingActive()) return Refuse("gaming");
         RuntimeDependencyInternetAdmission? epoch = RuntimeDependencyInternetAdmission.Capture(internet);
         if (epoch is null) return Refuse("internet_unavailable");
-        if (!_readGate.Wait(0, cancellationToken)) return Refuse("busy");
+        if (CompetingWork() || !_readGate.Wait(0, cancellationToken)) return Refuse("busy");
         try
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, epoch.Epoch);
             budget.CancelAfter(TimeSpan.FromMinutes(4));
             using var gaming = new GamingHardOffWatch(gamingActive, budget.Token);
-            CancellationToken ct = gaming.Token;
+            // Match the existing local review's cooperative foreground policy.
+            // Keep a positive witness sticky even if the request finishes briefly in flight.
+            int busyObserved = 0;
+            bool ObserveBusy()
+            {
+                if (Volatile.Read(ref busyObserved) != 0) return true;
+                if (CompetingWork()) Interlocked.Exchange(ref busyObserved, 1);
+                return Volatile.Read(ref busyObserved) != 0;
+            }
+            using var contention = new GamingHardOffWatch(ObserveBusy, gaming.Token);
+            using var generationStop = CancellationTokenSource.CreateLinkedTokenSource(contention.Token);
+            void YieldToGeneration()
+            {
+                Interlocked.Exchange(ref busyObserved, 1);
+                try { generationStop.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            if (generation is not null) generation.Started += YieldToGeneration;
+            CancellationToken ct = generationStop.Token;
+            string? Interruption()
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return gaming.Triggered || gamingActive() ? "gaming" : !epoch.IsCurrent ? "internet_unavailable"
+                    : ObserveBusy() ? "busy" : null;
+            }
             try
             {
+                if (Interruption() is { } beforeOpen) return Refuse(beforeOpen);
+                ct.ThrowIfCancellationRequested();
                 string path = Path.Combine(managedDirectory, request.FileName);
                 ManagedModelUpdateInstallJobService.RequireOrdinaryLocalModelPath(path);
-                if (!epoch.IsCurrent) return Refuse("internet_unavailable");
                 var opened = await ManagedSplitSetAdmission.OpenAsync(managedDirectory, path, ct,
                     maximumAggregateBytes: MaximumReviewBytes,
-                    beforeHash: admission => MatchesSelection(request, admission.CaptureUpdateReview(ct))).ConfigureAwait(false);
+                    beforeHash: admission => Interruption() is null
+                        && MatchesSelection(request, admission.CaptureUpdateReview(ct))).ConfigureAwait(false);
                 using ManagedSplitSetAdmission? held = opened.Admission;
+                if (Interruption() is { } afterOpen) return Refuse(afterOpen);
                 var local = held?.CaptureUpdateReview(ct);
                 if (local is null || !MatchesSelection(request, local))
                     return Refuse("selection_unavailable");
 
                 string firstPath = local.Parts[0].PublisherPath;
                 string folder = firstPath[..Math.Max(0, firstPath.LastIndexOf('/'))];
+                if (Interruption() is { } beforePublisher) return Refuse(beforePublisher);
                 ct.ThrowIfCancellationRequested();
-                if (gamingActive()) return Refuse("gaming");
                 ModelDownloadPlan publisher = await readPublisher(local.RepoId, first.SetKey, folder,
                     local.Parts.Length, epoch, ct).ConfigureAwait(false);
+                if (Interruption() is { } afterPublisher) return Refuse(afterPublisher);
                 ct.ThrowIfCancellationRequested();
-                if (!epoch.IsCurrent) return Refuse("internet_unavailable");
-                if (gamingActive()) return Refuse("gaming");
                 if (held!.CaptureUpdateReview(ct) is not { } current || current.RepoId != local.RepoId
                     || current.Revision != local.Revision || current.License != local.License
                     || !current.Parts.SequenceEqual(local.Parts))
@@ -63,15 +90,20 @@ internal sealed class ManagedSplitUpdateReviewService(
 
                 return epoch.Start(() =>
                 {
+                    if (Interruption() is { } beforePublication) return Refuse(beforePublication);
                     ct.ThrowIfCancellationRequested();
-                    return gamingActive() ? Refuse("gaming") : Compare(request, first.SetKey, folder, local, publisher);
+                    var compared = Compare(request, first.SetKey, folder, local, publisher);
+                    if (Interruption() is { } afterComparison) return Refuse(afterComparison);
+                    ct.ThrowIfCancellationRequested();
+                    return compared;
                 });
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            { return Refuse(gaming.Triggered || gamingActive() ? "gaming" : !epoch.IsCurrent ? "internet_unavailable" : "publisher_unavailable"); }
+            { return Refuse(Interruption() ?? "publisher_unavailable"); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException
                 or ArgumentException or HttpRequestException or System.Text.Json.JsonException or OverflowException)
-            { return Refuse(!epoch.IsCurrent ? "internet_unavailable" : "publisher_unavailable"); }
+            { return Refuse(Interruption() ?? "publisher_unavailable"); }
+            finally { if (generation is not null) generation.Started -= YieldToGeneration; }
         }
         finally { _readGate.Release(); }
     }
@@ -85,7 +117,6 @@ internal sealed class ManagedSplitUpdateReviewService(
         ManagedSplitLocalReview Refuse(string status) => new(request, status);
         if (!TryValidateSelection(request, out _)) return Refuse("selection_unavailable");
         if (request.InstalledTotalBytes > MaximumLocalReviewBytes) return Refuse("review_budget");
-        bool CompetingWork() => transferBusy?.Invoke() == true || generation?.IsIdle(TimeSpan.Zero) == false;
         if (gamingActive()) return Refuse("gaming");
         if (CompetingWork() || !_readGate.Wait(0, caller)) return Refuse("busy");
         try
