@@ -1292,7 +1292,7 @@ public static class LocalAiPaths
 
     private const int MaxBackupConfigBytes = 4 * 1024 * 1024;
 
-    private static byte[]? ReadBackupConfigBytes(string path, bool requireOwner = true)
+    internal static byte[]? ReadBackupConfigBytes(string path, bool requireOwner = true)
     {
         try
         {

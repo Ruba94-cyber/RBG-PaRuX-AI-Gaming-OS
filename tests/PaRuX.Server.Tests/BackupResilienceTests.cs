@@ -797,6 +797,78 @@ public sealed class BackupResilienceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("absent", "none")]
+    [InlineData("empty", "none")]
+    [InlineData("nonempty", "none")]
+    [InlineData("nonempty", "different-bytes")]
+    [InlineData("nonempty", "same-bytes-new-stamp")]
+    [InlineData("nonempty", "removed")]
+    public async Task Failed_portable_restore_undoes_only_its_observed_model_label_writes(
+        string initial, string laterEdit)
+    {
+        using var app = Start();
+        string aliases = Path.Combine(ModelsDir, ".aliases.json");
+        string repoIds = Path.Combine(ModelsDir, ".repo-ids.json");
+        const string Model = "fixture.gguf";
+        ModelDownloadService.ImportAliasesForBackup(new() { [Model] = "archived label" }, ModelsDir);
+        ModelDownloadService.ImportRepoIdsForBackup(new() { [Model] = "fixture/archived" }, ModelsDir);
+        SaveConversation(app.Conversations, "fixture-thread", "in-archive");
+        byte[] zip = await app.Backups.ExportAsync(default);
+        SaveConversation(app.Conversations, "fixture-thread", "before-restore");
+        byte[]? oldAliases = initial switch
+        {
+            "empty" => "{ }"u8.ToArray(),
+            "nonempty" => "{ \"fixture.gguf\": \"previous label\" }"u8.ToArray(),
+            _ => null
+        };
+        byte[]? oldRepo = initial == "nonempty" ? "{ \"fixture.gguf\": \"fixture/previous\" }"u8.ToArray() : null;
+        static void Set(string file, byte[]? bytes)
+        {
+            if (bytes is null) File.Delete(file); else File.WriteAllBytes(file, bytes);
+        }
+        Set(aliases, oldAliases);
+        Set(repoIds, oldRepo);
+        app.Backups.CommitStepObserver = name =>
+        {
+            if (name != "model repo-id labels") return;
+            Assert.Equal("archived label", ModelDownloadService.ExportAliasesForBackup(ModelsDir)?[Model]);
+            Assert.Equal("fixture/archived", ModelDownloadService.ExportRepoIdsForBackup(ModelsDir)?[Model]);
+            switch (laterEdit)
+            {
+                case "different-bytes":
+                    ModelDownloadService.ImportRepoIdsForBackup(new() { [Model] = "fixture/later" }, ModelsDir);
+                    break;
+                case "same-bytes-new-stamp":
+                    File.SetLastWriteTimeUtc(repoIds, File.GetLastWriteTimeUtc(repoIds).AddMinutes(-1));
+                    break;
+                case "removed": File.Delete(repoIds); break;
+            }
+            throw new InvalidOperationException("synthetic commit failure");
+        };
+
+        IOException error = await Assert.ThrowsAsync<IOException>(() => app.Backups.ImportAsync(new MemoryStream(zip), default));
+        Assert.Equal("before-restore", Assert.Single(app.Conversations.List()).Title);
+        if (laterEdit != "none")
+        {
+            Assert.Equal(laterEdit switch
+            {
+                "removed" => null,
+                "same-bytes-new-stamp" => "fixture/archived",
+                _ => "fixture/later"
+            }, ModelDownloadService.ExportRepoIdsForBackup(ModelsDir)?[Model]);
+            Assert.Equal("archived label", ModelDownloadService.ExportAliasesForBackup(ModelsDir)?[Model]);
+            Assert.Contains("model label rollback is unconfirmed", error.Message);
+            Assert.DoesNotContain("Rolled back automatically", error.Message);
+        }
+        else
+        {
+            Assert.Equal(oldAliases, File.Exists(aliases) ? File.ReadAllBytes(aliases) : null);
+            Assert.Equal(oldRepo, File.Exists(repoIds) ? File.ReadAllBytes(repoIds) : null);
+            Assert.Contains("Rolled back automatically", error.Message);
+        }
+    }
+
     [Fact]
     public async Task Snapshot_failure_aborts_before_any_store_is_replaced()
     {

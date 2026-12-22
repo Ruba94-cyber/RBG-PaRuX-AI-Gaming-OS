@@ -516,6 +516,7 @@ public sealed class BackupService
         ReviewedBackupRestoreRisk? reviewedRisk)
     {
         LocalAiPaths.BackupConfigUndo? roleConfigUndo = null;
+        var modelLabelUndo = new ModelDownloadService.BackupLabelUndo();
         string? snapshotPath = null;
         BackupRollbackSnapshot? snapshotEvidence = null;
         List<string> missing = new();
@@ -529,7 +530,7 @@ public sealed class BackupService
                     snapshotEvidence = evidence;
                     missing = unsnapshottable.ToList();
                 },
-                undo => roleConfigUndo = undo, profiles, reviewedRisk).ConfigureAwait(false);
+                undo => roleConfigUndo = undo, profiles, reviewedRisk, modelLabelUndo).ConfigureAwait(false);
             done.RollbackSnapshotPath = snapshotPath;
             done.UnsnapshottableStores = missing;
             return done;
@@ -539,7 +540,7 @@ public sealed class BackupService
             string outcome;
             try
             {
-                Exception? archiveFailure = null;
+                var rollbackFailures = new List<Exception>();
                 try
                 {
                     if (snapshotEvidence is null) throw new InvalidDataException("The original safety snapshot could not be verified.");
@@ -547,14 +548,14 @@ public sealed class BackupService
                         CorporateMode.IsActive, CancellationToken.None).ConfigureAwait(false);
                     await ImportCoreAsync(rollback, CancellationToken.None, takeSnapshot: false, false, null).ConfigureAwait(false);
                 }
-                catch (Exception ex) { archiveFailure = ex; }
+                catch (Exception ex) { rollbackFailures.Add(ex); }
                 try { roleConfigUndo?.Restore(); }
-                catch (Exception roleFailure) when (archiveFailure != null)
-                {
-                    throw new IOException(archiveFailure.Message + " " + roleFailure.Message,
-                        new AggregateException(archiveFailure, roleFailure));
-                }
-                if (archiveFailure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(archiveFailure).Throw();
+                catch (Exception ex) { rollbackFailures.Add(ex); }
+                try { modelLabelUndo.Restore(); }
+                catch (Exception ex) { rollbackFailures.Add(ex); }
+                if (rollbackFailures.Count > 0)
+                    throw new IOException(string.Join(" ", rollbackFailures.Select(error => error.Message)),
+                        new AggregateException(rollbackFailures));
                 outcome = missing.Count == 0
                     ? "Rolled back automatically using the pre-restore snapshot."
                     : "Rolled back automatically from a PARTIAL snapshot. These stores could not be snapshotted and CANNOT be rolled back: "
@@ -786,7 +787,8 @@ public sealed class BackupService
         Stream zipContent, CancellationToken ct, bool takeSnapshot, bool allowIncompleteRollbackSnapshot,
         Action<string, IReadOnlyList<string>, BackupRollbackSnapshot>? snapshotCreated,
         Action<LocalAiPaths.BackupConfigUndo>? registerRoleConfigUndo = null,
-        ExecutionProfileStore.BackupRestore? profiles = null, ReviewedBackupRestoreRisk? reviewedRisk = null)
+        ExecutionProfileStore.BackupRestore? profiles = null, ReviewedBackupRestoreRisk? reviewedRisk = null,
+        ModelDownloadService.BackupLabelUndo? modelLabelUndo = null)
     {
         string workDir = Path.Combine(CorporateTempFiles.Root, "parux-restore-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
@@ -1079,8 +1081,15 @@ public sealed class BackupService
                 ignoredSecuritySensitive.Add(IgnoredInternetSwitch);
                 manifest.Contents.InternetSettingIncluded = false;
             }
-            if (modelAliases != null) RunStep("model alias labels", () => ModelDownloadService.ImportAliasesForBackup(modelAliases, _modelsDirectory));
-            if (modelRepoIds != null) RunStep("model repo-id labels", () => ModelDownloadService.ImportRepoIdsForBackup(modelRepoIds, _modelsDirectory));
+            // The archive cannot distinguish absent and empty maps, and a
+            // replay would overwrite any later edit. Roll back only our writes
+            // through the process-local exact observation captured at commit.
+            if (takeSnapshot && modelAliases != null)
+                RunStep("model alias labels", () => ModelDownloadService.ImportLabelsForBackup(
+                    modelAliases, _modelsDirectory, isAlias: true, modelLabelUndo));
+            if (takeSnapshot && modelRepoIds != null)
+                RunStep("model repo-id labels", () => ModelDownloadService.ImportLabelsForBackup(
+                    modelRepoIds, _modelsDirectory, isAlias: false, modelLabelUndo));
             int? importedModelProvenanceCount = null;
             if (modelProvenance != null)
                 await RunStepAsync("model provenance evidence", async () =>

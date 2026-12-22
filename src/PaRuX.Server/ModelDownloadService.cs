@@ -772,15 +772,8 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         return aliases.Count == 0 ? null : aliases;
     }
 
-    public static void ImportAliasesForBackup(Dictionary<string, string> aliases, string? modelsDirectory = null)
-    {
-        string directory = modelsDirectory ?? ModelsDirectory;
-        Directory.CreateDirectory(directory);
-        string aliasesPath = Path.Combine(directory, ".aliases.json");
-        string temp = aliasesPath + ".import-tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(aliases));
-        File.Move(temp, aliasesPath, overwrite: true);
-    }
+    public static void ImportAliasesForBackup(Dictionary<string, string> aliases, string? modelsDirectory = null) =>
+        ImportLabelsForBackup(aliases, modelsDirectory ?? ModelsDirectory, isAlias: true, undo: null);
 
     private static Dictionary<string, string> LoadAliasesFrom(string modelsDirectory)
     {
@@ -815,14 +808,130 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         return repoIds.Count == 0 ? null : repoIds;
     }
 
-    public static void ImportRepoIdsForBackup(Dictionary<string, string> repoIds, string? modelsDirectory = null)
+    public static void ImportRepoIdsForBackup(Dictionary<string, string> repoIds, string? modelsDirectory = null) =>
+        ImportLabelsForBackup(repoIds, modelsDirectory ?? ModelsDirectory, isAlias: false, undo: null);
+
+    internal static void ImportLabelsForBackup(Dictionary<string, string> labels, string directory,
+        bool isAlias, BackupLabelUndo? undo)
     {
-        string directory = modelsDirectory ?? ModelsDirectory;
-        Directory.CreateDirectory(directory);
-        string repoIdsPath = Path.Combine(directory, ".repo-ids.json");
-        string temp = repoIdsPath + ".import-tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(repoIds));
-        File.Move(temp, repoIdsPath, overwrite: true);
+        byte[] replacement = JsonSerializer.SerializeToUtf8Bytes(labels);
+        if (replacement.Length > MaximumBackupLabelBytes) throw new InvalidDataException("A model label map is too large to restore.");
+        lock (RepoMetadataLock)
+        {
+            string root = Path.GetFullPath(directory);
+            if (CorporatePackagePathObservation.InspectDirectoryChain(root) == DirectoryObservation.Unconfirmed)
+                throw new IOException("Model label storage is not an ordinary local directory.");
+            Directory.CreateDirectory(root);
+            RequireOrdinaryLabelDirectory(root);
+            string path = Path.Combine(root, isAlias ? ".aliases.json" : ".repo-ids.json");
+            var before = ReadLabelObservation(path);
+            if (SameLabelBytes(before?.Bytes, replacement)) return;
+            PublishLabelBytes(path, before, replacement);
+            // Register before any post-commit I/O. If capture is interrupted or
+            // not exact, this forward write must not permit a green rollback.
+            undo?.Record(path, before, replacement);
+        }
+    }
+
+    private const int MaximumBackupLabelBytes = 4 * 1024 * 1024;
+    internal sealed record BackupLabelObservation(byte[] Bytes, DateTime WriteUtc, DateTime CreationUtc);
+    private static bool SameLabelBytes(byte[]? x, byte[]? y) =>
+        x is null ? y is null : y is not null && x.AsSpan().SequenceEqual(y);
+    private static bool SameLabelObservation(BackupLabelObservation? x, BackupLabelObservation? y) =>
+        x?.WriteUtc == y?.WriteUtc && x?.CreationUtc == y?.CreationUtc && SameLabelBytes(x?.Bytes, y?.Bytes);
+
+    private static void RequireOrdinaryLabelDirectory(string directory)
+    {
+        if (CorporatePackagePathObservation.InspectDirectoryChain(directory) != DirectoryObservation.Ordinary)
+            throw new IOException("Model label storage is not an ordinary local directory.");
+    }
+
+    private static BackupLabelObservation? ReadLabelObservation(string path)
+    {
+        RequireOrdinaryLabelDirectory(Path.GetDirectoryName(path)!);
+        FileInfo first = new(path);
+        try
+        {
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0
+                || first.Length > MaximumBackupLabelBytes)
+                throw new IOException("A model label map is unavailable or exceeds its backup limit.");
+        }
+        catch (FileNotFoundException) { return null; }
+
+        long length = first.Length;
+        DateTime write = first.LastWriteTimeUtc, created = first.CreationTimeUtc;
+        // Reuse the existing owned, regular-file-only bounded local backup reader.
+        byte[]? bytes = LocalAiPaths.ReadBackupConfigBytes(path);
+        FileInfo last = new(path);
+        if (bytes is null || !last.Exists || bytes.LongLength != length || last.Length != length
+            || last.LastWriteTimeUtc != write || last.CreationTimeUtc != created
+            || (last.Attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
+            throw new IOException("A model label map changed while it was being reviewed.");
+        return new(bytes, write, created);
+    }
+
+    private static void PublishLabelBytes(string path, BackupLabelObservation? expected, byte[]? bytes)
+    {
+        if (bytes is null)
+        {
+            if (!SameLabelObservation(expected, ReadLabelObservation(path)))
+                throw new IOException("Model labels changed; the later edit was not overwritten.");
+            if (expected is not null) File.Delete(path);
+            return;
+        }
+
+        string stage = path + "." + Guid.NewGuid().ToString("N") + ".import-tmp";
+        bool ownStage = false;
+        try
+        {
+            using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownStage = true;
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            if (!SameLabelObservation(expected, ReadLabelObservation(path)))
+                throw new IOException("Model labels changed; the later edit was not overwritten.");
+            File.Move(stage, path, overwrite: expected is not null);
+            ownStage = false;
+        }
+        finally
+        {
+            if (ownStage && CorporatePackagePathObservation.InspectDirectoryChain(Path.GetDirectoryName(path)!) == DirectoryObservation.Ordinary)
+            {
+                try { File.Delete(stage); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    /// <summary>Local byte-exact undo for only the model label writes this restore made.</summary>
+    internal sealed class BackupLabelUndo
+    {
+        private sealed record Write(string Path, BackupLabelObservation? Before, BackupLabelObservation? Published);
+        private readonly List<Write> _writes = [];
+
+        internal void Record(string path, BackupLabelObservation? before, byte[] replacement)
+        {
+            int index = _writes.Count;
+            _writes.Add(new(path, before, null));
+            if (ReadLabelObservation(path) is not { } after || !SameLabelBytes(after.Bytes, replacement))
+                throw new IOException("The imported model label map could not be confirmed.");
+            _writes[index] = new(path, before, after);
+        }
+
+        internal void Restore()
+        {
+            lock (RepoMetadataLock)
+            {
+                // Both label maps represent the same reviewed restore. Confirm
+                // all owned outputs before rolling back either map.
+                foreach (Write write in _writes)
+                    if (write.Published is null || !SameLabelObservation(write.Published, ReadLabelObservation(write.Path)))
+                        throw new IOException("Local model labels changed after restore started; model label rollback is unconfirmed.");
+                foreach (Write write in _writes)
+                    PublishLabelBytes(write.Path, write.Published, write.Before?.Bytes);
+            }
+        }
     }
 
     public static ModelProvenanceManifestDocument? ExportModelProvenanceForBackup(string? modelsDirectory = null)

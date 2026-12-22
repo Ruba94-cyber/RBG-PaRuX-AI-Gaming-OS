@@ -1,3 +1,9 @@
+## 2026-12-22 — Undo the exact backup model label changes after failed restore
+
+10/10 source-linked actual restore/rollback controls passed with real synthetic ZIP and SQLite stores versus 4/10 exact prior. Covers absent, empty and nonempty original maps, protected later changes with different bytes or identical bytes at a changed observed stamp, and later removal. A preserved competing write reports rollback unconfirmed. No actual user file, Windows ACL, signing or native restore was exercised.
+
+Integration parent 72dc6d38.
+
 ## 2026-12-22 — Give paired Android Stop priority over one exact status read
 
 47/47 focused Kotlin/JUnit and linked Compose checks passed versus 46/47 on exact prior. A cancellation-ignoring old read cannot clear the new busy state or repaint the exact reviewed run, and a changed persisted pairing cannot send Stop or receive stale UI state. Existing response contract and pending-Stop handling are unchanged. No live network, phone, Windows, or actual run was used.
