@@ -7,7 +7,10 @@ namespace PaRuX.Contracts;
 public sealed record SavedRepoSymbolSearchRequest(string RepositoryPath, string Query,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? ExactRelativePath = null);
-public sealed record SavedRepoSymbolLineWindowRequest(string RepositoryPath, string ExactRelativePath, int StartLine);
+public sealed record SavedRepoSymbolLineWindowRequest(string RepositoryPath, string ExactRelativePath, int StartLine,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SavedRepoSymbolLineCursor? Cursor = null);
+public sealed record SavedRepoSymbolLineCursor(int Line, string Name, bool Before);
 public sealed record SavedRepoSymbolLineWindow(int StartLine, int EndLineExclusive);
 public sealed record SavedRepoSymbol(string Name, string RelativePath, int? IndexedLine);
 public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
@@ -19,6 +22,10 @@ public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
     public string? FileQuery { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public SavedRepoSymbolLineWindow? LineWindow { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SavedRepoSymbolLineCursor? LineCursor { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsLinePaging { get; init; }
 }
 
 public static class SavedRepoSymbolSearchPolicy
@@ -48,10 +55,10 @@ public static class SavedRepoSymbolSearchPolicy
     {
         if (!ReferenceEquals(displayed, captured) || captured.Status != "indexed"
             || captured.LineWindow is not { } current
-            || !ConfirmsLineWindow(captured, scopeKey, exactPath, current.StartLine))
+            || !ConfirmsLineWindow(captured, scopeKey, exactPath, current.StartLine, captured.LineCursor))
             return null;
         int target = forward ? current.EndLineExclusive : Math.Max(1, current.StartLine - LineWindowSize);
-        if (forward && captured.Truncated)
+        if (forward && captured.Truncated && !captured.SupportsLinePaging)
         {
             // Start at the last shown line, so undisplayed declarations on that
             // line are not skipped. When the very first line saturates the cap,
@@ -60,6 +67,22 @@ public static class SavedRepoSymbolSearchPolicy
             target = Math.Max(current.StartLine + 1, lastShown);
         }
         return target == current.StartLine ? null : WindowForStart(target);
+    }
+
+    public static bool IsValidLineCursor(SavedRepoSymbolLineWindow window, SavedRepoSymbolLineCursor cursor) =>
+        cursor.Line >= window.StartLine && cursor.Line < window.EndLineExclusive && IsSafeName(cursor.Name);
+
+    public static SavedRepoSymbolLineCursor? AdjacentIndexedLinePage(SavedRepoSymbolSearchResult? displayed,
+        SavedRepoSymbolSearchResult captured, string scopeKey, string exactPath, bool forward)
+    {
+        if (!ReferenceEquals(displayed, captured) || !captured.SupportsLinePaging || captured.Status != "indexed"
+            || captured.Symbols.Count == 0 || captured.LineWindow is not { } current
+            || !ConfirmsLineWindow(captured, scopeKey, exactPath, current.StartLine, captured.LineCursor))
+            return null;
+        bool more = captured.LineCursor is { } cursor
+            ? cursor.Before == forward || captured.Truncated : forward && captured.Truncated;
+        var edge = forward ? captured.Symbols[^1] : captured.Symbols[0];
+        return more && edge.IndexedLine is int line ? new(line, edge.Name, Before: !forward) : null;
     }
 
     public static string? NormalizeQuery(string? input)
@@ -188,24 +211,49 @@ public static class SavedRepoSymbolSearchPolicy
         IsSafeRelativePath(relativePath) && NormalizeQuery(query) is { } normalized && normalized == query;
 
     public static bool ConfirmsLineWindow(SavedRepoSymbolSearchResult? result, string key, string relativePath,
-        int startLine)
+        int startLine, SavedRepoSymbolLineCursor? cursor = null)
     {
         if (WindowForStart(startLine) is not { } expected || result is null || result.LineWindow != expected
-            || !ConfirmsResult(result with { LineWindow = null }, key, "", relativePath))
+            || result.LineCursor != cursor || (cursor is not null && (!result.SupportsLinePaging || !IsValidLineCursor(expected, cursor)))
+            || !ConfirmsResult(result with { LineWindow = null, LineCursor = null, SupportsLinePaging = false }, key, "", relativePath))
             return false;
         int previous = startLine;
+        string? previousName = null;
         var seen = new HashSet<(string Name, int Line)>();
         foreach (SavedRepoSymbol row in result.Symbols)
         {
             if (row.IndexedLine is not int line || line < previous || line >= expected.EndLineExclusive
                 || !seen.Add((row.Name, line))) return false;
+            if (result.SupportsLinePaging
+                && ((previousName is not null && line == previous && CompareIndexedNames(row.Name, previousName) <= 0)
+                    || (cursor is not null && (cursor.Before
+                        ? CompareIndexedCoordinate(line, row.Name, cursor) >= 0
+                        : CompareIndexedCoordinate(line, row.Name, cursor) <= 0)))) return false;
             previous = line;
+            previousName = row.Name;
         }
         return true;
     }
 
+    private static int CompareIndexedCoordinate(int line, string name, SavedRepoSymbolLineCursor cursor) =>
+        line == cursor.Line ? CompareIndexedNames(name, cursor.Name) : line.CompareTo(cursor.Line);
+
+    private static int CompareIndexedNames(string left, string right)
+    {
+        // Match the database's NOCASE (ASCII fold) then BINARY (UTF-8) order.
+        byte[] leftBytes = Encoding.UTF8.GetBytes(left), rightBytes = Encoding.UTF8.GetBytes(right);
+        for (int i = 0; i < Math.Min(leftBytes.Length, rightBytes.Length); ++i)
+        {
+            int difference = FoldAscii(leftBytes[i]) - FoldAscii(rightBytes[i]);
+            if (difference != 0) return difference;
+        }
+        return leftBytes.Length != rightBytes.Length ? leftBytes.Length.CompareTo(rightBytes.Length)
+            : leftBytes.AsSpan().SequenceCompareTo(rightBytes);
+        static byte FoldAscii(byte c) => c is >= (byte)'A' and <= (byte)'Z' ? (byte)(c | 0x20) : c;
+    }
+
     public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query, string? exactRelativePath = null, bool filterFile = false) =>
-        result != null && result.LineWindow is null && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
+        result != null && result.LineWindow is null && result.LineCursor is null && !result.SupportsLinePaging && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
         result.FileQuery == (filterFile ? query : null) &&
         (filterFile ? IsExactFileSearch(query, exactRelativePath) : exactRelativePath is null
             ? NormalizeQuery(query) is { } normalized && normalized == query : IsExactFileOutline(query, exactRelativePath)) &&

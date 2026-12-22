@@ -1,3 +1,9 @@
+## 2026-12-22 — Page dense saved symbol line windows without losing declarations
+
+74/74 production source-linked SQLite and application wiring checks passed versus 70/74 on the prior behavior. Tested a 25-declaration cap crossed on one physical line, ASCII case and exact UTF-8 ties, next/previous, following line, wrong or removed anchor, and the unchanged saved database. All eight touched files parsed. No workspace source was reopened and Windows/WinUI or LSP was not run.
+
+Integration parent c8fee3f7.
+
 ## 2026-12-22 — Derive test counts and digest from one held TRX
 
 39/39 focused portable PowerShell checks passed versus 37/39 on exact prior; 12/12 Corporate case selection/bounds/no-skip assertions and the inherited standalone TRX parser also passed. Documentation now states four required Corporate cases and two separately environment-conditional cases. No native Windows test execution, actual worker, signed artifact, or Corporate acceptance was attempted.

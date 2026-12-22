@@ -284,7 +284,32 @@ public sealed partial class ChatView
 
             void PresentSavedLineMove(SavedRepoSymbolSearchResult response, string? exactPath, bool forward)
             {
-                if (exactPath is null || SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(
+                if (exactPath is null) return;
+                if (SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(
+                    visibleResult, response, key, exactPath, forward) is { } cursor)
+                {
+                    var more = new Button
+                    {
+                        Content = forward
+                            ? T("Next declarations in these lines", "Dichiarazioni successive in queste righe")
+                            : T("Previous declarations in these lines", "Dichiarazioni precedenti in queste righe")
+                    };
+                    AutomationProperties.SetAutomationId(more, forward
+                        ? "Chat_SavedRepoSymbol_NextDeclarationPage" : "Chat_SavedRepoSymbol_PreviousDeclarationPage");
+                    more.Click += async (_, _) =>
+                    {
+                        if (!IsCurrent() || currentRead is not null || !lineNavigation.Children.Contains(more)
+                            || activeFile != exactPath || lineCore is null
+                            || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()
+                            || SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(
+                                visibleResult, response, key, exactPath, forward) != cursor) return;
+
+                        await SubmitSavedLineWindowAsync(cursor: cursor, cursorPage: response);
+                    };
+                    lineNavigation.Children.Add(more);
+                    return;
+                }
+                if (SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(
                     visibleResult, response, key, exactPath, forward) is not { } target) return;
                 int firstLine = target.StartLine;
                 int lastLine = target.EndLineExclusive - 1;
@@ -321,14 +346,18 @@ public sealed partial class ChatView
                     && SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out _);
             }
 
-            async Task SubmitSavedLineWindowAsync(SavedRepoSymbol? anchor = null)
+            async Task SubmitSavedLineWindowAsync(SavedRepoSymbol? anchor = null, SavedRepoSymbolLineCursor? cursor = null,
+                SavedRepoSymbolSearchResult? cursorPage = null)
             {
                 if (!lineSearch.IsEnabled || !IsCurrent() || currentRead is not null
                     || fileActions.Visibility != Visibility.Visible || activeFile is not string path
                     || previousMatches is not { } prior || prior.SelectedFile != path
                     || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != prior.Query
                     || SavedRepoSymbolSearchPolicy.RestoreMatchList(prior.Result, key, prior.Query, path) is null
-                    || !prior.Attested || !SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out int start))
+                    || !prior.Attested || !SavedRepoSymbolSearchPolicy.TryParseIndexedStartLine(lineInput.Text, out int start)
+                    || (cursor is not null && (cursorPage is null || cursorPage.LineWindow?.StartLine != start
+                        || SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(
+                            visibleResult, cursorPage, key, path, forward: !cursor.Before) != cursor)))
                     return;
                 if (lineCore is null || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity())
                 {
@@ -352,7 +381,8 @@ public sealed partial class ChatView
                 status.Text = T("Reading saved lines…", "Lettura delle righe salvate…");
                 try
                 {
-                    var (response, unsupported) = await RepoIndexClient.Current.BrowseSavedLineWindowAsync(repository, path, start, lineCore, read.Token);
+                    var (response, unsupported) = await RepoIndexClient.Current.BrowseSavedLineWindowAsync(
+                        repository, path, start, lineCore, read.Token, cursor);
                     if (!OwnsWindow()) return;
                     if (read.IsCancellationRequested || lineCore != PaRuXServerController.TryReadReviewedCoreIdentity())
                     {
@@ -365,8 +395,9 @@ public sealed partial class ChatView
                             "Questo Core non supporta le finestre di righe salvate. Non è stata tentata un’altra ricerca.");
                         return;
                     }
-                    if (!SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(response, key, path, start)
-                        || response is null || response.Status == "unavailable")
+                    if (!SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(response, key, path, start, cursor)
+                        || response is null || response.Status == "unavailable"
+                        || (cursor is not null && response.Status == "indexed" && response.Symbols.Count == 0))
                     {
                         status.Text = Unavailable();
                         return;
@@ -580,6 +611,9 @@ public sealed partial class ChatView
                             $"Righe salvate {window.StartLine}–{last}. Le posizioni potrebbero non essere aggiornate.")
                         + (response.Symbols.Count == 0
                             ? "\n" + T("No indexed declarations in this window.", "Nessuna dichiarazione indicizzata in questa finestra.")
+                            : response.SupportsLinePaging && response.Truncated
+                                ? "\n" + T("Up to 25 declarations per page. Use the declaration buttons to continue in these lines.",
+                                    "Fino a 25 dichiarazioni per pagina. Usa i pulsanti delle dichiarazioni per continuare in queste righe.")
                             : response.Truncated
                                 ? "\n" + T("Only the first 25 declarations are shown. Next may repeat the last shown line; use Find in this saved file for crowded lines.",
                                     "Sono mostrate solo le prime 25 dichiarazioni. Avanti può ripetere l’ultima riga mostrata; usa Cerca in questo file salvato per le righe con molte dichiarazioni.")

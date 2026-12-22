@@ -19,7 +19,7 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("prior.SelectedFile != path", action);
         Assert.Contains("ReferenceEquals(currentRead, read)", action);
         Assert.Contains("currentStart == start", action);
-        Assert.Contains("ConfirmsLineWindow(response, key, path, start)", action);
+        Assert.Contains("ConfirmsLineWindow(response, key, path, start, cursor)", action);
         Assert.DoesNotContain("BrowseSavedSymbolsAsync", action);
         string client = Read("src/PaRuX.App/Services/RepoIndexClient.cs");
         int clientStart = client.IndexOf("BrowseSavedLineWindowAsync(", StringComparison.Ordinal);
@@ -49,7 +49,7 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("CorporateMode.IsActive", body);
         Assert.Contains("runtime.GamingCancellationToken", body);
         Assert.Contains("IsExactFileSearch(request.Query, request.ExactRelativePath)", body);
-        Assert.Contains("graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile, startLine)", body);
+        Assert.Contains("graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile, startLine, cursor)", body);
 
         string transport = Read("src/PaRuX.App/Services/RepoIndexClient.cs");
         string exact = Between(transport, "BrowseAttestedSavedFileAsync(", "BrowseSavedLineWindowAsync(");
@@ -175,6 +175,27 @@ public sealed class SavedRepoExactFileSearchWiringTests
         Assert.Contains("await SubmitSavedLineWindowAsync();", action);
         Assert.DoesNotContain("RepoIndexClient", action);
         Assert.Contains("lineNavigation.Children.Clear();", Between(view, "void RetireMatches()", "void RetireFileSearch()"));
+    }
+
+    [Fact]
+    public void Crowded_line_pages_are_tied_to_the_exact_display_and_existing_attested_route()
+    {
+        string view = Read("src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
+        string action = Between(view, "void PresentSavedLineMove(", "void RestoreSearchButtons()");
+        Assert.Contains("!lineNavigation.Children.Contains(more)", action);
+        Assert.Contains("AdjacentIndexedLinePage(", action);
+        Assert.Contains("lineCore != PaRuXServerController.TryReadReviewedCoreIdentity()", action);
+        Assert.Contains("SubmitSavedLineWindowAsync(cursor: cursor, cursorPage: response)", action);
+        string read = Between(view, "async Task SubmitSavedLineWindowAsync(", "backToMatches.Click +=");
+        Assert.Contains("visibleResult, cursorPage, key, path, forward: !cursor.Before) != cursor", read);
+        Assert.Contains("ReferenceEquals(currentRead, read)", read);
+        Assert.Contains("ConfirmsLineWindow(response, key, path, start, cursor)", read);
+
+        string client = Read("src/PaRuX.App/Services/RepoIndexClient.cs");
+        Assert.Contains("new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine, cursor)", client);
+        string server = Read("src/PaRuX.Server/Program.cs");
+        string route = Between(server, "app.MapPost(\"/api/v1/repo-index/saved-symbols/line-window\"", "static IResult ReadSavedRepoSymbols");
+        Assert.Contains("startLine: request.StartLine, cursor: request.Cursor)).RequireDesktopOwner()", route);
     }
 
     private static string Between(string text, string first, string last)

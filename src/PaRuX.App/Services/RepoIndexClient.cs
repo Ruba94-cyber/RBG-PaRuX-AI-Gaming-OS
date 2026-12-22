@@ -77,11 +77,13 @@ namespace PaRuX.Services
                 : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
 
         internal Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseSavedLineWindowAsync(
-            string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct) =>
+            string repositoryPath, string exactRelativePath, int startLine, WorkflowQueueIdentity core, CancellationToken ct,
+            SavedRepoSymbolLineCursor? cursor = null) =>
             SavedRepoSymbolSearchPolicy.IsSafeRelativePath(exactRelativePath)
-                && SavedRepoSymbolSearchPolicy.WindowForStart(startLine) is not null
+                && SavedRepoSymbolSearchPolicy.WindowForStart(startLine) is { } window
+                && (cursor is null || SavedRepoSymbolSearchPolicy.IsValidLineCursor(window, cursor))
                 ? BrowseAttestedSavedIndexAsync("/api/v1/repo-index/saved-symbols/line-window",
-                    new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine), 256 * 1024, core, ct)
+                    new SavedRepoSymbolLineWindowRequest(repositoryPath, exactRelativePath, startLine, cursor), 256 * 1024, core, ct)
                 : Task.FromResult<(SavedRepoSymbolSearchResult?, bool)>((null, false));
 
         private static async Task<(SavedRepoSymbolSearchResult? Result, bool Unsupported)> BrowseAttestedSavedIndexAsync<T>(

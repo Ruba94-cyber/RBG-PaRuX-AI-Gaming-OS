@@ -500,7 +500,7 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
     [Theory]
     [InlineData(false, 124)]
     [InlineData(true, 101)]
-    public void Next_line_window_resumes_from_truncation_without_skipping_later_declarations(
+    public void Legacy_next_line_window_remains_available_when_the_core_cannot_page(
         bool crowdedFirstLine, int expectedStart)
     {
         const string file = "src/Long.cs";
@@ -511,7 +511,7 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
             AddLine(db, Exact, file, "TailAtBoundary", crowdedFirstLine ? 100 : 124);
             AddLine(db, Exact, file, "LaterDeclaration", 150);
         }
-        var capped = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 100);
+        var capped = SavedRepoSymbolReader.Read(Database, Exact, "", default, file, startLine: 100) with { SupportsLinePaging = false };
         Assert.True(capped.Truncated);
         Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(capped with { }, capped, Exact, file, true));
         Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(capped, capped, Exact, "src/Other.cs", true));
@@ -525,6 +525,71 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         else
             Assert.Contains(SavedRepoSymbolReader.Read(Database, Exact, "TailAtBoundary", default, file, filterFile: true).Symbols,
                 row => row.Name == "TailAtBoundary");
+    }
+
+    [Fact]
+    public void A_crowded_saved_line_pages_forward_and_backward_with_exact_binary_ties()
+    {
+        const string file = "src/Crowded.cs";
+        const string other = "src/Other.cs";
+        string[] names = Enumerable.Range(0, 29).Select(i => $"D{i:D2}").ToArray();
+        using (var db = CreateSchema())
+        {
+            foreach (string name in names.Reverse()) AddLine(db, Exact, file, name, 100);
+            AddLine(db, Exact, file, "D23", 100); // Same displayed location is one declaration.
+            foreach (string tie in new[] { "d24", "d23", "É", "é" }) AddLine(db, Exact, file, tie, 100);
+            AddLine(db, Exact, file, "FollowingLine", 101);
+            AddLine(db, Exact, file, "NextWindow", 200);
+            AddLine(db, Exact, other, "D23", 101); // Not the same anchor.
+            AddLine(db, Exact + "-other", file, "D23", 101);
+        }
+        string before = Hash();
+        SavedRepoSymbolSearchResult ReadAt(string path, SavedRepoSymbolLineCursor? cursor = null) =>
+            SavedRepoSymbolReader.Read(Database, Exact, "", default, path, startLine: 100, cursor: cursor);
+
+        var first = ReadAt(file);
+        Assert.True(first.Truncated);
+        Assert.Equal(names.Take(24).Append("d23"), first.Symbols.Select(row => row.Name));
+        var after = Assert.IsType<SavedRepoSymbolLineCursor>(
+            SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(first, first, Exact, file, forward: true));
+        Assert.Equal(new SavedRepoSymbolLineCursor(100, "d23", false), after);
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(first with { }, first, Exact, file, forward: true));
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(first, first, Exact, other, forward: true));
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(first, first, Exact + "-other", file, forward: true));
+        var legacy = first with { SupportsLinePaging = false };
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(legacy, legacy, Exact, file, forward: true));
+
+        var later = ReadAt(file, after);
+        Assert.Equal(after, later.LineCursor);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(later, Exact, file, 100, after));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(later, Exact, file, 100));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(later with { LineCursor = null },
+            Exact, file, 100, after));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(later with { Symbols = [first.Symbols[^1], .. later.Symbols] },
+            Exact, file, 100, after));
+        Assert.Equal(new[] { "D24", "d24", "D25", "D26", "D27", "D28", "É", "é", "FollowingLine" },
+            later.Symbols.Select(row => row.Name));
+        Assert.False(later.Truncated);
+        Assert.Null(SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(later, later, Exact, file, forward: true));
+        Assert.Equal(200, SavedRepoSymbolSearchPolicy.AdjacentIndexedLineWindow(later, later, Exact, file, forward: true)!.StartLine);
+
+        var back = Assert.IsType<SavedRepoSymbolLineCursor>(
+            SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(later, later, Exact, file, forward: false));
+        var earlier = ReadAt(file, back);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsLineWindow(earlier, Exact, file, 100, back));
+        Assert.Equal(first.Symbols.ToArray(), earlier.Symbols.ToArray());
+        var next = SavedRepoSymbolSearchPolicy.AdjacentIndexedLinePage(earlier, earlier, Exact, file, forward: true);
+        Assert.Equal(after, next);
+        Assert.Equal("unavailable", ReadAt(other, after).Status);
+        Assert.Equal("unavailable", ReadAt(file, after with { Name = "missing" }).Status);
+        Assert.Equal("unavailable", ReadAt(file, after with { Line = 200 }).Status);
+        Assert.Equal(before, Hash());
+
+        using var writer = OpenFixture();
+        using var delete = writer.CreateCommand();
+        delete.CommandText = "DELETE FROM context_entities WHERE name COLLATE BINARY = 'd23';";
+        Assert.Equal(1, delete.ExecuteNonQuery());
+        Assert.Equal("unavailable", ReadAt(file, after).Status);
     }
 
     [Fact]

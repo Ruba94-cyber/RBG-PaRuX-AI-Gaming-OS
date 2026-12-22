@@ -11,16 +11,17 @@ internal static class SavedRepoSymbolReader
     private const string Relative = "substr(source, length($lower) + 1)";
 
     internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct,
-        string? exactRelativePath = null, bool filterFile = false, int? startLine = null)
+        string? exactRelativePath = null, bool filterFile = false, int? startLine = null, SavedRepoSymbolLineCursor? cursor = null)
     {
         string prefix = "repo-index:" + key + "::";
         string tag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
         SavedRepoSymbolLineWindow? window = startLine is int first ? SavedRepoSymbolSearchPolicy.WindowForStart(first) : null;
         SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath)
-            { FileQuery = filterFile ? query : null, LineWindow = window };
+            { FileQuery = filterFile ? query : null, LineWindow = window, LineCursor = cursor, SupportsLinePaging = window is not null };
         ct.ThrowIfCancellationRequested();
         bool exactFile = exactRelativePath is not null;
-        if (startLine is not null && (window is null || filterFile || !exactFile))
+        if ((startLine is not null && (window is null || filterFile || !exactFile))
+            || (cursor is not null && (window is null || !SavedRepoSymbolSearchPolicy.IsValidLineCursor(window, cursor))))
             return Empty("unavailable");
         if (filterFile ? !SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactRelativePath)
             : exactFile ? !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath)
@@ -109,12 +110,31 @@ internal static class SavedRepoSymbolReader
                 command.Parameters.AddWithValue("$endLine", boundedWindow.EndLineExclusive);
                 // Resolve and validate saved locations once, before filtering or
                 // applying the result cap. Unknown or foreign locations cannot match.
+                string cursorFilter = string.Empty;
+                string direction = " ASC";
+                if (cursor is not null)
+                {
+                    command.Parameters.AddWithValue("$cursorLine", cursor.Line);
+                    command.Parameters.AddWithValue("$cursorName", cursor.Name);
+                    // Re-observe the exact displayed declaration under the same
+                    // read transaction; a retired anchor cannot page another snapshot.
+                    command.CommandText = "SELECT EXISTS(SELECT 1 FROM context_entities" + where
+                        + " AND name COLLATE BINARY = $cursorName AND parux_saved_line(" + boundedMetadata
+                        + ", " + relative + ") = $cursorLine);";
+                    if (command.ExecuteScalar() is not long anchor || anchor != 1) return Empty("unavailable");
+                    string op = cursor.Before ? " < " : " > ";
+                    direction = cursor.Before ? " DESC" : " ASC";
+                    cursorFilter = " AND (saved_location" + op + "$cursorLine OR (saved_location = $cursorLine AND ("
+                        + "saved_name COLLATE NOCASE" + op + "$cursorName OR (saved_name COLLATE NOCASE = $cursorName "
+                        + "AND saved_name COLLATE BINARY" + op + "$cursorName))))";
+                }
                 command.CommandText = "WITH locations AS MATERIALIZED (SELECT name COLLATE BINARY AS saved_name, "
                     + relative + " AS saved_path, parux_saved_line(" + boundedMetadata + ", " + relative
                     + ") AS saved_location FROM context_entities" + where + ") "
                     + "SELECT DISTINCT saved_name, saved_path, saved_location FROM locations "
-                    + "WHERE saved_location >= $firstLine AND saved_location < $endLine "
-                    + "ORDER BY saved_location, saved_name COLLATE NOCASE, saved_name COLLATE BINARY LIMIT $limit;";
+                    + "WHERE saved_location >= $firstLine AND saved_location < $endLine" + cursorFilter
+                    + " ORDER BY saved_location" + direction + ", saved_name COLLATE NOCASE" + direction
+                    + ", saved_name COLLATE BINARY" + direction + " LIMIT $limit;";
             }
             else if (exactFile)
             {
@@ -139,13 +159,20 @@ internal static class SavedRepoSymbolReader
             {
                 ct.ThrowIfCancellationRequested();
                 if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
-                    return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null, LineWindow = window };
+                    return Page(truncated: true);
                 string path = reader.GetString(1);
                 int? line = reader.IsDBNull(2) ? null
                     : exactFile ? reader.GetInt32(2) : ExactLine(reader.GetString(2), path);
                 results.Add(new(reader.GetString(0), path, line));
             }
-            return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null, LineWindow = window };
+            return Page(truncated: false);
+
+            SavedRepoSymbolSearchResult Page(bool truncated)
+            {
+                if (cursor?.Before == true) results.Reverse();
+                return new(tag, "indexed", results, truncated, exactRelativePath)
+                    { FileQuery = filterFile ? query : null, LineWindow = window, LineCursor = cursor, SupportsLinePaging = window is not null };
+            }
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
