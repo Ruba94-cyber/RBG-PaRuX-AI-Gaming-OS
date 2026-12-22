@@ -7,7 +7,9 @@ $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'The MSI lifecycle parser rejected the MSI harness.' }
 $helpers = @('Read-MsiInspectionPin', 'Resolve-MsiLifecyclePins', 'Get-PlainMsiInspectionFile',
-    'Get-MsiHeldInputEvidence', 'Get-MsiInputEvidence', 'Assert-MsiMeasuredInput', 'Assert-MsiInputEvidence', 'Invoke-CheckedMsi')
+    'Get-MsiHeldInputEvidence', 'Get-MsiInputEvidence', 'Assert-MsiMeasuredInput', 'Assert-MsiInputEvidence', 'Invoke-CheckedMsi',
+    'Assert-MsiUpgradePair', 'ConvertTo-MsiProductVersion', 'Assert-MsiInspectionInputsUnchanged',
+    'Invoke-MsiPinnedPairInspection', 'Read-MsiLifecyclePreflight')
 foreach ($name in $helpers) {
     $function = $ast.Find({
         param($node)
@@ -30,14 +32,10 @@ $commands = @($ast.FindAll({
 }, $true))
 $nativeGuard = ($commands | Where-Object { $_.GetCommandName() -ceq 'Assert-PaRuXNativeWindowsAmd64' } | Select-Object -Last 1)
 $resolve = ($commands | Where-Object { $_.GetCommandName() -ceq 'Resolve-MsiLifecyclePins' } | Select-Object -First 1)
-$current = ($commands | Where-Object { $_.Extent.Text -ceq 'Assert-MsiMeasuredInput $currentInput $lifecyclePins.current' } | Select-Object -First 1)
-$previous = ($commands | Where-Object { $_.Extent.Text -ceq 'Assert-MsiMeasuredInput $previousInput $lifecyclePins.previous' } | Select-Object -First 1)
-$properties = ($commands | Where-Object { $_.Extent.Text -like 'Assert-MsiUpgradePair (*::Read($CurrentMsi))*' } | Select-Object -First 1)
+$preflight = ($commands | Where-Object { $_.GetCommandName() -ceq 'Read-MsiLifecyclePreflight' } | Select-Object -First 1)
 $mutation = ($commands | Where-Object { $_.GetCommandName() -ceq 'New-Item' } | Select-Object -First 1)
 Check ($resolve.Extent.EndOffset -lt $nativeGuard.Extent.StartOffset) 'Validate reviewed option scope before any native work.'
-Check ($current.Extent.EndOffset -lt $properties.Extent.StartOffset -and
-    $previous.Extent.EndOffset -lt $properties.Extent.StartOffset -and
-    $properties.Extent.EndOffset -lt $mutation.Extent.StartOffset) 'Require both package pins before metadata or mutation.'
+Check ($preflight.Extent.Text.Contains('$lifecyclePins') -and $preflight.Extent.EndOffset -lt $mutation.Extent.StartOffset) 'Use derived pins before any test-state or lifecycle mutation.'
 foreach ($command in @($commands | Where-Object {
     $_.GetCommandName() -in @('Invoke-CheckedMsi', 'Invoke-MsiMissingCliRepair', 'Assert-MsiInputEvidence') -and
     $_.Extent.Text -match '\$(CurrentMsi|PreviousMsi)'
@@ -71,6 +69,66 @@ try {
     Check ($null -eq (Resolve-MsiLifecyclePins $false $false $false @{})) 'Legacy input controls changed.'
     Assert-MsiMeasuredInput $observed $clean.current
     Assert-MsiMeasuredInput $old $upgrade.previous
+
+    $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    $family = '{F69DACAC-90BA-435D-9990-872ACE68B543}'
+    $script:propertyVisits = 0
+    $reader = {
+        param($path)
+        $script:propertyVisits++
+        foreach ($fixture in @($msi, $baseline)) {
+            $available = $null
+            try {
+                # Write intent without changing contents: a completed
+                # candidate must keep BOTH read leases through both queries.
+                $available = [IO.File]::Open($fixture, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            } catch [IO.IOException] { }
+            finally {
+                if ($null -ne $available) { $available.Dispose() }
+            }
+            Check ($null -eq $available) 'A pinned input lease was released before property inspection finished.'
+        }
+        if ($path -ceq $msi) { @('5.1.0', $family) }
+        elseif ($path -ceq $baseline) { @('5.0.0', $family) }
+        else { throw 'Unexpected property input.' }
+    }
+    $preflight = Read-MsiLifecyclePreflight $msi $baseline $upgrade $windows $reader
+    Check ($script:propertyVisits -eq 2) 'The exact current and previous properties were not observed.'
+    Check ($preflight.current.sha256 -ceq $observed.sha256 -and $preflight.previous.sha256 -ceq $old.sha256 -and
+        $preflight.upgradePair.currentProductVersion -ceq '5.1.0' -and
+        $preflight.upgradePair.previousProductVersion -ceq '5.0.0' -and
+        $preflight.upgradePair.upgradeCode -ceq $family.ToLowerInvariant()) 'The exact held pair was not preserved as lifecycle metadata.'
+    Check (@($preflight.current.Keys | Where-Object { $_ -notin @('sizeBytes', 'sha256') }).Count -eq 0) 'Internal path restrictions leaked into lifecycle artifact identity.'
+
+    $cleanPreflight = Read-MsiLifecyclePreflight $msi '' $clean $windows { throw 'A clean lane cannot read upgrade metadata.' }
+    Check ($cleanPreflight.current.sha256 -ceq $observed.sha256 -and $null -eq $cleanPreflight.previous -and $null -eq $cleanPreflight.upgradePair) 'A clean lane cannot bind an upgrade pair.'
+    $legacyPreflight = Read-MsiLifecyclePreflight $msi $baseline $null $windows {
+        param($path)
+        if ($path -ceq $msi) { @('5.1.0', $family) } else { @('5.0.0', $family) }
+    }
+    Check ($legacyPreflight.current.sha256 -ceq $observed.sha256 -and $legacyPreflight.upgradePair.currentProductVersion -ceq '5.1.0') 'Unpinned upgrade diagnostic behaviour changed.'
+
+    $badPair = @{ current = $upgrade.current; previous = @{ sizeBytes = $old.sizeBytes; sha256 = 'f' * 64 } }
+    $script:propertyVisits = 0
+    $mismatch = $false
+    try { Read-MsiLifecyclePreflight $msi $baseline $badPair $windows $reader | Out-Null }
+    catch { $mismatch = $_.Exception.Message -like '*Pinned MSI bytes do not match*' }
+    Check ($mismatch -and $script:propertyVisits -eq 0) 'A wrong baseline pin reached the property probe.'
+    if (-not $windows) {
+        $stamp = [IO.File]::GetLastWriteTimeUtc($baseline)
+        $drift = $false
+        try {
+            Read-MsiLifecyclePreflight $msi $baseline $upgrade $windows {
+                param($path)
+                if ($path -ceq $msi) {
+                    [IO.File]::SetLastWriteTimeUtc($baseline, $stamp.AddHours(-1))
+                    @('5.1.0', $family)
+                } else { @('5.0.0', $family) }
+            } | Out-Null
+        } catch { $drift = $_.Exception.Message -like '*changed during inspection*' }
+        finally { [IO.File]::SetLastWriteTimeUtc($baseline, $stamp) }
+        Check $drift 'A changed held observation was credited as lifecycle metadata.'
+    }
     foreach ($case in @(
         @{ Use = $false; Pair = $false; Only = $false; Flags = $candidateFlags },
         @{ Use = $true; Pair = $false; Only = $false; Flags = @{} },

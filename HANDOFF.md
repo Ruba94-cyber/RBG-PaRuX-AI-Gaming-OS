@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep pinned upgrade properties bound to the exact held MSI pair
+
+Actual linked PowerShell synthetic preflight passed 7/7 versus 4/7 exact prior, plus 46/46 permanent lifecycle guard, 18 existing portable pair and 66/66 payload checks. Three read-only command output/exit comparisons matched exact prior. No native MSI property read, Windows, installation, elevation, signing or full suite was run. BIC-07 stays PARTIAL.
+
+Integration parent 0b0aa4fb.
+
 ## 2026-12-22 — Do not let the already disposed old media timer block new authorized work
 
 Actual extracted scheduling/readiness and linked coordinator checks passed 21/21 versus 15/17 comparable exact prior. Both older boundary cases threw before progression; new owner, elapsed window, unchanged lifecycle/lease and real callback exceptions remained distinct. Two sources parsed. No native Windows, real model, Comfy, GPU or full suite was run.

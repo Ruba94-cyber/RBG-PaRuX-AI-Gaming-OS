@@ -178,7 +178,8 @@ function Assert-MsiInspectionInputsUnchanged([string[]]$Paths, $Files, $Streams,
     }
 }
 
-function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows, $Report, [scriptblock]$ReadProperties) {
+function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows, $Report, [scriptblock]$ReadProperties,
+    [switch]$CaptureLifecycleBindings) {
     $files = @(
         (Get-PlainMsiInspectionFile $Paths[0] $Windows),
         (Get-PlainMsiInspectionFile $Paths[1] $Windows)
@@ -189,6 +190,7 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
     }
 
     $streams = [Collections.Generic.List[IO.FileStream]]::new()
+    $observed = [Collections.Generic.List[object]]::new()
     $Report.pinValidation = 'FAIL'
     try {
         for ($i = 0; $i -lt 2; $i++) {
@@ -200,6 +202,7 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
             if ($identity.sizeBytes -ne $Pins[$i].sizeBytes -or $identity.sha256 -cne $Pins[$i].sha256) {
                 throw 'Pinned MSI bytes do not match.'
             }
+            $observed.Add($identity)
         }
         Assert-MsiInspectionInputsUnchanged $Paths $files $streams $Windows
         $Report.pinValidation = 'PASS'
@@ -220,10 +223,48 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
                 candidate = $pair.currentProductVersion; baseline = $pair.previousProductVersion
             }
             $Report.upgradePairValidation = 'PASS'
+            if ($CaptureLifecycleBindings) {
+                $Report.bindings = @{ current = $observed[0]; previous = $observed[1]; upgradePair = $pair }
+            }
         }
     } finally {
         foreach ($stream in $streams) { $stream.Dispose() }
     }
+}
+
+function Read-MsiMetadataOnly([string]$Path) {
+    if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
+        $validationRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs'
+        Add-Type -Path (Join-Path $validationRoot 'msi-readonly-properties.cs')
+    }
+    [PaRuX.Validation.MsiReadOnlyProperties]::Read($Path)
+}
+
+function Read-MsiLifecyclePreflight([string]$Current, [string]$Previous, $LifecyclePins, [bool]$Windows,
+    [scriptblock]$ReadProperties) {
+    $hasPrevious = -not [string]::IsNullOrWhiteSpace($Previous)
+    if ($hasPrevious -and $null -ne $LifecyclePins) {
+        # The same two FileShare.Read handles must span byte pinning and
+        # both properties. Do not mix receipts from different file visits.
+        $held = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN'; bindings = $null }
+        Invoke-MsiPinnedPairInspection @($Current, $Previous) @($LifecyclePins.current, $LifecyclePins.previous) `
+            $Windows $held $ReadProperties -CaptureLifecycleBindings
+        if ($held.pinValidation -cne 'PASS' -or $held.upgradePairValidation -cne 'PASS' -or $null -eq $held.bindings) {
+            throw 'The exact pinned MSI upgrade metadata could not be verified.'
+        }
+        return $held.bindings
+    }
+
+    $currentInput = Get-MsiInputEvidence $Current -RequireExactLocal:($null -ne $LifecyclePins)
+    if ($null -ne $LifecyclePins) { Assert-MsiMeasuredInput $currentInput $LifecyclePins.current }
+    if ($hasPrevious) {
+        $previousInput = Get-MsiInputEvidence $Previous
+        $upgradePair = Assert-MsiUpgradePair (& $ReadProperties $Current) (& $ReadProperties $Previous)
+    } else {
+        $previousInput = $null
+        $upgradePair = $null
+    }
+    return @{ current = $currentInput; previous = $previousInput; upgradePair = $upgradePair }
 }
 
 $inspectionParameters = @('PinsOnly', 'ExpectedCurrentSha256', 'ExpectedCurrentSizeBytes',
@@ -251,12 +292,7 @@ if ($InspectUpgradePair) {
         if (-not $PinsOnly -and $windows) {
             . (Join-Path $validationRoot 'require-native-windows-amd64.ps1')
             Assert-PaRuXNativeWindowsAmd64
-            $reader = {
-                if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
-                    Add-Type -Path (Join-Path $validationRoot 'msi-readonly-properties.cs')
-                }
-                [PaRuX.Validation.MsiReadOnlyProperties]::Read([string]$args[0])
-            }
+            $reader = { Read-MsiMetadataOnly ([string]$args[0]) }
         }
         Invoke-MsiPinnedPairInspection @($CurrentMsi, $PreviousMsi) @($candidatePin, $baselinePin) $windows $report $reader
         if (-not $PinsOnly -and -not $windows) {
@@ -304,20 +340,12 @@ if ($PinLifecycleInputs) {
     }
 }
 
-$upgradePair = $null
-$currentInput = Get-MsiInputEvidence $CurrentMsi -RequireExactLocal:$PinLifecycleInputs
-if ($PinLifecycleInputs) { Assert-MsiMeasuredInput $currentInput $lifecyclePins.current }
-$previousInput = if ($hasPrevious) { Get-MsiInputEvidence $PreviousMsi -RequireExactLocal:$PinLifecycleInputs } else { $null }
-if ($PinLifecycleInputs -and $hasPrevious) { Assert-MsiMeasuredInput $previousInput $lifecyclePins.previous }
+$preflight = Read-MsiLifecyclePreflight $CurrentMsi $PreviousMsi $lifecyclePins $true { Read-MsiMetadataOnly ([string]$args[0]) }
+$currentInput = $preflight.current
+$previousInput = $preflight.previous
+$upgradePair = $preflight.upgradePair
 $currentBound = if ($PinLifecycleInputs) { $lifecyclePins.current } else { $currentInput }
 $previousBound = if ($PinLifecycleInputs) { $lifecyclePins.previous } else { $previousInput }
-if ($hasPrevious) {
-    if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
-        Add-Type -Path (Join-Path $repoRoot 'tools/validation-runs/msi-readonly-properties.cs')
-    }
-    $upgradePair = Assert-MsiUpgradePair ([PaRuX.Validation.MsiReadOnlyProperties]::Read($CurrentMsi)) `
-        ([PaRuX.Validation.MsiReadOnlyProperties]::Read($PreviousMsi))
-}
 $acceptanceRoot = Join-Path $repoRoot "artifacts\installer\acceptance"
 $runStarted = [DateTime]::UtcNow
 $runId = (Format-MsiUtc $runStarted "yyyyMMdd'T'HHmmss'Z'") + '-' + [Guid]::NewGuid().ToString('N')
