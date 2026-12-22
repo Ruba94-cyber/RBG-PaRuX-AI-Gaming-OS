@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not infer a live visual offer against an explicit publisher declaration
+
+Actual linked media discovery and Hugging Face adapter/store tests passed 318/318 versus 314/318 exact prior with inert transport. Four incompatible declared modalities each changed from four asset GETs and one persisted visual offer to zero. Declared supported and missing/blank fallback controls remained green. Live Hugging Face, downloads, native Windows, renderer and full suite were NOT RUN.
+
+Integration parent 8a1cfdf4.
+
 ## 2026-12-22 — Bind optional SBOM validation and manifest evidence to the same bytes
 
 Actual linked PowerShell optional SBOM/final guard passed 9/9 versus 3/9 exact prior on synthetic files; 13 inherited existing-manifest checks and 21 inert signed byte-join checks passed. Optional absent, unchanged and BOM cases stayed green, while definite removal or replacement failed. Native Windows, MSI launch, signing and full suite were NOT RUN. BIC-07 stays PARTIAL.

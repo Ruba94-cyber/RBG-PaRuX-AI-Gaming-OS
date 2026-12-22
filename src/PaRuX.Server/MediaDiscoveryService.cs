@@ -314,7 +314,10 @@ internal sealed class MediaDiscoveryService
             foreach (MediaRepoSummary repo in page.Repos)
             {
                 if (conflicting.Contains(repo.Id)) continue;
-                string tag = repo.PipelineTag is { } declared && MediaDiscoveryPolicy.CapabilitiesForPipelineTag(declared).Count > 0
+                // Names and tags can assist only when the publisher did not
+                // declare a pipeline. An explicit speech, depth or other
+                // unsupported task must not be reclassified as visual media.
+                string tag = repo.PipelineTag is { } declared && !string.IsNullOrWhiteSpace(declared)
                     ? declared : InferPipelineTagFromRepo(repo) ?? string.Empty;
                 if (!byRepo.TryGetValue(repo.Id, out var previous)) byRepo.Add(repo.Id, (repo, tag));
                 else if (!SameAdmissionObservation(previous.Repo, previous.Tag, repo, tag))

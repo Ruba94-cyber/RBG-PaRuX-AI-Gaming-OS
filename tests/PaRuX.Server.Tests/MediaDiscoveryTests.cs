@@ -1706,6 +1706,85 @@ public sealed class MediaDiscoveryTests : IDisposable
         { Requests.Add(request); return Task.FromResult(respond(request)); }
     }
 
+    [Theory]
+    [InlineData("automatic-speech-recognition", false)]
+    [InlineData("text-to-speech", false)]
+    [InlineData("image-to-3d", false)]
+    [InlineData("depth-estimation", false)]
+    [InlineData("text-to-image", true)]
+    [InlineData("  ", true)]
+    [InlineData(null, true)]
+    public async Task Live_keyword_search_never_infers_visual_over_an_explicit_publisher_pipeline(
+        string? pipeline, bool admitsExistingVisualCandidate)
+    {
+        const string repo = "synthetic/z-image-turbo";
+        var row = new Dictionary<string, object>
+        {
+            ["id"] = repo, ["sha"] = Rev('a'), ["private"] = false, ["disabled"] = false,
+            ["gated"] = false, ["downloads"] = 120, ["tags"] = new[] { "license:apache-2.0", "z-image" }
+        };
+        if (pipeline is not null) row["pipeline_tag"] = pipeline;
+        byte[] header = HeaderBytes(ZImageTensors);
+        byte[] encoded = new byte[8 + header.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(encoded, (ulong)header.Length);
+        header.CopyTo(encoded.AsSpan(8));
+        var transport = new StubHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            string path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/models")
+                return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new[] { row })) };
+            if (path.StartsWith("/api/models/" + repo + "/tree/", StringComparison.Ordinal))
+            {
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new[]
+                    {
+                        new { type = "file", size = 10 * Gib, path = "split_files/diffusion_models/z_image_bf16.safetensors",
+                            lfs = new { oid = Sha('b'), size = 10 * Gib } }
+                    }))
+                };
+            }
+            if (path.StartsWith("/" + repo + "/resolve/", StringComparison.Ordinal))
+            {
+                var range = request.Headers.Range!.Ranges.Single();
+                long first = range.From!.Value, last = range.To!.Value;
+                var reply = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                {
+                    Content = new ByteArrayContent(encoded.AsSpan((int)first, (int)(last - first + 1)).ToArray())
+                };
+                reply.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(first, last, 10 * Gib);
+                return reply;
+            }
+            Assert.EndsWith("/README.md", path);
+            return new(HttpStatusCode.NotFound);
+        });
+        using var client = new HttpClient(transport);
+        var internet = new InternetSettingsService(Path.Combine(_dir, "internet.json"));
+        internet.SetEnabled(true);
+        var store = new MediaDiscoveryStore(_dir);
+        var provider = new HuggingFaceMediaDiscoveryProvider(client, "https://huggingface.co");
+        var svc = new MediaDiscoveryService(provider, store, MediaCompanionRegistry.Shipped, () => Now,
+            internetSettings: internet);
+
+        var result = await svc.SearchLiveDetailedAsync("z image", default);
+        int assetReads = transport.Requests.Count(request => request.RequestUri!.AbsolutePath != "/api/models");
+        if (!admitsExistingVisualCandidate)
+        {
+            Assert.Equal((0, 0, 0), (assetReads, result.Candidates.Count, store.Load().Candidates.Count));
+            Assert.Equal("empty", result.Status);
+            return;
+        }
+
+        Assert.Equal(4, assetReads); // Exact tree, two bounded headers, and the model card.
+        Assert.Equal("ok", result.Status);
+        Assert.Equal("image.generate", Assert.Single(result.Candidates).Capability);
+        var saved = Assert.Single(store.Load().Candidates);
+        Assert.Equal(Rev('a'), saved.Revision);
+        Assert.Equal(Sha('b'), saved.Sha256);
+        Assert.Equal(120, saved.Downloads);
+    }
+
     [Fact]
     public async Task Provider_reads_only_the_safetensors_header_with_two_range_requests_and_follows_a_hf_redirect()
     {
