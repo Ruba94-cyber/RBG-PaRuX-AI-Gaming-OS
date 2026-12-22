@@ -9,6 +9,7 @@ using PaRuX.Models;
 using PaRuX.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
+using FileAttributes = System.IO.FileAttributes;
 
 namespace PaRuX.Views
 {

@@ -2662,55 +2662,58 @@ namespace PaRuX.Services
                 if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("The local attachments folder is not an ordinary directory.");
                 string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
-                bool created = false, committed = false;
-                var report = new ChatMessage
+                // Own scope: the montage branch above has its own "committed" timestamp.
                 {
-                    Role = "assistant", CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
-                    CharacterReferenceOwnerId = ownerId,
-                    Content = coreReceiptVerified
-                        ? T($"Scene {sceneNumber}: the local clip and its Core receipt match. No other scene was checked and no film was assembled.",
-                            $"Scena {sceneNumber}: la clip locale e la ricevuta del Core corrispondono. Nessun’altra scena è stata controllata e nessun film è stato montato.")
-                            + (submittedRoute is null
-                                ? T(" The submitted checkpoints could not be attributed.", " Non è stato possibile attribuire i checkpoint inviati.")
-                                : T(" Submitted checkpoint(s): ", " Checkpoint inviati: ") + submittedRoute.Primary
-                                    + (submittedRoute.Secondary is { } secondary ? " + " + secondary : string.Empty)
-                                    + ". " + T("Recorded runtime build: ", "Build del runtime registrata: ")
-                                    + submittedRoute.BuildTag + " / " + submittedRoute.BuildVariant + ". "
-                                    + T("These are graph and build labels, not proof of the loaded model bytes.",
-                                        "Sono etichette del grafo e della build, non prove dei file del modello caricati."))
-                        : exportRange is { } checkedRange
-                            ? T($"Checked only the local clips for scenes {checkedRange.First} to {checkedRange.Last} against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
-                                $"Verificate solo le clip locali delle scene dalla {checkedRange.First} alla {checkedRange.Last} rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato.")
-                        : T($"Checked {manifest.Clips.Count} clip file(s) against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
-                            $"Verificati {manifest.Clips.Count} file di clip rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato."),
-                    Attachments = [new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json",
-                        MediaType = "application/json", SizeBytes = json.LongLength }]
-                };
-                try
-                {
-                    using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    bool created = false, committed = false;
+                    var report = new ChatMessage
                     {
-                        created = true;
-                        output.Write(json);
-                        output.Flush(flushToDisk: true);
-                    }
-                    lock (_persistGate)
+                        Role = "assistant", CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
+                        CharacterReferenceOwnerId = ownerId,
+                        Content = coreReceiptVerified
+                            ? T($"Scene {sceneNumber}: the local clip and its Core receipt match. No other scene was checked and no film was assembled.",
+                                $"Scena {sceneNumber}: la clip locale e la ricevuta del Core corrispondono. Nessun’altra scena è stata controllata e nessun film è stato montato.")
+                                + (submittedRoute is null
+                                    ? T(" The submitted checkpoints could not be attributed.", " Non è stato possibile attribuire i checkpoint inviati.")
+                                    : T(" Submitted checkpoint(s): ", " Checkpoint inviati: ") + submittedRoute.Primary
+                                        + (submittedRoute.Secondary is { } secondary ? " + " + secondary : string.Empty)
+                                        + ". " + T("Recorded runtime build: ", "Build del runtime registrata: ")
+                                        + submittedRoute.BuildTag + " / " + submittedRoute.BuildVariant + ". "
+                                        + T("These are graph and build labels, not proof of the loaded model bytes.",
+                                            "Sono etichette del grafo e della build, non prove dei file del modello caricati."))
+                            : exportRange is { } checkedRange
+                                ? T($"Checked only the local clips for scenes {checkedRange.First} to {checkedRange.Last} against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
+                                    $"Verificate solo le clip locali delle scene dalla {checkedRange.First} alla {checkedRange.Last} rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato.")
+                            : T($"Checked {manifest.Clips.Count} clip file(s) against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
+                                $"Verificati {manifest.Clips.Count} file di clip rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato."),
+                        Attachments = [new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json",
+                            MediaType = "application/json", SizeBytes = json.LongLength }]
+                    };
+                    try
                     {
-                        CheckReportSelection();
-                        owner.Messages.Add(report);
-                        try { committed = HistoryStore.Save(owner, localCheckpoint: true); }
-                        finally { if (!committed) owner.Messages.Remove(report); }
+                        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            created = true;
+                            output.Write(json);
+                            output.Flush(flushToDisk: true);
+                        }
+                        lock (_persistGate)
+                        {
+                            CheckReportSelection();
+                            owner.Messages.Add(report);
+                            try { committed = HistoryStore.Save(owner, localCheckpoint: true); }
+                            finally { if (!committed) owner.Messages.Remove(report); }
+                        }
+                        if (!committed) throw new IOException("The report could not be attached to its local chat.");
                     }
-                    if (!committed) throw new IOException("The report could not be attached to its local chat.");
-                }
-                finally
-                {
-                    if (created && !committed) { try { File.Delete(path); } catch { } }
-                }
-                if (OwnsStoryVisit())
-                {
-                    try { MessageAdded?.Invoke(report); }
-                    catch (Exception) { } // An observer cannot undo the saved report.
+                    finally
+                    {
+                        if (created && !committed) { try { File.Delete(path); } catch { } }
+                    }
+                    if (OwnsStoryVisit())
+                    {
+                        try { MessageAdded?.Invoke(report); }
+                        catch (Exception) { } // An observer cannot undo the saved report.
+                    }
                 }
             }
             catch (ChatCharacterReferencePolicy.StoryClipCheckException ex)

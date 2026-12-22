@@ -4,6 +4,9 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
+// The enclosing PaRuX.Server namespace has its own LaunchPlan; these tests mean the launcher's.
+using LaunchPlan = PaRuX.Launcher.LaunchPlan;
+
 /// <summary>
 /// The root PaRuX.exe of the layered portable packages. src/PaRuX.Launcher's LauncherCore and KillOnCloseJob are
 /// compiled into this test assembly and exercised with a stand-in application (a copy of cmd.exe placed at

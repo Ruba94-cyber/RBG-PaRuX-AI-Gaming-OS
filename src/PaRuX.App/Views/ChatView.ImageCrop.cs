@@ -17,6 +17,7 @@ using PaRuX.Models;
 using PaRuX.Services;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
+using Path = System.IO.Path;
 
 namespace PaRuX.Views;
 
@@ -271,13 +272,13 @@ public sealed partial class ChatView
                 dialog.Hide();
             };
 
-            foreach (var (button, area) in presets)
+            foreach (var (button, presetArea) in presets)
             {
-                button.IsEnabled = area.HasValue;
+                button.IsEnabled = presetArea.HasValue;
                 button.Click += (_, _) =>
                 {
-                    if (area is null || pointerId.HasValue || !CanMoveSelection()) return;
-                    SetFields(area);
+                    if (presetArea is null || pointerId.HasValue || !CanMoveSelection()) return;
+                    SetFields(presetArea);
                     Select(ReadFields());
                 };
             }

@@ -52,13 +52,6 @@ namespace PaRuX.Services
     public sealed record KnowledgeBenchmarkRow(string Mode, string? EmbedderModel, double Precision, double Recall, double Mrr, double MedianLatencyMs,
         double P95LatencyMs, double DocumentsPerSecond, string? Note);
 
-    /// <summary>The Core refused to add a folder: <see cref="Code"/> is "sensitive_blocked" or "consent_required".</summary>
-    public sealed class SensitiveFolderException : Exception
-    {
-        public string Code { get; }
-        public SensitiveFolderException(string code, string message) : base(message) { Code = code; }
-    }
-
     public sealed record KnowledgeSourceStatus(string State, int Files, int Chunks, int Indexed, int Failed, int Problems,
         string? Current, int? CurrentPage = null, int? TotalPages = null, Guid? ControlRevision = null)
     {

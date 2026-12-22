@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Microsoft.UI.Xaml.Automation.Peers;
 
 namespace PaRuX.Views;
 

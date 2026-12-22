@@ -6303,7 +6303,7 @@ namespace PaRuX.Views
                         }
                         catch (GuidedTextWeightsQuotaRefusedException)
                         {
-                            try { _ = ReadReviewedRecommendationPins(); }
+                            try { ReadReviewedRecommendationPins(); }
                             catch (InvalidOperationException) { throw UnconfirmedTextWeights(); }
                             throw new InvalidOperationException(T(GuidedTextWeightsQuotaRefusedException.English,
                                 GuidedTextWeightsQuotaRefusedException.Italian));
