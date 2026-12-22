@@ -1,3 +1,4 @@
+using PaRuX.Services;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -93,16 +94,58 @@ public sealed class ChatVideoPlayRangeWiringTests
         Assert.Contains("if (!HasExactPreviewPlayer()) { playing = null; return; }", handler);
         Assert.Contains("if (HasExactPreviewPlayer()) player.Pause();", handler);
         Assert.Contains("bool sameDuration = playback.NaturalDuration == reviewedDuration;", handler);
-        Assert.Contains("sameDuration && !range.HasEnded(playback.Position)", handler);
+        Assert.Contains("TimeSpan reviewedDuration = playingDuration;", handler);
+        Assert.Contains("range.ObservePlayback(playback.Position, ownsRange, ref playingEnteredRange)", handler);
+        Assert.Contains("if (decision == ChatVideoRangePlaybackDecision.Continue) return;", handler);
         Assert.Contains("bool ownsRange = sameDuration && OwnsRange();", handler);
         int pause = handler.IndexOf("player.Pause();", StringComparison.Ordinal);
-        int recheck = handler.IndexOf("ownsRange && OwnsRange() && playing is null", StringComparison.Ordinal);
+        int recheck = handler.IndexOf("decision == ChatVideoRangePlaybackDecision.ClampEnd && OwnsRange()", StringComparison.Ordinal);
         int seek = handler.IndexOf("playback.Position = range.End;", StringComparison.Ordinal);
         Assert.True(pause >= 0 && recheck > pause && seek > recheck);
+        Assert.Contains("&& playing is null && range.HasEnded(playback.Position)", handler);
         Assert.Contains("catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)", handler);
         Assert.DoesNotContain("SetRangeMarks", handler);
         Assert.DoesNotContain("IsPrimaryButtonEnabled", handler);
         Assert.DoesNotContain("IsSecondaryButtonEnabled", handler);
+    }
+
+    [Fact]
+    public void Deferred_first_lower_position_is_not_a_backwards_scrub_but_exit_after_entry_pauses()
+    {
+        var range = new ChatVideoRange(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
+        bool entered = false;
+        Assert.Equal(ChatVideoRangePlaybackDecision.Continue,
+            range.ObservePlayback(TimeSpan.FromSeconds(1), true, ref entered));
+        Assert.False(entered);
+        Assert.Equal(ChatVideoRangePlaybackDecision.Continue,
+            range.ObservePlayback(range.Start, true, ref entered));
+        Assert.True(entered);
+        Assert.Equal(ChatVideoRangePlaybackDecision.Pause,
+            range.ObservePlayback(range.Start.Add(TimeSpan.FromTicks(-1)), true, ref entered));
+        Assert.Equal(ChatVideoRangePlaybackDecision.ClampEnd,
+            range.ObservePlayback(range.End, true, ref entered));
+    }
+
+    [Fact]
+    public void An_upper_position_before_entry_keeps_the_existing_pause_without_certifying_an_end()
+    {
+        var range = new ChatVideoRange(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
+        bool entered = false;
+        Assert.Equal(ChatVideoRangePlaybackDecision.Pause,
+            range.ObservePlayback(range.End, true, ref entered));
+        Assert.False(entered);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    [InlineData(5, true)]
+    public void Retired_selection_never_continues_or_clamps(int seconds, bool entered)
+    {
+        var range = new ChatVideoRange(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
+        Assert.Equal(ChatVideoRangePlaybackDecision.Pause,
+            range.ObservePlayback(TimeSpan.FromSeconds(seconds), false, ref entered));
     }
 
     [Fact]

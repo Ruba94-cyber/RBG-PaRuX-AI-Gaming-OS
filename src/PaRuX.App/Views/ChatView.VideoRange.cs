@@ -588,6 +588,8 @@ public sealed partial class ChatView
 
             TimeSpan duration = TimeSpan.Zero;
             ChatVideoRange? playing = null;
+            TimeSpan playingDuration = TimeSpan.Zero;
+            bool playingEnteredRange = false;
             ChatVideoCutContext? playingCutContext = null;
             ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
@@ -1049,6 +1051,8 @@ public sealed partial class ChatView
                         return;
                     }
                     playing = range;
+                    playingDuration = reviewedDuration;
+                    playingEnteredRange = false;
                     boundedPlaybackMayBeActive = true;
                     player.Play();
                 }
@@ -1136,7 +1140,7 @@ public sealed partial class ChatView
             void ObserveBoundedPlayback()
             {
                 if (playing is not { } range) return;
-                TimeSpan reviewedDuration = duration;
+                TimeSpan reviewedDuration = playingDuration;
                 bool OwnsRange() => OriginallySelected() && CanSeekReviewedTimeline()
                     && duration == reviewedDuration && ReadRange() == range && OwnsCutPlayer();
                 bool attemptedPause = false;
@@ -1145,14 +1149,16 @@ public sealed partial class ChatView
                     if (!HasExactPreviewPlayer()) { playing = null; return; }
                     var playback = player.PlaybackSession;
                     bool sameDuration = playback.NaturalDuration == reviewedDuration;
-                    if (sameDuration && !range.HasEnded(playback.Position)) return;
                     bool ownsRange = sameDuration && OwnsRange();
+                    var decision = range.ObservePlayback(playback.Position, ownsRange, ref playingEnteredRange);
+                    if (decision == ChatVideoRangePlaybackDecision.Continue) return;
                     playing = null;
                     if (!HasExactPreviewPlayer()) return;
                     attemptedPause = true;
                     player.Pause();
-                    // Pause can retire the visit or change the decoder timeline.
-                    if (ownsRange && OwnsRange() && playing is null)
+                    // Pause can retire the visit or change the decoder timeline/position.
+                    if (decision == ChatVideoRangePlaybackDecision.ClampEnd && OwnsRange()
+                        && playing is null && range.HasEnded(playback.Position))
                         playback.Position = range.End;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)

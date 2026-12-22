@@ -1,3 +1,9 @@
+## 2026-12-22 — Respect exact ownership and limits during selected video playback
+
+135/135 source-linked video policy and UI wiring controls passed, with 129 inherited controls also passing on exact prior. Six new cases cover deferred first position, lower exit after confirmed entry, retired in-range ownership and no premature end clamp. A backward seek before the first positive in-range sample remains indistinguishable from seek lag; no claim to cover it. Native WinRT/WinUI, real audio/video playback and renderer/export were not run.
+
+Integration parent 8aabc83b.
+
 ## 2026-12-22 — Preview the exact adopted video starting image from normal Chat
 
 171/171 source-linked app policy/composer, existing adoption and bounded real PNG controls passed; 148/148 inherited checks passed on exact prior. Covered changed source/destination and adoption pin, retired or crossed conversation/fork/private scope, changed/corrupt PNG, local held custody and no fallback. Six touched files parsed; no media generation, upload, native decoder, WinUI, or rendered character consistency was tested.

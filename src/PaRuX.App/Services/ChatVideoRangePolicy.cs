@@ -13,7 +13,21 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
 {
     internal TimeSpan Length => End - Start;
     internal bool HasEnded(TimeSpan current) => current >= End;
+    internal ChatVideoRangePlaybackDecision ObservePlayback(TimeSpan current, bool ownsRange, ref bool enteredRange)
+    {
+        if (!ownsRange) return ChatVideoRangePlaybackDecision.Pause;
+        if (HasEnded(current))
+            return enteredRange ? ChatVideoRangePlaybackDecision.ClampEnd : ChatVideoRangePlaybackDecision.Pause;
+        // WinRT may report the old playhead while the original seek is still
+        // pending. A lower-bound exit is conclusive only after an in-range sample.
+        if (current < Start)
+            return enteredRange ? ChatVideoRangePlaybackDecision.Pause : ChatVideoRangePlaybackDecision.Continue;
+        enteredRange = true;
+        return ChatVideoRangePlaybackDecision.Continue;
+    }
 }
+
+internal enum ChatVideoRangePlaybackDecision { Continue, Pause, ClampEnd }
 
 /// <summary>The cut context window is only a playback review, never a new range selection.</summary>
 internal readonly record struct ChatVideoCutContext
