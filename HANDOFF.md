@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep a promoted managed reranker tied to its exact artifact
+
+The resolver verifies the current promoted artifact and will not admit a cached reranker wrapper under the same logical key if the exact full path or digest changed. Existing MiniLM fallback and in-flight delegates are preserved without launching a second resident wrapper or restarting Core. A fresh Core may resolve the new exact artifact through the established gates. Three test cases using the durable promotion store, synthetic file bytes and an inert factory passed 3/3 versus 0/3 on the extracted prior reuse branch, and the changed resolver compiled against current linked assemblies. Live llama.cpp/ONNX execution, Windows, physical GPU and warm fallback performance are NOT RUN.
+
+Integration parent 8b85a7ba.
+
 ## 2026-12-22 — Apply only the schedule policy reviewed on the paired phone
 
 The already authorized paired Android Pause or Enable uses a one-shot, bounded-receipt reviewed PUT and an atomic same-grant, same-policy and same-run comparison. A changed review retires the action without writing or resending. The app closes the stale review and older Core remains readable and retains exact Stop; it cannot receive a legacy Pause or Enable from this new client. Existing legacy clients keep their protocol. Source-linked ASP.NET TestServer and temporary schedule store: 10/10 focused; exact old Core compatibility proof: 8/8; Kotlin policy/controller/Compose sources: 52/52 JVM tests with synthetic transport. Native Windows, paired Android hardware, and live LAN or tunnel behavior are NOT RUN.

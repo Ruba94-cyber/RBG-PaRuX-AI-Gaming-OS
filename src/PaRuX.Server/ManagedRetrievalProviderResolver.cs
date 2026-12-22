@@ -56,7 +56,7 @@ public sealed class ManagedRetrievalProviderResolver : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, HashCache> _hashes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, LlamaCppEmbeddingProvider> _embeddingProviders = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, LlamaCppRerankerProvider> _rerankerProviders = new(StringComparer.Ordinal);
+    private readonly PromotedRerankerProviderCache<LlamaCppRerankerProvider> _rerankerProviders = new();
 
     public ManagedRetrievalProviderResolver(
         EmbeddingService embeddings,
@@ -220,26 +220,20 @@ public sealed class ManagedRetrievalProviderResolver : IAsyncDisposable
             record.InstructionProfile);
         if (!string.Equals(identity.StableKey, record.ProviderKey, StringComparison.Ordinal)) return null;
 
-        LlamaCppRerankerProvider provider;
+        LlamaCppRerankerProvider? provider;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_rerankerProviders.TryGetValue(record.ProviderKey, out LlamaCppRerankerProvider? existing))
-            {
-                provider = existing;
-            }
-            else
-            {
-                provider = new LlamaCppRerankerProvider(
+            provider = _rerankerProviders.GetOrCreate(record, model.FilePath, () =>
+                new LlamaCppRerankerProvider(
                     _runtime,
                     model.FilePath,
                     record.ModelId,
                     record.Revision,
-                    record.InstructionProfile ?? "retrieval");
-                _rerankerProviders[record.ProviderKey] = provider;
-            }
+                    record.InstructionProfile ?? "retrieval"));
         }
         finally { _gate.Release(); }
+        if (provider is null) return null;
         if (!await provider.IsAvailableAsync(cancellationToken).ConfigureAwait(false)) return null;
 
         return new ResolvedRetrievalRerankerProvider(
@@ -408,4 +402,31 @@ public sealed class ManagedRetrievalProviderResolver : IAsyncDisposable
         }
         _gate.Dispose();
     }
+}
+
+
+// Called under the resolver gate. Reusing an old process for different bytes would
+// claim that the new promotion is live when it is not. Keep the existing instance
+// for orderly Core shutdown: previously resolved score delegates may still use it.
+// Until that shutdown, a replacement under the same key uses the MiniLM fallback.
+internal sealed class PromotedRerankerProviderCache<T> where T : class
+{
+    private sealed record Slot(string FullPath, string Sha256, T Provider);
+    private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+
+    internal T? GetOrCreate(RetrievalProviderPromotionRecord record, string path, Func<T> create)
+    {
+        string fullPath = Path.GetFullPath(path);
+        if (_slots.TryGetValue(record.ProviderKey, out Slot? existing))
+            return string.Equals(existing.FullPath, fullPath, StringComparison.Ordinal)
+                && string.Equals(existing.Sha256, record.LocalSha256, StringComparison.OrdinalIgnoreCase)
+                ? existing.Provider
+                : null;
+        T provider = create();
+        _slots.Add(record.ProviderKey, new(fullPath, record.LocalSha256, provider));
+        return provider;
+    }
+
+    internal IEnumerable<T> Values => _slots.Values.Select(slot => slot.Provider);
+    internal void Clear() => _slots.Clear();
 }
