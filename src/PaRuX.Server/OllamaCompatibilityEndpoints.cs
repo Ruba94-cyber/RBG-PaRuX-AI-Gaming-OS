@@ -345,6 +345,22 @@ public static class OllamaCompatibilityEndpoints
                     error = "requested embedding model not found; use '" + LocalApiEmbeddingsService.ModelId + "'",
                     parux_ollama_compatibility = CompatibilitySchemaVersion
                 });
+
+            if (!legacy)
+            {
+                // Ollama v0.13.5 treats a literal empty scalar like an empty
+                // batch, but every string in an array is an ordered input.
+                // Reject unsupported shapes before resolving the engine.
+                if (input is JsonValue scalar && scalar.TryGetValue(out string? text) && text is not null)
+                {
+                    if (text.Length == 0) input = new JsonArray();
+                }
+                else if (input is not JsonArray batch || batch.Any(item =>
+                    item is not JsonValue value || !value.TryGetValue(out string? itemText) || itemText is null))
+                {
+                    return InvalidEmbeddingRequest("'input' must be a string or an array of strings");
+                }
+            }
             return null;
         }
         catch (OllamaCompatibilityException exception) { return InvalidEmbeddingRequest(exception.Message); }

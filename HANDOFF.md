@@ -1,3 +1,9 @@
+## 2026-12-22 — Admit only modern Ollama text shapes before resolving the embedding engine
+
+Actual linked mapped ASP.NET RequestDelegate and existing unloaded embedding service checks passed 130/130 versus 122/130 exact prior. Literal empty, nonempty ordered input, malformed cases, cancellation, truncation and legacy controls were verified. No live listener, external SDK, actual model, Windows or full suite was run. BIC-05 stays PARTIAL.
+
+Integration parent 27488ec6.
+
 ## 2026-12-22 — Do not suppress corrected recent research that changes an explicit English negation
 
 Actual linked research collection and draft pipeline with inert search/page callbacks passed 125/125 versus 123/125 exact prior. The two chronological reversal cases remain visible with exact recent quotations, and normalized apostrophe/punctuation-only reprints are still deduplicated. No live search, external publishing, Windows or full suite was run.

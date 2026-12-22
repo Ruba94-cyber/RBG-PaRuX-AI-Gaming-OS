@@ -12,6 +12,18 @@ public sealed class OllamaEmptyEmbeddingBatchTests
 {
     [Theory]
     [InlineData("""{"model":"parux-embedding","input":[]}""", 200)]
+    [InlineData("""{"model":"parux-embedding","input":""}""", 200)]
+    [InlineData("""{"model":"parux-embedding","input":"","truncate":false,"dimensions":4,"options":{}}""", 200)]
+    [InlineData("""{"model":"fixture-other","input":""}""", 404)]
+    [InlineData("""{"model":"fixture-other","input":[40]}""", 404)]
+    [InlineData("""{"model":"parux-embedding","input":"","keep_alive":0}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":"","dimensions":385}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":false}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":14}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":{"text":"query"}}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":["query",{}]}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":["query",null]}""", 400)]
+    [InlineData("""{"model":"parux-embedding","input":[["query"]]}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":[],"truncate":false,"dimensions":0,"options":{}}""", 200)]
     [InlineData("""{"model":"fixture-other","input":[]}""", 404)]
     [InlineData("""{"input":[]}""", 400)]
@@ -23,7 +35,7 @@ public sealed class OllamaEmptyEmbeddingBatchTests
     [InlineData("""{"model":"parux-embedding","input":[],"options":{"num_ctx":2048}}""", 400)]
     [InlineData("""{"model":"parux-embedding","input":null}""", 400)]
     [InlineData("""{"model":"parux-embedding"}""", 400)]
-    public async Task Modern_empty_batch_validates_then_returns_only_the_native_no_work_envelope(string body, int expected)
+    public async Task Modern_no_work_and_invalid_shapes_never_resolve_the_engine(string body, int expected)
     {
         int resolutions = 0;
         var builder = WebApplication.CreateSlimBuilder();
@@ -53,7 +65,9 @@ public sealed class OllamaEmptyEmbeddingBatchTests
 
     [Theory]
     [InlineData("/api/embed", """{"model":"parux-embedding","input":["fixture"]}""", 503)]
-    [InlineData("/api/embed", """{"model":"parux-embedding","input":""}""", 400)]
+    [InlineData("/api/embed", """{"model":"parux-embedding","input":" "}""", 503)]
+    [InlineData("/api/embed", """{"model":"parux-embedding","input":[""]}""", 400)]
+    [InlineData("/api/embeddings", """{"model":"parux-embedding","prompt":""}""", 400)]
     [InlineData("/api/embeddings", """{"model":"parux-embedding","input":[]}""", 400)]
     [InlineData("/api/embeddings", """{"model":"parux-embedding","prompt":"fixture"}""", 503)]
     public async Task Ordinary_native_and_legacy_input_keep_original_provider_and_validation(string path, string body, int expected)
