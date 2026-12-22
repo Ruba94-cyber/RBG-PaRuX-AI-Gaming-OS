@@ -29,7 +29,8 @@ public sealed class ModelDiscoveryBoundedDetailConcurrencyTests
             async ct => refresh = await core.RefreshAsync(ct),
             _ => Task.FromResult(new FirstModelAdvice
             {
-                DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = core.GetCatalog().LastSuccessUtc
+                DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = core.GetCatalog().LastSuccessUtc,
+                DiscoveryLastBroadSuccessUtc = core.GetCatalog().LastBroadSuccessUtc
             }),
             deadline.Token);
         // All synchronous metadata requests have queued by the first real await.
@@ -180,6 +181,51 @@ public sealed class ModelDiscoveryBoundedDetailConcurrencyTests
         Assert.Equal(new[] { 1, 2 }, handler.Started.ToArray());
         Assert.Equal(1, handler.Peak);
         Assert.Equal(0, handler.FeedCount);
+    }
+
+    [Fact]
+    public async Task Exact_publisher_lookup_does_not_make_the_guided_catalogue_current_before_a_broad_refresh()
+    {
+        using var root = new Scratch();
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        using var handler = new HeldPublisher();
+        using var http = new HttpClient(handler);
+        DateTime time = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var core = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http),
+            new ModelDiscoveryCatalogStore(root.Path), () => time) { GroupNoticeRoot = root.Path };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        for (int i = 1; i <= 8; i++) handler.Reply(i);
+
+        Assert.Equal("refreshed", (await core.RefreshExplicitAsync(
+            new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = ["fixture/model-1"] }, deadline.Token)).Outcome);
+        Assert.Equal(0, handler.FeedCount);
+        Assert.Single(core.GetCatalog().Candidates);
+
+        FirstModelAdvice Advice() => FirstModelAdvisor.Advise(new FirstModelAdvisorContext
+        {
+            DiscoveryFirst = true, DiscoveryCatalog = core.GetCatalog(), Clock = new FixtureClock(time)
+        });
+
+        FirstModelAdvice exact = Advice();
+        Assert.Equal(time, exact.DiscoveryLastSuccessUtc);
+        Assert.Null(exact.DiscoveryLastBroadSuccessUtc);
+        Assert.Equal("stale", exact.CatalogFreshness);
+        Assert.Null(exact.RecommendedId);
+        Assert.Single(exact.Candidates);
+        Assert.Equal("cooldown", (await core.RefreshAsync(deadline.Token)).Outcome);
+        Assert.Equal(0, handler.FeedCount);
+
+        time = time.AddMinutes(6); // Existing cooldown remains enforced; the next check is explicit.
+        Assert.Equal("refreshed", (await core.RefreshAsync(deadline.Token)).Outcome);
+        Assert.Equal(4, handler.FeedCount);
+        FirstModelAdvice broad = Advice();
+        Assert.Equal(time, broad.DiscoveryLastBroadSuccessUtc);
+        Assert.Equal("live", broad.CatalogFreshness);
+    }
+
+    private sealed class FixtureClock(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(now);
     }
 
     private sealed class Scratch : IDisposable

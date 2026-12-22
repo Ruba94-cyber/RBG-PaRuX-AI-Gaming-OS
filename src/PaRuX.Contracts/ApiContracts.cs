@@ -481,7 +481,11 @@ public sealed class FirstModelAdvice
     public bool OfflineMode { get; set; }
     /// <summary>"live" | "cached" | "stale" | "curated_only".</summary>
     public string CatalogFreshness { get; set; } = "curated_only";
+    /// <summary>Most recent positively observed publisher metadata; can be from one exact repository.</summary>
     public DateTime? DiscoveryLastSuccessUtc { get; set; }
+    /// <summary>The independently observed broad catalogue time, not an exact repository lookup or a completeness claim.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? DiscoveryLastBroadSuccessUtc { get; set; }
     public string? CatalogWarning { get; set; }
     public long? DestinationFreeBytes { get; set; }
     public long? QuotaHeadroomBytes { get; set; }

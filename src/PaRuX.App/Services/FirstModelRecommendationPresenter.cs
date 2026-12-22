@@ -322,8 +322,13 @@ namespace PaRuX.Services
                 || observed == default || observed > utcNow)
                 return null;
 
+            if (advice.DiscoveryLastBroadSuccessUtc is { Kind: DateTimeKind.Utc } broad
+                && broad > DateTime.UnixEpoch && broad <= observed)
+                return (italian ? "Ricerca ampia dei modelli, aggiornata il " : "Broad model discovery updated on ")
+                    + broad.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
             return (italian ? "Ricerca modelli salvata, aggiornata il " : "Saved model discovery updated on ")
-                + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) + ".";
+                + observed.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+                + (italian ? ". Può riferirsi a un solo repository." : ". This may be a single-repository check.");
         }
 
         // A saved discovery or a first-offline example can be shown as context,

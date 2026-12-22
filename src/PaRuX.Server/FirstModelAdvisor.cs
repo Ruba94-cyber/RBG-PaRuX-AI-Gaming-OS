@@ -209,7 +209,8 @@ public static class FirstModelAdvisor
         bool isStore = context?.IsStoreEdition ?? false;
         bool offline = context?.OfflineMode ?? false;
         DateTime utcNow = observedUtc ?? (context?.Clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow);
+        DateTime? broadObservation = ReadBroadCatalogueObservation(context?.DiscoveryCatalog, utcNow);
+        (string freshness, string? catalogWarning) = ResolveCatalogFreshness(context, utcNow, broadObservation);
         AiStorageBudgetStatus? storage = context?.StorageBudget;
         long? freeDisk = storage?.DestinationFreeBytes;
         long? quotaHeadroom = storage?.QuotaHeadroomBytes;
@@ -472,6 +473,7 @@ public static class FirstModelAdvisor
             OfflineMode = offline,
             CatalogFreshness = freshness,
             DiscoveryLastSuccessUtc = context?.DiscoveryCatalog?.LastSuccessUtc,
+            DiscoveryLastBroadSuccessUtc = broadObservation,
             CatalogWarning = catalogWarning,
             DestinationFreeBytes = freeDisk,
             QuotaHeadroomBytes = quotaHeadroom,
@@ -763,7 +765,14 @@ public static class FirstModelAdvisor
         return candidate;
     }
 
-    private static (string Freshness, string? Warning) ResolveCatalogFreshness(FirstModelAdvisorContext? context, DateTime utcNow)
+    private static DateTime? ReadBroadCatalogueObservation(ModelDiscoveryCatalog? catalogue, DateTime utcNow) =>
+        catalogue is { LastBroadSuccessUtc: { Kind: DateTimeKind.Utc } broad,
+            LastSuccessUtc: { Kind: DateTimeKind.Utc } latest }
+        && utcNow.Kind == DateTimeKind.Utc && broad > DateTime.UnixEpoch && broad <= latest && latest <= utcNow
+            ? broad : null;
+
+    private static (string Freshness, string? Warning) ResolveCatalogFreshness(FirstModelAdvisorContext? context,
+        DateTime utcNow, DateTime? broadObservation)
     {
         if (context?.DiscoveryCatalog == null) return ("curated_only", null);
         if (context.OfflineMode)
@@ -771,17 +780,21 @@ public static class FirstModelAdvisor
         ModelDiscoveryCatalog cat = context.DiscoveryCatalog;
         if (!string.IsNullOrWhiteSpace(cat.LastErrorCode))
             return ("stale", $"Discovery refresh reported '{cat.LastErrorCode}'; showing curated and last cached candidates.");
-        // A later exact-repository success clears LastErrorCode and advances LastSuccessUtc,
-        // but cannot recover a failed broad discovery. Keep individually pinned files
-        // browsable without treating the incomplete Standard catalogue as current.
+        // A later exact-repository success can admit exact files for ordinary
+        // browsing, but cannot refresh coverage for default Guided advice.
         if (context.DiscoveryFirst && cat.BroadRefreshFailed)
             return ("stale", "The broad discovery refresh did not succeed. An exact repository lookup did not refresh the catalogue.");
-        if (cat.LastSuccessUtc is not { } last) return ("curated_only", null);
-        if (last.Kind != DateTimeKind.Utc || last == default || last > utcNow)
+        if (cat.LastSuccessUtc is not { } latest) return ("curated_only", null);
+        if (latest.Kind != DateTimeKind.Utc || latest == default || latest > utcNow)
             return ("stale", "Discovery cache time could not be verified; refresh Model Hub when online.");
-        return utcNow - last <= ProviderObservationTtl
+        if (context.DiscoveryFirst && broadObservation is null)
+            return ("stale", "No broad discovery time could be verified. Exact repository results are available for browsing only.");
+        DateTime reference = context.DiscoveryFirst ? broadObservation!.Value : latest;
+        return utcNow - reference <= ProviderObservationTtl
             ? ("live", null)
-            : ("stale", "Discovery cache is older than 24 hours; refresh Model Hub when online.");
+            : ("stale", context.DiscoveryFirst
+                ? "The last broad discovery is older than 24 hours; refresh Model Hub when online."
+                : "Discovery cache is older than 24 hours; refresh Model Hub when online.");
     }
 
     private static List<FirstModelCapabilityGroup> BuildCapabilityGroups(

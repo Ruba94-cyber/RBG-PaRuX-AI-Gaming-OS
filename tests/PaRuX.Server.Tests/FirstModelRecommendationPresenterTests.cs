@@ -78,6 +78,23 @@ public sealed class FirstModelRecommendationPresenterTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Offline_chat_does_not_label_an_exact_only_check_as_broad(bool broadVerified)
+    {
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, OfflineMode = true, CatalogFreshness = "cached",
+            DiscoveryLastSuccessUtc = DiscoveryClock,
+            DiscoveryLastBroadSuccessUtc = broadVerified ? DiscoveryClock.AddDays(-2) : null
+        };
+        string? text = FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian: false, DiscoveryClock);
+        Assert.Equal(broadVerified
+            ? "Broad model discovery updated on 2026-12-08 00:00:00 UTC."
+            : "Saved model discovery updated on 2026-12-10 00:00:00 UTC. This may be a single-repository check.", text);
+    }
+
+    [Theory]
     [InlineData("absent")]
     [InlineData("future")]
     [InlineData("local")]
@@ -121,7 +138,7 @@ public sealed class FirstModelRecommendationPresenterTests
         {
             DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = DiscoveryClock
         };
-        Assert.Equal("Saved model discovery updated on 2026-12-10 00:00:00 UTC.",
+        Assert.Equal("Saved model discovery updated on 2026-12-10 00:00:00 UTC. This may be a single-repository check.",
             FirstModelRecommendationPresenter.SavedDiscoveryDate(advice, italian: false, DiscoveryClock));
         Assert.DoesNotContain("updated on", FirstModelRecommendationPresenter.NoModelDescription(advice, italian: false, DiscoveryClock));
 
@@ -489,6 +506,30 @@ public sealed class FirstModelRecommendationPresenterTests
         string onboarding = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/OnboardingView.FirstModel.cs"));
         Assert.Contains("FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel)", onboarding);
         Assert.Contains("new FirstModelRecommendationPresenter.DisplayedHandoff(advice, selected,", onboarding);
+    }
+
+    [Fact]
+    public void Guided_start_and_onboarding_consume_the_discovery_first_owner_endpoint()
+    {
+        const string program = "src/PaRuX.Server/Program.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, program))) root = root.Parent;
+        Assert.NotNull(root);
+        string server = File.ReadAllText(Path.Combine(root.FullName, program));
+        int begin = server.IndexOf("app.MapGet(\"/api/v1/models/recommended/for-this-pc\"", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int end = server.IndexOf("}).RequireDesktopOwner();", begin, StringComparison.Ordinal);
+        Assert.True(end > begin);
+        string endpoint = server[begin..end];
+        Assert.Contains("discoveryCatalog = discovery.GetCatalog()", endpoint);
+        Assert.Contains("FirstModelAdvice firstAdvice = FirstModelAdvisor.Advise", endpoint);
+        Assert.Contains("DiscoveryCatalog = discoveryCatalog", endpoint);
+        Assert.Contains("DiscoveryFirst = true", endpoint);
+        Assert.Contains("return Results.Ok(firstAdvice)", endpoint);
+        string Read(string relative) => File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App", relative));
+        Assert.Contains("SendAsync<FirstModelAdvice>(HttpMethod.Get, \"/api/v1/models/recommended/for-this-pc\"", Read("Services/ModelDownloadClient.cs"));
+        Assert.Contains("ModelDownloadClient.Current.GetAdviceForThisPcAsync", Read("Views/OnboardingView.FirstModel.cs"));
+        Assert.Contains("ModelDownloadClient.Current.GetAdviceForThisPcAsync", Read("Views/ModelHubView.Start.cs"));
     }
 
     [Fact]

@@ -45,14 +45,16 @@ internal static class RecommendationMetadataRefresh
         FirstModelAdvice advice = await readAdvice(ct);
         RequireCurrent();
         var outcome = RecommendationMetadataRefreshOutcome.SavedOnly;
-        if (canContactPublisher() && !advice.OfflineMode)
+        DateTime now = DateTime.UtcNow;
+        if (canContactPublisher() && advice is { DiscoveryFirst: true, OfflineMode: false, CatalogFreshness: "live",
+            DiscoveryLastBroadSuccessUtc: { Kind: DateTimeKind.Utc } broad,
+            DiscoveryLastSuccessUtc: { Kind: DateTimeKind.Utc } latest }
+            && broad > DateTime.UnixEpoch && broad <= latest && latest <= now)
         {
             if (receipt?.Outcome == "cooldown")
                 outcome = RecommendationMetadataRefreshOutcome.CheckedRecently;
             else if (receipt is { Outcome: "refreshed", ObservedUtc: { Kind: DateTimeKind.Utc } observed }
-                && observed > DateTime.UnixEpoch
-                && advice is { DiscoveryFirst: true, CatalogFreshness: "live", DiscoveryLastSuccessUtc: { Kind: DateTimeKind.Utc } saved }
-                && observed == saved && observed <= DateTime.UtcNow)
+                && observed == broad)
             {
                 bool incomplete = receipt.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited"
                     or "catalogue_capacity_limited" or "catalogue_repository_checks_incomplete"

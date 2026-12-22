@@ -13,6 +13,9 @@ public sealed class RecommendationMetadataRefreshTests
     [InlineData("partial", "Partial")]
     [InlineData("partial detail coverage", "Partial")]
     [InlineData("cooldown", "CheckedRecently")]
+    [InlineData("cooldown after exact only", "SavedOnly")]
+    [InlineData("exact only", "SavedOnly")]
+    [InlineData("later exact after broad receipt", "Fresh")]
     [InlineData("failure", "SavedOnly")]
     [InlineData("mismatch", "SavedOnly")]
     [InlineData("offline during check", "SavedOnly")]
@@ -27,7 +30,13 @@ public sealed class RecommendationMetadataRefreshTests
         var advice = new FirstModelAdvice
         {
             DiscoveryFirst = true, CatalogFreshness = "live",
-            DiscoveryLastSuccessUtc = scenario == "mismatch" ? Checked.AddSeconds(-1) : Checked,
+            DiscoveryLastSuccessUtc = scenario switch
+            {
+                "mismatch" => Checked.AddSeconds(-1),
+                "later exact after broad receipt" => Checked.AddSeconds(1),
+                _ => Checked
+            },
+            DiscoveryLastBroadSuccessUtc = scenario is "exact only" or "cooldown after exact only" ? null : Checked,
             OfflineMode = scenario == "offline during check"
         };
 
@@ -43,7 +52,7 @@ public sealed class RecommendationMetadataRefreshTests
             if (scenario == "failure") throw new HttpRequestException();
             return Task.FromResult(new ModelDiscoveryRefreshResult
             {
-                Outcome = scenario == "cooldown" ? "cooldown" : "refreshed", ObservedUtc = Checked,
+                Outcome = scenario.StartsWith("cooldown", StringComparison.Ordinal) ? "cooldown" : "refreshed", ObservedUtc = Checked,
                 ReasonCode = scenario == "partial" ? "catalogue_capacity_limited" : null,
                 IncompleteRepositoryCohorts = scenario == "partial detail coverage" ? ["trending"] : null
             });

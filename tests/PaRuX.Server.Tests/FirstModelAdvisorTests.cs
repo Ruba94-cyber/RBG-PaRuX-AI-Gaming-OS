@@ -272,7 +272,7 @@ public sealed class FirstModelAdvisorTests
         ModelDiscoveryCatalog catalog = PublishedCatalog(file);
         switch (scenario)
         {
-            case "expiry-edge": catalog.LastSuccessUtc = file.LastSeenUtc = PublishedDate.AddHours(-24); break;
+            case "expiry-edge": catalog.LastBroadSuccessUtc = catalog.LastSuccessUtc = file.LastSeenUtc = PublishedDate.AddHours(-24); break;
             case "failed": catalog.LastErrorCode = "timeout"; break;
             case "exact-success-after-broad-failure":
                 catalog.LastBroadSuccessUtc = PublishedDate.AddHours(-2);
@@ -299,6 +299,48 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal(file.LastSeenUtc, candidate.Model.ProviderObservedUtc);
         Assert.Equal(allowed ? candidate.Model.Id : null, advice.RecommendedId);
         Assert.Equal(allowed, advice.Alternatives.Any(row => row.CandidateId == candidate.Model.Id));
+    }
+
+    [Theory]
+    [InlineData("exact-only", false)]
+    [InlineData("older-broad-new-exact", false)]
+    [InlineData("invalid-broad-zone", false)]
+    [InlineData("broad-after-latest", false)]
+    [InlineData("fresh-broad-plus-exact", true)]
+    public void Default_guided_advice_cannot_substitute_exact_metadata_for_broad_coverage(string scenario, bool allowed)
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        var catalog = PublishedCatalog(file);
+        catalog.LastBroadSuccessUtc = scenario switch
+        {
+            "exact-only" => null,
+            "older-broad-new-exact" => PublishedDate.AddHours(-25),
+            "invalid-broad-zone" => DateTime.SpecifyKind(PublishedDate.AddHours(-1), DateTimeKind.Unspecified),
+            "broad-after-latest" => PublishedDate.AddTicks(1),
+            _ => PublishedDate.AddMinutes(-12)
+        };
+
+        FirstModelAdvice online = DiscoveryFirstAdvice(false, catalog);
+        Assert.Equal(PublishedDate, online.DiscoveryLastSuccessUtc);
+        Assert.Equal(allowed ? "live" : "stale", online.CatalogFreshness);
+        FirstModelCandidate candidate = Assert.Single(online.Candidates);
+        Assert.Equal(PublishedDate, candidate.Model.ProviderObservedUtc);
+        Assert.Equal(allowed ? candidate.Model.Id : null, online.RecommendedId);
+        Assert.Equal(allowed, online.Alternatives.Any(row => row.CandidateId == candidate.Model.Id));
+        Assert.Equal(allowed, PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(online, PublishedDate)
+            .Any(row => row.Model.Id == candidate.Model.Id));
+
+        Assert.Equal(allowed, PaRuX.Services.AutoSetupModelPicker.RankedCandidates(online, new(PublishedDate))
+            .Any(row => row.Model.Id == candidate.Model.Id));
+        // The exact observed file stays browseable, and its own stamp, pins
+        // and offline history do not claim that a broad search occurred.
+        Assert.Equal(file.Revision, candidate.Model.ProviderRevision);
+        Assert.Single(candidate.Model.ProviderFiles);
+        FirstModelAdvice offline = DiscoveryFirstAdvice(true, catalog);
+        Assert.Equal("cached", offline.CatalogFreshness);
+        Assert.Equal(PublishedDate, offline.DiscoveryLastSuccessUtc);
+        Assert.Null(offline.RecommendedId);
+        Assert.Single(offline.Candidates);
     }
 
     [Theory]
@@ -1224,7 +1266,7 @@ public sealed class FirstModelAdvisorTests
     };
 
     private static ModelDiscoveryCatalog PublishedCatalog(params ModelDiscoveryCandidate[] rows) =>
-        new() { LastSuccessUtc = PublishedDate, Candidates = rows.ToList() };
+        new() { LastSuccessUtc = PublishedDate, LastBroadSuccessUtc = PublishedDate, Candidates = rows.ToList() };
 
     private static FirstModelAdvice DiscoveryFirstAdvice(bool offline, ModelDiscoveryCatalog? catalog,
         IReadOnlyList<ManagedModelInfo>? installed = null, InstalledRuntime? runtime = null) =>

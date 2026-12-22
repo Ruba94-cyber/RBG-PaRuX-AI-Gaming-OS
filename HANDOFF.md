@@ -1,3 +1,9 @@
+## 2026-12-22 — Distinguish broad model discovery from a single repository refresh
+
+295/295 source-linked focused and regression controls passed versus 284/295 on exact prior behavior with the additive DTO seam, including production discovery/advisor/presenters and inert publisher metadata responses. A single-repository lookup stayed browseable without certifying broad freshness; existing explicit cooldown and later four feed checks remained unchanged. No live publisher, weights, AUTO authority, Windows UI or RTX 5080 inference.
+
+Integration parent 61d787fb.
+
 ## 2026-12-22 — Respect explicit blank Excel formatting in structured indexing
 
 Compiled managed Core and replayed the production structured extractor/index with real Open XML workbook fixtures and SQLite: 23/23 focused and existing regression checks passed, including retention and fresh replacement of the v4 projection and an unaffected neighboring file. The six new direct-format assertions passed versus 3/6 on exact previous extractor. No real user files, native Excel, Windows, or equivalent classic/archived formatting proof.
