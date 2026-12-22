@@ -1,3 +1,9 @@
+## 2026-12-22 — Record open data-integrity gates for saved Chat and managed embeddings
+
+The normal Chat pinned-image lane remains PARTIAL. Reproduced stale saved-history replacement and deleted-row recreation in four synthetic SQLite cases; no renderer, personal data or production store was used. A route-local check alone does not cover the visit’s other retained saves and branch navigation. Preserve newer saved rows and unrelated unsaved work before enabling native acceptance for this lane. Managed embedding still needs exact isolated partitions and proof of model-file custody across native runtime recovery. No runtime or storage change is made here; the release remains held.
+
+Integration parent 32a1aba5.
+
 ## 2026-12-22 — Keep accepted prediction counts within reported completion
 
 For direct compatible terminal usage, accepted-prediction tokens are an already included subset, not an additive adjustment (OpenAI Chat Completions streaming events reference: https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events). An ambiguous, invalid, or oversized subset withholds only the unproved completion and total, preserving visible text and independently verified input/cache. Shared Responses and MCP scope is unchanged. The source-linked parser and actual local compatible HTTP/SSE service with stream bridge and reply reader passed 284/284 versus 276/284 on the exact previous implementation. No live provider, credentials, or native Windows tests were run.
