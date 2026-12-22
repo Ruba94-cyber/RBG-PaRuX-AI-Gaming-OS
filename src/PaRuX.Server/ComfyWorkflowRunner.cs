@@ -1316,6 +1316,7 @@ public sealed class ComfyWorkflowRunner
 
     internal async Task<string> ConcatenateWithFfmpegAsync(List<string> clipPaths, IReadOnlyList<int> clipFrameCounts, int requestedFrames, int fps, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (MediaProcessOverride == null && FindFfmpeg() == null)
             throw new InvalidOperationException("FFmpeg is not available to concatenate clips.");
 
@@ -1347,6 +1348,7 @@ public sealed class ComfyWorkflowRunner
 
     private async Task RunMediaCommandAsync(IReadOnlyList<string> args, string outputPath, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (MediaProcessOverride != null)
         {
             await MediaProcessOverride(args, outputPath, ct).ConfigureAwait(false);
@@ -1403,6 +1405,8 @@ public sealed class ComfyWorkflowRunner
         foreach (string arg in args) psi.ArgumentList.Add(arg);
         using var process = new Process { StartInfo = psi };
         Task<string>? stderrTask = null;
+        // A retired call that never starts owns neither a process nor partial output.
+        ct.ThrowIfCancellationRequested();
         try
         {
             process.Start();

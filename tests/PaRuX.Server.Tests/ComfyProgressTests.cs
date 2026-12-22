@@ -111,6 +111,30 @@ public sealed class ComfyProgressTests
     private const string MediaFixturePrefix = "parux-media-cleanup-fixture-";
     internal const string MediaFixtureCommand = "--hold-media-cleanup-fixture";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Media_process_retired_before_start_leaves_exact_partial_untouched(bool existingPartial)
+    {
+        var directory = Directory.CreateTempSubdirectory(MediaFixturePrefix);
+        string partial = Path.Combine(directory.FullName, "preexisting.partial");
+        try
+        {
+            if (existingPartial) await File.WriteAllTextAsync(partial, "existing media bytes");
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            // The nonexistent target also makes an attempted start unmistakable
+            // without actually running an executable.
+            string target = Path.Combine(directory.FullName, "not-an-executable");
+            var stopped = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                ComfyWorkflowRunner.RunMediaProcessAsync(target, [], partial, cancellation.Token));
+            Assert.Equal(cancellation.Token, stopped.CancellationToken);
+            Assert.Equal(existingPartial, File.Exists(partial));
+            if (existingPartial) Assert.Equal("existing media bytes", await File.ReadAllTextAsync(partial));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task Cancelled_media_process_is_killed_and_partial_output_is_removed()
     {

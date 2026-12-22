@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not start retired video post-processing
+
+The existing video concatenation and post-process admission now observes cancellation before setup and at the process boundary. A call cancelled before launch does not attempt to open FFmpeg, delete an existing partial, or create a missing partial. The after-start cleanup still terminates its owned process and removes only its owned partial. Exact source-linked tests passed 3/3 versus 1/3 on the previous implementation: a nonexistent executable made both pre-start negatives observable, and an inert .NET child verified existing cancellation and cleanup. FFmpeg itself, live Gaming transitions, and native Windows remain NOT RUN.
+
+Integration parent 13b216f7.
+
 ## 2026-12-22 — Record open data-integrity gates for saved Chat and managed embeddings
 
 The normal Chat pinned-image lane remains PARTIAL. Reproduced stale saved-history replacement and deleted-row recreation in four synthetic SQLite cases; no renderer, personal data or production store was used. A route-local check alone does not cover the visit’s other retained saves and branch navigation. Preserve newer saved rows and unrelated unsaved work before enabling native acceptance for this lane. Managed embedding still needs exact isolated partitions and proof of model-file custody across native runtime recovery. No runtime or storage change is made here; the release remains held.
