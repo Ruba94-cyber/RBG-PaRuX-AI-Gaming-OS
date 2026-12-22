@@ -408,6 +408,63 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(28500, result["pairs"][0]["baseline"]["duration_ms"])
 
+    def test_native_evidence_modes_do_not_redirect_the_selected_campaign_through_links(self):
+        self.declare_attempts()
+        self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
+        selected_area = self.root / "selected-area"
+        selected_area.mkdir()
+        leaf_link = selected_area / "fixture-link.json"
+        linked_directory = selected_area / "linked-directory"
+        try:
+            leaf_link.symlink_to(self.manifest)
+            linked_directory.symlink_to(self.root, target_is_directory=True)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"test host cannot create an ordinary fixture link: {type(exc).__name__}")
+
+        for selected, problem in (
+            (leaf_link, "campaign manifest must be an ordinary, nonlinked file"),
+            (linked_directory / self.manifest.name, "campaign manifest ancestor is linked"),
+        ):
+            with self.subTest(path=selected.name):
+                for flag in ("--physical-acceptance", "--prepare-manifest"):
+                    with self.subTest(mode=flag):
+                        process = subprocess.run(
+                            [sys.executable, "-B", str(SCRIPT), str(selected), flag, *self.prepared_candidate_args()],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertEqual(2, process.returncode)
+                        text = process.stderr if flag == "--prepare-manifest" else process.stdout
+                        self.assertIn(problem, text)
+                        if flag == "--prepare-manifest":
+                            self.assertEqual("", process.stdout)
+                        else:
+                            self.assertEqual("INVALID", json.loads(text)["status"])
+                diagnostic = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT), str(selected)],
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(0, diagnostic.returncode, diagnostic.stderr)
+                self.assertEqual("PASS", json.loads(diagnostic.stdout)["status"])
+
+    def test_native_evidence_modes_accept_ordinary_relative_campaign_selection(self):
+        self.declare_attempts()
+        self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
+        ordinary_subdir = self.root / "working-directory"
+        ordinary_subdir.mkdir()
+        for flag in ("--physical-acceptance", "--prepare-manifest"):
+            with self.subTest(mode=flag):
+                process = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT), f"../{self.manifest.name}", flag,
+                     *self.prepared_candidate_args()],
+                    cwd=ordinary_subdir, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(0, process.returncode, process.stderr)
+                result = json.loads(process.stdout)
+                if flag == "--prepare-manifest":
+                    self.assertNotIn("status", result)
+                else:
+                    self.assertEqual("PASS", result["status"])
+
     def test_physical_acceptance_requires_exact_measured_window_without_changing_diagnostic_receipts(self):
         original_root, original_manifest, original_data = self.root, self.manifest, self.data
         for frame_ms, qualified in (("28.5", False), ("29.99999999999999", False),

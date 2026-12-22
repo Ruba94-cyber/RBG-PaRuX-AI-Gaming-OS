@@ -10,6 +10,8 @@ a version-3 manifest with receipt-bound attempts, expected candidate identifiers
 and at least 30 measured seconds in every selected chain, corroborated by
 the chain's PresentMon v1 TimeInSeconds column. This is an offline
 evidence check, not physical capture or machine/build attestation.
+Physical review and draft preparation require an ordinary manifest path
+without redirected ancestors so the selected directory owns the evidence.
 Use --prepare-manifest with a version-3 draft and both expected identifiers
 to fill omitted CSV digests from original receipt-matched captures. The output
 is a manifest, not a verdict; keep it next to the draft and run evaluation separately.
@@ -143,6 +145,40 @@ def file_bytes(path, limit):
     after = path.lstat()
     require(plain_file(after) and file_stamp(after) == stamp, "input changed while reading")
     return data, (before.st_dev, before.st_ino)
+
+
+def read_campaign_manifest(manifest, *, require_ordinary):
+    if not require_ordinary:
+        # Keep the optional historical diagnostic lane unchanged.
+        source = manifest.resolve(strict=True)
+        require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
+        data, _ = file_bytes(source, MAX_MANIFEST)
+        return source, data
+
+    selected = manifest.absolute()
+
+    def ordinary_ancestry():
+        identity = []
+        for parent in reversed(selected.parents):
+            current = parent.lstat()
+            require(stat.S_ISDIR(current.st_mode)
+                    and not bool(getattr(current, "st_file_attributes", 0) & 0x400),
+                    "campaign manifest ancestor is linked, redirected or not a directory")
+            identity.append((current.st_dev, current.st_ino))
+        return identity
+
+    # Inspect the supplied spelling before canonicalizing any part of it.
+    # Otherwise a link can silently select a different receipt directory.
+    expected_ancestry = ordinary_ancestry()
+    picked = selected.lstat()
+    require(plain_file(picked), "campaign manifest must be an ordinary, nonlinked file")
+    data, identity = file_bytes(selected, MAX_MANIFEST)
+    source = Path(os.path.normpath(selected))
+    observed = source.lstat()
+    require(ordinary_ancestry() == expected_ancestry and plain_file(observed)
+            and (observed.st_dev, observed.st_ino) == identity and file_stamp(observed) == file_stamp(picked),
+            "campaign manifest or its directory changed while reading")
+    return source, data
 
 
 def fields(obj, required, optional=()):
@@ -413,9 +449,7 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                 and expected_source_commit != "0" * 40, "invalid expected candidate source commit")
         require(isinstance(expected_artifact_sha256, str) and HEX64.fullmatch(expected_artifact_sha256)
                 and expected_artifact_sha256 != "0" * 64, "invalid expected candidate artifact SHA-256")
-    source = manifest.resolve(strict=True)
-    require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
-    data, _ = file_bytes(source, MAX_MANIFEST)
+    source, data = read_campaign_manifest(manifest, require_ordinary=require_measured_window or prepare_manifest)
     obj = json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
     base_fields = {"version", "source_commit", "parux_artifact_sha256", "pairs"}
     version = obj.get("version") if isinstance(obj, dict) else None

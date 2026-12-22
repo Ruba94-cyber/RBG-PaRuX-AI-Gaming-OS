@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep physical FPS evidence on the originally selected manifest path
+
+Actual linked Python CLI suite passed 60/60 versus 59/60 exact prior; the one prior red fixture covered four strict redirected input subcases across physical and prepare modes. Ordinary relative/canonical captures and legacy diagnostics remained green. Native Windows, real game, hardware and PresentMon were NOT RUN.
+
+Integration parent e4ed2752.
+
 ## 2026-12-22 — Keep a confirmed phone workflow receipt independent of unrelated refresh failures
 
 Kotlin linked actual refresh/fence and receipt logic with inert API passed 25/25 versus 19/23 comparable exact prior. Four prior errors discarded or withheld valid statuses after independent failures; the candidate kept only bounded IDs, statuses and exact dependencies. Exact WorkflowSection linked Compose compilation passed. Physical Android, paired Windows, device network, workflow execution and full suite were NOT RUN. PRX-AUTO-005 remains PARTIAL.
