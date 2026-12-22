@@ -311,6 +311,49 @@ Check-CacheProof 'string prompt cache detail remains unknown' ',"prompt_tokens_d
 Check-CacheProof 'aliased prompt cache property remains unknown' ',"prompt_tokens_details":{"Cached_Tokens":0}' $null
 Check-CacheProof 'duplicate prompt cache property remains unknown' ',"prompt_tokens_details":{"cached_tokens":0,"cached_tokens":1}' $null
 Check-CacheProof 'duplicate prompt cache container remains unknown' ',"prompt_tokens_details":{"cached_tokens":0},"Prompt_Tokens_Details":{"cached_tokens":1}' $null
+Check-CacheProof 'ambiguous cache containers still ignore unrelated nested vendor audio' ',"prompt_tokens_details":{"cached_tokens":0},"Prompt_Tokens_Details":{"provider_note":{"audio_tokens":3}}' $null
+
+# Hold model, timings and text identical. Only known input audio work must
+# invalidate the same usage receipt for this frozen text-only request.
+function Read-TextUsageClock([string]$model, [string]$answer, [string]$audioDetail) {
+    $clock = [PaRuXVisibleFrameClock]::new($model, $answer)
+    $prefix = 'data: ' + (@{model=$model;choices=@(@{delta=@{content=$answer.Substring(0,1)}})} | ConvertTo-Json -Compress -Depth 8)
+    $remainder = 'data: ' + (@{model=$model;choices=@(@{delta=@{content=$answer.Substring(1)}})} | ConvertTo-Json -Compress -Depth 8)
+    $observedUsage = 'data: {"choices":[],"usage":{"prompt_tokens":8192,"completion_tokens":100,"total_tokens":8292,"prompt_tokens_details":{"cached_tokens":0' +
+        $audioDetail + '}}}'
+    $tick = 0
+    foreach ($line in @($prefix,'',$remainder,'',$finish,'',$observedUsage,'')) {
+        $clock.ObserveLine($line, ++$tick)
+    }
+    return $clock
+}
+function Check-TextPromptAudio([string]$detail, [bool]$qualified) {
+    $clock = Read-TextUsageClock 'fixture' '1,2' $detail
+    if ($clock.CanCertifyWinner -ne $qualified -or -not $clock.ExactVisibleOutput -or
+        $clock.ModelEvidence -cne 'matched' -or $clock.FirstTicks -ne 2 -or $clock.LastTicks -ne 4 -or
+        ($qualified -and ($clock.CachedPromptTokens -ne 0 -or $clock.PromptTokens -ne 8192 -or
+            $clock.CompletionTokens -ne 100 -or $clock.VerifiedFirstVisiblePrefixUtf8Bytes -ne 1)) -or
+        (-not $qualified -and $null -ne $clock.VerifiedFirstVisiblePrefixUtf8Bytes)) {
+        Write-Host "FAIL prompt audio details '${detail}': visible evidence or qualification disagreed."
+        $script:clockFailures++
+    } else { $script:clockChecks++ }
+}
+Check-TextPromptAudio '' $true
+Check-TextPromptAudio ',"audio_tokens":0' $true
+Check-TextPromptAudio ',"audio_tokens":null' $true
+Check-TextPromptAudio ',"provider_note":{"audio_tokens":20}' $true
+foreach ($value in @('1','-1','0.0','2147483648','"0"','false','{}','[]')) {
+    Check-TextPromptAudio (',"audio_tokens":' + $value) $false
+}
+Check-TextPromptAudio ',"Audio_Tokens":0' $false
+Check-TextPromptAudio ',"audio_tokens":0,"Audio_Tokens":0' $false
+Check-TextPromptAudio ',"audio_tokens":0,"audio_tokens":0' $false
+# Deliberately close the canonical details object and introduce a second
+# top-level spelling. Neither object alone owns this recognized audio field.
+Check-TextPromptAudio '},"Prompt_Tokens_Details":{"cached_tokens":0,"audio_tokens":1' $false
+Check-TextPromptAudio '},"prompt_tokens_details":{"cached_tokens":0,"Audio_Tokens":1' $false
+Check-TextPromptAudio '},"Prompt_Tokens_Details":{"cached_tokens":0,"audio_tokens":0' $false
+
 
 function Check-FiniteReference([string]$case, [string[]]$fragments, [bool]$qualified) {
     $clockType = [PaRuXVisibleFrameClock]
@@ -503,6 +546,25 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
     catch {
         Write-Host "FAIL ${case}: $_"
         $script:failed++
+    }
+}
+
+# Apply the actual clock's certificate boundary to one slot of a
+# matched cohort. All other scalar totals/cache/scheduling evidence is the same.
+$canonicalAnswer = Get-ReferenceVisibleOutput (Get-ReferenceSequenceLength 512)
+foreach ($audio in @(',"audio_tokens":0', ',"audio_tokens":1')) {
+    $rows = @(Cohort)
+    $sample = $rows[5]
+    $clock = Read-TextUsageClock $sample.model $canonicalAnswer $audio
+    $sample.winnerComparable = $clock.CanCertifyWinner -and $null -ne $clock.CachedPromptTokens
+    $sample.firstVisiblePrefixUtf8Bytes = $clock.VerifiedFirstVisiblePrefixUtf8Bytes
+    $sample.exactVisibleOutput = $clock.ExactVisibleOutput
+    $sample.responseModelEvidence = $clock.ModelEvidence
+    if ($audio -ceq ',"audio_tokens":0') {
+        Check 'ordinary zero prompt audio still permits the completely paired cell' $rows $true $false -measurementCode 'matched'
+    } else {
+        Check 'matching totals cannot certify a text-only cell with explicit prompt audio' $rows $false $true `
+            -measurementCode 'first_visible_prefix_unverified' -measurementStack 'Competitor' -measurementSlot '1/2'
     }
 }
 

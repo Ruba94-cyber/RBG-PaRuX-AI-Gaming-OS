@@ -446,12 +446,19 @@ internal sealed class PaRuXVisibleFrameClock
             || (!Absent(details) && (details.ValueKind != JsonValueKind.Object || !OnlyComparableCompletionCounts(details))))
             return Unconfirm();
 
+        bool exactPromptDetails = TryMember(usage, "prompt_tokens_details", out var promptDetails);
+        bool hasPromptDetails = exactPromptDetails && promptDetails.ValueKind == JsonValueKind.Object;
+        // The frozen workload supplied only text. Explicit audio input usage
+        // contradicts it even if the scalar prompt and cached counts agree.
+        // Leave absent prompt detail/cache handling unchanged.
+        if ((hasPromptDetails && !IsOptionalZeroCount(promptDetails, "audio_tokens"))
+            || (!exactPromptDetails && HasRecognizedPromptAudioInAmbiguousDetails(usage)))
+            return Unconfirm();
+
         reportedUsage = true;
         AttestModel(model);
         PromptTokens = prompt;
-        CachedPromptTokens = TryMember(usage, "prompt_tokens_details", out var promptDetails)
-            && promptDetails.ValueKind == JsonValueKind.Object
-            && ReadCount(promptDetails, "cached_tokens", out int cached) && cached >= 0 && cached <= prompt
+        CachedPromptTokens = hasPromptDetails && ReadCount(promptDetails, "cached_tokens", out int cached) && cached >= 0 && cached <= prompt
             ? cached : (int?)null;
         CompletionTokens = completion;
         return false; // Usage is never visible text.
@@ -464,13 +471,32 @@ internal sealed class PaRuXVisibleFrameClock
     {
         foreach (string name in NonComparableCompletionCounts)
         {
-            if (!TryMember(container, name, out var member)
-                || (!Absent(member) && (member.ValueKind != JsonValueKind.Number
-                    || !member.TryGetInt32(out int count) || count != 0)))
-                return false;
+            if (!IsOptionalZeroCount(container, name)) return false;
         }
         return true;
     }
+
+    // Ambiguous containers already cannot prove cache usage. Also refuse
+    // audio evidence anywhere in those recognized containers, rather than
+    // ignoring the contradiction because the surrounding name was aliased.
+    private static bool HasRecognizedPromptAudioInAmbiguousDetails(JsonElement usage)
+    {
+        foreach (var container in usage.EnumerateObject())
+        {
+            if (!string.Equals(container.Name, "prompt_tokens_details", StringComparison.OrdinalIgnoreCase)
+                || container.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            foreach (var member in container.Value.EnumerateObject())
+                if (string.Equals(member.Name, "audio_tokens", StringComparison.OrdinalIgnoreCase))
+                    return true;
+        }
+        return false;
+    }
+
+    private static bool IsOptionalZeroCount(JsonElement container, string name) =>
+        TryMember(container, name, out var member)
+        && (Absent(member) || (member.ValueKind == JsonValueKind.Number
+            && member.TryGetInt32(out int count) && count == 0));
 
     private static readonly string[] NonComparableCompletionCounts =
         { "reasoning_tokens", "audio_tokens", "accepted_prediction_tokens", "rejected_prediction_tokens" };

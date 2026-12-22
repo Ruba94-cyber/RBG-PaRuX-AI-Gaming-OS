@@ -1,3 +1,9 @@
+## 2026-12-22 — Refuse contradictory text-only benchmark prompt audio evidence
+
+335/335 exact source-linked clock and paired evaluator controls passed versus 320/335 on exact prior. Additional 68/68 in-memory transport checks passed after the final guard, and the unchanged saved counterbalance/schedule replays passed 31 and 162 cases. The negative matched pair has identical scalar counts and visible output but cannot award a winner when prompt audio contradicts the request. No provider, network listener, real inference, Windows, hardware or measured competitive claim.
+
+Integration parent 6f0ddb6a.
+
 ## 2026-12-22 — Refuse contradicted selected Vulkan fit in Guided setup
 
 295/295 source-linked estimator and actual setup coordinator controls passed versus 285/295 exact prior. AMD and Intel fixtures cover a stable adapter, genuine missing inventory, measured zero, removal/replacement, capacity disagreement and competing name; contradictory final checks admit no operation, assignment or setup. Native DXGI/RTX/AMD/Intel, physical VRAM, WinUI and runtime installation were not executed.
