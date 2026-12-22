@@ -295,7 +295,7 @@ namespace PaRuX.Views
             var read = new Button { Content = T("Verify a saved staged update…", "Verifica un aggiornamento già preparato…") };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(read, "UpdateManager_VerifySavedStaged_Button");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.AutomationLiveSetting.Polite);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             read.Click += async (_, _) => await RunReviewedActionAsync(revision,
                 action => VerifySavedStagedUpdateAsync(action, read, status));
             _app.Children.Add(caption);
@@ -1082,7 +1082,7 @@ namespace PaRuX.Views
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(review, "UpdateManager_VerifyLocalSplitSet");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(cancel, "UpdateManager_CancelVerifyLocalSplitSet");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.AutomationLiveSetting.Polite);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             panel.Children.Add(new TextBlock
             {
                 Text = T("Checks local files against their recorded publisher hashes without contacting the publisher or loading the model. Limit: 32 GiB and 40 seconds.",

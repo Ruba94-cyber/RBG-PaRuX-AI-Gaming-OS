@@ -466,6 +466,33 @@ public sealed partial class ChatView
             void UpdatePartMove() => partMove.IsEnabled = !closed && !busy && StillHere() && SelectedMovePart() is not null
                 && TryOffset(out var value) && !value.IsIdentity;
 
+            var partTurnChoice = new ComboBox
+            {
+                Header = T("Selected part: local axis and quarter-turn", "Parte selezionata: asse locale e quarto di giro")
+            };
+            AutomationProperties.SetAutomationId(partTurnChoice, "Chat_GLB_PartQuarterTurn_Axis");
+            foreach (string axis in new[] { "X", "Y", "Z" })
+            {
+                partTurnChoice.Items.Add(axis + " +90°");
+                partTurnChoice.Items.Add(axis + " −90°");
+            }
+            var partTurn = new Button
+            {
+                Content = T("Review quarter-turn on selected part only", "Verifica quarto di giro solo sulla parte selezionata"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(partTurn, "Chat_GLB_ReviewPartQuarterTurn");
+            AutomationProperties.SetHelpText(partTurn, T(
+                "Turns the independent part around its own node origin and local axis. No model or offset draft changes are included.",
+                "Ruota la parte indipendente attorno all’origine del suo nodo e al suo asse locale. Non applica altre modifiche al modello o agli spostamenti."));
+            if (partChoice is not null)
+            {
+                int afterMove = content.Children.IndexOf(partMove) + 1;
+                content.Children.Insert(afterMove, partTurnChoice);
+                content.Children.Insert(afterMove + 1, partTurn);
+                partChoice.SelectionChanged += (_, _) => UpdatePartQuarterTurn();
+                partTurnChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartQuarterTurn(); };
+            }
             partMove.Click += async (_, _) =>
             {
                 if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner) || SelectedMovePart() is not { } selected
@@ -509,33 +536,6 @@ public sealed partial class ChatView
                     }
                 }
             };
-            var partTurnChoice = new ComboBox
-            {
-                Header = T("Selected part: local axis and quarter-turn", "Parte selezionata: asse locale e quarto di giro")
-            };
-            AutomationProperties.SetAutomationId(partTurnChoice, "Chat_GLB_PartQuarterTurn_Axis");
-            foreach (string axis in new[] { "X", "Y", "Z" })
-            {
-                partTurnChoice.Items.Add(axis + " +90°");
-                partTurnChoice.Items.Add(axis + " −90°");
-            }
-            var partTurn = new Button
-            {
-                Content = T("Review quarter-turn on selected part only", "Verifica quarto di giro solo sulla parte selezionata"),
-                IsEnabled = false
-            };
-            AutomationProperties.SetAutomationId(partTurn, "Chat_GLB_ReviewPartQuarterTurn");
-            AutomationProperties.SetHelpText(partTurn, T(
-                "Turns the independent part around its own node origin and local axis. No model or offset draft changes are included.",
-                "Ruota la parte indipendente attorno all’origine del suo nodo e al suo asse locale. Non applica altre modifiche al modello o agli spostamenti."));
-            if (partChoice is not null)
-            {
-                int afterMove = content.Children.IndexOf(partMove) + 1;
-                content.Children.Insert(afterMove, partTurnChoice);
-                content.Children.Insert(afterMove + 1, partTurn);
-                partChoice.SelectionChanged += (_, _) => UpdatePartQuarterTurn();
-                partTurnChoice.SelectionChanged += (_, _) => { Invalidate(); UpdatePartQuarterTurn(); };
-            }
 
             LocalGlbMaterialCopy.PartQuarterTurn? SelectedPartTurn() =>
                 LocalGlbMaterialCopy.PartQuarterTurn.FromChoice(partTurnChoice.SelectedIndex);

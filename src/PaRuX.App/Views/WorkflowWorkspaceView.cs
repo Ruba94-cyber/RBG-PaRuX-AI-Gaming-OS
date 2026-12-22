@@ -2498,17 +2498,6 @@ namespace PaRuX.Views
                 draftTargets.Clear();
                 rangeActions.Children.Clear();
                 UpdateRangeRoleUndo();
-                Action? invalidateRangeRoleReview = null;
-                if (!rangeVisitRetired && steps.Count >= 2)
-                    rangeActions.Children.Add(BuildDraftRoleRangeEditor(steps,
-                        () => RangeVisitCurrent() && rendered == editorRender, () => reconnectDraftEpoch,
-                        ticket =>
-                        {
-                            lastRangeRole = ticket;
-                            error.Text = T("Requested roles changed in this draft. Nothing was saved or run.",
-                                "Ruoli richiesti modificati nella bozza. Nulla è stato salvato o eseguito.");
-                            RenderSteps(ticket.FirstChanged, focusGoal: true);
-                        }, out invalidateRangeRoleReview));
                 lastJoinedInputChange = null;
                 UpdateJoinedInputsUndo();
                 lastRangeCopy = null;
@@ -2637,6 +2626,17 @@ namespace PaRuX.Views
                 undoMove.IsEnabled = lastMove is not null;
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
                 rangeActions.Children.Clear();
+                Action? invalidateRangeRoleReview = null;
+                if (!rangeVisitRetired && steps.Count >= 2)
+                    rangeActions.Children.Add(BuildDraftRoleRangeEditor(steps,
+                        () => RangeVisitCurrent() && rendered == editorRender, () => reconnectDraftEpoch,
+                        ticket =>
+                        {
+                            lastRangeRole = ticket;
+                            error.Text = T("Requested roles changed in this draft. Nothing was saved or run.",
+                                "Ruoli richiesti modificati nella bozza. Nulla è stato salvato o eseguito.");
+                            RenderSteps(ticket.FirstChanged, focusGoal: true);
+                        }, out invalidateRangeRoleReview));
                 int remaining = WorkflowStepEditor.MaximumSteps - steps.Count;
                 if (!rangeVisitRetired && steps.Count >= 2 && remaining >= 2)
                     rangeActions.Children.Add(BuildRangeCopyEditor(steps, remaining,

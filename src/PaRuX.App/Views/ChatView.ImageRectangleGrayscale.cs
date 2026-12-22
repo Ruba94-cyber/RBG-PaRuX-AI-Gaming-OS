@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using PaRuX.Models;
 using PaRuX.Services;
 using Windows.Graphics.Imaging;
+using System;
 
 namespace PaRuX.Views;
 

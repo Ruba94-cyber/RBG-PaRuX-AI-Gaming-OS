@@ -24,6 +24,7 @@ using Windows.UI.Core;
 using Windows.Media.Core;
 using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
+using Microsoft.UI.Xaml.Automation.Peers;
 
 namespace PaRuX.Views
 {

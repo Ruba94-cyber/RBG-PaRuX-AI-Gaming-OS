@@ -92,7 +92,7 @@ namespace PaRuX.Services
                 return new VoiceReply(VoiceReplyOutcome.Failed, string.Empty, "PaRuX is still answering the previous message");
             int before = session.Conversation.Messages.Count;
             Task turn = session.SendAsync(text);
-            using (ct.Register(session.Cancel))
+            using (ct.Register(() => session.Cancel()))
                 await turn;
             ct.ThrowIfCancellationRequested();
 

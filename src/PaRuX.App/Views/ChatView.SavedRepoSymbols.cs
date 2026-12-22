@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.ApplicationModel.DataTransfer;
+using System.Collections.Generic;
 
 namespace PaRuX.Views;
 

@@ -6,6 +6,13 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
+/// <summary>The Core refused to add a folder: <see cref="Code"/> is "sensitive_blocked" or "consent_required".</summary>
+public sealed class SensitiveFolderException : Exception
+{
+    public string Code { get; }
+    public SensitiveFolderException(string code, string message) : base(message) { Code = code; }
+}
+
 /// <summary>One explicit folder picker or drop, scoped to its exact visible Documents visit.</summary>
 internal sealed class DocumentFolderIntakeVisit
 {

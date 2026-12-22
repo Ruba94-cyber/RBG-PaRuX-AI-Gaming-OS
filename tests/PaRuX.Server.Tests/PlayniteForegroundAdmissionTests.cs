@@ -5,7 +5,7 @@ using Xunit;
 
 namespace PaRuX.Server.Tests;
 
-public sealed class PlayniteForegroundAdmissionTests
+public sealed class PlayniteForegroundReturnWatchTests
 {
     private static readonly Guid Epoch = Guid.Parse("120220ac-aace-4100-a000-a0100d001100");
 
