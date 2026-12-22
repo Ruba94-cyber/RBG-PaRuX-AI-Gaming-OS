@@ -2019,6 +2019,99 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.False(ChatCharacterReferencePolicy.MatchesRenderStoryboard(ConversationBranching.Duplicate(chat), initial));
     }
 
+    [Theory]
+    [InlineData("ordinary")]
+    [InlineData("current")]
+    [InlineData("closed")]
+    [InlineData("revised")]
+    [InlineData("lost")]
+    [InlineData("removed")]
+    [InlineData("reopened")]
+    [InlineData("wrong-scope")]
+    [InlineData("partial-marker")]
+    [InlineData("wrong-prompt")]
+    public void Ordinary_character_video_after_reopen_requires_the_effective_still_from_the_current_scope(string state)
+    {
+        Conversation chat = new();
+        string pinDigest = new('A', 64), outputDigest = new('B', 64);
+        ChatAttachment pin = CreateImage();
+        chat.Messages.Add(Action(chat, "pin", pin, pinDigest));
+        var old = CreateImage();
+        chat.Messages.Add(Action(chat, "edit", pin, pinDigest));
+        chat.Messages.Add(CompletedStill(chat, old, "older-unscoped", outputDigest));
+        var latest = CreateImage();
+        if (state == "ordinary")
+        {
+            chat.Messages.Add(Action(chat, "edit", pin, pinDigest));
+            chat.Messages.Add(CompletedStill(chat, latest, "latest", outputDigest));
+        }
+        else
+        {
+            string scope = AddStoryRecord(chat, "story-start", "At sea").MessageId!;
+            string scene = AddStoryRecord(chat, "story-scene", "Boat | On the boat | Row").MessageId!;
+            Assert.Equal(scope, ChatCharacterReferencePolicy.ReadStoryboard(chat)?.ScopeId);
+            AddStoryRender(chat, pin, pinDigest, scene, latest, "latest", outputDigest);
+            chat.Messages[^2].Content = state == "wrong-prompt" ? "Not the approved scene" : "On the boat";
+            chat.Messages[^2].CharacterStoryScopeId = chat.Messages[^1].CharacterStoryScopeId
+                = state == "wrong-scope" ? Guid.NewGuid().ToString("N") : state == "partial-marker" ? null : scope;
+            if (state is "closed" or "reopened")
+            {
+                var close = AddStoryRecord(chat, "story-close", "close");
+                close.CharacterStoryScopeId = scope;
+                if (state == "reopened")
+                {
+                    var reopen = AddStoryRecord(chat, "story-reopen", "reopen");
+                    reopen.CharacterStoryScopeId = scope;
+                    reopen.CharacterStoryLifecycleParentId = close.MessageId;
+                    reopen.CharacterReferenceDigest = pinDigest;
+                }
+            }
+            if (state == "removed")
+            {
+                var remove = AddStoryRecord(chat, "story-remove", "remove");
+                remove.CharacterStorySceneId = scene;
+                remove.CharacterStoryScopeId = scope;
+            }
+            if (state == "revised")
+                AddStoryRecord(chat, "story-edit", "Boat | On the boat at night | Row").CharacterStorySceneId = scene;
+            if (state == "lost")
+            {
+                AddStoryRecord(chat, "story-start", "A different story");
+                AddStoryRecord(chat, "story-scene", "Antarctica | On the ice | Walk");
+            }
+        }
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var chosen = ChatCharacterReferencePolicy.ChooseOrdinaryCharacterVideoStill(reopened, Limit);
+        bool expected = state is "ordinary" or "current" or "reopened";
+        Assert.Equal(expected ? latest.Id : null, chosen.Still?.Id);
+        Assert.Equal(expected ? outputDigest : null, chosen.Digest);
+    }
+
+    [Fact]
+    public void Ordinary_character_video_after_reopen_keeps_a_proven_motion_only_still()
+    {
+        Conversation chat = ChatStoryboardMotionStillReuseTests.CreateStory(_root.FullName);
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(chat)!;
+        var prior = board.Scenes[0];
+        var original = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(chat, Limit, prior.RevisionId, board.ScopeId);
+        Conversation saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var proof = ChatCharacterReferencePolicy.ReviewWholeSceneStillReuse(chat, saved, board, 1, prior with { Motion = "Dolly" },
+            Limit, source => ChatCharacterReferencePolicy.IsManagedSource(source, _root.FullName, _root.FullName));
+        Assert.NotNull(proof);
+        var edit = AddStoryRecord(chat, "story-edit", $"{prior.Title} | {prior.Still} | Dolly");
+        edit.CharacterStorySceneId = prior.Id;
+        edit.CharacterStoryScopeId = board.ScopeId;
+        edit.CharacterStoryStillParentRevisionId = proof.ParentRevision;
+        edit.CharacterStoryStillReuseReceipt = proof.Anchor;
+        edit.CharacterReferenceDigest = proof.PinDigest;
+        Conversation reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Equal(edit.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(reopened)!.Scenes[0].RevisionId);
+        var current = ChatCharacterReferencePolicy.ChooseOrdinaryCharacterVideoStill(reopened, Limit);
+        Assert.NotNull(current.Still);
+        Assert.Equal(original.Still!.Id, current.Still.Id);
+        Assert.Equal(original.Digest, current.Digest);
+    }
+
     private static ChatMessage AddStoryRecord(Conversation chat, string action, string content, string role = "user")
     {
         ChatMessage message = Action(chat, action, role: role);

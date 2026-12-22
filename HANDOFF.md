@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep ordinary follow-up animation on the exact current storyboard still
+
+Actual linked fixture using real local synthetic PNG and serialized/reopened conversations passed 361/361 versus 354/361 exact prior. Seven stale or incomplete storyboard cases refuse; the prior valid direct, current and motion-only cases remain allowed. Native WinUI, synthesis/renderer, visual identity, model inference and full suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 27d7db2f.
+
 ## 2026-12-22 — Require the shipped app-local managed Core assembly in Corporate Portable
 
 Actual linked startup/controller and xUnit source checks passed 26/26 versus 23/26 exact prior, plus 8/8 inert PowerShell archive/stage controls. Missing or wrong-type System.Private.CoreLib.dll can no longer reach default packaged dispatch. No archive build, process load, Windows clean PC, EDR, install or full suite was run.

@@ -1831,6 +1831,28 @@ internal static class ChatCharacterReferencePolicy
     internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit, string? sceneId = null) =>
         ChooseVideoStill(chat, limit, sceneId, reviewScopeId: null, out _);
 
+    internal static (ChatAttachment? Still, string? Digest) ChooseOrdinaryCharacterVideoStill(Conversation chat, long limit)
+    {
+        if (chat.IsIncognito) return default;
+        var (still, digest) = ChooseVideoStill(chat, limit, sceneId: null, reviewScopeId: null, out var render);
+        if (still is null || render is null) return default;
+        if (render.CharacterStorySceneId is null && render.CharacterStoryScopeId is null)
+            return (still, digest);
+
+        // A scene render can supply a plain follow-up only while that same
+        // source is still effective in the current storyboard. Do not select
+        // an older shot if the newest one is closed, removed or superseded.
+        if (render.CharacterStorySceneId is not { } revision
+            || render.CharacterStoryScopeId is not { } scope
+            || ReadStoryboard(chat) is not { } board || board.ScopeId != scope
+            || board.Scenes.Where(scene => scene.RevisionId == revision
+                || scene.StillLineage?.Split(',').Contains(revision, StringComparer.Ordinal) == true).ToArray() is not [var scene])
+            return default;
+        var current = ResolveLiveStoryboardStill(chat, board, scene, limit);
+        return SameStoryboardImage(current.Still, still) && string.Equals(current.Digest, digest, StringComparison.OrdinalIgnoreCase)
+            ? (still, digest) : default;
+    }
+
     private static (ChatAttachment? Still, string? Digest) ChooseVideoStill(
         Conversation chat, long limit, string? sceneId, string? reviewScopeId, out ChatMessage? matchedRender)
     {

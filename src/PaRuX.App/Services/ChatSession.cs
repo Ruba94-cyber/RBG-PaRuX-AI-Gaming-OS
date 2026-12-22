@@ -977,7 +977,7 @@ namespace PaRuX.Services
                     return;
                 }
                 var (still, stillDigest) = storySceneId is null
-                    ? ChatCharacterReferencePolicy.ChooseVideoStill(owner, CharacterImageLimit)
+                    ? ChatCharacterReferencePolicy.ChooseOrdinaryCharacterVideoStill(owner, CharacterImageLimit)
                     : ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(owner, CharacterImageLimit, storySceneId, storyScopeId);
                 if (still == null || !IsManagedCharacterImage(still))
                 {
