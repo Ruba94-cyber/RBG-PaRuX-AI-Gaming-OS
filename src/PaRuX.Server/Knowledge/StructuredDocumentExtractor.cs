@@ -620,7 +620,8 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
     internal const string SheetVisibilityOnlyName = "xlsx-visible-sheets-v1";
     internal const string AnchoredCellsName = "xlsx-anchored-cells-v2";
     internal const string CellVisibilityName = "xlsx-visible-cells-v3";
-    internal const string CurrentName = "xlsx-visible-text-v4";
+    internal const string DirectTextVisibilityName = "xlsx-visible-text-v4";
+    internal const string CurrentName = "xlsx-visible-text-v5";
     private const int MaxWorksheetColumn = 16_384, MaxWorksheetRow = 1_048_576;
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
@@ -630,10 +631,11 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         var segments = new List<DocumentSegment>();
         long total = 0, offset = 0;
         int rowsSeen = 0;
-        bool truncated = false, omittedCoordinates = false, omittedVisibility = false;
+        bool truncated = false, omittedCoordinates = false, omittedVisibility = false, omittedStyle = false;
         using SpreadsheetDocument document = SpreadsheetDocument.Open(path, false);
         WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook part.");
         Workbook workbookRoot = workbook.Workbook ?? throw new InvalidDataException("No workbook root.");
+        var cellVisibility = ReadDirectCellStyles(workbook.WorkbookStylesPart, ct);
         string[] shared = workbook.SharedStringTablePart is { } sharedPart
             ? (sharedPart.SharedStringTable ?? throw new InvalidDataException("No shared-string table root."))
                 .Elements<SharedStringItem>().Select(item => ReadCellString(item, ct)).ToArray()
@@ -740,6 +742,16 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 {
                     ct.ThrowIfCancellationRequested();
                     if (hiddenColumns is not null && hiddenColumns[column] > 0) continue;
+                    if (cell.StyleIndex is { } style)
+                    {
+                        if (cellVisibility is null || !TryStyleIndex(style.InnerText, out int index)
+                            || index >= cellVisibility.Length || cellVisibility[index] is null)
+                        {
+                            omittedStyle = true;
+                            continue;
+                        }
+                        if (cellVisibility[index] == false) continue;
+                    }
                     string value = CellText(cell, shared, ct);
                     if (value.Length == 0) continue;
                     literalCharacters += value.Length;
@@ -789,8 +801,72 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             note = (note is null ? "" : note + " ") + "Workbook omitted ambiguous cell coordinates.";
         if (omittedVisibility)
             note = (note is null ? "" : note + " ") + "Workbook omitted ambiguous row or column visibility.";
+        if (omittedStyle)
+            note = (note is null ? "" : note + " ") + "Workbook omitted cells with ambiguous direct styles.";
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured,
             segments, truncated, note, Name);
+    }
+
+    private static bool TryStyleIndex(string? text, out int value) =>
+        int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out value) && value >= 0;
+
+    // Only the directly applied, canonical all-blank format is interpreted.
+    // Unknown cell styles do not prove that the stored value is visible.
+    private static bool?[]? ReadDirectCellStyles(WorkbookStylesPart? part, CancellationToken ct)
+    {
+        if (part is null) return null;
+        const int maxStyles = 65_536;
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using Stream stream = part.GetStream(FileMode.Open, FileAccess.Read);
+            using XmlReader reader = XmlReader.Create(stream, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 4 * 1024 * 1024
+            });
+            var root = XDocument.Load(reader).Root;
+            if (root?.Name != ns + "styleSheet") return null;
+            var formats = root.Elements(ns + "numFmts").Take(2).ToArray();
+            var cells = root.Elements(ns + "cellXfs").Take(2).ToArray();
+            if (formats.Length > 1 || cells.Length != 1) return null;
+            Dictionary<int, bool?> custom = new();
+            int formatCount = 0;
+            foreach (var format in formats.FirstOrDefault()?.Elements() ?? Enumerable.Empty<XElement>())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (++formatCount > maxStyles || format.Name != ns + "numFmt"
+                    || !TryStyleIndex((string?)format.Attribute("numFmtId"), out int id)
+                    || id < 164 || format.Attribute("formatCode") is not { } code) return null;
+                if (!custom.TryAdd(id, code.Value == ";;;")) custom[id] = null;
+            }
+
+            List<bool?> visible = new();
+            foreach (var cell in cells[0].Elements())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (visible.Count >= maxStyles || cell.Name != ns + "xf") return null;
+                var apply = (string?)cell.Attribute("applyNumberFormat");
+                if (apply is null or "0" or "false")
+                {
+                    visible.Add(true);
+                    continue;
+                }
+                if (apply is not ("1" or "true")
+                    || !TryStyleIndex((string?)cell.Attribute("numFmtId"), out int id))
+                    visible.Add(null);
+                else if (id < 164) visible.Add(true);
+                else visible.Add(custom.TryGetValue(id, out bool? hidden) && hidden is bool known ? !known : null);
+            }
+            return visible.ToArray();
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
     }
 
     private static bool TryColumnIndex(UInt32Value? value, out int column) =>

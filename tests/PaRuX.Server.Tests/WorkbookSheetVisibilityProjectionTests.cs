@@ -124,11 +124,26 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
     [InlineData("xlsx-visible-sheets-v1")]
     [InlineData("xlsx-anchored-cells-v2")]
     [InlineData("xlsx-visible-cells-v3")]
+    [InlineData("xlsx-visible-text-v4")]
     public async Task Structured_workbook_cache_withholds_old_sheet_or_coordinate_projections_until_rescan(string priorExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string path = Path.Combine(sourceFolder, "sample.XLSX");
         WriteWorkbook(path);
+        using (var edit = SpreadsheetDocument.Open(path, true))
+        {
+            var workbook = edit.WorkbookPart!;
+            workbook.AddNewPart<WorkbookStylesPart>().Stylesheet = new Stylesheet(
+                new NumberingFormats(new NumberingFormat { NumberFormatId = 164U, FormatCode = ";;;" }),
+                new CellFormats(new CellFormat { NumberFormatId = 0U },
+                    new CellFormat { NumberFormatId = 164U, ApplyNumberFormat = true }));
+            var sheet = workbook.Workbook!.Descendants<Sheet>().Single(tab => tab.Name?.Value == "Regular");
+            var part = Assert.IsType<WorksheetPart>(workbook.GetPartById(sheet.Id!));
+            part.Worksheet!.Descendants<Row>().First().PrependChild(
+                new Cell(new InlineString(new Text("blankformatonly")))
+                    { CellReference = "A7", StyleIndex = 1U, DataType = CellValues.InlineString });
+        }
+
         File.WriteAllText(Path.Combine(sourceFolder, "neighbor.txt"), "unrelated orchardneighbor");
         byte[] source = File.ReadAllBytes(path);
         string dbPath = Path.Combine(_root, "documents.db");
@@ -145,7 +160,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
                 UPDATE kn_files SET extractor=$extractor WHERE id=$id;
-                UPDATE kn_chunks SET text='hiddenworkbookword hiddenrowword hiddencolumnword phantomrubytext publicdelta' WHERE file_id=$id;
+                UPDATE kn_chunks SET text='hiddenworkbookword hiddenrowword hiddencolumnword phantomrubytext blankformatonly publicdelta' WHERE file_id=$id;
                 INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
                 INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
                 """;
@@ -184,6 +199,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.Empty(upgraded.Search("hiddenworkbookword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("hiddenrowword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("hiddencolumnword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("blankformatonly", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Contains(upgraded.GetPassages(refreshed.Id),
             p => p.Position.Describe() == "Regular!D7:D7" && p.Text.Contains("publicdelta", StringComparison.Ordinal));
         Assert.Equal(source, File.ReadAllBytes(path));

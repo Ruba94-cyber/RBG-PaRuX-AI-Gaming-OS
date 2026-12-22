@@ -1,3 +1,9 @@
+## 2026-12-22 — Respect explicit blank Excel formatting in structured indexing
+
+Compiled managed Core and replayed the production structured extractor/index with real Open XML workbook fixtures and SQLite: 23/23 focused and existing regression checks passed, including retention and fresh replacement of the v4 projection and an unaffected neighboring file. The six new direct-format assertions passed versus 3/6 on exact previous extractor. No real user files, native Excel, Windows, or equivalent classic/archived formatting proof.
+
+Integration parent 3f18a339.
+
 ## 2026-12-22 — Preserve shared conversation data when appending phone text
 
 18/18 focused Core controls passed: five real ASP.NET TestServer/SQLite HTTP scenarios and 13 store regressions. 29/29 focused Kotlin controls passed with real DTO serialization and eight linked application callbacks. Checked old Core refusing the append body, exact successor receipts, two consecutive appends, a stale Desktop revision, one winner across concurrent requests, and private or wrong-ID refusal. No real paired Android, Windows or live tunnel run; normal media and regeneration writes are not part of this acceptance.

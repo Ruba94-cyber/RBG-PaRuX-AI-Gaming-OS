@@ -343,7 +343,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private const string PriorWorkbookExtractorsSql =
         "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
         + "', '" + OpenXmlSpreadsheetExtractor.AnchoredCellsName + "', '"
-        + OpenXmlSpreadsheetExtractor.CellVisibilityName + "'";
+        + OpenXmlSpreadsheetExtractor.CellVisibilityName + "', '"
+        + OpenXmlSpreadsheetExtractor.DirectTextVisibilityName + "'";
 
     private static string? VisibilityRefreshTarget(string? extractor, bool oldArchiveProjection) => oldArchiveProjection
         ? ArchiveExtractor.CurrentName : extractor switch
@@ -361,7 +362,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             or WordExtractor.DirectOutlineName => WordExtractor.CurrentName,
         OpenXmlSpreadsheetExtractor.PriorName or OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
             or OpenXmlSpreadsheetExtractor.AnchoredCellsName
-            or OpenXmlSpreadsheetExtractor.CellVisibilityName => OpenXmlSpreadsheetExtractor.CurrentName,
+            or OpenXmlSpreadsheetExtractor.CellVisibilityName
+            or OpenXmlSpreadsheetExtractor.DirectTextVisibilityName => OpenXmlSpreadsheetExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
         PriorEmlExtractor or EmailExtractor.PriorAttachmentName or EmailExtractor.PriorMultipartBoundaryName
             or EmailExtractor.PriorBoundaryLineName => EmailExtractor.CurrentName,
