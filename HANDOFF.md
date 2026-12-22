@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not let the already disposed old media timer block new authorized work
+
+Actual extracted scheduling/readiness and linked coordinator checks passed 21/21 versus 15/17 comparable exact prior. Both older boundary cases threw before progression; new owner, elapsed window, unchanged lifecycle/lease and real callback exceptions remained distinct. Two sources parsed. No native Windows, real model, Comfy, GPU or full suite was run.
+
+Integration parent 8734e17c.
+
 ## 2026-12-22 — Keep an unsent ordinary message edit on its exact live visit
 
 Actual linked coordinator passed 5/5, and 17/17 inherited Chat privacy source checks passed on both versions. Existing extracted modal callback passed 7/7, including 3/3 comparable cases versus 1/3 exact prior. WinUI, actual model, real user history and full suite were NOT RUN. BIC-06 stays PARTIAL.

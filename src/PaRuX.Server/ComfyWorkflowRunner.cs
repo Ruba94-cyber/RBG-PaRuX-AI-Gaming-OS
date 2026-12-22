@@ -837,8 +837,7 @@ public sealed class ComfyWorkflowRunner
         if (_runtime is null) return;
         var restore = new CancellationTokenSource();
         long textVersion = _runtime.TextLifecycleVersion;
-        CancellationTokenSource? previous = Interlocked.Exchange(ref _pendingTextRestore, restore);
-        if (previous != null) previous.Cancel();
+        ReplacePendingTextRestore(ref _pendingTextRestore, restore);
         _ = Task.Run(async () =>
         {
             try
@@ -981,10 +980,18 @@ public sealed class ComfyWorkflowRunner
         return fullPath;
     }
 
-    private void CancelPendingTextRestore()
+    private void CancelPendingTextRestore() => ReplacePendingTextRestore(ref _pendingTextRestore, null);
+
+    internal static void ReplacePendingTextRestore(ref CancellationTokenSource? pending, CancellationTokenSource? next)
     {
-        CancellationTokenSource? pending = Interlocked.Exchange(ref _pendingTextRestore, null);
-        if (pending != null) pending.Cancel();
+        CancellationTokenSource? retired = Interlocked.Exchange(ref pending, next);
+        if (retired is null) return;
+        try { retired.Cancel(); }
+        catch (ObjectDisposedException)
+        {
+            // The withdrawn task reached its own finally after the exchange.
+            // That exact timer is already retired; do not touch its successor.
+        }
     }
 
     private static void SetIn(JsonObject request, string node, string field, object value)
