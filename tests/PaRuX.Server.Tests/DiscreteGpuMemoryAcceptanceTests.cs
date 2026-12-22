@@ -69,14 +69,28 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static GpuAdapterMemorySample ReadFresh(DxgiGpuMemorySampler sampler, string vendor, uint vendorId)
+    private static GpuAdapterMemorySample ReadFresh(DxgiGpuMemorySampler sampler, string vendor, uint vendorId) =>
+        ReadFresh(vendor, vendorId, () => new GpuInventoryService().GetStatus(), sampler.Sample,
+            () => DateTime.UtcNow);
+
+    private static GpuAdapterMemorySample ReadFresh(string vendor, uint vendorId,
+        Func<GpuInventoryStatus> readInventory, Func<IReadOnlyList<GpuAdapterMemorySample>> readSamples,
+        Func<DateTime> utcNow)
     {
-        // Check inventory independently: the sampler omits adapters whose DXGI local query fails.
-        GpuInventoryStatus inventory = new GpuInventoryService().GetStatus();
-        GpuAdapterStatus target = SelectEligibleTarget(inventory, vendor, vendorId);
-        DateTime startedUtc = DateTime.UtcNow;
-        IReadOnlyList<GpuAdapterMemorySample> samples = sampler.Sample();
-        return ConfirmObservation(target, vendor, samples, startedUtc, DateTime.UtcNow);
+        // Inventory must bracket the observation: a sampler row is not evidence that the
+        // selected adapter is still visible to a separate, freshly created DXGI inventory.
+        GpuAdapterStatus target = SelectEligibleTarget(readInventory(), vendor, vendorId);
+        DateTime startedUtc = utcNow();
+        IReadOnlyList<GpuAdapterMemorySample> samples = readSamples();
+        DateTime finishedUtc = utcNow();
+        GpuAdapterStatus after = SelectEligibleTarget(readInventory(), vendor, vendorId);
+        Assert.True(after.DxgiLuid == target.DxgiLuid
+            && after.VendorId == target.VendorId && after.DeviceId == target.DeviceId
+            && after.DedicatedVideoMemoryBytes == target.DedicatedVideoMemoryBytes
+            && string.Equals(after.Name.TrimEnd('\0', ' '), target.Name.TrimEnd('\0', ' '),
+                StringComparison.Ordinal),
+            "BLOCKED: the independent post-sample inventory did not identify the same dedicated adapter.");
+        return ConfirmObservation(target, vendor, samples, startedUtc, finishedUtc);
     }
 
     private static GpuAdapterStatus SelectEligibleTarget(GpuInventoryStatus inventory, string vendor, uint vendorId)
@@ -255,6 +269,59 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         else
             Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
                 ConfirmObservation(target, vendor, [sample], sample.SampledUtc, sample.SampledUtc));
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u, "unchanged")]
+    [InlineData("intel", 0x8086u, "unchanged")]
+    [InlineData("amd", 0x1002u, "detached")]
+    [InlineData("intel", 0x8086u, "unavailable")]
+    [InlineData("amd", 0x1002u, "different-luid")]
+    [InlineData("intel", 0x8086u, "different-device")]
+    [InlineData("amd", 0x1002u, "different-name")]
+    [InlineData("intel", 0x8086u, "different-capacity")]
+    [InlineData("amd", 0x1002u, "competing-luid")]
+    [InlineData("intel", 0x8086u, "replacement-vendor")]
+    public void Acceptance_brackets_one_sample_with_fresh_inventory_of_the_exact_dedicated_target(
+        string vendor, uint vendorId, string later)
+    {
+        GpuAdapterStatus before = MakeTarget(vendorId);
+        var after = new GpuAdapterStatus
+        {
+            DxgiLuid = later == "different-luid" ? 2 : before.DxgiLuid,
+            VendorId = later == "replacement-vendor" ? 0x10DE : vendorId,
+            DeviceId = later == "different-device" ? 456u : before.DeviceId,
+            Name = later == "different-name" ? "Replacement fixture" : "Fixture",
+            DedicatedVideoMemoryBytes = later == "different-capacity" ? 12L << 30 : before.DedicatedVideoMemoryBytes
+        };
+        var first = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters = [before] };
+        var second = new GpuInventoryStatus
+        {
+            Available = later != "unavailable", Source = "dxgi",
+            Adapters = later == "detached" ? [] : later == "competing-luid"
+                ? [after, new GpuAdapterStatus { DxgiLuid = after.DxgiLuid, VendorId = 0x10DE, IsSoftware = true }]
+                : [after]
+        };
+        var sample = MakeSample(before);
+        var order = new List<string>();
+        GpuInventoryStatus ReadInventory()
+        {
+            order.Add("inventory");
+            return order.Count == 1 ? first : second;
+        }
+        IReadOnlyList<GpuAdapterMemorySample> ReadSamples()
+        {
+            order.Add("sample");
+            return [sample];
+        }
+        GpuAdapterMemorySample Read() => ReadFresh(vendor, vendorId, ReadInventory, ReadSamples,
+            () => sample.SampledUtc);
+
+        if (later == "unchanged")
+            Assert.Same(sample, Read());
+        else
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Read());
+        Assert.Equal(["inventory", "sample", "inventory"], order);
     }
 
     private static GpuAdapterStatus MakeTarget(uint vendorId) => new()

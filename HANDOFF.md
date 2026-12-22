@@ -1,3 +1,9 @@
+## 2026-12-22 — Require independent same-adapter observations around native test samples
+
+Actual linked test source passed 31/31 (21 inherited, 10 new), versus 21/31 at the comparable exact prior single-read seam. Test-only change brackets each sample without changing its observation window or measuring power. Native Windows DXGI/PDH and real detach/reconnect/eGPU remained NOT RUN. BIC-04 remains PARTIAL.
+
+Integration parent 30d33506.
+
 ## 2026-12-22 — Keep unsent workflow input in the exact retained paired Android review
 
 Linked Kotlin passed 18/18 pure receipt/draft controls and 15/15 exact extracted ViewModel with inert transport. Exact Compose binder/dialog compiled. The preceding source stored the review and text solely in composition memory; no prior physical rotation was run. APK, physical Android/paired Windows, real workflow and full suite were NOT RUN. PRX-AUTO-005 stays PARTIAL.
