@@ -1128,6 +1128,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("unknown-cache-challenger", "NoWinner", "performance_cache_conditions_unverified")]
     [InlineData("same-cache-fraction", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
+    [InlineData("incumbent-case-alias", "NoWinner", "installed_candidate_unavailable")]
+    [InlineData("final-second-case-alias", "NoWinner", "comparison_scope_changed")]
+    [InlineData("single-gap-final-case-alias", "NoWinner", "comparison_scope_changed")]
     [InlineData("quality-and-performance-gaps", "NoWinner", CandidateShortlistEvidenceGap.CohortReason)]
     [InlineData("gap-before-censored", "NoWinner", "completion_latency_censored")]
     [InlineData("censored-before-gap", "NoWinner", "completion_latency_censored")]
@@ -1205,7 +1208,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         bool singleGap = scenario.StartsWith("single-gap-", StringComparison.Ordinal);
         bool repairCohort = scenario is "quality-and-performance-gaps" or "gap-before-censored"
             or "censored-before-gap" or "gaps-scope-changed" or "gaps-ledger-changed";
-        if (repairCohort || scenario == "ledger-await-other-candidate" || scenario is "complete-cohort" or "missing-row" or "shared-incumbent-gap" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
+        if (repairCohort || scenario == "ledger-await-other-candidate" || scenario is "complete-cohort" or "final-second-case-alias" or "missing-row" or "shared-incumbent-gap" or "different-cache-zero" or "different-cache-fraction" or "same-cache-fraction")
         {
             ModelDiscoveryCandidate secondCandidate = AddComparisonCandidate("org/second", "second.gguf");
             second = (await _service.TryCaptureSnapshotAsync(secondCandidate.Key, "second.gguf", CancellationToken.None))!;
@@ -1520,8 +1523,25 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             };
         }
 
+        bool caseAliasCreated = false;
+        void ObserveAnAlternateSpelling(CandidateEvidenceIdentity identity)
+        {
+            string path = Path.Combine(_models, identity.ManagedFileName);
+            string alternate = Path.Combine(_models, identity.ManagedFileName.ToUpperInvariant());
+            Assert.NotEqual(path, alternate);
+            // Case-insensitive filesystems already resolve this spelling to the sole
+            // original file. On a case-sensitive filesystem create two ordinary files.
+            if (File.Exists(alternate)) return;
+            File.Copy(path, alternate);
+            caseAliasCreated = true;
+        }
+
+        if (scenario == "incumbent-case-alias") ObserveAnAlternateSpelling(incumbent);
+
         bool ScopeStillCurrent()
         {
+            if (scenario == "final-second-case-alias") ObserveAnAlternateSpelling(second!);
+            if (scenario == "single-gap-final-case-alias") ObserveAnAlternateSpelling(challenger);
             if (scenario is "final-scope-new-attempt" or "gaps-ledger-changed" or "single-gap-stale-ledger" or "diagnostic-retired-ledger")
                 RecordNewPerformanceAttempt();
             if (scenario == "final-scope-launch-replaced") fence.ReplaceLaunch();
@@ -1534,6 +1554,30 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
         CandidateMeasuredShortlistResult result = await _service.ReadMeasuredShortlistAsync(policy,
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
+        if (scenario.EndsWith("-case-alias", StringComparison.Ordinal))
+        {
+            if (caseAliasCreated)
+            {
+                Assert.Equal(disposition, result.Disposition);
+                Assert.Equal(reason, result.ReasonCode);
+                Assert.Empty(result.Items);
+                Assert.Null(result.ReviewCandidateKey);
+                Assert.Null(result.EvidenceRecovery);
+                Assert.Null(result.EvidenceRecoveryItems);
+                Assert.Null(result.VerifiedUtc);
+            }
+            else if (singleGap)
+            {
+                Assert.Equal("quality_insufficient_runs", result.ReasonCode);
+                Assert.NotNull(result.EvidenceRecovery);
+            }
+            else
+            {
+                Assert.Equal("ReviewOnly", result.Disposition);
+                Assert.Equal(identities.Count, result.Items.Count);
+            }
+            return;
+        }
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
         string? expectedDiagnostic = scenario switch

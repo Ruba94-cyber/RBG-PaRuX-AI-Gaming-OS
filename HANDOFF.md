@@ -1,3 +1,9 @@
+## 2026-12-22 — Require ordinary exact files across the whole measured model shortlist
+
+The existing Standard single-GGUF cohort uses the shared ordinary exact path check at each held lease and again after the scope, clock and ledger observations. A second spelling of any selected file is ambiguous and cannot publish partial rankings, a leader or a recovery hint. The 16 GiB comparison budget, measured evidence and manual-review authority are unchanged. The actual measured-shortlist managed test matrix with synthetic files/ledger/fences passed 80/80, versus 77/80 on the exact preceding shortlist behavior (initial incumbent ambiguity, late second challenger ambiguity and late recovery-hint ambiguity). Current Contracts, Intelligence and full Server sources were directly compiled with cached dependencies; no model dispatch, online discovery, native hardware benchmark or Windows test was run.
+
+Integration parent 5585fbd4.
+
 ## 2026-12-22 — Reject ambiguous managed download ranges and validators
 
 Only a single complete range on HTTP 206 can append to a managed partial. When there is a saved ETag, a present remote validator must be a single valid match; an omitted one keeps existing compatibility. Rejected tails make only the existing authorized whole request, and whole responses carrying a range are refused before reading bytes. Source-linked HTTP framing passed 19/19 versus 12/19 prior. Five exact FakeHandler transfer cases passed after directly compiling the current tracked Contracts, Intelligence and Server against cached dependencies, versus 3/5 on the prior runnable Core; retry count, final bytes and partial cleanup were checked. Live downloads, external publishers, native Windows and package builds are NOT RUN.

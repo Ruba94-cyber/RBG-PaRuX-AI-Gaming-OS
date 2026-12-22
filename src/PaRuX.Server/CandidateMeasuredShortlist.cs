@@ -268,7 +268,8 @@ internal sealed partial class CandidateEvidenceService
             {
                 ct.ThrowIfCancellationRequested();
                 CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
-                    identity.CandidateKey, identity.ManagedFileName, ct).ConfigureAwait(false);
+                    identity.CandidateKey, identity.ManagedFileName, ct, requireOrdinaryReviewedPath: true)
+                    .ConfigureAwait(false);
                 if (lease is null)
                     return Refuse("installed_candidate_unavailable");
                 leases.Add(lease);
@@ -292,7 +293,7 @@ internal sealed partial class CandidateEvidenceService
                 ct.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
                     || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256)
-                    || identities.Any(identity => !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
+                    || identities.Any(identity => !IsOrdinaryReviewedManagedFilePath(identity.ManagedFileName, identity.SizeBytes)
                         || !IsProvenanceSnapshotCurrent(identity) || !HasVerifiedPublisherPin(identity))
                     || !scopeStillCurrent())
                     return Refuse("comparison_scope_changed");
@@ -313,7 +314,11 @@ internal sealed partial class CandidateEvidenceService
                     if (CaptureComparisonLedgerDigest(_ledger.Load(), qualityScope, performanceScope, IsReviewedSubject) != ledgerDigest
                         || routingRevision != _readRoutingRevision()
                         || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
-                        || !IsExactActiveReferenceMapping(incumbent))
+                        || !IsExactActiveReferenceMapping(incumbent)
+                        // A second spelling or an unavailable file can appear while earlier
+                        // policy, time, or ledger observations run. No subset may be certified.
+                        || identities.Any(identity =>
+                            !IsOrdinaryReviewedManagedFilePath(identity.ManagedFileName, identity.SizeBytes)))
                         return Refuse("comparison_scope_changed");
                     if (environmentDiagnostic is not null)
                         return Refuse(environmentRefusal) with { EnvironmentDiagnostic = environmentDiagnostic };
