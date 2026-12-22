@@ -644,13 +644,78 @@ public sealed class KnowledgeIndexTests : IDisposable
         Assert.Empty(_index.Search("calibrationmarker", KnowledgeSearchMode.Lexical));
     }
 
+    private const string ModeTable = "signal|status\tquality\nmodeprobe|green\taccepted\n";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Same_bytes_under_distinct_delimiter_policies_are_indexed_independently(bool move)
+    {
+        string old = W("reviewed.psv", ModeTable);
+        await Index();
+        var prior = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Contains("signal=modeprobe;", prior.Text);
+        string destination = Path.Combine(_docs, "candidate.tsv");
+        if (move) File.Move(old, destination); else File.Copy(old, destination);
+
+        var result = await Index();
+        Assert.Equal(0, result.Renamed);
+        Assert.Equal(1, result.Indexed);
+        Assert.Equal(0, result.Duplicates);
+        Assert.Equal(move ? 1 : 0, result.Removed);
+        var hits = _index.ScanChunks(["s1"], 10);
+        var fresh = Assert.Single(hits.Where(hit => hit.FilePath == destination));
+        Assert.NotEqual(prior.ChunkId, fresh.ChunkId);
+        Assert.Contains("signal|status=modeprobe|green", fresh.Text);
+        Assert.Contains("quality=accepted", fresh.Text);
+        Assert.Equal("candidate.tsv", fresh.Position.Sheet);
+        Assert.Contains(_index.Search("modeprobe", KnowledgeSearchMode.Lexical), hit => hit.FilePath == destination);
+        if (!move)
+            Assert.Equal(prior.ChunkId, Assert.Single(hits.Where(hit => hit.FilePath == old)).ChunkId);
+    }
+
+    [Fact]
+    public async Task Changed_destination_after_initial_hash_preserves_the_previous_citation_for_later_retry()
+    {
+        string old = W("reviewed.psv", ModeTable);
+        await Index();
+        var prior = Assert.Single(_index.ScanChunks(["s1"], 10));
+        string destination = Path.Combine(_docs, "candidate.tsv");
+        File.Move(old, destination);
+        bool changed = false;
+        _index.InitialHashReadForTests = _ =>
+        {
+            if (changed) return;
+            changed = true;
+            File.SetLastWriteTimeUtc(destination, new DateTime(2001, 7, 9, 11, 31, 0, DateTimeKind.Utc));
+        };
+        var rejected = await Index(new IndexControl());
+        Assert.True(changed);
+        Assert.Equal(1, rejected.Failed);
+        Assert.Equal(0, rejected.Removed);
+        var retained = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(prior.ChunkId, retained.ChunkId);
+        Assert.Equal(old, retained.FilePath);
+        Assert.True(retained.IsPreviousIndexedVersion);
+
+        _index.InitialHashReadForTests = null;
+        File.WriteAllText(destination, ModeTable);
+        var retried = await Index();
+        Assert.Equal(1, retried.Indexed);
+        var fresh = Assert.Single(_index.ScanChunks(["s1"], 10));
+        Assert.Equal(destination, fresh.FilePath);
+        Assert.Contains("quality=accepted", fresh.Text);
+    }
+
     [Theory]
     [InlineData("oldcalibration.csv", "newcalibration.csv")]
     [InlineData("oldcalibration.csv", "OLDCALIBRATION.CSV")]
+    [InlineData("oldcalibration.tsv", "newcalibration.tab")]
     public async Task Delimited_move_rebinds_sheet_and_filename_without_reassigning_citation_ids(
         string originalName, string movedName)
     {
-        string original = W(originalName, CalibrationTable);
+        string original = W(originalName, originalName.EndsWith(".tsv", StringComparison.Ordinal)
+            ? CalibrationTable.Replace(',', '\t') : CalibrationTable);
         await Index();
         var before = Assert.Single(_index.ScanChunks(["s1"], 10));
         // The intermediate name permits a case-only rename on Windows, too.

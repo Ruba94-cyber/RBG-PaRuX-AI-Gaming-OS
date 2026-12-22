@@ -645,11 +645,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
 
             // Same bytes under another path: a rename if the old path is gone, a duplicate otherwise.
-            (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? twin = FindByHash(sourceId, hash, file);
+            (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? twin = FindByHash(sourceId, hash, file, allowPriorDelimiter: existing == null);
             long? duplicateOf = null;
-            string? twinRefreshTarget = VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveProjection == true);
+            string? mode = DelimitedDelimiterMode(file);
+            string? twinMode = twin is { } delimiterTwin ? DelimitedDelimiterMode(delimiterTwin.path) : null;
+            bool incompatibleDelimitedTwin = mode != twinMode && (mode is not null || twinMode is not null);
+            string? twinRefreshTarget = incompatibleDelimitedTwin ? null
+                : VisibilityRefreshTarget(twin?.extractor, twin?.oldArchiveProjection == true);
             if (existing == null) withheldTarget = twinRefreshTarget;
-            bool additiveTwin = existing == null && twinRefreshTarget == null && twin is { failed: false } &&
+            bool additiveTwin = existing == null && !incompatibleDelimitedTwin && twinRefreshTarget == null && twin is { failed: false } &&
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(twin?.extractor, file, info.Length, limits, ct);
             // A digest match is not a move without positive absence evidence for the
             // original path. File.Exists alone also returns false on denied access.
@@ -658,6 +662,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 && ((!onDisk.Contains(candidate.path) && IsConfirmedAbsent(candidate.path))
                     || (delimitedPath && candidate is { extractor: "csv", textProjection: true }
                         && IsConfirmedCaseOnlyDelimitedMove(candidate.path, file)));
+            if (confirmedTwinMove && mode != null && twinMode != null && incompatibleDelimitedTwin
+                && twin is { failed: false, extractor: "csv", textProjection: true } priorDelimited)
+            {
+                ExtractedDocument? fresh = await IndexChangedDelimiterAsync(
+                    sourceId, file, info.Length, ticks, hash, limits, priority, Checkpoint, ct).ConfigureAwait(false);
+                if (fresh == null)
+                {
+                    onDisk.Add(priorDelimited.path);
+                    if (IsConfirmedAbsent(priorDelimited.path))
+                        MarkPreviousIndexedVersion(priorDelimited.id, sourceId, priorDelimited.path, hash);
+                    failed++;
+                    AddProblem(Rel(root, file), "changed", "Could not verify the table under its new delimiter. Retry this source.");
+                }
+                else
+                {
+                    indexed++;
+                    RecordProjectionProblems(file, new(fresh.Note, false, fresh.Truncated, false, 0));
+                }
+                continue;
+            }
+
             var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
             if (confirmedTwinMove && twin is { failed: false, previousIndexedVersion: false } movedPdf
                 && await CanRecoverPdfOcr(movedPdf.ocrMode, movedPdf.diagnostic, sameObservedPath: false).ConfigureAwait(false))
@@ -669,7 +694,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 recoverPdfOcr = existing?.id == movedPdf.id;
                 twin = null;
             }
-            if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin
+            if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin && !incompatibleDelimitedTwin
                 && imageOcrPath == ImageOcrExtractor.IsImagePath(t.path)
                 && !NeedsOcrRefresh(t.ocrMode, t.textProjection))
             {
@@ -1044,30 +1069,56 @@ COALESCE((SELECT SUBSTR(k.text,1,6)='File: ' AND k.text<>'File: ' || $name FROM 
             (first, second) => string.Equals(Path.GetExtension(first), Path.GetExtension(second),
                 StringComparison.OrdinalIgnoreCase), isDeterministic: true);
 
-    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? FindByHash(string sourceId, string hash, string excludePath)
+    private (long id, string path, string extractor, bool failed, bool oldArchiveProjection, bool previousIndexedVersion, ProjectionDiagnostic diagnostic, bool ocrMode, bool textProjection)? FindByHash(string sourceId, string hash, string excludePath, bool allowPriorDelimiter)
     {
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            RegisterProjectionExtensionComparison(c);
+            c.CreateFunction<string, string, int>("kn_twin_projection_priority", (first, second) =>
+            {
+                if (string.Equals(Path.GetExtension(first), Path.GetExtension(second), StringComparison.OrdinalIgnoreCase))
+                    return 2;
+                return (DelimitedDelimiterMode(first), DelimitedDelimiterMode(second)) switch
+                {
+                    (string a, string b) when a == b => 2,
+                    (string, string) => 1,
+                    _ => 0
+                };
+            }, isDeterministic: true);
             using SqliteCommand cmd = c.CreateCommand();
             // The package suffix can change interpretation, including presentation
             // visibility. A ZIP or differently typed ODF cannot witness this projection.
             const string twinFormat = " AND (($odfExtension IS NULL AND (f.extractor IS NULL OR f.extractor NOT IN ($odfPrior,$odfCurrent)))"
                 + " OR ($odfExtension IS NOT NULL AND f.extractor IN ($odfPrior,$odfCurrent) AND LOWER(SUBSTR(f.name,-4))=$odfExtension))";
-            cmd.CommandText = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
-                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p AND kn_same_projection_extension(f.name,$name)" + twinFormat
-                + " AND (" + LegacyTxtCsvLabelSql + ") IS NULL ORDER BY id LIMIT 1;";
+            const string projection = "SELECT id,path,extractor,tier, " + WithheldArchiveProjectionSql
+                + ",previous_indexed_version,note,projection_truncated,pdf_empty_pages,pdf_ocr_available,pdf_ocr_last_unimproved_ticks,ocr_mode"
+                + " FROM kn_files f WHERE source_id=$s AND hash=$h AND path<>$p" + twinFormat
+                + " AND (" + LegacyTxtCsvLabelSql + ") IS NULL";
+            cmd.CommandText = projection + " AND kn_twin_projection_priority(f.name,$name)=2 ORDER BY id LIMIT 1;";
             cmd.Parameters.AddWithValue("$s", sourceId); cmd.Parameters.AddWithValue("$h", hash); cmd.Parameters.AddWithValue("$p", excludePath);
             cmd.Parameters.AddWithValue("$name", Path.GetFileName(excludePath));
             cmd.Parameters.AddWithValue("$odfPrior", OpenDocumentExtractor.PriorName);
             cmd.Parameters.AddWithValue("$odfCurrent", OpenDocumentExtractor.CurrentName);
             cmd.Parameters.AddWithValue("$odfExtension", OpenDocumentExtractor.IsPath(excludePath)
                 ? Path.GetExtension(excludePath).ToLowerInvariant() : DBNull.Value);
-            using SqliteDataReader r = cmd.ExecuteReader();
-            return r.Read() ? (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed),
-                r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6), r.GetInt32(11) != 0,
-                r.GetString(3) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text)) : null;
+
+            using (SqliteDataReader equivalent = cmd.ExecuteReader())
+                if (equivalent.Read()) return ReadRow(equivalent);
+
+            if (!allowPriorDelimiter || DelimitedDelimiterMode(excludePath) is null) return null;
+            // A different-format prior is evidence for retention only when
+            // there is exactly one candidate, never whichever ID sorts first.
+            cmd.CommandText = projection
+                + " AND f.extractor='csv' AND kn_twin_projection_priority(f.name,$name)=1 ORDER BY id LIMIT 2;";
+            using SqliteDataReader prior = cmd.ExecuteReader();
+            if (!prior.Read()) return null;
+            var first = ReadRow(prior);
+            return prior.Read() ? null : first;
+
+            static (long, string, string, bool, bool, bool, ProjectionDiagnostic, bool, bool) ReadRow(SqliteDataReader r) =>
+                (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? string.Empty : r.GetString(2), r.GetString(3) == nameof(DocumentTier.Failed),
+                    r.GetInt64(4) != 0, r.GetInt64(5) != 0, ReadProjectionDiagnostic(r, 2, 3, 6), r.GetInt32(11) != 0,
+                    r.GetString(3) is nameof(DocumentTier.Structured) or nameof(DocumentTier.Text));
         }
     }
 
@@ -1271,7 +1322,7 @@ INSERT INTO kn_tri(rowid,text) VALUES($header,$newLabel);";
     private async Task<bool> RebindDelimitedCitationAsync(string sourceId, long id, string oldPath, string path,
         long size, long ticks, string expectedHash, bool clearPrevious, Func<Task> checkpoint, CancellationToken ct)
     {
-        if (!SameFormat(oldPath, path)) return false;
+        if (DelimitedDelimiterMode(oldPath) is not { } mode || mode != DelimitedDelimiterMode(path)) return false;
         var observed = new FileInfo(path);
         try
         {
@@ -1320,7 +1371,7 @@ WHERE f.id=$i AND f.source_id=$source AND f.path=$oldPath AND f.name=$oldRowName
                 if (!oldLabel.StartsWith("File: ", StringComparison.Ordinal)) return false;
                 string oldName = oldLabel["File: ".Length..];
                 if (oldName.Length == 0 || oldName.Contains('/') || oldName.Contains('\\') || oldName != Path.GetFileName(oldName)
-                    || oldName == name || !SameFormat(oldName, name)) return false;
+                    || oldName == name || DelimitedDelimiterMode(oldName) != DelimitedDelimiterMode(name)) return false;
 
                 cmd.Parameters.AddWithValue("$oldName", oldName);
                 cmd.CommandText = @"SELECT EXISTS(SELECT 1 FROM kn_chunks WHERE file_id=$i AND ord>0)
@@ -1360,8 +1411,6 @@ UPDATE kn_files SET path=$path,name=$name,size=$size,mtime_ticks=$ticks,
             return false;
         }
 
-        static bool SameFormat(string first, string second) =>
-            string.Equals(Path.GetExtension(first), Path.GetExtension(second), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsUnclassified(string path, Dictionary<string, bool> unclassifiedEntries)
@@ -1530,6 +1579,61 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
         del.ExecuteNonQuery();
     }
 
+    // Match CsvExtractor.Sniff: CSV is content-sniffed, TSV and TAB are the
+    // same fixed policy, and PSV is always pipe. Digest equality alone does
+    // not make two different interpretations interchangeable.
+    private static string? DelimitedDelimiterMode(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".csv" => "sniffed",
+        ".tsv" or ".tab" => "tab",
+        ".psv" => "pipe",
+        _ => null
+    };
+
+    private async Task<ExtractedDocument?> IndexChangedDelimiterAsync(string sourceId, string path, long size,
+        long ticks, string hash, ExtractionLimits limits, ThreadPriority priority, Func<Task> checkpoint,
+        CancellationToken ct)
+    {
+        if (size > limits.MaxStructuredFileBytes) return null;
+        var observed = new FileInfo(path);
+        try
+        {
+            await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+            bool StillObserved()
+            {
+                observed.Refresh();
+                return observed.Exists && observed.Length == size && observed.LastWriteTimeUtc.Ticks == ticks
+                    && file.Length == size && File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks == ticks;
+            }
+
+            if (!StillObserved() || !string.Equals(hash,
+                await HashStreamAsync(file, ct, checkpoint, null).ConfigureAwait(false), StringComparison.Ordinal))
+                return null;
+            await checkpoint().ConfigureAwait(false);
+            ExtractedDocument doc = await LowPriorityRunner.Run(() =>
+            {
+                file.Position = 0;
+                var sink = new ExtractionSink(limits, ct);
+                var csv = new CsvExtractor();
+                csv.Read(file, Path.GetFileName(path), sink);
+                return sink.Build(path, csv.Name);
+            }, priority, ct).ConfigureAwait(false);
+            await checkpoint().ConfigureAwait(false);
+            file.Position = 0;
+            if (doc.Tier != DocumentTier.Structured || doc.Truncated || !StillObserved() || !string.Equals(hash,
+                await HashStreamAsync(file, ct, checkpoint, null).ConfigureAwait(false), StringComparison.Ordinal))
+                return null;
+            // Keep the destination held through the same publishing gate as
+            // the rest of the index. No old row or chunks are relabeled.
+            return Store(sourceId, path, observed, ticks, hash, doc, null, null, false, ct,
+                newDelimitedFileCurrent: StillObserved) ? doc : null;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException && !IsIndexDiskFull(ex))
+        {
+            return null;
+        }
+    }
+
     private sealed record LegacyCsvReplacement(string OldLabel, Func<bool> IsCurrent);
 
     private async Task<ExtractedDocument?> ReplaceLegacyTextCsvAsync(string sourceId, long id, string path,
@@ -1574,7 +1678,8 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
 
     private bool Store(string sourceId, string path, FileInfo info, long ticks, string hash, ExtractedDocument doc,
         long? duplicateOf, long? existingId, bool ocrMode, CancellationToken refreshCancellation,
-        LegacyCsvReplacement? legacyCsv = null, LegacyExtractorReplacement? priorExtractor = null)
+        LegacyCsvReplacement? legacyCsv = null, LegacyExtractorReplacement? priorExtractor = null,
+        Func<bool>? newDelimitedFileCurrent = null)
     {
         refreshCancellation.ThrowIfCancellationRequested();
         var chunks = new List<(string text, DocumentPosition pos)>();
@@ -1588,6 +1693,15 @@ WHERE file_id=$f AND id>$after ORDER BY id LIMIT 256;";
             refreshCancellation.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
             using SqliteTransaction tx = c.BeginTransaction(deferred: false);
+            if (newDelimitedFileCurrent != null)
+            {
+                using SqliteCommand guard = c.CreateCommand();
+                guard.Transaction = tx;
+                guard.CommandText = "SELECT 1 FROM kn_files WHERE source_id=$s AND path=$p COLLATE BINARY LIMIT 1;";
+                guard.Parameters.AddWithValue("$s", sourceId);
+                guard.Parameters.AddWithValue("$p", path);
+                if (guard.ExecuteScalar() is not null || !newDelimitedFileCurrent()) return false;
+            }
             if (legacyCsv != null)
             {
                 using SqliteCommand guard = c.CreateCommand();
