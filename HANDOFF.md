@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep a known unreadable saved controller layout from falling back
+
+15/15 focused controls with real temporary RawPadMappingStore and extracted production navigator scan passed versus 10/15 on prior. Covers custom precedence, malformed and error-marked mapping, ordinary missing fallback, sibling device selection and unchanged files. Store cases that appear indistinguishable from absence, Windows HID, Playnite, TV output and physical controller remain NOT RUN.
+
+Integration parent 5ed3a86b.
+
 ## 2026-12-22 — Respect exact ownership and limits during selected video playback
 
 135/135 source-linked video policy and UI wiring controls passed, with 129 inherited controls also passing on exact prior. Six new cases cover deferred first position, lower exit after confirmed entry, retired in-range ownership and no premature end clamp. A backward seek before the first positive in-range sample remains indistinguishable from seek lag; no claim to cover it. Native WinRT/WinUI, real audio/video playback and renderer/export were not run.

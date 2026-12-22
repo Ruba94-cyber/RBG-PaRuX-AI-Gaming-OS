@@ -530,22 +530,8 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     private static string Describe(RawGamepadDeviceInfo d) =>
         $"\"{d.Name}\" VID {d.VendorId:X4} PID {d.ProductId:X4} ({d.ButtonCount} buttons, {d.AxisCount} axes, {d.SwitchCount} hat)";
 
-    private static (PadMapping? Mapping, string Source) DefaultResolve(RawGamepadDeviceInfo device)
-    {
-        // The owner's saved mapping for this exact device (read-only) wins; otherwise the built-in preset by VID/PID.
-        try
-        {
-            PadMapping? saved = new RawPadMappingStore().Load(device.Id, out _);
-            if (saved is not null) return (saved, "saved device mapping");
-        }
-        catch (Exception) { }
-        PadMappingPreset? preset = PadMappingPresets.Find(device.VendorId, device.ProductId);
-        if (preset is not null)
-            return (preset.Mapping.Clone(), $"built-in preset '{preset.Id}' ({(preset.Verified ? "verified" : "UNVERIFIED on hardware")})");
-        // Last resort: a conservative generic HID layout (UNVERIFIED), only for devices that look like a gamepad.
-        if (GenericRawPadMapping.TryBuild(device.ButtonCount, device.AxisCount, device.SwitchCount, out PadMapping? generic, out string why) && generic is not null)
-            return (generic, "generic fallback (UNVERIFIED for this model)");
-        return (null, $"no saved mapping, no preset, and the generic fallback refused it: {why}");
-    }
+    private static (PadMapping? Mapping, string Source) DefaultResolve(RawGamepadDeviceInfo device) =>
+        ConsoleRawPadMappingResolution.Resolve(device.Id, device.VendorId, device.ProductId,
+            device.ButtonCount, device.AxisCount, device.SwitchCount, () => new RawPadMappingStore());
 }
 

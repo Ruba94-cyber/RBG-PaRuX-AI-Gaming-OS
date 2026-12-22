@@ -76,6 +76,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleManualAdoptionReview.cs" Link="ModelHub\SimpleManualAdoptionReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleTrendingEvaluationCohort.cs" Link="ModelHub\SimpleTrendingEvaluationCohort.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawMappingWizardModel.cs" Link="Linked\RawMappingWizardModel.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ConsoleRawPadMappingResolution.cs" Link="Linked\ConsoleRawPadMappingResolution.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawPadEdgeTranslator.cs" Link="Linked\RawPadEdgeTranslator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Models\ComputerAppShortcut.cs" Link="Linked\ComputerAppShortcut.cs" />
     <Compile Include="..\..\src\PaRuX.App\Models\AppSettings.cs" Link="Linked\AppSettings.cs" />
