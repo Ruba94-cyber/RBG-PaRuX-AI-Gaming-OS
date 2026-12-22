@@ -207,4 +207,30 @@ class PcStudioWorkflowReceiptTest {
         assertTrue(receipt.hasPrerequisites(1))
     }
 
+
+    @Test
+    fun receipt_projection_keeps_only_exact_status_and_owned_dependency_ids() {
+        val receipt = review.confirm(WorkflowRunResult(workflowId = graph.id, createdTaskIds = listOf(first, second)))!!
+        val source = mutableListOf(first)
+        val rows = receipt.projectTaskRows(listOf(
+            AgentTaskDto(id = first, goal = "do not retain", status = "completed", resultJson = "not in the receipt"),
+            AgentTaskDto(id = second, status = "queued", dependsOnTaskIds = source),
+            AgentTaskDto(id = "d".repeat(32), status = "running")))
+        source.clear()
+        assertEquals(listOf(AgentTaskDto(id = first, status = "completed"),
+            AgentTaskDto(id = second, status = "queued", dependsOnTaskIds = listOf(first))), rows)
+        assertEquals(listOf(PcStudioPrerequisite(1, "completed")), receipt.observedPrerequisites(1, rows))
+    }
+
+    @Test
+    fun receipt_projection_withholds_duplicates_and_does_not_shorten_a_foreign_graph() {
+        val receipt = review.confirm(WorkflowRunResult(workflowId = graph.id, createdTaskIds = listOf(first, second)))!!
+        val exact = AgentTaskDto(id = first, status = "completed")
+        val rows = receipt.projectTaskRows(listOf(exact, exact,
+            AgentTaskDto(id = second, status = "queued", dependsOnTaskIds = listOf(first, "d".repeat(32)))))
+        assertEquals(listOf(null, "queued"), receipt.observations(rows))
+        assertNull(receipt.observedPrerequisites(1, rows))
+        assertNull(receipt.observedPrerequisites(1, receipt.projectTaskRows(listOf(exact,
+            AgentTaskDto(id = second, status = "queued", dependsOnTaskIds = List(65) { first })))))
+    }
 }

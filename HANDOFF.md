@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep a confirmed phone workflow receipt independent of unrelated refresh failures
+
+Kotlin linked actual refresh/fence and receipt logic with inert API passed 25/25 versus 19/23 comparable exact prior. Four prior errors discarded or withheld valid statuses after independent failures; the candidate kept only bounded IDs, statuses and exact dependencies. Exact WorkflowSection linked Compose compilation passed. Physical Android, paired Windows, device network, workflow execution and full suite were NOT RUN. PRX-AUTO-005 remains PARTIAL.
+
+Integration parent 8ff68dae.
+
 ## 2026-12-22 — Add optional host capacity observation to the exact shortlist check
 
 Actual linked inert PowerShell tests passed 492/492 including all 305 exact prior inherited controls. Existing same-Core fixed status reads, independent inventory/CUDA agreement, shared memory rejection, stable observations and redacted results were covered. Native Windows, installed GPU, WinUI, inference, fresh publisher data and actual benchmark were NOT RUN. BIC-16 stays P0 PARTIAL.

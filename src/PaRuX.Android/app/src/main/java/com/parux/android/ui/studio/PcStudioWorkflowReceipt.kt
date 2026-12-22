@@ -72,6 +72,20 @@ class PcStudioConfirmedWorkflow internal constructor(
 ) {
     internal fun stepLabel(index: Int): String? = reviewedStepLabels.getOrNull(index)
 
+    /** Receipt-only view: no remote goal, payload, result, path or log is retained here. */
+    internal fun projectTaskRows(byPc: List<AgentTaskDto>): List<AgentTaskDto> {
+        val expected = orderedIds.toSet()
+        val rows = mutableMapOf<String, AgentTaskDto?>()
+        for (task in byPc) {
+            if (task.id !in expected) continue
+            rows[task.id] = if (rows.containsKey(task.id) || task.status !in acceptedStatuses) null
+                else AgentTaskDto(id = task.id, status = task.status,
+                    dependsOnTaskIds = task.dependsOnTaskIds.takeIf { it.size <= 64 && it.all(expected::contains) }
+                        ?.let { Collections.unmodifiableList(it.toList()) }.orEmpty())
+        }
+        return Collections.unmodifiableList(orderedIds.mapNotNull { rows[it] })
+    }
+
     internal fun observations(byPc: List<AgentTaskDto>): List<String?> {
         val expected = orderedIds.toSet()
         val observed = mutableMapOf<String, String?>()

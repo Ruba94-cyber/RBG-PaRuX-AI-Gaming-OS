@@ -685,8 +685,8 @@ private fun WorkflowSection(
 ) {
     val confirmed = state.confirmedWorkflow
     var prerequisites by remember(confirmed, state.workflowEpoch) { mutableStateOf<PcStudioPrerequisiteReview?>(null) }
-    val observed = remember(confirmed, state.tasks, state.confirmedWorkflowObservation) {
-        PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation).steps(state.tasks)
+    val observed = remember(confirmed, state.confirmedWorkflowRows, state.confirmedWorkflowObservation) {
+        PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation).steps(state.confirmedWorkflowRows)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
@@ -745,9 +745,9 @@ private fun WorkflowSection(
         }
     }
     prerequisites?.takeIf { it.belongsTo(confirmed, state.workflowEpoch) }?.let { review ->
-        val rows = remember(review, state.workflowEpoch, state.confirmedWorkflowObservation, state.tasks) {
+        val rows = remember(review, state.workflowEpoch, state.confirmedWorkflowObservation, state.confirmedWorkflowRows) {
             PcStudioWorkflowReadback(confirmed, state.confirmedWorkflowObservation)
-                .prerequisites(review, state.workflowEpoch, state.tasks)
+                .prerequisites(review, state.workflowEpoch, state.confirmedWorkflowRows)
         }
         AlertDialog(
             onDismissRequest = { prerequisites = null },
