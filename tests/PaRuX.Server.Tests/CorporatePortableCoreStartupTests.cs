@@ -14,6 +14,7 @@ public sealed class CorporatePortableCoreStartupTests
     [InlineData("hostfxr.dll")]
     [InlineData("hostpolicy.dll")]
     [InlineData("coreclr.dll")]
+    [InlineData("System.Private.CoreLib.dll")]
     public void Missing_or_wrong_type_fixed_core_member_refuses_the_exact_corporate_bundle(string member)
     {
         Check(member, null, CorporatePortableCoreFiles.Incomplete);

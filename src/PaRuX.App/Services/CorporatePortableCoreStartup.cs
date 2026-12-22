@@ -35,7 +35,7 @@ internal static class CorporatePortableCoreStartup
         foreach (string leaf in new[]
         {
             ChildExecutable, "PaRuX.Server.dll", "PaRuX.Server.deps.json", "PaRuX.Server.runtimeconfig.json",
-            "hostfxr.dll", "hostpolicy.dll", "coreclr.dll"
+            "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll"
         })
         {
             DirectoryObservation observed = LeafAt(Path.Combine(child, leaf));

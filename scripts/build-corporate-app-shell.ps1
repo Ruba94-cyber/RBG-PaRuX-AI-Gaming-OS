@@ -120,7 +120,8 @@ $names = @(Get-ChildItem -LiteralPath $stageFull -Recurse -File | ForEach-Object
 Assert-PaRuXPackageLayout -Names $names -Label "Corporate Lite shell"
 $required = @("PaRuX.exe", "app/PaRuX.exe", "app/PaRuX.pri", "app/PaRuX.Server/PaRuX.Server.exe", "app/PaRuX.Server/PaRuX.Server.dll",
     "docs/LICENSE.txt", "app/hostfxr.dll", "app/hostpolicy.dll", "app/coreclr.dll",
-    "app/PaRuX.Server/hostfxr.dll", "app/PaRuX.Server/hostpolicy.dll", "app/PaRuX.Server/coreclr.dll")
+    "app/PaRuX.Server/hostfxr.dll", "app/PaRuX.Server/hostpolicy.dll", "app/PaRuX.Server/coreclr.dll",
+    "app/PaRuX.Server/System.Private.CoreLib.dll")
 foreach ($file in $required) { if ($names -notcontains $file) { throw "Corporate Lite shell is missing required file: $file" } }
 if (@($names | Where-Object { $_ -like "app/PaRuX.Server/runtime-baseline/*" -or $_ -like "app/Cli/*" -or $_ -like "PaRuXData/*" -or $_ -eq "app/parux.portable" }).Count -gt 0) {
     throw "The CPU-only shell unexpectedly contains a runtime baseline, the CLI, a data folder or an edition marker."

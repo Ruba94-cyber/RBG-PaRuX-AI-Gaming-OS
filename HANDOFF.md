@@ -1,3 +1,9 @@
+## 2026-12-22 — Require the shipped app-local managed Core assembly in Corporate Portable
+
+Actual linked startup/controller and xUnit source checks passed 26/26 versus 23/26 exact prior, plus 8/8 inert PowerShell archive/stage controls. Missing or wrong-type System.Private.CoreLib.dll can no longer reach default packaged dispatch. No archive build, process load, Windows clean PC, EDR, install or full suite was run.
+
+Integration parent 331e6609.
+
 ## 2026-12-22 — Keep physical FPS evidence on the originally selected manifest path
 
 Actual linked Python CLI suite passed 60/60 versus 59/60 exact prior; the one prior red fixture covered four strict redirected input subcases across physical and prepare modes. Ordinary relative/canonical captures and legacy diagnostics remained green. Native Windows, real game, hardware and PresentMon were NOT RUN.

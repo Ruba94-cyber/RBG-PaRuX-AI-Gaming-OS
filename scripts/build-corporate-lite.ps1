@@ -630,7 +630,8 @@ try {
     # Root = ONLY PaRuX.exe + app/, PaRuXData/, docs/, launchers/ (the build fails on anything else).
     Assert-PaRuXCorporateNoMachineLocalMembers -Names $rel
     Assert-PaRuXPackageLayout -Names $rel -Label "Corporate Lite ZIP"
-    foreach ($req in "PaRuX.exe", "app/PaRuX.exe", "app/PaRuX.Server/PaRuX.Server.exe", "app/parux.corporate", "launchers/Start PaRuX Corporate Lite.cmd", "docs/MANIFEST.json", "docs/LICENSE.txt",
+    foreach ($req in "PaRuX.exe", "app/PaRuX.exe", "app/PaRuX.Server/PaRuX.Server.exe", "app/PaRuX.Server/System.Private.CoreLib.dll",
+        "app/parux.corporate", "launchers/Start PaRuX Corporate Lite.cmd", "docs/MANIFEST.json", "docs/LICENSE.txt",
         "PaRuXData/settings.json", "launchers/Start PaRuX Corporate Model Downloads.cmd", "launchers/Start PaRuX Corporate Lite (CPU only).cmd", "docs/README-corporate-lite.txt", "docs/LEGGIMI-LOG.txt") { if ($rel -notcontains $req) { throw "Missing $req" } }
     if (@($rel | Where-Object { $_ -match '(?i)^PaRuXData/(parux\.db|history|attachments|server/)' -or $_ -match '(?i)(^|/)(rag\.db|knowledge\.db|bootstrap\.json)$' }).Count -gt 0) { throw "ZIP contains user data/indexes/tokens." }
     $expectedModels = if ($NoModel) { 0 } elseif ($includeSmallAlternate) { 2 } else { 1 }
