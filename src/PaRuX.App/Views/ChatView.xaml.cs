@@ -2804,8 +2804,91 @@ namespace PaRuX.Views
                     await session.ResendEditedUserMessageAsync(message, privateText);
                 return;
             }
+            if (!ChatCharacterReferencePolicy.IsLocalTurn(message))
+            {
+                await ReadOrdinaryMessageEditAsync(session, owner, message, dialog, box,
+                    () => OwnsMessageEdit(owner, visit, message, revision, incognito));
+                return;
+            }
+
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsMessageEdit(owner, visit, message, revision, incognito)) return;
             await ChatSession.Current.ResendEditedUserMessageAsync(message, box.Text);
+        }
+
+        private async Task ReadOrdinaryMessageEditAsync(ChatSession session, Conversation owner, ChatMessage message,
+            ContentDialog dialog, TextBox box, Func<bool> ownsEdit)
+        {
+            var drafts = ChatDraftCoordinator.Current;
+            if (!ownsEdit() || drafts.OpenMessageEdit(owner, message) is not { } lease) return;
+            XamlRoot? root = dialog.XamlRoot;
+            var queue = DispatcherQueue;
+            int retired = 0;
+            bool Current() => Volatile.Read(ref retired) == 0 && IsLoaded && Visibility == Visibility.Visible
+                && root is not null && ReferenceEquals(XamlRoot, root) && ownsEdit() && drafts.CanEditMessage(lease);
+
+            void Remember(object sender, TextChangedEventArgs args)
+            {
+                if (Current()) drafts.SaveMessageEdit(lease, box.Text);
+            }
+
+            void Retire()
+            {
+                if (Interlocked.Exchange(ref retired, 1) != 0) return;
+                void Hide()
+                {
+                    try { dialog.Hide(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                }
+                if (queue.HasThreadAccess) Hide();
+                else queue.TryEnqueue(Hide);
+            }
+
+            void OnUnloaded(object sender, RoutedEventArgs args) => Retire();
+
+            box.Text = lease.InitialText;
+            dialog.SecondaryButtonText = T("Discard draft", "Scarta bozza");
+            dialog.CloseButtonText = T("Keep draft", "Conserva bozza");
+            box.TextChanged += Remember;
+            session.ConversationChanged += Retire;
+            Unloaded += OnUnloaded;
+            long? visibility = null;
+            try
+            {
+                visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+                {
+                    if (Visibility != Visibility.Visible) Retire();
+                });
+                if (!Current()) return;
+                ContentDialogResult result = await dialog.ShowAsync();
+                if (!Current()) return;
+                if (result == ContentDialogResult.Secondary)
+                {
+                    drafts.DiscardMessageEdit(lease);
+                    return;
+                }
+                if (result != ContentDialogResult.Primary) return;
+                string edited = box.Text;
+                drafts.SaveMessageEdit(lease, edited);
+                int index = owner.Messages.IndexOf(message);
+                if (index < 0 || !Current()) return;
+                // The ordinary text path admits its edited user turn synchronously.
+                // Keep the draft if no replacement was admitted; do not mistake
+                // the disappearance of its old editor for a successful resend.
+                Task work = session.ResendEditedUserMessageAsync(message, edited);
+                if (index < owner.Messages.Count && !ReferenceEquals(owner.Messages[index], message)
+                    && owner.Messages[index] is { Role: "user" } replacement
+                    && string.Equals(replacement.Content, edited.Trim(), StringComparison.Ordinal))
+                    drafts.CompleteMessageEdit(lease, edited);
+                await work;
+            }
+            finally
+            {
+                box.TextChanged -= Remember;
+                session.ConversationChanged -= Retire;
+                Unloaded -= OnUnloaded;
+                if (visibility is long token) UnregisterPropertyChangedCallback(VisibilityProperty, token);
+                drafts.CloseMessageEdit(lease);
+            }
         }
 
         private async Task<string?> ReadPrivateMessageEditAsync(ChatSession session, ContentDialog dialog, TextBox box,

@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep an unsent ordinary message edit on its exact live visit
+
+Actual linked coordinator passed 5/5, and 17/17 inherited Chat privacy source checks passed on both versions. Existing extracted modal callback passed 7/7, including 3/3 comparable cases versus 1/3 exact prior. WinUI, actual model, real user history and full suite were NOT RUN. BIC-06 stays PARTIAL.
+
+Integration parent a2d7fc8b.
+
 ## 2026-12-22 — Keep the existing HDR setter on the exact journal monitor
 
 Actual linked controller, rollback, journal, managed ABI and inert target fixtures passed 72/72 versus 51/53 comparable exact prior, plus 19 new inert target controls. Previous boundary fixtures wrote the replacement on apply and restore. Nine C-sharp sources parsed. No native Windows call, HDR write, driver, television, actual rollback or full suite was run.
