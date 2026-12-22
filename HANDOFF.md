@@ -1,3 +1,9 @@
+## 2026-12-22 — Bind paired Incognito observations to exact local .NET stack artifacts
+
+40/40 focused controls passed: 15 assessor, 19 actual guided CLI/observation cases and six synthetic SQLite/ZIP controls. The v4 observer checks canonical Desktop/Core apphost siblings and exact APK, refuses missing, linked, oversized, changed or replaced artifacts, and does not erase an observed privacy failure. Prior receipt schemas remain historically readable and explicitly weaker. No actual paired hardware, native process, installed version, private chat or physical acceptance was observed.
+
+Integration parent 6e01635c.
+
 ## 2026-12-22 — Undo the exact backup model label changes after failed restore
 
 10/10 source-linked actual restore/rollback controls passed with real synthetic ZIP and SQLite stores versus 4/10 exact prior. Covers absent, empty and nonempty original maps, protected later changes with different bytes or identical bytes at a changed observed stamp, and later removal. A preserved competing write reports rollback unconfirmed. No actual user file, Windows ACL, signing or native restore was exercised.

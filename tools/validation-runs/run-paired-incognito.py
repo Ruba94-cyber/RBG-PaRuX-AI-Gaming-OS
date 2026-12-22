@@ -29,6 +29,15 @@ sys.dont_write_bytecode = True
 assessor = sibling("assess-paired-incognito.py", "incognito_assessor")
 inspector = sibling("inspect-synthetic-incognito-archive.py", "incognito_archive")
 MAX_ARTIFACT_BYTES = 2 * 1024**3
+MAX_APPHOST_BYTES = 64 * 1024**2
+MAX_ASSEMBLY_BYTES = 256 * 1024**2
+MAX_RUNTIME_METADATA_BYTES = 16 * 1024**2
+WINDOWS_STACK_MEMBERS = {
+    "Sha256": (".exe", MAX_APPHOST_BYTES),
+    "AssemblySha256": (".dll", MAX_ASSEMBLY_BYTES),
+    "DepsSha256": (".deps.json", MAX_RUNTIME_METADATA_BYTES),
+    "RuntimeConfigSha256": (".runtimeconfig.json", MAX_RUNTIME_METADATA_BYTES),
+}
 
 PHASE_INSTRUCTIONS = {
     "before": "Use an isolated synthetic workspace and the same authorized pair throughout. Verify ordinary history-sharing in both directions.",
@@ -106,12 +115,12 @@ def ordinary_local_path(value, must_exist=True):
     return path
 
 
-def reviewed_digest(path):
+def reviewed_digest(path, maximum_bytes=MAX_ARTIFACT_BYTES):
     if not stat.S_ISREG(path.lstat().st_mode):
         raise InvalidLocalArgument
     with path.open("rb") as file:
         before = os.fstat(file.fileno())
-        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_ARTIFACT_BYTES:
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= maximum_bytes:
             raise InvalidLocalArgument
         digest = hashlib.sha256()
         remaining = before.st_size
@@ -164,7 +173,7 @@ def control_backed_status(receipt, phase, field, status):
 
 
 def run_observations(receipt, markers, read, emit, inspect_archive=None):
-    """Update only known v3 observations. Interruption preserves unresolved outcomes."""
+    """Update only known observations. Interruption preserves unresolved outcomes."""
     try:
         emit("Use only these local synthetic markers. Do not copy them into the receipt, titles, reports or logs.")
         for field in inspector.FIELDS:
@@ -221,22 +230,59 @@ def interactive_windows():
     return os.name == "nt" and sys.stdin.isatty() and sys.stderr.isatty()
 
 
-def same_reviewed_builds(paths, original):
-    # Reopen only the three originally reviewed ordinary local files.
-    # This proves agreement across local byte reads, not what either device ran.
+def review_paths(windows_client, core, android_apk):
+    """Expand only the two actual local Windows .NET apphost layouts."""
+    reviewed = {}
+    apk = ordinary_local_path(android_apk)
+    if apk.suffix.lower() != ".apk":
+        raise InvalidLocalArgument
+    reviewed["androidApkSha256"] = (apk, MAX_ARTIFACT_BYTES)
+    for role, name, candidate in (("windowsClient", "PaRuX", windows_client), ("core", "PaRuX.Server", core)):
+        host = ordinary_local_path(candidate)
+        if host.name.lower() != (name + ".exe").lower():
+            raise InvalidLocalArgument
+        for field, (suffix, limit) in WINDOWS_STACK_MEMBERS.items():
+            path = host if suffix == ".exe" else ordinary_local_path(str(host.with_name(name + suffix)))
+            reviewed[role + field] = (path, limit)
+    return reviewed
+
+
+def review_builds(paths):
+    # Reopen each originally selected byte path; a hard link must not stand
+    # in for two different roles. No installed-process claim is made.
+    result = {}
+    witnesses = {}
+    identities = set()
+    for field, (path, maximum) in paths.items():
+        local = ordinary_local_path(str(path))
+        observed = local.lstat()
+        identity = (observed.st_dev, observed.st_ino)
+        if observed.st_ino <= 0 or identity in identities:
+            raise InvalidLocalArgument
+        digest = reviewed_digest(local, maximum)
+        checked = ordinary_local_path(str(path)).lstat()
+        if (checked.st_dev, checked.st_ino, checked.st_size, checked.st_mtime_ns) != (
+                observed.st_dev, observed.st_ino, observed.st_size, observed.st_mtime_ns):
+            raise InvalidLocalArgument
+        identities.add(identity)
+        result[field] = digest
+        witnesses[field] = (*identity, observed.st_size, observed.st_mtime_ns)
+    return result, witnesses
+
+
+def same_reviewed_builds(paths, reviewed):
     try:
-        return all(reviewed_digest(ordinary_local_path(str(path))) == original[field]
-                   for field, path in paths.items())
+        return review_builds(paths) == reviewed
     except (OSError, InvalidLocalArgument):
         return False
 
 
 def main(args=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--windows-client", required=True, help="exact reviewed local Windows client executable")
+    parser.add_argument("--windows-client", required=True, help="actual reviewed PaRuX.exe apphost beside its .NET application files")
     parser.add_argument("--android-apk", required=True, help="exact reviewed local APK installed on the paired phone")
-    parser.add_argument("--core", required=True, help="exact reviewed local Core executable")
-    parser.add_argument("--receipt", required=True, help="new local path for the v3 metadata-only JSON")
+    parser.add_argument("--core", required=True, help="reviewed PaRuX.Server.exe apphost beside its .NET application files")
+    parser.add_argument("--receipt", required=True, help="new local path for the v4 metadata-only JSON")
     parser.add_argument("--inspect-synthetic-archive", help="optional local ZIP path, opened only after separate authorization")
     try:
         options = parser.parse_args(args)
@@ -248,10 +294,10 @@ def main(args=None):
             print(json.dumps(assessor.summary("NOT RUN", "Synthetic paired observations were not authorized."), separators=(",", ":")))
             return 1
         receipt_path = ordinary_local_path(options.receipt, must_exist=False)
-        builds = {"windowsClientSha256": options.windows_client, "androidApkSha256": options.android_apk, "coreSha256": options.core}
-        reviewed_paths = {field: ordinary_local_path(path) for field, path in builds.items()}
+        reviewed_paths = review_paths(options.windows_client, options.core, options.android_apk)
         record = assessor.blank_template()
-        record["builds"] = {field: reviewed_digest(path) for field, path in reviewed_paths.items()}
+        reviewed = review_builds(reviewed_paths)
+        record["builds"] = reviewed[0]
         markers = generate_markers()
 
         def inspect_local(generated):
@@ -261,12 +307,12 @@ def main(args=None):
                          inspect_local if options.inspect_synthetic_archive else None)
         raw = json.dumps(record, separators=(",", ":")).encode("ascii")
         report = assessor.assess_bytes(raw)
-        if not same_reviewed_builds(reviewed_paths, record["builds"]):
+        if not same_reviewed_builds(reviewed_paths, reviewed):
             if report["status"] == "FAIL":
                 unconfirmed = assessor.summary("FAIL",
-                    "A privacy acceptance failure was reported; reviewed local builds were not re-confirmed. No receipt was written.")
+                    "A privacy acceptance failure was reported; reviewed local app stacks or APK were not re-confirmed. No receipt was written.")
             else:
-                unconfirmed = assessor.summary("NOT RUN", "The three reviewed local builds were not re-confirmed. No receipt was written.")
+                unconfirmed = assessor.summary("NOT RUN", "The reviewed local app stacks or APK were not re-confirmed. No receipt was written.")
             print(json.dumps(unconfirmed, separators=(",", ":")))
             return 1
         with ordinary_local_path(str(receipt_path), must_exist=False).open("xb") as file:

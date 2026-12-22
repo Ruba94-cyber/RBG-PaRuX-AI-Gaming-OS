@@ -8,6 +8,10 @@ import sys
 MAX_BYTES = 4096
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT RUN"}
 BUILD_FIELDS = {"windowsClientSha256", "androidApkSha256", "coreSha256"}
+STACK_FIELDS = BUILD_FIELDS | {
+    "windowsClientAssemblySha256", "windowsClientDepsSha256", "windowsClientRuntimeConfigSha256",
+    "coreAssemblySha256", "coreDepsSha256", "coreRuntimeConfigSha256",
+}
 ORDINARY = ("ordinaryPhoneToWindows", "ordinaryWindowsToPhone")
 CROSS_DEVICE_ABSENCE = ("phonePrivateAbsentOnWindows", "windowsPrivateAbsentOnPhone")
 ORIGIN_ABSENCE = ("phonePrivateAbsentOnPhone", "windowsPrivateAbsentOnWindows")
@@ -30,7 +34,7 @@ SCENARIOS_V3 = {
     "portableBackup": ("authorizedPortableExport", "ordinaryPhoneIncludedInArchive",
                        "ordinaryWindowsIncludedInArchive", *BACKUP_ABSENCE),
 }
-SCHEMAS = {1: SCENARIOS_V1, 2: SCENARIOS_V2, 3: SCENARIOS_V3}
+SCHEMAS = {1: SCENARIOS_V1, 2: SCENARIOS_V2, 3: SCENARIOS_V3, 4: SCENARIOS_V3}
 
 
 def exact(value, fields):
@@ -68,7 +72,7 @@ def assess(receipt):
     schema = SCHEMAS[receipt["schema"]]
     exact(receipt, {"schema", "builds", *schema})
     builds = receipt["builds"]
-    exact(builds, BUILD_FIELDS)
+    exact(builds, STACK_FIELDS if receipt["schema"] == 4 else BUILD_FIELDS)
     if any(type(value) is not str or not re.fullmatch(r"[0-9A-Fa-f]{64}", value)
            or value == "0" * 64 for value in builds.values()):
         raise ValueError("invalid build identity")
@@ -86,20 +90,26 @@ def assess(receipt):
             observations.append((f"{phase}.{scenario}", scenario, status))
 
     unresolved = [name for name, _, status in observations if status != "PASS"]
+    def record_summary(status, reason, pending=()):
+        result = summary(status, reason, pending)
+        result["localArtifactEvidence"] = ("V4 LOCAL STACK DIGESTS RECORDED" if receipt["schema"] == 4
+                                           else "LEGACY APPHOST AND APK DIGESTS ONLY")
+        return result
+
     # Don't downgrade an explicit privacy failure when a control or one of
     # the observations absent from a legacy record is unresolved.
     if any(field in (*CROSS_DEVICE_ABSENCE, *ORIGIN_ABSENCE) and status == "FAIL"
            for _, field, status in observations):
-        return summary("FAIL", "Private history visibility was reported.", unresolved)
+        return record_summary("FAIL", "Private history visibility was reported.", unresolved)
     if any(field in BACKUP_ABSENCE and status == "FAIL" for _, field, status in observations):
-        return summary("FAIL", "Private history visibility in the portable archive was reported.", unresolved)
+        return record_summary("FAIL", "Private history visibility in the portable archive was reported.", unresolved)
     if any(field in REFUSAL and status == "FAIL" for _, field, status in observations):
-        return summary("FAIL", "A refused private prompt was reported reaching the ordinary route.", unresolved)
+        return record_summary("FAIL", "A refused private prompt was reported reaching the ordinary route.", unresolved)
     if any(status in {"BLOCKED", "FAIL"} for _, _, status in observations):
-        return summary("BLOCKED", "At least one observation or positive control is unavailable.", unresolved)
+        return record_summary("BLOCKED", "At least one observation or positive control is unavailable.", unresolved)
     if unresolved:
-        return summary("NOT RUN", "At least one required observation was not run.", unresolved)
-    return summary("MANUAL RECORD COMPLETE", "All required outcomes were recorded as passing; physical observations were not authenticated.")
+        return record_summary("NOT RUN", "At least one required observation was not run.", unresolved)
+    return record_summary("MANUAL RECORD COMPLETE", "All required outcomes were recorded as passing; physical observations were not authenticated.")
 
 
 def assess_bytes(raw):
@@ -117,7 +127,7 @@ def blank_template():
     schema = max(SCHEMAS)
     return {
         "schema": schema,
-        "builds": dict.fromkeys(sorted(BUILD_FIELDS), ""),
+        "builds": dict.fromkeys(sorted(STACK_FIELDS), ""),
         **{phase: dict.fromkeys(fields, "NOT RUN") for phase, fields in SCHEMAS[schema].items()},
     }
 

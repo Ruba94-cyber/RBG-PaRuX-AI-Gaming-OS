@@ -196,9 +196,11 @@ builds, an authorized pair and synthetic prompts only. Keep notes local and
 record only outcomes, exact build identifiers and any missing steps.
 
 For an owner-guided run, use this single command in an interactive Windows
-terminal with Python 3.11 or later. Supply the actual reviewed client executable,
-APK installed on the paired phone, and Core executable. Paths must be on a
-local fixed drive. The ZIP option is optional; it is opened only after separate
+terminal with Python 3.11 or later. Supply the real reviewed `PaRuX.exe`
+application apphost (not a portable outer launcher), APK installed on the paired
+phone, and `PaRuX.Server.exe` apphost. Both Windows apphosts must sit beside
+their canonical compiled `.dll`, `.deps.json` and `.runtimeconfig.json` files.
+Paths must be on a local fixed drive. The ZIP option is optional; it is opened only after separate
 confirmation that this exact export is authorized and synthetic-only. Omit
 that option if you cannot authorize/inspect the portable backup.
 
@@ -206,12 +208,15 @@ that option if you cannot authorize/inspect the portable backup.
 python tools/validation-runs/run-paired-incognito.py --windows-client $clientExe --android-apk $reviewedApk --core $coreExe --receipt $newLocalReceipt --inspect-synthetic-archive $newSyntheticZip
 ```
 
-The runner hashes the reviewed local artifacts before the observations, then
-rechecks those same three files before writing a new receipt. If a reviewed
-file cannot be re-confirmed, it creates no receipt. The terminal reports
-NOT RUN, or a redacted FAIL when the operator reported a privacy acceptance
-failure. Keep the three files available and unchanged during the trial;
-equal local hashes do not establish what either device installed or ran.
+The runner hashes the two reviewed Windows apphost stacks and the APK before
+the observations, then rechecks those same nine files before writing a v4
+receipt. If a reviewed file cannot be re-confirmed, it creates no receipt.
+The terminal reports NOT RUN, or a redacted FAIL when the operator reported
+a privacy acceptance failure. Keep the files available and unchanged during
+the trial. Equal local hashes do not establish what either device installed
+or ran, nor do they inventory any other dependencies. Legacy v1–3 receipts
+remain readable as historical summaries with apphost/APK digests only; they
+are not v4 stack evidence.
 Use the six initial synthetic markers only in the indicated turns. After both
 clients restart and the same pair is confirmed, use the two separate ordinary
 markers that are then shown, not the earlier ones. The archive inspection still
@@ -317,11 +322,17 @@ Schema example only, with synthetic build IDs and no observed results:
 
 ```json
 {
-  "schema": 3,
+  "schema": 4,
   "builds": {
     "windowsClientSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "androidApkSha256": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-    "coreSha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    "coreSha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+    "windowsClientAssemblySha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "windowsClientDepsSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "windowsClientRuntimeConfigSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "coreAssemblySha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "coreDepsSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "coreRuntimeConfigSha256": "3333333333333333333333333333333333333333333333333333333333333333"
   },
   "before": {"authorizedPair":"NOT RUN","syntheticOnly":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN"},
   "immediate": {"phonePrivateSend":"NOT RUN","windowsPrivateSend":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN","phonePrivateFollowUp":"NOT RUN","windowsPrivateFollowUp":"NOT RUN"},

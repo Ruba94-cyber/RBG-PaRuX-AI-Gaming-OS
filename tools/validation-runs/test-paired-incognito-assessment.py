@@ -56,6 +56,27 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual([], out["unconfirmed"])
         self.assertNotIn(receipt["builds"]["windowsClientSha256"], json.dumps(out))
 
+    def test_v4_binds_exact_stack_shape_and_distinguishes_legacy_apphost_evidence(self):
+        old = example()
+        self.assertEqual("LEGACY APPHOST AND APK DIGESTS ONLY",
+                         self.check(old, "MANUAL RECORD COMPLETE")["localArtifactEvidence"])
+        receipt = example()
+        receipt["schema"] = 4
+        self.check(receipt, "INVALID")
+        supplements = ("windowsClientAssemblySha256", "windowsClientDepsSha256", "windowsClientRuntimeConfigSha256",
+                       "coreAssemblySha256", "coreDepsSha256", "coreRuntimeConfigSha256")
+        receipt["builds"].update({field: "f" * 64 for field in supplements})
+        checked = self.check(receipt, "MANUAL RECORD COMPLETE")
+        self.assertEqual("V4 LOCAL STACK DIGESTS RECORDED", checked["localArtifactEvidence"])
+        self.assertNotIn("f" * 64, json.dumps(checked))
+        for field in supplements:
+            with self.subTest(field=field):
+                value = receipt["builds"].pop(field)
+                self.check(receipt, "INVALID")
+                receipt["builds"][field] = value
+        receipt["schema"] = 3
+        self.check(receipt, "INVALID")
+
     def test_every_observation_is_required_and_not_run_is_visible(self):
         for phase in ("before", "immediate", "afterRestart", "refusedRoute", "portableBackup"):
             for field in example()[phase]:
@@ -196,14 +217,17 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual("", template.stderr)
         self.assertNotIn("UNREQUESTED-STANDARD-INPUT", template.stdout)
         expected = example()
-        expected["builds"] = dict.fromkeys(expected["builds"], "")
+        expected["schema"] = 4
+        expected["builds"] = dict.fromkeys((*expected["builds"], "windowsClientAssemblySha256",
+            "windowsClientDepsSha256", "windowsClientRuntimeConfigSha256", "coreAssemblySha256",
+            "coreDepsSha256", "coreRuntimeConfigSha256"), "")
         for phase in ("before", "immediate", "afterRestart", "refusedRoute", "portableBackup"):
             expected[phase] = dict.fromkeys(expected[phase], "NOT RUN")
         self.assertEqual(expected, json.loads(template.stdout))
         self.assertEqual("INVALID", module.assess_bytes(template.stdout.encode())["status"])
 
         record = json.loads(template.stdout)
-        record["builds"] = example()["builds"]
+        record["builds"] = dict.fromkeys(expected["builds"], "a" * 64)
         report = self.check(record, "NOT RUN")
         self.assertEqual(26, len(report["unconfirmed"]))
         self.assertEqual("NOT CERTIFIED", report["nativeAcceptance"])

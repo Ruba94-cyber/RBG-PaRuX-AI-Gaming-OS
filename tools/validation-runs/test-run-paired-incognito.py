@@ -21,7 +21,7 @@ spec.loader.exec_module(runner)
 
 def record():
     receipt = runner.assessor.blank_template()
-    receipt["builds"] = {name: digit * 64 for name, digit in zip(receipt["builds"], "abc")}
+    receipt["builds"] = {name: digit * 64 for name, digit in zip(receipt["builds"], "abcdef123")}
     return receipt
 
 
@@ -188,18 +188,69 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(runner.InvalidLocalArgument):
                 runner.reviewed_digest(Path(root))
 
+    def test_review_owns_distinct_local_files_and_bounded_companions(self):
+        for kind in ("hardlink", "linked", "oversized"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                paths = {}
+                windows = Path(directory, "PaRuX.exe")
+                core = Path(directory, "PaRuX.Server.exe")
+                apk = Path(directory, "fixture.apk")
+                for path in (windows, core, apk):
+                    path.write_bytes(b"synthetic inert")
+                for role, host in (("windowsClient", windows), ("core", core)):
+                    for field, suffix in (("AssemblySha256", ".dll"), ("DepsSha256", ".deps.json"),
+                                          ("RuntimeConfigSha256", ".runtimeconfig.json")):
+                        path = host.with_suffix(suffix)
+                        path.write_bytes(b"synthetic companion")
+                        paths[role + field] = path
+
+                target = paths["windowsClientDepsSha256"]
+                if kind == "hardlink":
+                    target.unlink()
+                    try:
+                        runner.os.link(paths["coreDepsSha256"], target)
+                    except OSError:
+                        self.skipTest("Hard links not supported in this fixture volume")
+                if kind == "linked":
+                    target.unlink()
+                    try:
+                        target.symlink_to(paths["coreDepsSha256"])
+                    except OSError:
+                        self.skipTest("Symbolic links not supported in this fixture volume")
+                if kind == "oversized":
+                    with target.open("r+b") as output:
+                        output.truncate(16 * 1024**2 + 1)
+                with self.assertRaises((runner.InvalidLocalArgument, OSError)):
+                    runner.review_builds(runner.review_paths(str(windows), str(core), str(apk)))
+
     def test_owner_run_reconfirms_each_same_local_artifact_before_creating_a_receipt(self):
-        for changed in (None, "no-archive", "windows", "android", "core", "missing", "changed-with-failure"):
+        for changed in (None, "no-archive", "windows", "android", "core", "missing", "changed-with-failure",
+                        "windowsAssembly", "windowsDeps", "windowsRuntimeConfig",
+                        "coreAssembly", "coreDeps", "coreRuntimeConfig", "same-bytes-new-file",
+                        "missing-companion", "wrong-launcher"):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
                 paths = {
-                    "windows": Path(directory, "desktop.exe"),
+                    "windows": Path(directory, "desktop", "PaRuX.exe"),
+                    "windowsAssembly": Path(directory, "desktop", "PaRuX.dll"),
+                    "windowsDeps": Path(directory, "desktop", "PaRuX.deps.json"),
+                    "windowsRuntimeConfig": Path(directory, "desktop", "PaRuX.runtimeconfig.json"),
                     "android": Path(directory, "companion.apk"),
-                    "core": Path(directory, "core.exe"),
+                    "core": Path(directory, "core", "PaRuX.Server.exe"),
+                    "coreAssembly": Path(directory, "core", "PaRuX.Server.dll"),
+                    "coreDeps": Path(directory, "core", "PaRuX.Server.deps.json"),
+                    "coreRuntimeConfig": Path(directory, "core", "PaRuX.Server.runtimeconfig.json"),
                 }
                 for name, file in paths.items():
+                    file.parent.mkdir(exist_ok=True)
                     file.write_bytes(name.encode("ascii"))
                 initial = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
                 new_receipt = Path(directory, "receipt.json")
+                if changed == "missing-companion":
+                    paths["coreRuntimeConfig"].unlink()
+                client = paths["windows"]
+                if changed == "wrong-launcher":
+                    client = Path(directory, "PaRuX.exe")  # Corporate outer launcher, not the apphost.
+                    client.write_bytes(b"synthetic launcher")
                 local_path, real_os = runner.ordinary_local_path, runner.os
 
                 class SyntheticWindowsTerminal:
@@ -217,15 +268,24 @@ class WorkflowTests(unittest.TestCase):
                 observe = runner.run_observations
 
                 def observe_without_devices(receipt, markers, *_):
+                    self.assertNotIn(changed, ("missing-companion", "wrong-launcher"),
+                                     "Artifact admission must precede operator observations")
                     inspect = None if changed == "no-archive" else (
                         lambda _: runner.inspector.result((True, True), (False, False)))
                     answers = {"BOTH phone private markers absent from Windows": "f"} if changed == "changed-with-failure" else None
                     observe(receipt, markers, ask_all("yes", replacements=answers), lambda _: None, inspect)
                     if changed == "missing":
                         paths["android"].unlink()
+                    elif changed == "same-bytes-new-file":
+                        target = paths["coreAssembly"]
+                        replacement = target.with_suffix(".replacement")
+                        stamp = target.stat()
+                        replacement.write_bytes(target.read_bytes())
+                        real_os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                        replacement.replace(target)
                     elif changed in paths or changed == "changed-with-failure":
                         # Keep length and restored mtime; metadata alone cannot detect this.
-                        target = paths["windows" if changed == "changed-with-failure" else changed]
+                        target = paths["windowsAssembly" if changed == "changed-with-failure" else changed]
                         stamp = target.stat()
                         target.write_bytes(b"X" * stamp.st_size)
                         real_os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
@@ -237,7 +297,7 @@ class WorkflowTests(unittest.TestCase):
                         patch.object(runner.getpass, "getpass", return_value="yes"), \
                         patch.object(runner, "ordinary_local_path", side_effect=ordinary), \
                         patch.object(runner, "run_observations", side_effect=observe_without_devices):
-                    code = runner.main(["--windows-client", str(paths["windows"]), "--android-apk",
+                    code = runner.main(["--windows-client", str(client), "--android-apk",
                                         str(paths["android"]), "--core", str(paths["core"]),
                                         "--receipt", str(new_receipt)])
                 report = json.loads(output.getvalue())
@@ -245,10 +305,21 @@ class WorkflowTests(unittest.TestCase):
                 if changed in (None, "no-archive"):
                     self.assertEqual(code, 1 if changed == "no-archive" else 0)
                     self.assertEqual(report["status"], "NOT RUN" if changed == "no-archive" else "MANUAL RECORD COMPLETE")
-                    self.assertEqual(json.loads(new_receipt.read_bytes())["builds"], {
+                    receipt = json.loads(new_receipt.read_bytes())
+                    self.assertEqual(receipt["schema"], 4)
+                    self.assertEqual(receipt["builds"], {
                         "windowsClientSha256": initial["windows"], "androidApkSha256": initial["android"],
-                        "coreSha256": initial["core"],
+                        "coreSha256": initial["core"], "windowsClientAssemblySha256": initial["windowsAssembly"],
+                        "windowsClientDepsSha256": initial["windowsDeps"],
+                        "windowsClientRuntimeConfigSha256": initial["windowsRuntimeConfig"],
+                        "coreAssemblySha256": initial["coreAssembly"], "coreDepsSha256": initial["coreDeps"],
+                        "coreRuntimeConfigSha256": initial["coreRuntimeConfig"],
                     })
+                    self.assertEqual(report["localArtifactEvidence"], "V4 LOCAL STACK DIGESTS RECORDED")
+                elif changed in ("missing-companion", "wrong-launcher"):
+                    self.assertEqual(code, 2)
+                    self.assertEqual(report["status"], "INVALID")
+                    self.assertFalse(new_receipt.exists())
                 else:
                     self.assertEqual(code, 1)
                     self.assertEqual(report["status"], "FAIL" if changed == "changed-with-failure" else "NOT RUN")
@@ -257,7 +328,7 @@ class WorkflowTests(unittest.TestCase):
                     self.assertNotIn("phonePrivateAbsentOnWindows", output.getvalue())
                     if changed == "changed-with-failure":
                         self.assertEqual(report["reason"],
-                            "A privacy acceptance failure was reported; reviewed local builds were not re-confirmed. No receipt was written.")
+                            "A privacy acceptance failure was reported; reviewed local app stacks or APK were not re-confirmed. No receipt was written.")
 
     def test_no_terminal_exits_before_artifact_or_archive_io(self):
         out = io.StringIO()
