@@ -33,6 +33,7 @@ namespace PaRuX.Views
         private readonly Button _button = new Button();
         private readonly Button _refresh = new Button();
         private readonly Button _verifyMusicCheckpoint = new Button { Visibility = Visibility.Collapsed };
+        private readonly Button _speechFileChecks = new Button { Visibility = Visibility.Collapsed };
         private readonly Button _locateDepthPack = new Button { Visibility = Visibility.Collapsed };
         private readonly TextBlock _discoveryFeedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
         private CancellationTokenSource? _pollCts;
@@ -45,6 +46,7 @@ namespace PaRuX.Views
         private bool _setupOutcomeUnconfirmed;
         private long _presentationVersion;
         private MediaSetupStatus? _status;
+        private MediaSetupStatus? _renderedSpeechPackages;
 
         public bool IsReady => _status?.Ready == true;
         public event Action<MediaSetupStatus?>? StatusChanged;
@@ -77,6 +79,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_button, id + "_Button");
             AutomationProperties.SetAutomationId(_refresh, id + "_RefreshCatalogue");
             AutomationProperties.SetAutomationId(_verifyMusicCheckpoint, id + "_VerifyMusicCheckpoint");
+            AutomationProperties.SetAutomationId(_speechFileChecks, id + "_OpenSpeechFileChecks");
             AutomationProperties.SetAutomationId(_locateDepthPack,
                 id + (type == "cutout" ? "_LocateLocalCutoutModel" : "_LocateDepthPack"));
             AutomationProperties.SetAutomationId(_discoveryFeedback, id + "_DiscoveryFeedback");
@@ -98,6 +101,7 @@ namespace PaRuX.Views
                 _locateDepthPack.Click += async (_, _) => await LocateDepthPackAsync();
             }
             _button.Click += async (_, _) => await ButtonClickedAsync();
+            _speechFileChecks.Click += (_, _) => OpenSpeechFileChecks();
             _verifyMusicCheckpoint.Content = T("Verify local music checkpoint", "Verifica checkpoint musica locale");
             _verifyMusicCheckpoint.Click += async (_, _) => await ButtonClickedAsync(verifyMusicCheckpoint: true);
             Children.Add(_headline);
@@ -108,6 +112,7 @@ namespace PaRuX.Views
             Children.Add(_refresh);
             Children.Add(_locateDepthPack);
             Children.Add(_verifyMusicCheckpoint);
+            Children.Add(_speechFileChecks);
             Children.Add(_discoveryFeedback);
         }
 
@@ -129,6 +134,7 @@ namespace PaRuX.Views
             // A folder picker or transport can finish long after the next visit starts.
             _pollCts = _discoveryCts = _locateDepthPackCts = null;
             _status = null;
+            ClearSpeechFileChecks();
             pending?.Retire();
             _setupOutcomeUnconfirmed = false;
             poll?.Cancel();
@@ -168,6 +174,7 @@ namespace PaRuX.Views
         {
             if (!CanApplyPoll(ct, version)) return;
             _status = null;
+            ClearSpeechFileChecks();
             _checkpointApproval?.Retire();
             Visibility = Visibility.Visible;
             _headline.Text = T("Media setup status is unavailable", "Stato della configurazione multimediale non disponibile");
@@ -205,7 +212,8 @@ namespace PaRuX.Views
                 _discoveryFeedback.Text = T("The setup offer changed. Review the current offer before continuing.",
                     "La proposta di configurazione è cambiata. Controlla la proposta attuale prima di continuare.");
             }
-            MediaSetupCardModel card = MediaSetupPresenter.Present(status, _label, PaRuX.Services.UiText.IsItalian);
+            var speechFiles = MediaSetupPresenter.PresentSpeechFileChecks(_type, status, UiText.IsItalian);
+            MediaSetupCardModel card = speechFiles ?? MediaSetupPresenter.Present(status, _label, PaRuX.Services.UiText.IsItalian);
             Visibility = card.Visible ? Visibility.Visible : Visibility.Collapsed;
             _headline.Text = card.Headline;
             _detail.Text = card.Detail;
@@ -224,8 +232,17 @@ namespace PaRuX.Views
                     : T("Set up with this checkpoint", "Configura con questo checkpoint")
                 : card.ButtonLabel;
             bool canAct = _checkpointApproval is null && _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup;
-            _button.Visibility = Visibility.Visible;
-            _button.IsEnabled = card.ButtonEnabled && canAct && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
+            _button.Visibility = speechFiles is null ? Visibility.Visible : Visibility.Collapsed;
+            _button.IsEnabled = speechFiles is null && card.ButtonEnabled && canAct
+                && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
+            ClearSpeechFileChecks();
+            if (speechFiles is not null)
+            {
+                _renderedSpeechPackages = status;
+                _speechFileChecks.Content = speechFiles.ButtonLabel;
+                _speechFileChecks.Visibility = Visibility.Visible;
+                _speechFileChecks.IsEnabled = canAct;
+            }
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
             _refresh.IsEnabled = canRefresh && canAct;
@@ -246,6 +263,31 @@ namespace PaRuX.Views
             _progress.IsIndeterminate = card.Indeterminate;
             if (!card.Indeterminate) _progress.Value = card.Progress;
             StatusChanged?.Invoke(status);
+        }
+
+        private void ClearSpeechFileChecks()
+        {
+            _renderedSpeechPackages = null;
+            _speechFileChecks.Visibility = Visibility.Collapsed;
+            _speechFileChecks.IsEnabled = false;
+        }
+
+        private void OpenSpeechFileChecks()
+        {
+            if (_renderedSpeechPackages is not { } exact || !ReferenceEquals(exact, _status)
+                || _pollCts is not { IsCancellationRequested: false } || !IsLoaded || XamlRoot is null
+                || !_speechFileChecks.IsLoaded || !_speechFileChecks.IsEnabled
+                || _speechFileChecks.Visibility != Visibility.Visible || ChangingSetup || _setupOutcomeUnconfirmed
+                || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null
+                || MediaSetupPresenter.PresentSpeechFileChecks(_type, exact) is null)
+                return;
+            int visited = 0;
+            for (DependencyObject? node = this; node is not null; node = VisualTreeHelper.GetParent(node))
+                if (++visited > 64 || node is UIElement { Visibility: not Visibility.Visible }) return;
+
+            // Focus only the existing Settings section. Its explicit Verify
+            // action owns file selection and checking, not the setup card.
+            App.MainWin?.ShowSpeechAudioSettings(ModelDiscoverPolicy.SpeechDestination.TranscriptionFiles);
         }
 
         private async Task RefreshCatalogueAsync()

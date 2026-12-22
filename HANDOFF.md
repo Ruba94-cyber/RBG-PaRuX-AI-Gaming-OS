@@ -1,3 +1,9 @@
+## 2026-12-22 — Leave a passive route from completed Speech packages to existing local file checks
+
+Actual linked presenter/Core typed guided receipts passed 63/63 versus 61/63 exact prior, plus 9/9 exact extracted navigation callbacks. Other Ready lanes stay hidden; wrong, replaced, cancelled or retired receipts cannot navigate. Native WinUI, actual speech/runtime, local model verification and full suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 1d9453c5.
+
 ## 2026-12-22 — Retire an obsolete D-pad axis only after exact opposing-button calibration
 
 Actual linked raw sample, mapper, JSON store and extracted existing panel callbacks passed 86/86 versus 80/86 exact prior. The old exact synthetic Up case also emitted Down. Other plane, duplicate/skip/mixed/reset and unrelated stick hat were covered; three sources parsed. No physical controller, WinUI, Playnite, TV, native Windows or full suite was run.

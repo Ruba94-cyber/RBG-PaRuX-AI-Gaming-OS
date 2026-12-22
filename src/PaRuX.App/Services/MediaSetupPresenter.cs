@@ -265,6 +265,25 @@ namespace PaRuX.Services
             _ => italian ? "Aggiornamento del catalogo non confermato." : "Catalogue refresh was not confirmed."
         };
 
+        internal static MediaSetupCardModel? PresentSpeechFileChecks(string type, MediaSetupStatus? status, bool italian = false)
+        {
+            // The one guided Speech step attests only installed packages.
+            // Its "Ready" bit cannot attest a voice or transcription model.
+            if (type != "speech"
+                || status is not { Ready: true, InventoryReady: true, State: "completed", Error: null,
+                    CurrentStepId: null, CheckpointOffer: null, CheckpointOfferName: null,
+                    CheckpointOfferSource: null, CheckpointReview: null,
+                    Steps: [{ Id: "speech-engine", State: "done", SizeBytes: 0 }] })
+                return null;
+
+            return new MediaSetupCardModel(true,
+                italian ? "Pacchetti per la voce installati" : "Speech packages installed",
+                italian
+                    ? "La configurazione non ha verificato i modelli locali di voce e trascrizione. Apri le impostazioni per controllare i file Parakeet esistenti. Il collegamento non scarica modelli né avvia la generazione."
+                    : "Setup did not verify local voice or transcription models. Open Settings to check existing Parakeet files. This link does not download models or start generation.",
+                italian ? "Apri i controlli dei file locali" : "Open local speech file checks", true, false, 0, false);
+        }
+
         public static MediaSetupCardModel Present(MediaSetupStatus status, string label = "image generation", bool italian = false)
         {
             if (status == null) throw new ArgumentNullException(nameof(status));
