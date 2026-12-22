@@ -28,8 +28,9 @@ interface PaRuXApi {
     @POST("api/v1/ai/profile") suspend fun setAiProfile(@Body request: AiProfileRequest): AiProfileStatus
 
     @GET("api/v1/conversations") suspend fun listConversations(): RetainedConversationSummaries
-    @GET("api/v1/conversations/{id}") suspend fun getConversation(@Path("id") id: String): ConversationDocument
-    @PUT("api/v1/conversations/{id}") suspend fun saveConversation(@Path("id") id: String, @Body request: ConversationUpsertRequest): ConversationDocument
+    @GET("api/v1/conversations/{id}") suspend fun getConversation(@Path("id") id: String): retrofit2.Response<ConversationDocument>
+    @PUT("api/v1/conversations/{id}") suspend fun saveConversation(@Path("id") id: String, @Body request: okhttp3.RequestBody): retrofit2.Response<ConversationDocument>
+    @PUT("api/v1/conversations/{id}") suspend fun appendRetainedText(@Path("id") id: String, @Body request: okhttp3.RequestBody): retrofit2.Response<RetainedTextAppendReceipt>
     @PUT("api/v1/conversations/{id}/title") suspend fun renameConversation(@Path("id") id: String, @Body request: ConversationRenameRequest)
     @DELETE("api/v1/conversations/{id}") suspend fun deleteConversation(@Path("id") id: String)
 

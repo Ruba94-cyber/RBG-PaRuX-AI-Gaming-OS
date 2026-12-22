@@ -1226,14 +1226,8 @@ app.MapGet("/api/v1/media/prewarm", (MediaPrewarmService prewarm) => Results.Ok(
 
 app.MapGet("/api/v1/conversations",(ConversationStore store) => Results.Ok(store.List()));
 
-app.MapGet("/api/v1/conversations/{id}", (string id, ConversationStore store) =>
-    store.Get(id) is { } doc ? Results.Ok(doc) : Results.NotFound(new { error = "Conversation not found" }));
-
-app.MapPut("/api/v1/conversations/{id}", (string id, ConversationUpsertRequest request, ConversationStore store) =>
-{
-    try { return Results.Ok(store.Save(id, request)); }
-    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
-});
+app.MapGet("/api/v1/conversations/{id}", RetainedConversationWriteEndpoint.Read);
+app.MapPut("/api/v1/conversations/{id}", RetainedConversationWriteEndpoint.Write);
 
 app.MapPut("/api/v1/conversations/{id}/title", (string id, ConversationRenameRequest request, ConversationStore store) =>
 {

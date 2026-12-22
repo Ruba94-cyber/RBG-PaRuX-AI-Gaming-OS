@@ -1,3 +1,9 @@
+## 2026-12-22 — Preserve shared conversation data when appending phone text
+
+18/18 focused Core controls passed: five real ASP.NET TestServer/SQLite HTTP scenarios and 13 store regressions. 29/29 focused Kotlin controls passed with real DTO serialization and eight linked application callbacks. Checked old Core refusing the append body, exact successor receipts, two consecutive appends, a stale Desktop revision, one winner across concurrent requests, and private or wrong-ID refusal. No real paired Android, Windows or live tunnel run; normal media and regeneration writes are not part of this acceptance.
+
+Integration parent 16516a6e.
+
 ## 2026-12-22 — Do not count uncertain Playnite observations toward return
 
 Source-linked Playnite watcher and tracker: 147/147 focused controls passed versus 144/147 on exact prior source, including a plausible successor that disappears, one that resolves to the current session, and a fresh complete exit window with no early restore. Playnite, real game processes, Windows, TV and controller remain NOT RUN.

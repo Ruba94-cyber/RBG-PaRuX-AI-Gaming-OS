@@ -696,6 +696,7 @@
     <string name="chatvm_stream_interrupted">La connessione si è interrotta prima della conferma della risposta. Il testo parziale resta solo qui. Controlla la connessione prima di inviare di nuovo.</string>
     <string name="chatvm_history_unconfirmed">Non è stato possibile verificare questa conversazione salvata. Non è stata aperta.</string>
     <string name="chatvm_rename_unconfirmed">Impossibile confermare la rinomina sul PC. Aggiorna la cronologia condivisa prima di riprovare. Una versione precedente di Core potrebbe richiedere un aggiornamento.</string>
+    <string name="chatvm_history_update_held_locally">Questa risposta non è stata salvata nella chat condivisa sul PC. Per conservarla, copiala prima di uscire dalla chat.</string>
     <string name="chatvm_history_save_unconfirmed">Impossibile confermare il salvataggio della conversazione sul PC. Per ora resta visibile qui.</string>
     <string name="chat_media_history_unconfirmed">Il lavoro è stato accettato. Il salvataggio in questa chat non è confermato. Lo trovi in Lavori.</string>
     <string name="chat_media_history_retry">Riprova stato del media salvato</string>

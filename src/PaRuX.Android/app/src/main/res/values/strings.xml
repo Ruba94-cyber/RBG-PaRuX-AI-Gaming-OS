@@ -701,6 +701,7 @@
     <string name="chatvm_stream_interrupted">The connection ended before PaRuX confirmed the reply. Any partial text stays here only. Check the connection before sending again.</string>
     <string name="chatvm_history_unconfirmed">This saved conversation could not be verified and was not opened.</string>
     <string name="chatvm_rename_unconfirmed">Could not confirm the rename on the PC. Refresh shared history before retrying. An older Core may require an update.</string>
+    <string name="chatvm_history_update_held_locally">This reply was not saved to the shared chat on the PC. Copy it before leaving this chat to keep it.</string>
     <string name="chatvm_history_save_unconfirmed">Could not confirm this conversation was saved on the PC. It remains visible here for now.</string>
     <string name="chat_media_history_unconfirmed">The job was accepted. Saving it in this chat was not confirmed. Find it in Jobs.</string>
     <string name="chat_media_history_retry">Retry saved media status</string>

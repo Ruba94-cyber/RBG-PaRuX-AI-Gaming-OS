@@ -36,8 +36,39 @@ data class UiConversation(
     val title: String = "New chat",
     val createdUtc: String = Instant.now().toString(),
     val updatedUtc: String = Instant.now().toString(),
-    val messages: List<UiMessage> = emptyList()
+    val messages: List<UiMessage> = emptyList(),
+    val historyCreation: ChatHistoryCreation = ChatHistoryCreation(id, true)
 )
+
+/** The legacy whole-document PUT is safe only once, for a phone-created ID
+ * that has not been used to request an independently created media anchor. */
+class ChatHistoryCreation internal constructor(
+    private val id: String,
+    private var fresh: Boolean,
+) {
+    private var reviewed: RetainedHistoryRevision? = null
+
+    internal fun remember(revision: RetainedHistoryRevision) {
+        if (revision.id == id) { fresh = false; reviewed = revision }
+    }
+
+    /** Consume the exact predecessor before dispatch. A refusal or a lost
+     * acknowledgement cannot turn into a claim on a newer shared document. */
+    internal fun reserveAppend(expectedId: String, client: Any, visit: Any,
+        prefix: List<UiMessage>): RetainedHistoryRevision? {
+        val known = reviewed ?: return null
+        if (!known.matches(expectedId, client, visit, prefix)) return null
+        reviewed = null
+        return known
+    }
+    internal fun reserve(expectedId: String): Boolean {
+        if (!fresh || expectedId != id) return false
+        fresh = false // A lost acknowledgement must not make an issued PUT new again.
+        return true
+    }
+
+    internal fun retire() { fresh = false }
+}
 
 fun UiConversation.toDoc(): ConversationDoc = ConversationDoc(
     id = id,
@@ -66,6 +97,7 @@ fun UiConversation.toDoc(): ConversationDoc = ConversationDoc(
 
 fun ConversationDoc.toUi(): UiConversation = UiConversation(
     id = id,
+    historyCreation = ChatHistoryCreation(id, false),
     title = title,
     createdUtc = createdUtc,
     updatedUtc = updatedUtc,

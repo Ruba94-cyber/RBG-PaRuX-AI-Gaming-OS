@@ -111,6 +111,18 @@ data class ConversationUpsertRequest(
 )
 
 @Serializable
+internal data class RetainedTextAppendRequest(
+    val mode: String,
+    val observedId: String,
+    val expectedDocumentSha256: String,
+    val userText: String,
+    val assistantText: String
+)
+
+@Serializable
+data class RetainedTextAppendReceipt(val mode: String, val id: String, val documentSha256: String)
+
+@Serializable
 data class ConversationRenameRequest(val title: String)
 
 @Serializable

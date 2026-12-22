@@ -269,9 +269,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val receipt = historyPersistence.afterPendingWrites {
                     if (!ownsSubmission()) return@afterPendingWrites null
+                    val conversation = _state.value.current
+                    val createsAnchor = conversation.messages.none { !it.sessionOnly }
+                    if (createsAnchor) conversation.historyCreation.retire()
                     client.api.createJob(request.copy(
                         conversationId = expectedConversation,
-                        createMediaConversationAnchor = _state.value.current.messages.none { !it.sessionOnly },
+                        createMediaConversationAnchor = createsAnchor,
                     ))
                 } ?: return@launch
                 if (!ownsSubmission()) return@launch
@@ -668,10 +671,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         fun canApply() = ownsOpen() && _state.value.current === previous
         historyOpenJob = viewModelScope.launch {
             try {
-                val doc = historyPersistence.afterPendingWrites {
+                val response = historyPersistence.afterPendingWrites {
                     if (canApply()) client.api.getConversation(id) else null
                 } ?: return@launch
                 if (!canApply()) return@launch
+                if (!response.isSuccessful) throw HttpException(response)
+                val doc = response.body() ?: throw IllegalStateException("Missing history document")
                 val parsed = RetainedChatDocument.read(PaRuXHttpClient.json, id, doc)
                 if (parsed == null) {
                     if (canApply()) _state.value = _state.value.copy(errorMessage =
@@ -680,6 +685,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 if (canApply()) {
                     val opened = parsed.toUi()
+                    val route = readOrdinaryRoute()
+                    if (route?.client === client) ordinaryPairedVisit.capture(route)?.let { original ->
+                        RetainedHistoryRevision.observed(response, opened, client, original)
+                            ?.let(opened.historyCreation::remember)
+                    }
+                    if (!canApply()) return@launch
                     retireMediaReview()
                     _state.value = _state.value.withoutMediaReview().copy(current = opened, attachmentComposerVisit = Any())
                     restoreMediaHistory(id, client) {
@@ -1275,7 +1286,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         _state.value = after
                         confirmedAnswer = answer.takeIf { it.isNotBlank() }
                         if (!incognito && ordinaryVisit != null)
-                            persistConfirmedTextTurn(client, conversation.id, ordinaryVisit)
+                            persistConfirmedTextTurn(client, conversation.id, ordinaryVisit,
+                                previous, userMessage.id, assistantMessage.id, regeneration == null)
                     }
                     ChatStreamEvent.Interrupted, ChatStreamEvent.StreamFailed -> {
                         val message = container.appContext.getString(
@@ -1356,6 +1368,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         client: PaRuXHttpClient.AuthenticatedClient,
         conversationId: String,
         visit: ChatOrdinaryPairingVisit.Visit,
+        previous: UiConversation,
+        userMessageId: String,
+        assistantMessageId: String,
+        ordinaryFollowUp: Boolean,
     ) {
         fun ownsOriginalRoute(): Boolean {
             val route = readOrdinaryRoute()
@@ -1364,29 +1380,79 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val current = _state.value
         if (!ownsOriginalRoute() || current.current.id != conversationId || current.incognito) return
         val conversation = current.current
-        if (conversation.messages.isEmpty()) return
+        if (conversation.messages.isEmpty() || previous.historyCreation !== conversation.historyCreation) return
         val title = if (conversation.title == "New chat") deriveTitle(conversation) else conversation.title
         val toSave = conversation.copy(title = title)
+        fun ownsVisibleOrdinaryConversation(): Boolean {
+            val state = _state.value
+            return ownsOriginalRoute() && !state.incognito && state.current.id == conversationId &&
+                state.current.historyCreation === toSave.historyCreation
+        }
+        fun showNotSaved(message: Int) {
+            val state = _state.value
+            if (ownsVisibleOrdinaryConversation() && state.current.updatedUtc == toSave.updatedUtc)
+                _state.value = state.copy(errorMessage = container.appContext.getString(message))
+        }
         viewModelScope.launch {
+            var heldLocally = false
             historyPersistence.persist(
-                isOriginalClient = ::ownsOriginalRoute,
+                isOriginalClient = ::ownsVisibleOrdinaryConversation,
                 canRefresh = { !_state.value.incognito },
                 save = {
-                    val documentJson = PaRuXHttpClient.json.encodeToString(
-                        com.parux.android.core.network.ConversationDoc.serializer(), toSave.toDoc())
-                    check(ownsOriginalRoute())
-                    client.api.saveConversation(toSave.id,
-                        ConversationUpsertRequest(title, toSave.createdUtc, toSave.updatedUtc, documentJson))
-                },
-                refresh = { refreshConversationList() },
-                unconfirmed = {
-                    val state = _state.value
-                    if (ordinaryPairedVisit.admits(visit, readOrdinaryRoute()) && !state.incognito &&
-                        state.current.id == conversationId && state.current.updatedUtc == toSave.updatedUtc) {
-                        _state.value = state.copy(errorMessage =
-                            container.appContext.getString(R.string.chatvm_history_save_unconfirmed))
+                    check(ownsVisibleOrdinaryConversation())
+                    if (toSave.historyCreation.reserve(toSave.id)) {
+                        val documentJson = PaRuXHttpClient.json.encodeToString(
+                            com.parux.android.core.network.ConversationDoc.serializer(), toSave.toDoc())
+                        val request = ConversationUpsertRequest(title, toSave.createdUtc, toSave.updatedUtc, documentJson)
+                        val response = client.api.saveConversation(toSave.id, retainedHistoryCreateBody(PaRuXHttpClient.json, request))
+                        val acknowledged = response.body()
+                        if (!response.isSuccessful || acknowledged?.id != toSave.id ||
+                            acknowledged.documentJson != documentJson) throw IllegalStateException("Unconfirmed history creation")
+                        if (ownsVisibleOrdinaryConversation()) {
+                            RetainedHistoryRevision.observed(response, toSave, client, visit)
+                                ?.let(toSave.historyCreation::remember)
+                        }
+                        return@persist
                     }
+
+                    val prefix = previous.messages.filter { !it.sessionOnly && !it.isStreaming }
+                    val complete = toSave.messages.filter { !it.sessionOnly && !it.isStreaming }
+                    val user = complete.getOrNull(prefix.size)
+                    val assistant = complete.getOrNull(prefix.size + 1)
+                    if (!ordinaryFollowUp || complete.size != prefix.size + 2 ||
+                        prefix.indices.any { prefix[it] !== complete[it] } ||
+                        user == null || user.id != userMessageId || user.role != "user" ||
+                        assistant == null || assistant.id != assistantMessageId || assistant.role != "assistant" ||
+                        user.imageAttachment != null || user.isError || assistant.isError) {
+                        heldLocally = true
+                        return@persist
+                    }
+                    val basis = toSave.historyCreation.reserveAppend(toSave.id, client, visit, prefix)
+                    val body = basis?.body(PaRuXHttpClient.json, user.content, assistant.content)
+                    if (basis == null || body == null) {
+                        heldLocally = true
+                        return@persist
+                    }
+                    val response = client.api.appendRetainedText(toSave.id, body)
+                    if (!response.isSuccessful) {
+                        response.errorBody()?.close()
+                        when (response.code()) {
+                            400, 403, 404, 405, 409 -> {
+                                heldLocally = true
+                                return@persist
+                            }
+                            else -> throw IllegalStateException("Unconfirmed history append")
+                        }
+                    }
+                    val received = response.body()?.takeIf { response.isSuccessful }?.let { basis.accept(it, complete) }
+                        ?: throw IllegalStateException("Unconfirmed history append")
+                    if (ownsVisibleOrdinaryConversation()) toSave.historyCreation.remember(received)
                 },
+                refresh = {
+                    if (heldLocally) showNotSaved(R.string.chatvm_history_update_held_locally)
+                    else refreshConversationList()
+                },
+                unconfirmed = { showNotSaved(R.string.chatvm_history_save_unconfirmed) },
             )
         }
     }
