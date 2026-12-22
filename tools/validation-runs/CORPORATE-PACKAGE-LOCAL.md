@@ -104,16 +104,18 @@ free-memory threshold and below-normal priority.
 pwsh -NoProfile -File tools/validation-runs/run-server-tests-throttled.ps1 -Configuration Release -CorporateNamedSynthetic
 ```
 
-This opt-in lane runs only four exact synthetic tests, serially, at no more than two CPU cores and
-one test thread. The build uses `--no-restore` and will fail if the required dependencies are not
+This opt-in lane selects six exact synthetic cases: four required cases and two whose
+local fixture support is checked separately. It runs available cases serially at no more
+than two CPU cores and one test thread. The build uses `--no-restore` and will fail if the required dependencies are not
 already restored. It does not open the installed application, use any real named account, access
 actual Corporate documents, start a model, download assets, request elevation, change policy,
 or modify production storage. The test data is a temporary package-shaped fixture.
 
-The tests cover actual Windows DPAPI and owner-only ACL refusal, the shipped named Operator
-confirmation/held-file observer through the in-process server route, and refusal of synthetic
-NTFS Offline-flagged files and symbolic links in both the leaf and its ancestor. The last two
-cases require the existing filesystem/policy to permit those disposable fixtures. If a probe
+The four required tests cover Windows DPAPI and protected owner-only storage,
+the reviewed account lifecycle across a Core restart, the named Operator's held
+MiniLM check and revocation, and the configured offline Chat starter check.
+The other two cases test refusal of synthetic NTFS Offline-flagged files and links
+in the leaf or ancestor; these require existing filesystem and policy support. If a probe
 doesn't confirm support, that exact case is **BLOCKED** and other available cases still run;
 no UAC/Developer Mode/MDM change is offered and no skip earns a pass. The Offline attribute
 fixture is not a real cloud provider or an actual recall.

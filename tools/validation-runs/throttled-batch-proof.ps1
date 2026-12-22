@@ -38,17 +38,46 @@ function Get-PaRuXThrottledBatches {
 function Read-PaRuXThrottledReport {
     param([Parameter(Mandatory)][string]$Path, [ValidateRange(1, 150000)][int]$Expected,
         [Parameter(Mandatory)][string[]]$RequiredMethods)
+    if ($RequiredMethods.Count -ne $Expected) { return $null }
+    $stream = $null; $algorithm = $null; $hashed = $null; $reader = $null
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        # Reject redirected and storage-provider deferred reports before opening.
+        if ($item.PSIsContainer -or ([int]$item.Attributes -band 0x00441400) -ne 0 -or
             $item.Length -lt 1 -or $item.Length -gt 128MB) { return $null }
-        $before = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-        if ($RequiredMethods.Count -ne $Expected) { return $null }
-        $proof = Read-PaRuXTrxEvidence -Path $Path -RequiredMethods $RequiredMethods
-        $after = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-        if ($before -cne $after -or $proof.status -ne 'PASS' -or $proof.total -lt $Expected) { return $null }
-        [pscustomobject]@{ Digest = $after; Total = $proof.total; Passed = $proof.passed; Skipped = $proof.notExecuted }
+        $stream = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $length = $stream.Length
+        if ($length -ne $item.Length -or $length -gt 128MB) { return $null }
+
+        # Parse and hash through the same stream. A digest from a separate
+        # pathname lookup doesn't tell us which bytes supplied the XML rows.
+        # Avoid allocating a separate copy of a potentially large report.
+        $algorithm = [Security.Cryptography.SHA256]::Create()
+        $hashed = [Security.Cryptography.CryptoStream]::new(
+            $stream, $algorithm, [Security.Cryptography.CryptoStreamMode]::Read, $true)
+        $settings = [Xml.XmlReaderSettings]::new()
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+        $settings.MaxCharactersInDocument = $length
+        $reader = [Xml.XmlReader]::Create($hashed, $settings)
+        $doc = [Xml.XmlDocument]::new()
+        $doc.XmlResolver = $null
+        $doc.Load($reader)
+        $reader.Dispose()
+        $reader = $null
+        if ($hashed.ReadByte() -ne -1 -or $stream.Position -ne $length -or $stream.Length -ne $length) { return $null }
+        $digest = [BitConverter]::ToString($algorithm.Hash).Replace('-', '')
+
+        $proof = Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredMethods $RequiredMethods
+        if ($proof.status -ne 'PASS' -or $proof.total -lt $Expected) { return $null }
+        [pscustomobject]@{ Digest = $digest; Total = $proof.total; Passed = $proof.passed; Skipped = $proof.notExecuted }
     } catch { return $null }
+    finally {
+        if ($null -ne $reader) { $reader.Dispose() }
+        if ($null -ne $hashed) { $hashed.Dispose() }
+        if ($null -ne $algorithm) { $algorithm.Dispose() }
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
 }
 
 function Test-PaRuXThrottledCheckpoint {

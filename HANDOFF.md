@@ -1,3 +1,9 @@
+## 2026-12-22 — Derive test counts and digest from one held TRX
+
+39/39 focused portable PowerShell checks passed versus 37/39 on exact prior; 12/12 Corporate case selection/bounds/no-skip assertions and the inherited standalone TRX parser also passed. Documentation now states four required Corporate cases and two separately environment-conditional cases. No native Windows test execution, actual worker, signed artifact, or Corporate acceptance was attempted.
+
+Integration parent 1dac4b55.
+
 ## 2026-12-22 — Do not present filtered MCP output as a precise completion count
 
 411/411 source-linked focused and regression controls passed versus 409/411 on exact prior behavior. The two previous failures were a filtered single response and a filtered final round after one successfully interpreted synthetic tool call. Normal stop/length and native tool receipts retain exact independently observed usage. No live provider, billing, Windows or UI evidence.

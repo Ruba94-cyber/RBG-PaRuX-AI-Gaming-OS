@@ -44,6 +44,48 @@ try {
     Set-Content -LiteralPath $report -Encoding utf8 -Value $data
     $proof = Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
     Check ($null -ne $proof -and $proof.Passed -eq 1 -and $proof.Skipped -eq 1) 'passing TRX exposes skips separately'
+    $expectedDigest = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
+    $held = & {
+        # There is no separate pathname hash available in this read. The
+        # actual fixture bytes still supply the digest and parsed rows.
+        function Get-FileHash { throw 'Independent evidence hash is not available.' }
+        Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
+    }
+    Check ($null -ne $held -and $held.Digest -ceq $expectedDigest -and $held.Total -eq 2 -and
+        $held.Passed -eq 1 -and $held.Skipped -eq 1) 'one held XML snapshot supplies the digest and exact counts'
+    [IO.File]::WriteAllText($report, $data + [Environment]::NewLine,
+        [Text.UnicodeEncoding]::new($false, $true, $true))
+    $unicode = Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
+    Check ($null -ne $unicode -and $unicode.Digest -ceq (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash -and
+        $unicode.Passed -eq 1 -and $unicode.Skipped -eq 1) 'the digest includes the original binary encoding and BOM'
+    Set-Content -LiteralPath $report -Encoding utf8 -Value $data
+
+    $refused = & {
+        function Get-Item {
+            [CmdletBinding()]
+            param([string]$LiteralPath, [switch]$Force)
+            $item = Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+            [pscustomobject]@{ FullName = $item.FullName; PSIsContainer = $false
+                Attributes = ([int]$item.Attributes -bor [int][IO.FileAttributes]::Offline); Length = $item.Length }
+        }
+        Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
+    }
+    Check ($null -eq $refused) 'metadata marked offline is not taken as an ordinary report'
+    $refused = & {
+        function Get-Item {
+            [CmdletBinding()]
+            param([string]$LiteralPath, [switch]$Force)
+            $item = Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+            [pscustomobject]@{ FullName = $item.FullName; PSIsContainer = $false
+                Attributes = $item.Attributes; Length = (128MB + 1) }
+        }
+        Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods
+    }
+    Check ($null -eq $refused) 'oversized diagnostic report is not admitted'
+
+    Set-Content -LiteralPath $report -Encoding utf8 -Value ($data.Replace('aborted="0"', 'aborted="1"'))
+    Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods)) 'a canceled result cannot earn a receipt'
+    Set-Content -LiteralPath $report -Encoding utf8 -Value $data
     Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected 3 -RequiredMethods ($batch.Methods + "Extra.Case"))) 'incomplete result refused'
     Set-Content -LiteralPath $report -Encoding utf8 -Value ($data.Replace('name="Case2"', 'name="AnotherCase"'))
     Check ($null -eq (Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods)) 'counts do not hide a substituted method'

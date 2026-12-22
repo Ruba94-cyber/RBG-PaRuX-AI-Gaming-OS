@@ -326,7 +326,7 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
   A forcibly terminated run may leave child processes; check before retrying. Other heavy suites still
   require manual serialization. The runner caps inherited CPU affinity, build and xUnit
   workers, checks free RAM before building and each batch, and only reuses progress markers from the same
-  full commit and a clean checkout, with a passing TRX and matching digest. Only nonempty batches
+  full commit and a clean checkout, with a passing TRX and matching digest. The result rows and digest must come from the same bounded opened report; deferred, missing, oversized or interrupted evidence cannot advance progress. Only nonempty batches
   from the compiled discovery snapshot are executed; its exact method inventory must match result definitions, with skips reported separately. A zero exit without evidence cannot advance progress.
   The integrated `verify-main-local.ps1 -FullSuite` delegates the full server diagnostic to this
   runner in an isolated Release/x64 child. Its preparation and post-child stages use the same slot;
