@@ -1,6 +1,10 @@
 using System.Text;
 using DocumentFormat.OpenXml.Packaging;
 using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 using PaRuX.Server.Knowledge;
 using Xunit;
 
@@ -207,6 +211,187 @@ public sealed class WordStoredBlockControlsTests : IDisposable
         Assert.Empty(Search("suppressedrow"));
         Assert.Equal(exactBytes, File.ReadAllBytes(path));
         Assert.Equal(0, (await index.IndexFolderAsync("fixture", source)).Indexed);
+    }
+
+    [Fact]
+    public async Task Exact_workspace_projection_pin_retires_when_same_source_bytes_rematerialize_passages()
+    {
+        const string leaf = "article.docx", sourceId = "fixture";
+        string source = Directory.CreateDirectory(Path.Combine(_fixture.FullName, "scoped-source")).FullName;
+        string original = Write(Paragraph("Article", 0) + Table(
+            Row(Cell("ordinarybefore") + Control(Cell("revealedcell")) + Cell("ordinaryafter"))));
+        string path = Path.Combine(source, leaf), neighbor = Path.Combine(source, "neighbor.txt");
+        File.Move(original, path);
+        File.WriteAllText(neighbor, "ordinary neighbor");
+        byte[] sourceBytes = File.ReadAllBytes(path);
+        string dbPath = Path.Combine(_fixture.FullName, "workspace-pin.db");
+        using var index = new KnowledgeIndex(dbPath);
+        await index.IndexFolderAsync(sourceId, source);
+        var registration = new WorkspacePinRegistration(sourceId, source, DateTime.UnixEpoch.ToString("O", CultureInfo.InvariantCulture));
+        IReadOnlyDictionary<string, WorkspacePinRegistration> registered =
+            new Dictionary<string, WorkspacePinRegistration> { [sourceId] = registration };
+        IndexedFile FileRow() => Assert.Single(index.FindFiles(leaf, [sourceId]));
+        PinnedDocumentRef SelectCurrent() => new()
+        {
+            Name = Assert.Single(index.DescribeWorkspacePinCopies([FileRow()], registered)).ExactPinName!,
+            SourceId = sourceId, ExactDisplayName = leaf
+        };
+        IReadOnlyList<IndexedPassage>? ReadPin(PinnedDocumentRef pin) =>
+            index.ReadExactWorkspacePin(registration, pin, out _, out _, out _);
+        string Passage(PinnedDocumentRef pin) => Assert.Single(ReadPin(pin)!).Text;
+        var file = FileRow();
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString());
+        db.Open();
+        using (var seed = db.CreateCommand())
+        {
+            seed.CommandText = """
+                UPDATE kn_files SET extractor='docx-style-outlines-v5' WHERE id=$id;
+                UPDATE kn_chunks SET text='Article' || char(10) || 'ordinarybefore' || char(9) || 'ordinaryafter' WHERE file_id=$id;
+                INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
+                INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
+                """;
+            seed.Parameters.AddWithValue("$id", file.Id);
+            seed.ExecuteNonQuery();
+        }
+        var exact = SelectCurrent();
+        Assert.True(WorkspaceIndexedPinIdentity.TryRead(exact.Name, out long key, out _));
+        Assert.Equal(file.Id, key);
+        Assert.DoesNotContain("revealedcell", Passage(exact));
+        using (var reopened = new KnowledgeIndex(dbPath))
+            Assert.Single(reopened.ReadExactWorkspacePin(registration, exact, out _, out _, out _)!);
+
+        // Construct the legacy exact pin in its original persisted form.
+        string[] oldIdentity = ["parux-workspace-pin-v1", sourceId, source, registration.AddedUtc, path, leaf,
+            file.Id.ToString(CultureInfo.InvariantCulture), file.Size.ToString(CultureInfo.InvariantCulture),
+            file.Hash.ToLowerInvariant()];
+        var legacy = new PinnedDocumentRef
+        {
+            Name = WorkspaceIndexedPinIdentity.Build(file.Id, Convert.ToHexStringLower(
+                SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(oldIdentity)))),
+            SourceId = sourceId, ExactDisplayName = leaf
+        };
+        Assert.DoesNotContain("revealedcell", Passage(legacy));
+
+        // An unrelated source row changes, without replacing our passages.
+        File.WriteAllText(neighbor, "ordinary neighbor changed");
+        await index.IndexWatchedFolderAsync(sourceId, source);
+        Assert.Equal(exact.Name, SelectCurrent().Name);
+        Assert.DoesNotContain("revealedcell", Passage(exact));
+
+        Assert.Equal(1, (await index.IndexFolderAsync(sourceId, source)).Indexed);
+        var rescanned = FileRow();
+        Assert.Equal(file.Id, rescanned.Id);
+        Assert.Equal(file.Hash, rescanned.Hash);
+        Assert.Equal(sourceBytes, File.ReadAllBytes(path));
+        Assert.Null(ReadPin(exact));
+        Assert.StartsWith("/@parux-indexed-pin/v2/", exact.Name);
+        Assert.Contains("revealedcell", Passage(legacy));
+        Assert.Contains(index.ReadPinnedPassages(sourceId, leaf, out _)!, item => item.Text.Contains("revealedcell"));
+
+        var selectedAfterReview = SelectCurrent();
+        Assert.NotEqual(exact.Name, selectedAfterReview.Name);
+        Assert.Contains("revealedcell", Passage(selectedAfterReview));
+        Assert.Equal(0, (await index.IndexFolderAsync(sourceId, source)).Indexed);
+        Assert.Equal(selectedAfterReview.Name, SelectCurrent().Name);
+        Assert.Contains("revealedcell", Passage(selectedAfterReview));
+    }
+
+    [Fact]
+    public async Task Recreated_index_with_reused_file_and_passage_ids_cannot_rebind_exact_workspace_pin()
+    {
+        const string leaf = "ordinary.txt", sourceId = "fixture";
+        string source = Directory.CreateDirectory(Path.Combine(_fixture.FullName, "recreated-source")).FullName;
+        File.WriteAllText(Path.Combine(source, leaf), "ordinary synthetic text");
+        string firstPath = Path.Combine(_fixture.FullName, "first-index.db");
+        string secondPath = Path.Combine(_fixture.FullName, "second-index.db");
+        using var first = new KnowledgeIndex(firstPath);
+        using var second = new KnowledgeIndex(secondPath);
+        var registered = new WorkspacePinRegistration(sourceId, source, DateTime.UnixEpoch.ToString("O", CultureInfo.InvariantCulture));
+        IReadOnlyDictionary<string, WorkspacePinRegistration> scopes =
+            new Dictionary<string, WorkspacePinRegistration> { [sourceId] = registered };
+        await first.IndexFolderAsync(sourceId, source);
+        await second.IndexFolderAsync(sourceId, source);
+        var original = Assert.Single(first.FindFiles(leaf, [sourceId]));
+        var recreated = Assert.Single(second.FindFiles(leaf, [sourceId]));
+        Assert.Equal(original, recreated);
+        static (long, long) EndpointIds(string dbPath, long fileId)
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString());
+            db.Open();
+            using var read = db.CreateCommand();
+            read.CommandText = "SELECT MIN(id),MAX(id) FROM kn_chunks WHERE file_id=$id AND ord>0;";
+            read.Parameters.AddWithValue("$id", fileId);
+            using var result = read.ExecuteReader();
+            Assert.True(result.Read());
+            return (result.GetInt64(0), result.GetInt64(1));
+        }
+        Assert.Equal(EndpointIds(firstPath, original.Id), EndpointIds(secondPath, recreated.Id));
+        var picked = Assert.Single(first.DescribeWorkspacePinCopies([original], scopes));
+        var pin = new PinnedDocumentRef { Name = picked.ExactPinName!, SourceId = sourceId, ExactDisplayName = leaf };
+        Assert.Single(first.ReadExactWorkspacePin(registered, pin, out _, out _, out _)!);
+        Assert.Null(second.ReadExactWorkspacePin(registered, pin, out _, out _, out _));
+    }
+
+    [Fact]
+    public async Task In_place_body_changes_retire_only_the_owned_projection_pin_even_with_same_endpoint_ids()
+    {
+        const string leaf = "ordinary.txt", neighbor = "neighbor.txt", sourceId = "fixture";
+        string source = Directory.CreateDirectory(Path.Combine(_fixture.FullName, "body-source")).FullName;
+        File.WriteAllText(Path.Combine(source, leaf), "ordinary synthetic text");
+        File.WriteAllText(Path.Combine(source, neighbor), "neighbour synthetic text");
+        string path = Path.Combine(_fixture.FullName, "body-index.db");
+        using var index = new KnowledgeIndex(path);
+        await index.IndexFolderAsync(sourceId, source);
+        var registration = new WorkspacePinRegistration(sourceId, source, DateTime.UnixEpoch.ToString("O", CultureInfo.InvariantCulture));
+        IReadOnlyDictionary<string, WorkspacePinRegistration> scopes =
+            new Dictionary<string, WorkspacePinRegistration> { [sourceId] = registration };
+        IndexedFile Find(string name) => Assert.Single(index.FindFiles(name, [sourceId]));
+        PinnedDocumentRef Pick(string name) => new()
+        {
+            Name = Assert.Single(index.DescribeWorkspacePinCopies([Find(name)], scopes)).ExactPinName!,
+            SourceId = sourceId, ExactDisplayName = name
+        };
+        IReadOnlyList<IndexedPassage>? Read(PinnedDocumentRef pin) =>
+            index.ReadExactWorkspacePin(registration, pin, out _, out _, out _);
+        long wordId = Find(leaf).Id;
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
+        db.Open();
+        void Run(string statement)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = statement;
+            cmd.Parameters.AddWithValue("$file", wordId);
+            cmd.ExecuteNonQuery();
+        }
+        // Add two disjoint body-labelled passages before selecting the pin, so an
+        // in-place change to the middle excerpt preserves both endpoint IDs.
+        Run("""
+            INSERT INTO kn_chunks(file_id,ord,text,char_offset)
+            VALUES($file,2,'synthetic middle',100),($file,3,'synthetic final',200);
+            """);
+        var pinned = Pick(leaf);
+        var other = Pick(neighbor);
+        Assert.Equal(3, Read(pinned)!.Count);
+
+        Run("UPDATE kn_chunks SET text='filename-only header changed' WHERE file_id=$file AND ord=0;");
+        Run("UPDATE kn_chunks SET embedding=X'00000000', embed_key='different vector provider' WHERE file_id=$file AND ord=2;");
+        Run("UPDATE kn_chunks SET heading=heading WHERE file_id=$file AND ord=2;");
+        Assert.Equal(pinned.Name, Pick(leaf).Name);
+
+        // Whole publication must still be atomic; another connection's
+        // rolled-back edit never changes the committed pin evidence.
+        Run("BEGIN; UPDATE kn_chunks SET text='rolled back body' WHERE file_id=$file AND ord=2; ROLLBACK;");
+        Assert.Equal(pinned.Name, Pick(leaf).Name);
+
+        Run("UPDATE kn_chunks SET text='changed middle' WHERE file_id=$file AND ord=2;");
+        Assert.Null(Read(pinned));
+        Assert.Single(Read(other)!);
+        var rebuilt = Pick(leaf);
+        Assert.Contains(Read(rebuilt)!, p => p.Text == "changed middle");
+        Run("UPDATE kn_chunks SET sheet='changed citation' WHERE file_id=$file AND ord=2;");
+        Assert.Null(Read(rebuilt));
+        Assert.Contains(Read(Pick(leaf))!, p => p.Position.Sheet == "changed citation");
+        Assert.Equal(other.Name, Pick(neighbor).Name);
     }
 
     private static string Table(string content) => "<w:tbl>" + content + "</w:tbl>";

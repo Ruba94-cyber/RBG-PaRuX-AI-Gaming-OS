@@ -1,3 +1,9 @@
+## 2026-12-22 — Bind new exact workspace document pins to committed body projections
+
+10/10 source-linked real SQLite and Open XML controls passed versus 7/10 exact prior. New pin retires on a same-byte controlled Word rescan, independent recreated database with reused numeric identities, or in-place middle body text/citation change; unrelated file updates, metadata/vector-only/no-op and rolled-back operations preserve it. Stable per-database epoch and bounded indexed observations do not require reading original files or backfilling existing content. Legacy v1 and ordinary basename behavior stay unchanged. No native Office/WinUI or real corpus was used.
+
+Integration parent 4daaf615.
+
 ## 2026-12-22 — Keep an acknowledged phone Stop through transient manual reconciliation failures
 
 49/49 linked Kotlin/JUnit and compiled Compose/Retrofit DTO controls passed versus 47/49 exact prior. After one inert 202 receipt HTTP 503 and IOException preserve the original reviewed pending state and no duplicate Stop; a later independently exact interrupted response settles it. 401/403/404 remain access loss. No live request, phone, Core or Windows test was run.

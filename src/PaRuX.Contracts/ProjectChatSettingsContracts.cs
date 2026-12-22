@@ -13,27 +13,42 @@ public sealed class PinnedDocumentRef
 
 public static class WorkspaceIndexedPinIdentity
 {
-    private const string Prefix = "/@parux-indexed-pin/v1/";
+    private const string LegacyPrefix = "/@parux-indexed-pin/v1/";
+    private const string ProjectionPrefix = "/@parux-indexed-pin/v2/";
     public static bool IsPlainName(string? name) =>
         name is { Length: > 0 and <= 260 } && !name.Any(char.IsControl) && name.IndexOfAny(['/', '\\']) < 0;
 
     public static string Build(long fileId, string fingerprint) =>
-        Prefix + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + fingerprint;
+        BuildKey(LegacyPrefix, fileId, fingerprint);
 
-    public static bool TryRead(string? key, out long fileId, out string? fingerprint)
+    public static string BuildProjectionBound(long fileId, string fingerprint) =>
+        BuildKey(ProjectionPrefix, fileId, fingerprint);
+
+    private static string BuildKey(string prefix, long fileId, string fingerprint) =>
+        prefix + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + fingerprint;
+
+    public static bool TryRead(string? key, out long fileId, out string? fingerprint) =>
+        TryRead(key, out fileId, out fingerprint, out _);
+
+    public static bool TryRead(string? key, out long fileId, out string? fingerprint, out bool projectionBound)
     {
         fileId = 0;
         fingerprint = null;
-        if (key is null || key.Length > Prefix.Length + 84 || !key.StartsWith(Prefix, StringComparison.Ordinal)) return false;
-        int separator = key.IndexOf('/', Prefix.Length);
-        if (separator <= Prefix.Length || key.Length - separator != 65
-            || !long.TryParse(key.AsSpan(Prefix.Length, separator - Prefix.Length), System.Globalization.NumberStyles.None,
+        projectionBound = false;
+        if (key is null || key.Length > ProjectionPrefix.Length + 84) return false;
+        string? prefix = key.StartsWith(ProjectionPrefix, StringComparison.Ordinal) ? ProjectionPrefix
+            : key.StartsWith(LegacyPrefix, StringComparison.Ordinal) ? LegacyPrefix : null;
+        if (prefix is null) return false;
+        int separator = key.IndexOf('/', prefix.Length);
+        if (separator <= prefix.Length || key.Length - separator != 65
+            || !long.TryParse(key.AsSpan(prefix.Length, separator - prefix.Length), System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out long id) || id <= 0
-            || key[Prefix.Length] == '0') return false;
+            || key[prefix.Length] == '0') return false;
         string digest = key[(separator + 1)..];
         if (!digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) return false;
         fileId = id;
         fingerprint = digest;
+        projectionBound = prefix == ProjectionPrefix;
         return true;
     }
 

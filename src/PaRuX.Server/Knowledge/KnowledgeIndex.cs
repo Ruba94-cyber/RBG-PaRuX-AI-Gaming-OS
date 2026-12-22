@@ -293,6 +293,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             }
             catch (SqliteException ex) when (!IsIndexDiskFull(ex)) { _hasFts5 = false; }   // scan fallback is used for search
             EnsureAnnRevision(c);
+            EnsureWorkspacePinContentRevisions(c);
             EnsureSearchableFilesView(c);
             _ready = true;
         }

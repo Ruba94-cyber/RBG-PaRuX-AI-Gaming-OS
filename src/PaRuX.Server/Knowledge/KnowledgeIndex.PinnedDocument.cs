@@ -75,7 +75,33 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
         return IsCurrent() ? value : null;
     }
 
-    private sealed record ExactWorkspacePinRow(IndexedFile File, bool Previous, bool Truncated);
+    private sealed record ExactWorkspacePinRow(IndexedFile File, bool Previous, bool Truncated,
+        long FirstPassageId, long LastPassageId, string? DatabaseEpoch, long ContentRevision);
+
+    // Rematerialization is covered by the AUTOINCREMENT endpoints. Supported
+    // in-place repairs may only change a body citation; protect those and any
+    // other body-text/position edit without backfilling the existing index.
+    // Header (ord=0) and vector-only updates do not change prompt passages.
+    private static void EnsureWorkspacePinContentRevisions(SqliteConnection db) => Exec(db, """
+        CREATE TABLE IF NOT EXISTS kn_pin_content_revision (file_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS kn_pin_body_update AFTER UPDATE OF
+            file_id, ord, text, heading, page, sheet, cell_range, slide, char_offset, archive_member_path ON kn_chunks
+        WHEN (OLD.ord>0 OR NEW.ord>0)
+          AND (OLD.file_id IS NOT NEW.file_id OR OLD.ord IS NOT NEW.ord OR OLD.text IS NOT NEW.text
+            OR OLD.heading IS NOT NEW.heading OR OLD.page IS NOT NEW.page OR OLD.sheet IS NOT NEW.sheet
+            OR OLD.cell_range IS NOT NEW.cell_range OR OLD.slide IS NOT NEW.slide
+            OR OLD.char_offset IS NOT NEW.char_offset OR OLD.archive_member_path IS NOT NEW.archive_member_path)
+        BEGIN
+            INSERT INTO kn_pin_content_revision(file_id,revision) SELECT OLD.file_id,1 WHERE OLD.ord>0
+                ON CONFLICT(file_id) DO UPDATE SET revision=revision+1;
+            INSERT INTO kn_pin_content_revision(file_id,revision) SELECT NEW.file_id,1
+                WHERE NEW.ord>0 AND (OLD.ord<=0 OR OLD.file_id IS NOT NEW.file_id)
+                ON CONFLICT(file_id) DO UPDATE SET revision=revision+1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS kn_pin_file_delete AFTER DELETE ON kn_files BEGIN
+            DELETE FROM kn_pin_content_revision WHERE file_id=OLD.id;
+        END;
+        """);
 
     // In the explicit owner picker only. The bounded relative label lives on
     // this reply, never in the saved pin or the model-facing content.
@@ -93,12 +119,12 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
             {
                 if (!registered.TryGetValue(selected.SourceId, out var source)
                     || ReadWorkspacePinRow(db, read, source.Id, selected.Id) is not { Previous: false } row
-                    || row.File != selected || WorkspacePinFacts(source, row.File) is not { } exact)
+                    || row.File != selected || WorkspacePinFacts(source, row, projectionBound: true) is not { } exact)
                     continue;
                 results.Add(new()
                 {
                     Name = row.File.Name, SourceId = source.Id, SizeBytes = row.File.Size,
-                    ExactPinName = WorkspaceIndexedPinIdentity.Build(row.File.Id, exact.Fingerprint),
+                    ExactPinName = WorkspaceIndexedPinIdentity.BuildProjectionBound(row.File.Id, exact.Fingerprint),
                     PickerLabel = exact.Relative
                 });
             }
@@ -111,15 +137,15 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
     {
         previous = clipped = conflicting = false;
         if (pin.SourceId != source.Id || !WorkspaceIndexedPinIdentity.IsPlainName(pin.ExactDisplayName)
-            || !WorkspaceIndexedPinIdentity.TryRead(pin.Name, out long fileId, out string? fingerprint))
+            || !WorkspaceIndexedPinIdentity.TryRead(pin.Name, out long fileId, out string? fingerprint, out bool projectionBound))
             return null;
         EnsureSchema();
         lock (_gate)
         {
             using SqliteConnection db = Open();
             using SqliteTransaction read = db.BeginTransaction(deferred: true);
-            if (ReadWorkspacePinRow(db, read, source.Id, fileId) is not { } row
-                || row.File.Name != pin.ExactDisplayName || WorkspacePinFacts(source, row.File) is not { } exact
+            if (ReadWorkspacePinRow(db, read, source.Id, fileId, projectionBound) is not { } row
+                || row.File.Name != pin.ExactDisplayName || WorkspacePinFacts(source, row, projectionBound) is not { } exact
                 || exact.Fingerprint != fingerprint)
                 return null;
             if (row.Previous) { previous = true; return null; }
@@ -130,28 +156,45 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
     }
 
     private static ExactWorkspacePinRow? ReadWorkspacePinRow(SqliteConnection db, SqliteTransaction snapshot,
-        string source, long fileId)
+        string source, long fileId, bool projectionBound = true)
     {
         using SqliteCommand cmd = db.CreateCommand();
         cmd.Transaction = snapshot;
+        // The writers rematerialize passages with new AUTOINCREMENT IDs.
+        // Match their committed generation in this same SQLite read snapshot,
+        // using two indexed endpoint lookups, not a document read or a clock.
+        // The existing per-database epoch (not its global vector revision)
+        // separates identical numeric IDs in independent index databases.
+        // Re-embedding does not replace passages; path/name rewrites already
+        // change the independently bound file identity.
         cmd.CommandText = """
             SELECT f.id,f.source_id,f.path,f.name,f.hash,f.mtime_ticks,f.size,
-                f.previous_indexed_version,f.projection_truncated IS 1
+                f.previous_indexed_version,f.projection_truncated IS 1,
+                CASE WHEN $projection THEN COALESCE((SELECT id FROM kn_chunks WHERE file_id=f.id AND ord>0 ORDER BY id LIMIT 1),0) ELSE 0 END,
+                CASE WHEN $projection THEN COALESCE((SELECT id FROM kn_chunks WHERE file_id=f.id AND ord>0 ORDER BY id DESC LIMIT 1),0) ELSE 0 END,
+                CASE WHEN $projection THEN (SELECT epoch FROM kn_vector_revision WHERE id=1) END,
+                CASE WHEN $projection THEN COALESCE((SELECT revision FROM kn_pin_content_revision WHERE file_id=f.id),0) ELSE 0 END
             FROM kn_searchable_files f WHERE f.id=$id AND f.source_id=$source COLLATE BINARY;
             """;
+        cmd.Parameters.AddWithValue("$projection", projectionBound ? 1 : 0);
         cmd.Parameters.AddWithValue("$id", fileId);
         cmd.Parameters.AddWithValue("$source", source);
         using var r = cmd.ExecuteReader();
         if (!r.Read()) return null;
         var file = new IndexedFile(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3),
             r.GetString(4), r.GetInt64(5), r.GetInt64(6));
-        var row = new ExactWorkspacePinRow(file, r.GetInt64(7) != 0, r.GetInt64(8) != 0);
+        var row = new ExactWorkspacePinRow(file, r.GetInt64(7) != 0, r.GetInt64(8) != 0, r.GetInt64(9), r.GetInt64(10),
+            r.IsDBNull(11) ? null : r.GetString(11), r.GetInt64(12));
         return r.Read() ? null : row;
     }
 
-    private static (string Relative, string Fingerprint)? WorkspacePinFacts(WorkspacePinRegistration source, IndexedFile file)
+    private static (string Relative, string Fingerprint)? WorkspacePinFacts(WorkspacePinRegistration source,
+        ExactWorkspacePinRow row, bool projectionBound)
     {
-        if (file.Id <= 0 || file.SourceId != source.Id || !WorkspaceIndexedPinIdentity.IsPlainName(file.Name)
+        IndexedFile file = row.File;
+        if ((projectionBound && (row.FirstPassageId <= 0 || row.LastPassageId < row.FirstPassageId || row.ContentRevision < 0
+                || row.DatabaseEpoch is not { Length: 32 } epoch || !epoch.All(c => char.IsAsciiHexDigit(c) && !char.IsAsciiLetterUpper(c))))
+            || file.Id <= 0 || file.SourceId != source.Id || !WorkspaceIndexedPinIdentity.IsPlainName(file.Name)
             || file.Size < 0 || file.Hash.Length != 64 || !file.Hash.All(char.IsAsciiHexDigit)
             || !RagStore.IsDocumentProjectionInside(source.Folder, file.Path)
             || !DateTime.TryParseExact(source.AddedUtc, "O", System.Globalization.CultureInfo.InvariantCulture,
@@ -162,13 +205,20 @@ WHERE source_id=$source AND name=$name COLLATE PARUX_PIN_NAME LIMIT 2;";
             || relative.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
             return null;
 
-        // Bind exactly the already reviewed local registration and immutable
-        // indexed projection. No file is opened, and paths/bytes stay in Core.
-        byte[] record = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] {
-            "parux-workspace-pin-v1", source.Id, source.Folder, source.AddedUtc, file.Path, file.Name,
+        // A legacy v1 pin's stored fingerprint names only a file identity.
+        // Keep it distinguishable and never silently rewrite or upgrade it.
+        // V2 also binds the committed passage generation; sources and passage
+        // IDs stay in Core, and no document content is read by this selector.
+        string[] fields = [
+            projectionBound ? "parux-workspace-pin-v2" : "parux-workspace-pin-v1",
+            source.Id, source.Folder, source.AddedUtc, file.Path, file.Name,
             file.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
             file.Size.ToString(System.Globalization.CultureInfo.InvariantCulture), file.Hash.ToLowerInvariant()
-        });
+        ];
+        byte[] record = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(projectionBound
+            ? [.. fields, row.DatabaseEpoch!, row.FirstPassageId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                row.LastPassageId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                row.ContentRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)] : fields);
         string fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(record));
         return (relative, fingerprint);
     }
