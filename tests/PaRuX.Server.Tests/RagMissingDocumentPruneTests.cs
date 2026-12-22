@@ -96,6 +96,69 @@ public sealed class RagMissingDocumentPruneTests
         Assert.False(RagMissingDocumentPrune.Apply(db, "fixture-source", observed, () => { }, _ => { }));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Keyset_batches_progress_over_retained_and_deleted_rows_and_rollback_the_second_page(
+        bool keepFirstPage, bool cancelSecondPage)
+    {
+        using var db = Create();
+        Exec(db, """
+            DELETE FROM rag_chunks;
+            DELETE FROM rag_documents;
+            CREATE INDEX ix_rag_documents_source ON rag_documents(source_id);
+            WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<300)
+            INSERT INTO rag_documents(rowid, id, source_id, file_path)
+            SELECT CASE i WHEN 0 THEN -9223372036854775808 WHEN 300 THEN 9223372036854775807 ELSE i-200 END,
+            printf('doc-%03d', i), 'fixture-source', printf('doc-%03d.txt', i) FROM n;
+            INSERT INTO rag_documents VALUES ('other', 'other-source', 'doc-129.txt');
+            INSERT INTO rag_chunks SELECT id, id FROM rag_documents;
+            INSERT INTO rag_chunk_embeddings SELECT id FROM rag_documents;
+            """);
+
+        string[] retained = Enumerable.Range(0, 301)
+            .Where(i => keepFirstPage ? i < 128 || i == 299 : i is 1 or 256 or 299)
+            .Select(i => $"doc-{i:D3}").ToArray();
+        int readsAtFirstDelete = -1, admissions = 0, deleteCount = 0;
+        using var cancellation = new CancellationTokenSource();
+        db.CreateFunction("fixture_page_delete", () =>
+        {
+            if (++deleteCount == 1) readsAtFirstDelete = admissions;
+            if (cancelSecondPage && deleteCount == 129) cancellation.Cancel();
+            return 0;
+        });
+        Exec(db, "CREATE TEMP TRIGGER page_probe AFTER DELETE ON rag_documents BEGIN SELECT fixture_page_delete(); END;");
+
+        bool Reconcile() => RagMissingDocumentPrune.Apply(db, "fixture-source",
+            retained.Select(id => id + ".txt"),
+            () => { admissions++; cancellation.Token.ThrowIfCancellationRequested(); },
+            tx => Assert.Same(db, tx.Connection));
+
+        string[] expected;
+        if (cancelSecondPage)
+        {
+            Assert.Throws<OperationCanceledException>(() => Reconcile());
+            Assert.Equal(129, deleteCount);
+            expected = Enumerable.Range(0, 301).Select(i => $"doc-{i:D3}").ToArray();
+        }
+        else
+        {
+            Assert.True(Reconcile());
+            Assert.Equal(301 - retained.Length, deleteCount);
+            Assert.False(Reconcile());
+            expected = retained;
+        }
+        foreach (string table in new[] { "rag_documents", "rag_chunks", "rag_chunk_embeddings" })
+            Assert.Equal(string.Join(',', expected.Append("other")), ReadIds(db, table));
+
+        // One 128-row page before the first deletion, or two if the first
+        // page contains only retained IDs. This counts admission checkpoints,
+        // not elapsed time or process RAM on the developer's machine.
+        int firstDeleteBudget = keepFirstPage ? 270 : 140;
+        Assert.InRange(readsAtFirstDelete, 1, firstDeleteBudget);
+    }
+
     private static bool Prune(SqliteConnection db, Action admission) =>
         RagMissingDocumentPrune.Apply(db, "fixture-source", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "keep.txt" },
             admission, tx => Assert.Same(db, tx.Connection));

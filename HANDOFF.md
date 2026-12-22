@@ -1,3 +1,9 @@
+## 2026-12-22 — Bound complete-source SQLite prune without changing its transactional authority
+
+Actual linked SQLite tests passed 10/10 versus 7/10 exact prior. Source, retained documents/chunks/provider vectors, minimum/maximum rowid, retained-only page progression and rollback after partial deletion all matched. EXPLAIN reused the existing source index without an extra sort. Native Windows, 8 GB profile, measured memory and full suite were NOT RUN. BIC-08 stays PARTIAL.
+
+Integration parent 2d6ddbed.
+
 ## 2026-12-22 — Require independent same-adapter observations around native test samples
 
 Actual linked test source passed 31/31 (21 inherited, 10 new), versus 21/31 at the comparable exact prior single-read seam. Test-only change brackets each sample without changing its observation window or measuring power. Native Windows DXGI/PDH and real detach/reconnect/eGPU remained NOT RUN. BIC-04 remains PARTIAL.
