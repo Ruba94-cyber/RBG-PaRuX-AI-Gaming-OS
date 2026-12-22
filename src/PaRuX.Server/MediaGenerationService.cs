@@ -42,7 +42,7 @@ public sealed class MediaGenerationService
         IProgress<(string Stage, int Percent, int? Eta)>? progress,
         CancellationToken ct,
         VideoStartImageAdmission? videoReference, MediaInpaintMask.Admission? inpaintReference = null,
-        bool standardDesktopTextVideo = false)
+        bool standardDesktopTextVideo = false, CancellationToken queuedGamingEpoch = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         // The same prompt scope as GenerateAsync, so the model named in the provenance is the one the router will pick for this request.
@@ -50,7 +50,8 @@ public sealed class MediaGenerationService
         MediaJobProvenance provenance = CreateManagedEngineProvenance(request);
         try
         {
-            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference, inpaintReference, standardDesktopTextVideo).ConfigureAwait(false);
+            (MediaAsset asset, string? submittedModel, string? secondaryModel) = await GenerateWithSubmittedModelAsync(request, progress, ct, videoReference, inpaintReference,
+                standardDesktopTextVideo, queuedGeneration: true, queuedGamingEpoch: queuedGamingEpoch).ConfigureAwait(false);
             string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
             if (type == "video")
                 provenance = MediaJobProvenanceFactory.WithSubmittedVideoModels(provenance, submittedModel, secondaryModel);
@@ -98,9 +99,12 @@ public sealed class MediaGenerationService
 
     private async Task<(MediaAsset Asset, string? SubmittedModel, string? SecondaryModel)> GenerateWithSubmittedModelAsync(MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress, CancellationToken ct,
-        VideoStartImageAdmission? videoReference = null, MediaInpaintMask.Admission? inpaintReference = null, bool standardDesktopTextVideo = false)
+        VideoStartImageAdmission? videoReference = null, MediaInpaintMask.Admission? inpaintReference = null,
+        bool standardDesktopTextVideo = false, bool queuedGeneration = false, CancellationToken queuedGamingEpoch = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CancellationToken queuedCancellation = queuedGeneration ? ct : default;
+        queuedCancellation.ThrowIfCancellationRequested();
         string type = (request.Type ?? string.Empty).Trim().ToLowerInvariant();
         if (inpaintReference is not null && type != "inpaint")
             throw new InvalidDataException("The queued inpaint workflow changed. No media runtime was started.");
@@ -171,6 +175,7 @@ public sealed class MediaGenerationService
         await using MediaExecutionCoordinator.Lease executionLease = await MediaExecutionCoordinator.Current
             .AcquireAsync("media:" + type, ct).ConfigureAwait(false);
 
+        queuedCancellation.ThrowIfCancellationRequested();
         StandardVideoPreflightLease? standardPreflight =
             StandardVideoPreflightLease.Eligible(standardDesktopTextVideo, "desktop", type,
                 standardDesktopTextVideo ? MediaContentLaneStore.Get() : string.Empty,
@@ -184,7 +189,9 @@ public sealed class MediaGenerationService
         // request from truncating a response that happened to be streaming when the job was queued.
         progress?.Report(("Waiting for active text inference to finish", 2, null));
         RequireCurrentVideoRoute();
+        queuedCancellation.ThrowIfCancellationRequested();
         await _runtime.PrepareForExclusiveMediaAsync(ct).ConfigureAwait(false);
+        queuedCancellation.ThrowIfCancellationRequested();
         if (_runtime.GamingMode) throw new InvalidOperationException("Gaming Mode is active, so media generation is unavailable.");
 
         progress?.Report(("Starting local media runtime", 3, null));
@@ -195,7 +202,7 @@ public sealed class MediaGenerationService
             () => standardPreflight is null ? _runtime.PrepareMediaRuntimeForAdmissionAsync(ct)
                 : _runtime.PrepareMediaRuntimeForAdmissionAsync(ct, standardPreflight),
             () => _runtime.CheckMediaWorkloadAdmissionAsync(ct),
-            _comfy.ScheduleTextRestoreAfterFailedGeneration).ConfigureAwait(false);
+            _comfy.ScheduleTextRestoreAfterFailedGeneration, queuedCancellation, queuedGamingEpoch).ConfigureAwait(false);
 
         ModelExecutionProfile executionProfile = ExecutionProfileStore.Current.Get().Effective;
 
@@ -228,6 +235,7 @@ public sealed class MediaGenerationService
             });
 
             RequireCurrentVideoRoute();
+            if (queuedGeneration) runCt.ThrowIfCancellationRequested();
             ComfyWorkflowRunner.MediaResult result = type switch
             {
                 "image" => await _comfy.RunImageAsync(request.Prompt.Trim(), seed, width, height, runCt, liveProgress, skipPromptRefinement: request.PromptAlreadyReviewed, loras: request.Loras, negativePrompt: request.NegativePrompt, mediaModelId: request.MediaModelId),
@@ -283,31 +291,31 @@ public sealed class MediaGenerationService
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && budgetCts.IsCancellationRequested)
         {
-            _comfy.ScheduleTextRestoreAfterFailedGeneration();
+            ScheduleFailureTextRestore(_comfy.ScheduleTextRestoreAfterFailedGeneration, queuedGamingEpoch);
             throw new TimeoutException(
                 $"Media generation exceeded the active execution profile wall-clock budget of {maxWallClockMinutes} minute(s).");
         }
         catch (OperationCanceledException)
         {
-            _comfy.ScheduleTextRestoreAfterFailedGeneration();
+            ScheduleFailureTextRestore(_comfy.ScheduleTextRestoreAfterFailedGeneration, queuedGamingEpoch);
             throw;
         }
         catch (MediaDependencyException)
         {
             // Already typed by the live preflight or by ComfyUI's node errors: keep the reason and its next action.
-            _comfy.ScheduleTextRestoreAfterFailedGeneration();
+            ScheduleFailureTextRestore(_comfy.ScheduleTextRestoreAfterFailedGeneration, queuedGamingEpoch);
             throw;
         }
         catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
         {
-            _comfy.ScheduleTextRestoreAfterFailedGeneration();
+            ScheduleFailureTextRestore(_comfy.ScheduleTextRestoreAfterFailedGeneration, queuedGamingEpoch);
             List<string> missingAssets = ComfyUiErrorParser.ExtractMissingAssetNames(ex.Message);
             if (missingAssets.Count > 0) throw new MediaDependencyException(ComfyLivePreflight.MissingFileByName(missingAssets[0]));
             throw new InvalidOperationException(Trim(ex.Message));
         }
         catch
         {
-            _comfy.ScheduleTextRestoreAfterFailedGeneration();
+            ScheduleFailureTextRestore(_comfy.ScheduleTextRestoreAfterFailedGeneration, queuedGamingEpoch);
             throw;
         }
     }
@@ -331,7 +339,8 @@ public sealed class MediaGenerationService
     internal static async Task<ExecutionResourceDecision> PrepareAndAdmitMediaAsync(
         Func<Task> startMediaRuntime,
         Func<Task<ExecutionResourceDecision>> checkResources,
-        Action scheduleTextRestore)
+        Action scheduleTextRestore, CancellationToken queuedCancellation = default,
+        CancellationToken queuedGamingEpoch = default)
     {
         ArgumentNullException.ThrowIfNull(startMediaRuntime);
         ArgumentNullException.ThrowIfNull(checkResources);
@@ -339,16 +348,26 @@ public sealed class MediaGenerationService
 
         try
         {
+            queuedCancellation.ThrowIfCancellationRequested();
             await startMediaRuntime().ConfigureAwait(false);
+            queuedCancellation.ThrowIfCancellationRequested();
             ExecutionResourceDecision decision = await checkResources().ConfigureAwait(false);
+            queuedCancellation.ThrowIfCancellationRequested();
             if (!decision.Allowed) throw new InvalidOperationException(decision.Message);
             return decision;
         }
         catch
         {
-            scheduleTextRestore();
+            ScheduleFailureTextRestore(scheduleTextRestore, queuedGamingEpoch);
             throw;
         }
+    }
+
+    internal static void ScheduleFailureTextRestore(Action restore, CancellationToken queuedGamingEpoch)
+    {
+        // The separate original epoch stays retired even after Return to AI.
+        // Ordinary job cancellation still gets the existing best-effort restore.
+        if (!queuedGamingEpoch.IsCancellationRequested) restore();
     }
 
     private static (int Width, int Height)? TryReadPngSize(byte[] bytes)

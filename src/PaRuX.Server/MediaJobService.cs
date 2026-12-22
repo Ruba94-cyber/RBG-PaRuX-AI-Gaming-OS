@@ -35,6 +35,7 @@ public sealed class MediaJobService
 
     internal const string GamingAdmissionRefusal = "AI paused by Gaming — Return to AI.";
     private readonly Func<bool>? _isGamingActive;
+    private readonly Func<CancellationToken>? _captureQueuedGamingEpoch;
     private readonly object _activityGate = new();
     private readonly HashSet<OwnedWork> _activity = new();
     private bool _gamingClosed;
@@ -42,6 +43,7 @@ public sealed class MediaJobService
     private sealed class OwnedWork
     {
         public readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken QueuedGamingEpoch { get; init; }
         public volatile bool StopRequested;
         public Entry? EntryToCancel;
         public Task<bool>? GamingCancellation;
@@ -196,10 +198,12 @@ public sealed class MediaJobService
         ILogger<MediaJobService>? logger = null,
         Func<MediaJobRequest, IProgress<(string Stage, int Percent, int? Eta)>?, CancellationToken, Task<MediaGenerationOutcome>>? generateOutcomeOverride = null,
         TimeSpan? cancelGateWait = null,
-        Func<bool>? isGamingActive = null)
+        Func<bool>? isGamingActive = null,
+        Func<CancellationToken>? captureQueuedGamingEpoch = null)
     {
         _generator = generator;
         _isGamingActive = isGamingActive;
+        _captureQueuedGamingEpoch = captureQueuedGamingEpoch;
         _store = store;
         _generateOverride = generateOverride;
         _generateOutcomeOverride = generateOutcomeOverride;
@@ -225,10 +229,13 @@ public sealed class MediaJobService
 
     internal MediaJobStatus Create(MediaJobRequest request, string owner, bool isOrdinaryLocalDesktopJob)
     {
-        var work = new OwnedWork();
+        // Capture the Core epoch before the job gate (the runtime's token
+        // getter takes its own gate). A later Return to AI cannot revive it.
+        var work = new OwnedWork { QueuedGamingEpoch = _captureQueuedGamingEpoch?.Invoke() ?? default };
         lock (_activityGate)
         {
-            if (AdmissionClosedLocked()) throw new InvalidDataException(GamingAdmissionRefusal);
+            if (work.QueuedGamingEpoch.IsCancellationRequested || AdmissionClosedLocked())
+                throw new InvalidDataException(GamingAdmissionRefusal);
             _activity.Add(work);
         }
         bool transferred = false;
@@ -323,7 +330,8 @@ public sealed class MediaJobService
         };
         lock (_activityGate)
         {
-            if (work.StopRequested || AdmissionClosedLocked()) throw new InvalidDataException(GamingAdmissionRefusal);
+            if (work.StopRequested || work.QueuedGamingEpoch.IsCancellationRequested || AdmissionClosedLocked())
+                throw new InvalidDataException(GamingAdmissionRefusal);
             work.EntryToCancel = entry;
             _jobs[id] = entry;
         }
@@ -553,11 +561,21 @@ public sealed class MediaJobService
     private async Task RunAsync(Entry entry, MediaJobRequest request, VideoStartImageAdmission? videoReference,
         MediaInpaintMask.Admission? inpaintReference, bool standardDesktopTextVideo)
     {
+        CancellationToken epoch = entry.Work?.QueuedGamingEpoch ?? default;
+        using var lifetime = epoch.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, epoch) : null;
+        CancellationToken runCt = lifetime?.Token ?? entry.Cancellation.Token;
+        void RequireQueuedGeneration()
+        {
+            ThrowIfStopped(entry);
+            runCt.ThrowIfCancellationRequested();
+        }
+
         Update(entry, "queued", "Waiting for another generation to finish", 0, null);
         try
         {
-            ThrowIfStopped(entry);
-            await _executionGate.WaitAsync(entry.Cancellation.Token);
+            RequireQueuedGeneration();
+            await _executionGate.WaitAsync(runCt);
         }
         catch (OperationCanceledException)
         {
@@ -569,7 +587,7 @@ public sealed class MediaJobService
         string reservationOwner = "media-job:" + entry.Status.Id;
         try
         {
-            ThrowIfStopped(entry);
+            RequireQueuedGeneration();
             long reservedBytes = MediaVramReservationEstimator.EstimateBytes(request);
             GpuResidencyReservationStore.Set(
                 reservationOwner,
@@ -586,20 +604,20 @@ public sealed class MediaJobService
             MediaGenerationOutcome? outcome = null;
             MediaAsset? asset = null;
             if (_generateOutcomeOverride != null)
-                outcome = await _generateOutcomeOverride(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
+                outcome = await _generateOutcomeOverride(request, progress, runCt).ConfigureAwait(false);
             else if (_generateOverride != null)
-                asset = await _generateOverride(request, progress, entry.Cancellation.Token).ConfigureAwait(false);
+                asset = await _generateOverride(request, progress, runCt).ConfigureAwait(false);
             else
-                outcome = await _generator.GenerateForJobAsync(request, progress, entry.Cancellation.Token, videoReference,
-                    inpaintReference, standardDesktopTextVideo).ConfigureAwait(false);
+                outcome = await _generator.GenerateForJobAsync(request, progress, runCt, videoReference,
+                    inpaintReference, standardDesktopTextVideo, queuedGamingEpoch: epoch).ConfigureAwait(false);
 
-            ThrowIfStopped(entry);
+            RequireQueuedGeneration();
             if (outcome is { Succeeded: false })
             {
                 lock (_activityGate)
                 lock (entry.Gate)
                 {
-                    ThrowIfStopped(entry);
+                    RequireQueuedGeneration();
                     entry.Status.Status = "failed";
                     entry.Status.Stage = "Failed";
                     entry.Status.Error = outcome.FailureMessage;
@@ -618,7 +636,7 @@ public sealed class MediaJobService
             lock (_activityGate)
             lock (entry.Gate)
             {
-                ThrowIfStopped(entry);
+                RequireQueuedGeneration();
                 entry.Status.Status = "completed";
                 entry.Status.Stage = "Completed";
                 entry.Status.ProgressPercent = 100;
@@ -642,7 +660,7 @@ public sealed class MediaJobService
             lock (_activityGate)
             lock (entry.Gate)
             {
-                bool interrupted = entry.Work?.StopRequested == true;
+                bool interrupted = entry.Work?.StopRequested == true || epoch.IsCancellationRequested;
                 entry.Status.Status = interrupted ? "cancelled" : "failed";
                 entry.Status.Stage = interrupted ? "Cancelled" : "Failed";
                 entry.Status.Error = interrupted ? null : ex.Message;

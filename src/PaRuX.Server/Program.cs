@@ -165,7 +165,8 @@ builder.Services.AddSingleton<MediaJobService>(services =>
         services.GetRequiredService<MediaGenerationService>(),
         services.GetRequiredService<MediaJobStore>(),
         logger: services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MediaJobService>>(),
-        isGamingActive: () => runtime.IsGamingEpochClosed || runtime.GamingMode);
+        isGamingActive: () => runtime.IsGamingEpochClosed || runtime.GamingMode,
+        captureQueuedGamingEpoch: () => runtime.GamingCancellationToken);
 });
 builder.Services.AddSingleton<PaRuX.Server.CharacterStudio.CharacterStudioStore>();
 builder.Services.AddSingleton(sp => new PaRuX.Server.CharacterStudio.CharacterTrainerRuntime(sp.GetRequiredService<LocalRuntimeService>()));

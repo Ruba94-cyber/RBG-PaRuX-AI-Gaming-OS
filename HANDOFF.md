@@ -1,3 +1,9 @@
+## 2026-12-22 — Retire queued media at the exact Core Gaming transition
+
+New queued media work carries its exact captured Core Gaming epoch alongside the ordinary job cancellation token. A retired epoch cannot proceed to later resource or graph stages or enqueue a legacy text restore after it is already retired; a fresh operation can proceed under the new open epoch. Ordinary manual cancellation, existing Gaming stop bookkeeping, direct generation and durable recovery contracts retain their behavior. The actual source-linked queue, Core epoch, resource and restored-text guard tests passed 7/7; the earlier epoch-only candidate missed 3 restore checks, and the original missed all 4 original epoch scenarios. Four existing actual local FakeComfy Gaming/recovery cases passed. No real game, GPU, renderer or Windows was used; a new transition after a particular admission check remains outside this proof.
+
+Integration parent 7fd122c9.
+
 ## 2026-12-22 — Do not start retired video post-processing
 
 The existing video concatenation and post-process admission now observes cancellation before setup and at the process boundary. A call cancelled before launch does not attempt to open FFmpeg, delete an existing partial, or create a missing partial. The after-start cleanup still terminates its owned process and removes only its owned partial. Exact source-linked tests passed 3/3 versus 1/3 on the previous implementation: a nonexistent executable made both pre-start negatives observable, and an inert .NET child verified existing cancellation and cleanup. FFmpeg itself, live Gaming transitions, and native Windows remain NOT RUN.
