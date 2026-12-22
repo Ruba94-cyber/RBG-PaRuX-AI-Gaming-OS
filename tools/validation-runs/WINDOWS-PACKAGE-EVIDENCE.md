@@ -76,6 +76,17 @@ occupied slot fails the check; unrelated directories and the user-state
 sentinel are not treated as package residue. Older schema-5 summaries remain
 readable but do not show that the stronger post-uninstall check ran.
 The cross-platform synthetic check is `pwsh -NoProfile -File tools/validation-runs/test-msi-payload-evidence.ps1`.
+The current native runner also reads the exact candidate/baseline ProductCodes
+from the same held inputs that supply the artifact digests. It checks Windows
+Installer registration for only those codes before mutation, after install
+or upgrade, after the rejected downgrade, after opt-in repair and after
+uninstall. Only a scoped installed or unknown observation can satisfy the
+expected state. Advertised, other-user and unavailable results cannot certify
+this check; the report names the observed stage without retaining ProductCodes.
+An older summary without `productRegistration` has no such observation.
+This is not a census of other users or of unrelated MSI products. The check is
+read-only and is not part of `-InspectUpgradePair` or `-PinsOnly`.
+
 The Corporate summary must match both the candidate ZIP and source commit
 explicitly confirm exact-artifact verification, and include the observed
 recovery, Unicode, read-only and low-memory stages. An unsupported or unbound

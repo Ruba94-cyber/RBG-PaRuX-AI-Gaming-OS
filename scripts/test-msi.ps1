@@ -179,7 +179,7 @@ function Assert-MsiInspectionInputsUnchanged([string[]]$Paths, $Files, $Streams,
 }
 
 function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows, $Report, [scriptblock]$ReadProperties,
-    [switch]$CaptureLifecycleBindings) {
+    [switch]$CaptureLifecycleBindings, [switch]$VerifyProductRegistration) {
     $files = @(
         (Get-PlainMsiInspectionFile $Paths[0] $Windows),
         (Get-PlainMsiInspectionFile $Paths[1] $Windows)
@@ -213,7 +213,13 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
             try {
                 $currentProperties = & $ReadProperties $files[0].FullName
                 $previousProperties = & $ReadProperties $files[1].FullName
-                $pair = Assert-MsiUpgradePair $currentProperties $previousProperties
+                if ($VerifyProductRegistration) {
+                    $codes = Get-MsiLifecycleProductCodes $currentProperties $previousProperties
+                    if ($null -eq $codes.previous) { throw 'The exact baseline ProductCode was not read.' }
+                    $pair = Assert-MsiUpgradePair $currentProperties[0..1] $previousProperties[0..1]
+                } else {
+                    $pair = Assert-MsiUpgradePair $currentProperties $previousProperties
+                }
             } finally {
                 $Report.pinValidation = 'FAIL'
                 Assert-MsiInspectionInputsUnchanged $Paths $files $streams $Windows
@@ -225,6 +231,7 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
             $Report.upgradePairValidation = 'PASS'
             if ($CaptureLifecycleBindings) {
                 $Report.bindings = @{ current = $observed[0]; previous = $observed[1]; upgradePair = $pair }
+                if ($VerifyProductRegistration) { $Report.bindings.productCodes = $codes }
             }
         }
     } finally {
@@ -232,27 +239,80 @@ function Invoke-MsiPinnedPairInspection([string[]]$Paths, $Pins, [bool]$Windows,
     }
 }
 
-function Read-MsiMetadataOnly([string]$Path) {
+function Read-MsiMetadataOnly([string]$Path, [switch]$IncludeProductCode) {
     if (-not ('PaRuX.Validation.MsiReadOnlyProperties' -as [type])) {
         $validationRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/validation-runs'
         Add-Type -Path (Join-Path $validationRoot 'msi-readonly-properties.cs')
     }
-    [PaRuX.Validation.MsiReadOnlyProperties]::Read($Path)
+    if ($IncludeProductCode) { [PaRuX.Validation.MsiReadOnlyProperties]::ReadWithProductCode($Path) }
+    else { [PaRuX.Validation.MsiReadOnlyProperties]::Read($Path) }
+}
+
+function Get-MsiLifecycleProductCodes([string[]]$Current, [string[]]$Previous) {
+    $codes = [ordered]@{ current = $null; previous = $null }
+    foreach ($role in @('current', 'previous')) {
+        $properties = if ($role -ceq 'current') { $Current } else { $Previous }
+        if ($role -ceq 'previous' -and ($null -eq $properties -or $properties.Count -eq 0)) { continue }
+        $code = [guid]::Empty
+        if ($null -eq $properties -or $properties.Count -ne 3 -or $properties[2].Length -ne 38 -or
+            -not [guid]::TryParseExact($properties[2], 'B', [ref]$code) -or $code -eq [guid]::Empty) {
+            throw 'The exact MSI must contain one ordinary nonzero ProductCode.'
+        }
+        $codes[$role] = $code.ToString('B')
+    }
+    if ($codes.current -ceq $codes.previous) { throw 'A major upgrade must observe distinct MSI ProductCodes.' }
+    return $codes
+}
+
+function Read-MsiLifecycleArtifactMetadata([string]$Path, [bool]$Windows, $Pin, [scriptblock]$ReadProperties) {
+    $file = if ($null -ne $Pin) { Get-PlainMsiInspectionFile $Path $Windows }
+        else { Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    if ($file -isnot [IO.FileInfo] -or -not (Test-MsiAvailablePayloadMetadata $file.Attributes)) {
+        throw 'Use an ordinary available MSI file for lifecycle metadata.'
+    }
+    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $inputEvidence = Get-MsiHeldInputEvidence $stream
+        if ($null -ne $Pin) { Assert-MsiMeasuredInput $inputEvidence $Pin }
+        $properties = & $ReadProperties $file.FullName
+        $after = Get-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+        if ($after -isnot [IO.FileInfo] -or -not (Test-MsiAvailablePayloadMetadata $after.Attributes) -or
+            $after.Length -ne $inputEvidence.sizeBytes -or $stream.Length -ne $inputEvidence.sizeBytes -or
+            $after.CreationTimeUtc -ne $file.CreationTimeUtc -or $after.LastWriteTimeUtc -ne $file.LastWriteTimeUtc) {
+            throw 'An MSI lifecycle metadata input changed during inspection.'
+        }
+        return @{ input = $inputEvidence; properties = $properties }
+    } finally { $stream.Dispose() }
 }
 
 function Read-MsiLifecyclePreflight([string]$Current, [string]$Previous, $LifecyclePins, [bool]$Windows,
-    [scriptblock]$ReadProperties) {
+    [scriptblock]$ReadProperties, [switch]$VerifyProductRegistration) {
     $hasPrevious = -not [string]::IsNullOrWhiteSpace($Previous)
     if ($hasPrevious -and $null -ne $LifecyclePins) {
         # The same two FileShare.Read handles must span byte pinning and
         # both properties. Do not mix receipts from different file visits.
         $held = [ordered]@{ pinValidation = 'BLOCKED'; upgradePairValidation = 'NOT RUN'; bindings = $null }
         Invoke-MsiPinnedPairInspection @($Current, $Previous) @($LifecyclePins.current, $LifecyclePins.previous) `
-            $Windows $held $ReadProperties -CaptureLifecycleBindings
+            $Windows $held $ReadProperties -CaptureLifecycleBindings -VerifyProductRegistration:$VerifyProductRegistration
         if ($held.pinValidation -cne 'PASS' -or $held.upgradePairValidation -cne 'PASS' -or $null -eq $held.bindings) {
             throw 'The exact pinned MSI upgrade metadata could not be verified.'
         }
         return $held.bindings
+    }
+
+    if ($VerifyProductRegistration) {
+        $pin = if ($null -ne $LifecyclePins) { $LifecyclePins.current }
+        $candidate = Read-MsiLifecycleArtifactMetadata $Current $Windows $pin $ReadProperties
+        $baseline = if ($hasPrevious) { Read-MsiLifecycleArtifactMetadata $Previous $Windows $null $ReadProperties }
+        $previousProperties = if ($null -ne $baseline) { $baseline.properties }
+        $codes = Get-MsiLifecycleProductCodes $candidate.properties $previousProperties
+        if ($hasPrevious -and $null -eq $codes.previous) { throw 'The exact baseline ProductCode was not read.' }
+        return @{
+            current = $candidate.input
+            previous = if ($null -ne $baseline) { $baseline.input }
+            upgradePair = if ($null -ne $baseline) { Assert-MsiUpgradePair $candidate.properties[0..1] $previousProperties[0..1] }
+            productCodes = $codes
+        }
     }
 
     $currentInput = Get-MsiInputEvidence $Current -RequireExactLocal:($null -ne $LifecyclePins)
@@ -265,6 +325,33 @@ function Read-MsiLifecyclePreflight([string]$Current, [string]$Previous, $Lifecy
         $upgradePair = $null
     }
     return @{ current = $currentInput; previous = $previousInput; upgradePair = $upgradePair }
+}
+
+# Only status 5 (DEFAULT) proves installed for this observer, and -1
+# (UNKNOWN) proves no registered/advertised instance in this observation.
+# ABSENT can mean a different user, and ADVERTISED is not absence.
+function Assert-MsiRegistrationStage($Evidence, $ProductCodes,
+    [ValidateSet('initial', 'previousInstall', 'cleanInstall', 'upgrade', 'downgradeGuard', 'repair', 'uninstall')][string]$Stage,
+    [scriptblock]$ReadState) {
+    $Evidence.stages[$Stage] = 'UNCONFIRMED'
+    $candidateExpected = if ($Stage -cin @('cleanInstall', 'upgrade', 'downgradeGuard', 'repair')) { 5 } else { -1 }
+    $baselineExpected = if ($Stage -ceq 'previousInstall') { 5 } else { -1 }
+    if (($Stage -cin @('previousInstall', 'upgrade', 'downgradeGuard') -and $null -eq $ProductCodes.previous) -or
+        ($Stage -ceq 'cleanInstall' -and $null -ne $ProductCodes.previous) -or
+        [string]::IsNullOrWhiteSpace($ProductCodes.current) -or $ProductCodes.current -ceq $ProductCodes.previous) {
+        throw 'The registration stage does not match the reviewed MSI scope.'
+    }
+    $candidate = & $ReadState $ProductCodes.current
+    $baseline = if ($null -ne $ProductCodes.previous) { & $ReadState $ProductCodes.previous }
+    if ($candidate -isnot [int] -or $candidate -notin @(-1, 5) -or
+        ($null -ne $ProductCodes.previous -and ($baseline -isnot [int] -or $baseline -notin @(-1, 5)))) {
+        throw "Exact MSI ProductCode registration is unconfirmed at stage: $Stage."
+    }
+    if ($candidate -ne $candidateExpected -or ($null -ne $ProductCodes.previous -and $baseline -ne $baselineExpected)) {
+        $Evidence.stages[$Stage] = 'FAIL'
+        throw "Exact MSI ProductCode registration is unexpected at stage: $Stage."
+    }
+    $Evidence.stages[$Stage] = 'PASS'
 }
 
 $inspectionParameters = @('PinsOnly', 'ExpectedCurrentSha256', 'ExpectedCurrentSizeBytes',
@@ -340,7 +427,9 @@ if ($PinLifecycleInputs) {
     }
 }
 
-$preflight = Read-MsiLifecyclePreflight $CurrentMsi $PreviousMsi $lifecyclePins $true { Read-MsiMetadataOnly ([string]$args[0]) }
+$preflight = Read-MsiLifecyclePreflight $CurrentMsi $PreviousMsi $lifecyclePins $true {
+    Read-MsiMetadataOnly ([string]$args[0]) -IncludeProductCode
+} -VerifyProductRegistration
 $currentInput = $preflight.current
 $previousInput = $preflight.previous
 $upgradePair = $preflight.upgradePair
@@ -384,8 +473,18 @@ if ((Test-Path -LiteralPath $installDir) -or
     (Test-Path -LiteralPath $startMenuShortcut)) {
     throw 'Existing PaRuX install markers detected. Use a fresh disposable machine.'
 }
+$registration = [ordered]@{
+    scope = 'reviewed ProductCodes in the current Windows Installer observation'
+    stages = [ordered]@{
+        initial = 'NOT RUN'; previousInstall = 'NOT RUN'; cleanInstall = 'NOT RUN'; upgrade = 'NOT RUN'
+        downgradeGuard = 'NOT RUN'; repair = 'NOT RUN'; uninstall = 'NOT RUN'
+    }
+}
+$readProductState = { [PaRuX.Validation.MsiReadOnlyProperties]::QueryProductState([string]$args[0]) }
+Assert-MsiRegistrationStage $registration $preflight.productCodes 'initial' $readProductState
 New-Item -ItemType Directory -Path $logRoot | Out-Null
 $msiResult = New-MsiAcceptanceResult
+$msiResult.productRegistration = $registration
 $repairProbe = $null
 
 # The application still uses the legacy LOCALAPPDATA root for backward compatibility. MSI must
@@ -583,12 +682,14 @@ try {
         Invoke-CheckedMsi $PreviousMsi $previousBound /i "01-install-previous" | Out-Null
         # Older accepted MSI baselines may predate the protected Update Helper.
         Assert-Installed $false
+        Assert-MsiRegistrationStage $registration $preflight.productCodes 'previousInstall' $readProductState
         $msiResult.previousInstall = 'PASS'
 
         $msiResult.upgrade = 'FAIL'
         Write-Host "=== Major upgrade to current MSI ==="
         Invoke-CheckedMsi $CurrentMsi $currentBound /i "02-major-upgrade" | Out-Null
         Assert-Installed
+        Assert-MsiRegistrationStage $registration $preflight.productCodes 'upgrade' $readProductState
 
         $msiResult.upgrade = 'PASS'
         $msiResult.downgradeGuard = 'FAIL'
@@ -599,18 +700,21 @@ try {
         }
         Write-Host "Downgrade correctly failed with MSI exit code $downgradeCode."
         Assert-Installed
+        Assert-MsiRegistrationStage $registration $preflight.productCodes 'downgradeGuard' $readProductState
         $msiResult.downgradeGuard = 'PASS'
     } else {
         $msiResult.cleanInstall = 'FAIL'
         Write-Host "=== Clean install current MSI ==="
         Invoke-CheckedMsi $CurrentMsi $currentBound /i "01-clean-install" | Out-Null
         Assert-Installed
+        Assert-MsiRegistrationStage $registration $preflight.productCodes 'cleanInstall' $readProductState
         $msiResult.cleanInstall = 'PASS'
     }
 
     if ($VerifyRepair) {
         Write-Host "=== Repair missing installed CLI using the current MSI ==="
         $repair = Invoke-MsiMissingCliRepair $CurrentMsi $currentBound $cliExe
+        Assert-MsiRegistrationStage $registration $preflight.productCodes 'repair' $readProductState
         # Bind the exact pre-probe identity in the lifecycle bytes, separately
         # from the restored-file identity that will appear in the sidecar.
         $msiResult.repairBeforeFile = $repair.Before
@@ -621,6 +725,7 @@ try {
     Write-Host "=== Uninstall current MSI ==="
     Invoke-CheckedMsi $CurrentMsi $currentBound /x "04-uninstall" | Out-Null
     Assert-Uninstalled
+    Assert-MsiRegistrationStage $registration $preflight.productCodes 'uninstall' $readProductState
 
     Write-Host ""
     $msiResult.uninstall = 'PASS'

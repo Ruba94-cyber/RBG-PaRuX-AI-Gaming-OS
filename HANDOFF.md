@@ -1,3 +1,9 @@
+## 2026-12-22 — Check exact MSI registration during opt-in lifecycle evidence
+
+37/37 source-extracted synthetic checks passed, including compiling the read-only Windows interop without invoking it. The 46/46 lifecycle pin/scope and 66/66 payload checks remained green on prior and candidate; existing MSI/repair evidence scripts also passed. ProductCodes are read from the exact held inputs, and reports keep fixed stage observations without those identifiers. No MSI install, upgrade, repair, removal, registry write, UAC, actual native Installer query, signature or release was performed.
+
+Integration parent 6cc78244.
+
 ## 2026-12-22 — Page dense saved symbol line windows without losing declarations
 
 74/74 production source-linked SQLite and application wiring checks passed versus 70/74 on the prior behavior. Tested a 25-declaration cap crossed on one physical line, ASCII case and exact UTF-8 ties, next/previous, following line, wrong or removed anchor, and the unchanged saved database. All eight touched files parsed. No workspace source was reopened and Windows/WinUI or LSP was not run.

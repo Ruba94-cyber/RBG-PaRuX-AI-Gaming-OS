@@ -8,15 +8,33 @@ namespace PaRuX.Validation
     // Open only the Property table. No installer session, actions, or writes.
     public static class MsiReadOnlyProperties
     {
-        public static string[] Read(string path)
+        public static string[] Read(string path) { return ReadCore(path, false); }
+
+        public static string[] ReadWithProductCode(string path) { return ReadCore(path, true); }
+
+        private static string[] ReadCore(string path, bool includeProductCode)
         {
             uint database;
             RequireSuccess(MsiOpenDatabaseW(path, IntPtr.Zero, out database)); // MSIDBOPEN_READONLY
             try
             {
-                return new[] { ReadProperty(database, "ProductVersion"), ReadProperty(database, "UpgradeCode") };
+                string version = ReadProperty(database, "ProductVersion");
+                string family = ReadProperty(database, "UpgradeCode");
+                return includeProductCode
+                    ? new[] { version, family, ReadProperty(database, "ProductCode") }
+                    : new[] { version, family };
             }
             finally { MsiCloseHandle(database); }
+        }
+
+        // Queries one explicit product for this Windows Installer observer.
+        // Never creates a product session, enumerates products, or repairs MSI.
+        public static int QueryProductState(string productCode)
+        {
+            Guid code;
+            if (!Guid.TryParseExact(productCode, "B", out code) || code == Guid.Empty)
+                throw new InvalidDataException("A canonical nonzero MSI ProductCode is required.");
+            return MsiQueryProductStateW(code.ToString("B").ToUpperInvariant());
         }
 
         private static string ReadProperty(uint database, string property)
@@ -58,6 +76,9 @@ namespace PaRuX.Validation
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern uint MsiOpenDatabaseW(string path, IntPtr persist, out uint database);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int MsiQueryProductStateW(string productCode);
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern uint MsiDatabaseOpenViewW(uint database, string query, out uint view);
