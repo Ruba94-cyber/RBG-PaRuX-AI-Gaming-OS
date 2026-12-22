@@ -66,6 +66,14 @@ public static class GoalResearchCheckpointNames
 /// <summary>Exact revision is taken from the route. An omitted Enabled value is not a pause.</summary>
 public sealed record SetGoalResearchScheduleRequest(bool? Enabled, bool ConfirmEnable);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record ReviewedMobileGoalResearchScheduleChange(
+    [property: JsonRequired] ReviewedGoalResearchScheduleChange? ReviewedPolicy)
+{
+    internal const int Version = 1;
+    internal const int MaximumRequestBytes = 640;
+}
+
 /// <summary>One Desktop review of the policy and the exact schedule run seen in the dialog.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ReviewedGoalResearchScheduleChange(
@@ -142,7 +150,9 @@ public sealed record GoalResearchPhoneGrant(string? DeviceId, bool SharesDraft =
 /// <summary>Projection for the one paired phone approved by Desktop for this revision.</summary>
 public sealed record MobileGoalResearchOverview(GoalResearchScheduleOverview Schedule, bool CanChangeSchedule, bool CanReadDraft = false);
 public sealed record MobileGoalResearchDetails(MobileGoalResearchOverview Overview, GoalResearchSavedCollection? LastCollection,
-    GoalResearchSavedDraft? LastDraft = null);
+    GoalResearchSavedDraft? LastDraft = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReviewedPolicyVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PolicyRevision = null);
 
 
 /// <summary>Stops only the reviewed in-flight collection, without changing its schedule.</summary>

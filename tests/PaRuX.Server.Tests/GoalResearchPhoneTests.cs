@@ -221,6 +221,146 @@ public sealed class GoalResearchPhoneTests : IDisposable
     }
 
     [Fact]
+    public async Task Reviewed_phone_put_is_strict_and_retires_across_grant_changes()
+    {
+        string revision = Approve();
+        var remote = new RemoteAccessService(Path.Combine(_root, "reviewed-remote.json"), () => DateTime.UtcNow, _ => false, () => "");
+        string first = remote.IssueDevice("Phone one", null).DeviceId;
+        string second = remote.IssueDevice("Phone two", null).DeviceId;
+        string owner = "device:" + first;
+        var roles = new PrincipalRoleStore(Path.Combine(_root, "reviewed-roles.json"), false);
+        var schedules = Schedules;
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddSingleton(Approvals);
+        builder.Services.AddSingleton(schedules);
+        builder.Services.AddSingleton(remote);
+        builder.Services.AddSingleton(roles);
+        await using var core = builder.Build();
+        core.MapGoalResearchPhones();
+        var data = ((IEndpointRouteBuilder)core).DataSources.SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().ToArray();
+        const string mobile = GoalResearchEndpoints.MobileSchedules + "/{revision}";
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var granted = schedules.SetPhoneGrant(revision, first, default);
+        var before = new ReviewedGoalResearchScheduleChange(granted.PolicyRevision, false, null, null, false, false, true, true);
+        string payload = System.Text.Json.JsonSerializer.Serialize(new { reviewedPolicy = before }, web);
+
+        Assert.Null(roles.Set(owner, PrincipalRoles.Viewer));
+        var viewer = await Invoke("GET", mobile);
+        Assert.Equal(200, viewer.Status);
+        Assert.DoesNotContain("reviewedPolicyVersion", viewer.Body);
+        Assert.DoesNotContain("policyRevision", viewer.Body);
+        Assert.Equal(403, (await Invoke("PUT", mobile, payload)).Status);
+
+        Assert.Null(roles.Set(owner, PrincipalRoles.Operator));
+        var detail = await Invoke("GET", mobile);
+        Assert.Equal(200, detail.Status);
+        using (var json = System.Text.Json.JsonDocument.Parse(detail.Body))
+        {
+            Assert.Equal(1, json.RootElement.GetProperty("reviewedPolicyVersion").GetInt32());
+            Assert.Equal(granted.PolicyRevision, json.RootElement.GetProperty("policyRevision").GetInt64());
+        }
+        Assert.DoesNotContain("reviewedPolicyVersion", (await Invoke("GET", GoalResearchEndpoints.MobileSchedules)).Body);
+        foreach (string malformed in new[]
+        {
+            payload.Insert(1, "\"enabled\":true,"),
+            payload.Replace("reviewedPolicy", "ReviewedPolicy"),
+            payload.Replace($"\"observedPolicyRevision\":{granted.PolicyRevision}",
+                $"\"observedPolicyRevision\":\"{granted.PolicyRevision}\""),
+            payload.Replace("\"activeRunId\":null,", ""),
+            payload.Replace("\"enabled\":true", "\"enabled\":false,\"enabled\":true"),
+            payload.Insert(1, "\"reviewedPolicy\":null,"),
+            payload.Replace("\"waitingToResume\":false", "\"waitingToResume\":true"),
+            payload.Insert(1, new string(' ', 641))
+        })
+            Assert.Equal(400, (await Invoke("PUT", mobile, malformed)).Status);
+        Assert.Equal(granted, schedules.Read(revision));
+        Assert.Equal(granted, schedules.SetPhoneGrant(revision, first, default)); // no change keeps the review.
+
+        schedules.SetPhoneGrant(revision, second, default);
+        Assert.Equal(404, (await Invoke("PUT", mobile, payload)).Status);
+        var regranted = schedules.SetPhoneGrant(revision, first, default);
+        Assert.Equal(granted.PolicyRevision + 2, regranted.PolicyRevision);
+        Assert.Equal(regranted.NextDueUtc, granted.NextDueUtc);
+        var stale = await Receipt(payload, before);
+        Assert.Equal("review-changed", stale.Outcome);
+        Assert.False(schedules.Read(revision)!.Enabled);
+
+        var current = before with { ObservedPolicyRevision = regranted.PolicyRevision };
+        string active = System.Text.Json.JsonSerializer.Serialize(new { reviewedPolicy = current }, web);
+        Assert.Equal("applied", (await Receipt(active, current)).Outcome);
+        Assert.True(schedules.Read(revision)!.Enabled);
+        Assert.Null(schedules.Read(revision)!.ActiveRun);
+        var pending = schedules.Read(revision)!;
+        var noChange = current with { ObservedPolicyRevision = pending.PolicyRevision, ObservedEnabled = true };
+        Assert.Equal("no-change", (await Receipt(
+            System.Text.Json.JsonSerializer.Serialize(new { reviewedPolicy = noChange }, web), noChange)).Outcome);
+        Assert.Equal(pending.NextDueUtc, schedules.Read(revision)!.NextDueUtc);
+        Assert.Equal(pending.PolicyRevision, schedules.Read(revision)!.PolicyRevision);
+
+        // A conventional legacy request has not negotiated the new receipt.
+        var legacy = await Invoke("PUT", mobile, """{"Enabled":false,"ConfirmEnable":false}""");
+        Assert.Equal(200, legacy.Status);
+        Assert.Contains("overview", legacy.Body);
+        Assert.False(schedules.Read(revision)!.Enabled);
+
+        // Distinguish cancellation from a refused or applied transition.
+        Assert.Throws<OperationCanceledException>(() => schedules.SetEnabledFromPhoneReviewed(
+            revision, first, current, new CancellationToken(true)));
+        Assert.False(schedules.Read(revision)!.Enabled);
+
+        async Task<ReviewedGoalResearchScheduleReceipt> Receipt(string body, ReviewedGoalResearchScheduleChange change)
+        {
+            var response = await Invoke("PUT", mobile, body);
+            Assert.Equal(200, response.Status);
+            Assert.InRange(Encoding.UTF8.GetByteCount(response.Body), 1, ReviewedGoalResearchScheduleReceipt.MaximumResponseBytes);
+            var receipt = System.Text.Json.JsonSerializer.Deserialize<ReviewedGoalResearchScheduleReceipt>(response.Body, web)!;
+            Assert.True(receipt.Matches(revision, change));
+            return receipt;
+        }
+
+        async Task<(int Status, string Body)> Invoke(string method, string route, string? json = null)
+        {
+            var endpoint = data.Single(endpoint => endpoint.RoutePattern.RawText == route
+                && endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.Contains(method));
+            using var scope = core.Services.CreateScope();
+            var ctx = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            ctx.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.1");
+            ctx.Items["PaRuXOwner"] = owner;
+            ctx.Request.Method = method;
+            ctx.Request.RouteValues["revision"] = revision;
+            using var output = new MemoryStream();
+            ctx.Response.Body = output;
+            if (json is not null)
+            {
+                ctx.Features.Set<IHttpRequestBodyDetectionFeature>(new HasBody());
+                ctx.Request.ContentType = "application/json";
+                ctx.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+                ctx.Request.ContentLength = ctx.Request.Body.Length;
+            }
+            await endpoint.RequestDelegate!(ctx);
+            Assert.Equal("no-store", ctx.Response.Headers.CacheControl.ToString());
+            return (ctx.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()));
+        }
+    }
+
+    [Fact]
+    public void Grant_policy_revision_overflow_does_not_change_the_grant_or_cadence()
+    {
+        string revision = Approve();
+        var store = Schedules;
+        store.SetPhoneGrant(revision, First, default);
+        store.SetEnabled(revision, true);
+        string path = Path.Combine(_root, "schedules", revision + ".json");
+        var persisted = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        persisted["PolicyRevision"] = long.MaxValue;
+        File.WriteAllText(path, persisted.ToJsonString());
+        var before = store.Read(revision)!;
+        Assert.Equal(before, store.SetPhoneGrant(revision, First, default));
+        Assert.Throws<InvalidOperationException>(() => store.SetPhoneGrant(revision, Second, default));
+        Assert.Equal(before, store.Read(revision));
+    }
+
+    [Fact]
     public async Task Only_paired_operator_can_submit_and_only_desktop_owner_can_read_or_approve_proposal()
     {
         var remote = new RemoteAccessService(Path.Combine(_root, "remote.json"), () => DateTime.UtcNow, _ => false, () => "");

@@ -745,6 +745,8 @@
     <string name="research_schedule_retrieved">Retrieved %1$s</string>
     <string name="research_schedule_truncated">Shortened excerpt</string>
     <string name="research_schedule_change_unknown">Could not confirm the change. Refresh before trying again.</string>
+    <string name="research_schedule_review_changed">The schedule changed. Reload and review it before trying again.</string>
+    <string name="research_schedule_review_needs_core">Update PaRuX on the PC to pause or enable this schedule from your phone.</string>
     <string name="research_schedule_older_core">Update PaRuX on the PC to use scheduled research here.</string>
     <string name="research_schedule_access">This phone no longer has access. Check sharing and pairing on the PC.</string>
     <string name="research_schedule_unavailable">Could not load research schedules. Check the PC connection and refresh.</string>

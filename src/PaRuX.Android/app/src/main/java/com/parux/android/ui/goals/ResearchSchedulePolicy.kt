@@ -17,6 +17,7 @@ import java.util.Locale
 import java.util.UUID
 
 import com.parux.android.core.network.MobileResearchDetailsDto
+import com.parux.android.core.network.ReviewedMobileResearchPolicyDto
 
 /** Object identity, not endpoint equality: a re-pair may use the same address. */
 internal class ResearchScheduleSession(private val owner: Any) {
@@ -34,8 +35,27 @@ internal class ResearchScheduleSession(private val owner: Any) {
         isCurrent(current) && reviewed === selected && reviewed.overview.schedule.canCheckRun()
 
     fun canApply(current: Any?, reviewed: MobileResearchDetailsDto, selected: MobileResearchDetailsDto?, enable: Boolean): Boolean =
-        isCurrent(current) && reviewed === selected && reviewed.overview.canChangeSchedule &&
-            enable != reviewed.overview.schedule.enabled
+        isCurrent(current) && reviewed === selected && reviewed.reviewedPolicyChange(enable) != null
+}
+
+/** Older Core details can still be read and used for exact Stop, but never for Pause or Enable. */
+internal fun MobileResearchDetailsDto.reviewedPolicyChange(enabled: Boolean): ReviewedMobileResearchPolicyDto? {
+    val policy = policyRevision ?: return null
+    val current = overview.schedule
+    if (!overview.canChangeSchedule || reviewedPolicyVersion != 1 || policy !in 0 until Long.MAX_VALUE ||
+        enabled == current.enabled || current.running != (current.activeRunId != null) ||
+        (current.waitingToResume || current.stopRequested) && current.activeRunId == null ||
+        !validReviewedRunId(current.activeRunId) || !validReviewedRunId(current.lastSettledRunId)
+    ) return null
+    return ReviewedMobileResearchPolicyDto(policy, current.enabled, current.activeRunId,
+        current.lastSettledRunId, current.waitingToResume, current.stopRequested, enabled, enabled)
+}
+
+private fun validReviewedRunId(value: String?): Boolean {
+    if (value == null) return true
+    if (value.length != 36) return false
+    val uid = try { java.util.UUID.fromString(value) } catch (_: IllegalArgumentException) { return false }
+    return uid.toString() == value && uid != java.util.UUID(0, 0)
 }
 
 internal fun ResearchScheduleOverviewDto.statusLabel(): Int = when {

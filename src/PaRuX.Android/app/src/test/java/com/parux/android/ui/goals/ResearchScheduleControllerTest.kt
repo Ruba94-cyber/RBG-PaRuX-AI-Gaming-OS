@@ -12,7 +12,12 @@ import com.parux.android.core.network.SubmitResearchProposalDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
-import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.ReviewedMobileResearchScheduleDto
+import kotlinx.serialization.json.Json
+import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import com.parux.android.core.network.StopMobileResearchRunDto
 import com.parux.android.core.network.StopMobileResearchRunReceiptDto
 import kotlinx.coroutines.CoroutineScope
@@ -46,14 +51,17 @@ class ResearchScheduleControllerTest {
         try {
             val a = details("revision-a")
             val b = details("revision-b")
-            var pending: Continuation<MobileResearchDetailsDto>? = null
+            var pending: Continuation<Response<ResponseBody>>? = null
             var changesA = 0
             var changesB = 0
             val pcA = client("pc-a", a) { args ->
-                assertEquals(SetMobileResearchScheduleDto(true, true), args[1])
+                val request = wire(args)
+                assertTrue(request.enabled)
+                assertTrue(request.confirmEnable)
+                assertEquals(0L, request.observedPolicyRevision)
                 changesA++
                 @Suppress("UNCHECKED_CAST")
-                pending = args.last() as Continuation<MobileResearchDetailsDto>
+                pending = args.last() as Continuation<Response<ResponseBody>>
                 COROUTINE_SUSPENDED
             }
             val pcB = client("pc-b", b) { changesB++; details("revision-b", true) }
@@ -71,7 +79,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
             state.openFixture("revision-b")
             await { state.state.value.details === b }
-            pending!!.resume(details("revision-a", true))
+            pending!!.resume(policyReceipt("revision-a", true))
             yield()
             assertEquals(b, state.state.value.details)
             state.setEnabled(a, state.state.value.reviewNonce, true)
@@ -233,11 +241,13 @@ class ResearchScheduleControllerTest {
         val scope = SupervisorJob(coroutineContext[Job])
         try {
             val entry = details("revision-a", true)
-            var pending: Continuation<MobileResearchDetailsDto>? = null
+            var pending: Continuation<Response<ResponseBody>>? = null
             val pc = client("same-address", entry) { args ->
-                assertEquals(SetMobileResearchScheduleDto(false, false), args[1])
+                val request = wire(args)
+                assertFalse(request.enabled)
+                assertFalse(request.confirmEnable)
                 @Suppress("UNCHECKED_CAST")
-                pending = args.last() as Continuation<MobileResearchDetailsDto>
+                pending = args.last() as Continuation<Response<ResponseBody>>
                 COROUTINE_SUSPENDED
             }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
@@ -253,7 +263,7 @@ class ResearchScheduleControllerTest {
 
             val replacement = client("same-address", details("revision-b")) { error("Unexpected schedule change") }
             persisted = replacement
-            pending!!.resume(details("revision-a", false))
+            pending!!.resume(policyReceipt("revision-a", false))
             await { !state.state.value.busy }
             assertNull(state.state.value.details)
             assertNull(state.state.value.message)
@@ -310,6 +320,7 @@ class ResearchScheduleControllerTest {
             state.stopActiveRun(active, state.state.value.reviewNonce)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
             val pending = state.state.value.details!!
+            assertNull(pending.policyRevision)
             assertTrue(pending.overview.schedule.running)
             assertTrue(pending.overview.schedule.enabled)
             assertEquals("run-one", pending.overview.schedule.activeRunId)
@@ -890,7 +901,9 @@ class ResearchScheduleControllerTest {
     @Test fun reopenedSameReceiptDoesNotAcceptAStaleStopOrPauseAction() = runBlocking {
         val scope = SupervisorJob(coroutineContext[Job])
         try {
-            val entry = running()
+            val initial = running()
+            val entry = initial.copy(overview = initial.overview.copy(schedule =
+                initial.overview.schedule.copy(activeRunId = "00000000-0000-0000-0000-000000000001")))
             var stops = 0
             var pauses = 0
             val pc = client("same-address", entry, stop = {
@@ -898,7 +911,7 @@ class ResearchScheduleControllerTest {
                 StopMobileResearchRunReceiptDto(entry.overview.schedule.activeRunId!!, "requested")
             }) {
                 pauses++
-                entry.copy(overview = entry.overview.copy(schedule = entry.overview.schedule.copy(enabled = false)))
+                policyReceipt("revision-a", false)
             }
             val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
             val controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
@@ -921,7 +934,9 @@ class ResearchScheduleControllerTest {
             controller.setEnabled(entry, liveReview, false)
             await { !controller.state.value.busy }
             assertEquals(1, pauses)
-            assertFalse(controller.state.value.details!!.overview.schedule.enabled)
+            assertNull(controller.state.value.details)
+            assertFalse(controller.state.value.loaded)
+            assertEquals(R.string.research_schedule_paused.toString(), controller.state.value.message)
         } finally { scope.cancel() }
     }
 
@@ -1039,6 +1054,42 @@ class ResearchScheduleControllerTest {
         } finally { job.cancel() }
     }
 
+    @Test fun changedCoreReviewRetiresTheOldPhoneActionWithoutRetries() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            var attempts = 0
+            val entry = details("revision-a")
+            val pc = client("pc-a", entry) { args ->
+                attempts++
+                assertTrue(wire(args).enabled)
+                Response.success("""{"revision":"revision-a","outcome":"review-changed"}""".toResponseBody())
+            }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.openFixture("revision-a")
+            await { state.state.value.details === entry }
+            val nonce = state.state.value.reviewNonce
+            state.setEnabled(entry, nonce, true)
+            await { state.state.value.message != null }
+            state.setEnabled(entry, nonce, true)
+            yield()
+            assertEquals(1, attempts)
+            assertNull(state.state.value.details)
+            assertEquals(R.string.research_schedule_review_changed.toString(), state.state.value.message)
+        } finally { scope.cancel() }
+    }
+
+    private fun wire(args: Array<out Any?>) = (args[1] as RequestBody).let { body ->
+        assertTrue(body.isOneShot())
+        val buffer = Buffer()
+        body.writeTo(buffer)
+        Json.decodeFromString(ReviewedMobileResearchScheduleDto.serializer(), buffer.readUtf8()).reviewedPolicy
+    }
+
+    private fun policyReceipt(revision: String, enabled: Boolean): Response<ResponseBody> =
+        Response.success("""{"revision":"$revision","outcome":"applied","enabled":$enabled,"policyRevision":1}""".toResponseBody())
+
     private fun ResearchScheduleController.openFixture(revision: String) {
         val snapshot = state.value
         open(snapshot.entries.single { it.schedule.approval.revision == revision }, snapshot.pcNonce)
@@ -1053,7 +1104,7 @@ class ResearchScheduleControllerTest {
         MobileResearchScheduleDto(ResearchScheduleOverviewDto(
             ResearchScopeApprovalDto(revision, ResearchSourceScopeDto("test", listOf("one.example.com"), 4), 60),
             enabled, running = false
-        ), true)
+        ), true), reviewedPolicyVersion = 1, policyRevision = 0
     )
 
     private fun running(): MobileResearchDetailsDto {
@@ -1072,7 +1123,7 @@ class ResearchScheduleControllerTest {
             when (method.name) {
                 "listResearchSchedules" -> listOf(detail.overview)
                 "getResearchSchedule" -> read(args)
-                "updateResearchSchedule" -> update(args)
+                "updateReviewedResearchSchedule" -> update(args)
                 "stopResearchRun" -> when (val result = stop(args)) {
                     is StopMobileResearchRunReceiptDto -> Response.success(202, result)
                     else -> result

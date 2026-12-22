@@ -111,6 +111,8 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         Text(scheduleStatus(schedule))
                         schedule.nextDueUtc?.let { Text(stringResource(R.string.research_schedule_next, localTime(it))) }
                         if (!details.overview.canChangeSchedule) Text(stringResource(R.string.research_schedule_viewer))
+                        else if (details.reviewedPolicyVersion != 1)
+                            Text(stringResource(R.string.research_schedule_review_needs_core))
                         state.message?.let { Text(it) }
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (details.overview.canChangeSchedule && schedule.running &&
@@ -170,7 +172,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                     }
                 },
                 confirmButton = {
-                    if (details.overview.canChangeSchedule)
+                    if (details.reviewedPolicyChange(!schedule.enabled) != null)
                         TextButton(onClick = {
                             if (schedule.enabled) controller.setEnabled(details, reviewNonce, false) else confirmEnable = true
                         }, enabled = !state.busy) {

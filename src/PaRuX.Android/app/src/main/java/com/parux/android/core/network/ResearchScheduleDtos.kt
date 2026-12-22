@@ -1,6 +1,14 @@
 package com.parux.android.core.network
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import okio.BufferedSink
+import java.util.concurrent.TimeUnit
 
 @Serializable
 data class ResearchSourceScopeDto(val searchPhrase: String, val approvedHosts: List<String>, val maxPages: Int)
@@ -58,7 +66,9 @@ data class ResearchScheduleCollectionDto(val runId: String, val savedUtc: String
 data class MobileResearchDetailsDto(
     val overview: MobileResearchScheduleDto,
     val lastCollection: ResearchScheduleCollectionDto? = null,
-    val lastDraft: ResearchSavedDraftDto? = null
+    val lastDraft: ResearchSavedDraftDto? = null,
+    val reviewedPolicyVersion: Int? = null,
+    val policyRevision: Long? = null
 )
 
 @Serializable
@@ -107,7 +117,58 @@ data class ResearchSavedDraftDto(
 )
 
 @Serializable
-data class SetMobileResearchScheduleDto(val enabled: Boolean, val confirmEnable: Boolean)
+data class ReviewedMobileResearchScheduleDto(val reviewedPolicy: ReviewedMobileResearchPolicyDto) {
+    internal fun oneShotBody(): RequestBody {
+        val content = reviewedPolicyJson.encodeToString(serializer(), this)
+            .toRequestBody("application/json".toMediaType())
+        return object : RequestBody() {
+            override fun contentType(): MediaType? = content.contentType()
+            override fun contentLength(): Long = content.contentLength()
+            override fun writeTo(sink: BufferedSink) = content.writeTo(sink)
+            override fun isOneShot() = true
+        }
+    }
+}
+
+private val reviewedPolicyJson = Json { encodeDefaults = true }
+
+@Serializable
+data class ReviewedMobileResearchPolicyDto(
+    val observedPolicyRevision: Long,
+    val observedEnabled: Boolean,
+    val activeRunId: String?,
+    val lastSettledRunId: String?,
+    val waitingToResume: Boolean,
+    val stopRequested: Boolean,
+    val enabled: Boolean,
+    val confirmEnable: Boolean
+)
+
+@Serializable
+internal data class ReviewedMobileResearchPolicyReceipt(
+    val revision: String, val outcome: String, val enabled: Boolean? = null, val policyRevision: Long? = null
+) {
+    fun matches(expected: String, request: ReviewedMobileResearchPolicyDto): Boolean =
+        revision == expected && when (outcome) {
+            "applied" -> request.enabled != request.observedEnabled && enabled == request.enabled &&
+                request.observedPolicyRevision < Long.MAX_VALUE && policyRevision == request.observedPolicyRevision + 1
+            "review-changed" -> enabled == null && policyRevision == null
+            else -> false
+        }
+
+    companion object {
+        internal fun read(body: ResponseBody): ReviewedMobileResearchPolicyReceipt = body.use {
+            val cap = 384L
+            val declared = it.contentLength()
+            require(declared != 0L && declared <= cap)
+            val source = it.source()
+            source.timeout().deadline(5, TimeUnit.SECONDS)
+            require(!source.request(cap + 1))
+            require(declared < 0 || declared == source.buffer.size)
+            reviewedPolicyJson.decodeFromString(serializer(), source.readUtf8())
+        }
+    }
+}
 
 
 @Serializable

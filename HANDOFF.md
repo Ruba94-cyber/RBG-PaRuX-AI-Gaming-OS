@@ -1,3 +1,9 @@
+## 2026-12-22 — Apply only the schedule policy reviewed on the paired phone
+
+The already authorized paired Android Pause or Enable uses a one-shot, bounded-receipt reviewed PUT and an atomic same-grant, same-policy and same-run comparison. A changed review retires the action without writing or resending. The app closes the stale review and older Core remains readable and retains exact Stop; it cannot receive a legacy Pause or Enable from this new client. Existing legacy clients keep their protocol. Source-linked ASP.NET TestServer and temporary schedule store: 10/10 focused; exact old Core compatibility proof: 8/8; Kotlin policy/controller/Compose sources: 52/52 JVM tests with synthetic transport. Native Windows, paired Android hardware, and live LAN or tunnel behavior are NOT RUN.
+
+Integration parent 99db2901.
+
 ## 2026-12-22 — Reject ambiguous local retrieval response slots
 
 The llama.cpp embedding and reranking decoders reject repeated request slots and duplicate index members instead of silently substituting another response. Supported unique out-of-order responses retain request order, incomplete scores stay unknown, and short embedding batches are still refused. Source-linked managed decoder tests passed 11/11 versus 4/11 on the exact previous implementation. Live llama.cpp inference, RAG fallback against a running provider, native Windows, and physical GPU are NOT RUN.

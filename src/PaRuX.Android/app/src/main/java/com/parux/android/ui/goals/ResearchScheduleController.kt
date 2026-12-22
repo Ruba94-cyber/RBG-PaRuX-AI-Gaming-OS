@@ -6,10 +6,12 @@ import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.PaRuXHttpClient
 import com.parux.android.core.network.ResearchProposalReceiptDto
 import com.parux.android.core.network.ResearchProposalRequiresLan
-import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.ReviewedMobileResearchPolicyReceipt
+import com.parux.android.core.network.ReviewedMobileResearchScheduleDto
 import com.parux.android.core.network.StopMobileResearchRunDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
@@ -184,15 +187,28 @@ internal class ResearchScheduleController(
     fun setEnabled(reviewed: MobileResearchDetailsDto, reviewNonce: Any, enabled: Boolean) {
         val selected = reviewedDetails(reviewed, reviewNonce) ?: return
         if (!selected.owner.canApply(clients.value, reviewed, _state.value.details, enabled)) return
+        val request = reviewed.reviewedPolicyChange(enabled) ?: return
         val revision = reviewed.overview.schedule.approval.revision
         start(mutation = true, detailsCall = true, reviewedSelection = selected) { client ->
-            val changed = client.api.updateResearchSchedule(revision, SetMobileResearchScheduleDto(enabled, confirmEnable = enabled))
-            check(changed.overview.schedule.approval.revision == revision && changed.overview.schedule.enabled == enabled)
-            _state.value.copy(
-                entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) changed.overview else it },
-                details = changed,
-                message = getString(if (enabled) R.string.research_schedule_enabled else R.string.research_schedule_paused)
-            )
+            val response = withTimeoutOrNull(12_000) {
+                val raw = client.api.updateReviewedResearchSchedule(revision, ReviewedMobileResearchScheduleDto(request).oneShotBody())
+                if (raw.code() != 200) {
+                    raw.body()?.close()
+                    raw.errorBody()?.close()
+                    throw HttpException(raw)
+                }
+                checkNotNull(raw.body()).use { body ->
+                    runInterruptible(Dispatchers.IO) { ReviewedMobileResearchPolicyReceipt.read(body) }
+                }
+            } ?: error("No reviewed policy acknowledgement")
+            check(response.matches(revision, request))
+            val message = if (response.outcome == "review-changed") R.string.research_schedule_review_changed
+                else if (enabled) R.string.research_schedule_enabled else R.string.research_schedule_paused
+            // A receipt confirms only the decision on that reviewed state. The old
+            // details never become the next review, even after a successful change.
+            _state.value.copy(loaded = false, details = null, reviewNonce = Any(),
+                entries = _state.value.entries.filterNot { it.schedule.approval.revision == revision },
+                message = getString(message))
         }
     }
 
@@ -217,7 +233,8 @@ internal class ResearchScheduleController(
             val pending = reviewed.overview.copy(schedule = schedule.copy(stopRequested = true))
             _state.value.copy(
                 entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) pending else it },
-                details = reviewed.copy(overview = pending),
+                // Stop acknowledged one run, not the current scheduling policy.
+                details = reviewed.copy(overview = pending, policyRevision = null),
                 message = getString(R.string.research_schedule_stop_requested)
             )
         }

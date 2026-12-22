@@ -235,17 +235,56 @@ internal static class GoalResearchEndpoints
             HandlePhone(ctx, roles, remote, false, (id, canChange) =>
                 GoalResearchScheduleView.ReadForPhone(approvals, schedules, revision, id, canChange) is { } details
                     ? Results.Ok(details) : Results.NotFound()));
-        app.MapPut(MobileSchedules + "/{revision}", (string revision, SetGoalResearchScheduleRequest request,
+        app.MapPut(MobileSchedules + "/{revision}", (string revision, JsonElement request,
             GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, PrincipalRoleStore roles,
             RemoteAccessService remote, HttpContext ctx) =>
             HandlePhone(ctx, roles, remote, true, (id, _) =>
-                GoalResearchScheduleView.SetEnabledFromPhone(approvals, schedules, revision, id, request, ctx.RequestAborted) is { } details
-                    ? Results.Ok(details) : Results.NotFound()));
+                ChangePhoneSchedulePolicy(revision, id, request, approvals, schedules, ctx)));
         app.MapPost(MobileSchedules + "/{revision}/stop",
             (string revision, StopGoalResearchRunRequest request, GoalResearchApprovalStore approvals,
                 GoalResearchScheduleStore schedules, PrincipalRoleStore roles, RemoteAccessService remote, HttpContext ctx) =>
             HandlePhone(ctx, roles, remote, true, (id, _) =>
                 RequestStop(approvals, schedules, revision, request.RunId, id, ctx.RequestAborted)));
+    }
+
+    private static readonly JsonSerializerOptions PhoneReviewedScheduleWire = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = false,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+        MaxDepth = 3
+    };
+
+    private static IResult ChangePhoneSchedulePolicy(string revision, string deviceId, JsonElement request,
+        GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules, HttpContext context)
+    {
+        if (request.ValueKind != JsonValueKind.Object) return Results.BadRequest();
+        try
+        {
+            // Reserve the reviewed member case-insensitively for lane
+            // selection. Only exact canonical spelling is admitted below;
+            // this prevents malformed/mixed requests falling back to legacy.
+            if (request.EnumerateObject().Any(property =>
+                string.Equals(property.Name, "reviewedPolicy", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (context.Request.ContentLength is > ReviewedMobileGoalResearchScheduleChange.MaximumRequestBytes
+                    || System.Text.Encoding.UTF8.GetByteCount(request.GetRawText()) > ReviewedMobileGoalResearchScheduleChange.MaximumRequestBytes)
+                    return Results.BadRequest();
+                var reviewed = request.Deserialize<ReviewedMobileGoalResearchScheduleChange>(PhoneReviewedScheduleWire)?.ReviewedPolicy;
+                if (reviewed?.IsValid() != true) return Results.BadRequest();
+                if (approvals.Read(revision) is null) return Results.NotFound();
+                return schedules.SetEnabledFromPhoneReviewed(revision, deviceId, reviewed, context.RequestAborted) is { } receipt
+                    ? Results.Ok(receipt) : Results.NotFound();
+            }
+
+            // Preserve the former typed binding settings for old phones.
+            var wire = context.RequestServices.GetRequiredService<
+                Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+            var legacy = request.Deserialize<SetGoalResearchScheduleRequest>(wire);
+            return GoalResearchScheduleView.SetEnabledFromPhone(approvals, schedules, revision, deviceId, legacy,
+                context.RequestAborted) is { } details ? Results.Ok(details) : Results.NotFound();
+        }
+        catch (JsonException) { return Results.BadRequest(); }
     }
 
     internal const string MobileProposals = "/api/v2/mobile/research-proposals";

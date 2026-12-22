@@ -162,8 +162,11 @@ interface PaRuXApi {
     @GET("api/v2/mobile/research-schedules/{revision}")
     suspend fun getResearchSchedule(@Path("revision") revision: String): MobileResearchDetailsDto
 
+    @Streaming
     @PUT("api/v2/mobile/research-schedules/{revision}")
-    suspend fun updateResearchSchedule(@Path("revision") revision: String, @Body request: SetMobileResearchScheduleDto): MobileResearchDetailsDto
+    suspend fun updateReviewedResearchSchedule(
+        @Path("revision") revision: String, @Body request: okhttp3.RequestBody
+    ): retrofit2.Response<ResponseBody>
     @POST("api/v2/mobile/research-schedules/{revision}/stop")
     suspend fun stopResearchRun(
         @Path("revision") revision: String,

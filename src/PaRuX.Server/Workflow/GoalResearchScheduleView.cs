@@ -77,7 +77,8 @@ internal static class GoalResearchScheduleView
     internal static MobileGoalResearchDetails? ReadForPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, string deviceId, bool canChange) =>
         approvals.Read(revision) is { } approval && schedules.ReadForPhone(revision, deviceId) is { } state
-            ? MobileDetails(approval, state, canChange, approvals.ReadDraftRecipe(revision) is not null) : null;
+            ? MobileDetails(approval, state, canChange, approvals.ReadDraftRecipe(revision) is not null,
+                exposeReviewedPolicy: canChange) : null;
 
     internal static MobileGoalResearchDetails? SetEnabledFromPhone(GoalResearchApprovalStore approvals, GoalResearchScheduleStore schedules,
         string revision, string deviceId, SetGoalResearchScheduleRequest? request, CancellationToken ct)
@@ -89,12 +90,14 @@ internal static class GoalResearchScheduleView
     }
 
     private static MobileGoalResearchDetails MobileDetails(GoalResearchScopeApproval approval,
-        GoalResearchScheduleState state, bool canChange, bool localDraft)
+        GoalResearchScheduleState state, bool canChange, bool localDraft, bool exposeReviewedPolicy = false)
     {
         var details = Details(approval, state);
         bool share = state.ShareDraftWithPhone;
         return new(new(MobileOverview(approval, state, localDraft), canChange, share), details.LastCollection,
-            share ? ProjectDraft(state.LastCollection) : null);
+            share ? ProjectDraft(state.LastCollection) : null,
+            exposeReviewedPolicy ? ReviewedMobileGoalResearchScheduleChange.Version : null,
+            exposeReviewedPolicy ? state.PolicyRevision : null);
     }
 
     private static GoalResearchScheduleOverview MobileOverview(GoalResearchScopeApproval approval,

@@ -105,16 +105,34 @@ internal sealed class GoalResearchScheduleStore
         {
             ct.ThrowIfCancellationRequested();
             state ??= new(Schema, revision, false, null, null, null);
-            if (state.PolicyRevision != request.ObservedPolicyRevision || state.Enabled != request.ObservedEnabled
-                || state.ActiveRun?.RunId != request.ActiveRunId || state.LastSettledRun?.RunId != request.LastSettledRunId
-                || state.ParkedForAvailability != request.WaitingToResume || state.StopRequestedRunId.HasValue != request.StopRequested)
-                return new(revision, ReviewedGoalResearchScheduleReceipt.ReviewChanged, null, null);
-
-            if (state.Enabled == request.Enabled)
-                return new(revision, ReviewedGoalResearchScheduleReceipt.NoChange, state.Enabled, state.PolicyRevision);
-            var changed = ChangeEnabled(approval, state, request.Enabled, ct);
-            return new(revision, ReviewedGoalResearchScheduleReceipt.Applied, changed.Enabled, changed.PolicyRevision);
+            return ApplyReviewedPolicy(approval, state, request, ct);
         });
+    }
+
+    internal ReviewedGoalResearchScheduleReceipt? SetEnabledFromPhoneReviewed(string revision, string deviceId,
+        ReviewedGoalResearchScheduleChange request, CancellationToken ct)
+    {
+        if (!request.IsValid()) throw new InvalidGoalResearchRequestException("Review the current schedule policy before changing it.");
+        ct.ThrowIfCancellationRequested();
+        // Grant and exact reviewed state are read under the same schedule
+        // lease as the write. A retired grant cannot recreate a schedule.
+        return WithSchedule<ReviewedGoalResearchScheduleReceipt?>(revision, create: false, (approval, state) =>
+            DeviceMatches(state, deviceId) ? ApplyReviewedPolicy(approval, state!, request, ct) : null);
+    }
+
+    private ReviewedGoalResearchScheduleReceipt ApplyReviewedPolicy(GoalResearchScopeApproval approval,
+        GoalResearchScheduleState state, ReviewedGoalResearchScheduleChange request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (state.PolicyRevision != request.ObservedPolicyRevision || state.Enabled != request.ObservedEnabled
+            || state.ActiveRun?.RunId != request.ActiveRunId || state.LastSettledRun?.RunId != request.LastSettledRunId
+            || state.ParkedForAvailability != request.WaitingToResume || state.StopRequestedRunId.HasValue != request.StopRequested)
+            return new(state.Revision, ReviewedGoalResearchScheduleReceipt.ReviewChanged, null, null);
+
+        if (state.Enabled == request.Enabled)
+            return new(state.Revision, ReviewedGoalResearchScheduleReceipt.NoChange, state.Enabled, state.PolicyRevision);
+        var changed = ChangeEnabled(approval, state, request.Enabled, ct);
+        return new(state.Revision, ReviewedGoalResearchScheduleReceipt.Applied, changed.Enabled, changed.PolicyRevision);
     }
 
     internal static bool IsDeviceId(string? value) =>
@@ -132,7 +150,14 @@ internal sealed class GoalResearchScheduleStore
             state ??= new(Schema, revision, false, null, null, null);
             ct.ThrowIfCancellationRequested();
             if (state.PairedDeviceId == deviceId && state.ShareDraftWithPhone == shareDraft) return state;
-            var changed = state with { PairedDeviceId = deviceId, ShareDraftWithPhone = shareDraft };
+            if (state.PolicyRevision == long.MaxValue) throw InvalidState();
+            // Count grant changes so A -> B -> A never resurrects a review
+            // captured by A before losing access. Do not touch the cadence.
+            var changed = state with
+            {
+                PairedDeviceId = deviceId, ShareDraftWithPhone = shareDraft,
+                PolicyRevision = state.PolicyRevision + 1,
+            };
             Write(changed, ct);
             return changed;
         });

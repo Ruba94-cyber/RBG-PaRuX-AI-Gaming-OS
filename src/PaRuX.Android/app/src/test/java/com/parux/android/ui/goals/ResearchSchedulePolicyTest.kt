@@ -9,7 +9,10 @@ import com.parux.android.core.network.MobileResearchScheduleDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchScopeApprovalDto
 import com.parux.android.core.network.ResearchSourceScopeDto
-import com.parux.android.core.network.SetMobileResearchScheduleDto
+import com.parux.android.core.network.ReviewedMobileResearchScheduleDto
+import com.parux.android.core.network.ReviewedMobileResearchPolicyReceipt
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import com.parux.android.core.network.ResearchSavedDraftDto
 import com.parux.android.core.network.ResearchScheduleBatchDto
 import com.parux.android.core.network.ResearchSchedulePageDto
@@ -28,7 +31,7 @@ class ResearchSchedulePolicyTest {
     private fun details(canChange: Boolean = true, enabled: Boolean = false) = MobileResearchDetailsDto(
         MobileResearchScheduleDto(ResearchScheduleOverviewDto(
             ResearchScopeApprovalDto("immutable-revision", source, 60), enabled, running = false
-        ), canChange)
+        ), canChange), reviewedPolicyVersion = 1, policyRevision = 0
     )
 
     @Test fun distinguishesTheExactLatestCollectionFromPreviousOrUnverifiedEvidence() {
@@ -424,7 +427,46 @@ class ResearchSchedulePolicyTest {
     }
 
     @Test fun writeContractCannotCarryNewQueryHostsOrCadence() {
-        val encoded = Json.encodeToString(SetMobileResearchScheduleDto.serializer(), SetMobileResearchScheduleDto(enabled = true, confirmEnable = true))
-        assertEquals(setOf("enabled", "confirmEnable"), Json.parseToJsonElement(encoded).jsonObject.keys)
+        val request = ReviewedMobileResearchScheduleDto(requireNotNull(details().reviewedPolicyChange(true)))
+        val body = request.oneShotBody()
+        assertTrue(body.isOneShot())
+        val buffer = Buffer()
+        body.writeTo(buffer)
+        val root = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+        assertEquals(setOf("reviewedPolicy"), root.keys)
+        val reviewed = root.getValue("reviewedPolicy").jsonObject
+        assertEquals(setOf("observedPolicyRevision", "observedEnabled", "activeRunId", "lastSettledRunId",
+            "waitingToResume", "stopRequested", "enabled", "confirmEnable"), reviewed.keys)
+        assertEquals("null", reviewed.getValue("activeRunId").toString())
+        assertEquals("false", reviewed.getValue("observedEnabled").toString())
+    }
+
+    @Test fun unsupportedOrIncoherentPolicyNeverAuthorizesAnAction() {
+        val valid = details(enabled = true)
+        val active = valid.copy(overview = valid.overview.copy(schedule = valid.overview.schedule.copy(
+            running = true, activeRunId = "00000000-0000-0000-0000-000000000001"
+        )))
+        assertTrue(active.reviewedPolicyChange(false) != null)
+        assertTrue(ResearchScheduleSession(this).canStop(this, active, active))
+        for (detail in listOf(active.copy(reviewedPolicyVersion = null), active.copy(reviewedPolicyVersion = 2),
+            active.copy(policyRevision = null), active.copy(policyRevision = -1), active.copy(policyRevision = Long.MAX_VALUE),
+            valid.copy(overview = valid.overview.copy(schedule = valid.overview.schedule.copy(waitingToResume = true))))) {
+            assertNull(detail.reviewedPolicyChange(false))
+        }
+        val legacy = active.copy(reviewedPolicyVersion = null, policyRevision = null)
+        assertTrue(ResearchScheduleSession(this).canStop(this, legacy, legacy))
+    }
+
+    @Test fun onlyExactBoundedReceiptsCanConfirmTheReviewedChange() {
+        val pending = requireNotNull(details().reviewedPolicyChange(true))
+        val exact = """{"revision":"immutable-revision","outcome":"applied","enabled":true,"policyRevision":1}"""
+        fun decode(json: String) = ReviewedMobileResearchPolicyReceipt.read(json.toResponseBody())
+        assertTrue(decode(exact).matches("immutable-revision", pending))
+        assertFalse(decode(exact).matches("different-revision", pending))
+        assertFalse(decode(exact.replace(":1}", ":2}")).matches("immutable-revision", pending))
+        assertTrue(decode("""{"revision":"immutable-revision","outcome":"review-changed"}""")
+            .matches("immutable-revision", pending))
+        assertFalse(decode(exact.replace("applied", "review-changed")).matches("immutable-revision", pending))
+        assertTrue(runCatching { decode(exact + " ".repeat(384)) }.isFailure)
     }
 }
