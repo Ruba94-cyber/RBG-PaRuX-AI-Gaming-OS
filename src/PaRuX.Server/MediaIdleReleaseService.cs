@@ -24,9 +24,14 @@ public sealed class MediaIdleReleaseService
     internal const string MediaRoleTransitionPrefix = "media-transition:role:";
     internal const string OwnedMediaRuntimeReplaced = "runtime-action:owned-media-runtime-replaced";
 
+    // Actual user generation holds this writer for the complete admitted job.
+    // Runtime observations may retire/arm idle release but are not generation activity.
+    internal static bool TracksUserGeneration(string owner, StringComparison prefixComparison = StringComparison.Ordinal) =>
+        owner.StartsWith(JobOwnerPrefix, prefixComparison)
+        || owner is MusicJobOwner or ImageRaceJobOwner;
+
     internal static bool TracksJob(string owner) =>
-        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal)
-        || owner is MusicJobOwner or ImageRaceJobOwner or ExplicitMediaStartCompleted or OwnedMediaRuntimeReplaced;
+        TracksUserGeneration(owner) || owner is ExplicitMediaStartCompleted or OwnedMediaRuntimeReplaced;
 
     public sealed record AssistantRootIdentity(int ProcessId, long StartUtcTicks);
 

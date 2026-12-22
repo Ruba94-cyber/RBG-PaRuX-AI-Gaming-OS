@@ -1,3 +1,9 @@
+## 2026-12-22 — Count managed music and image comparison as foreground generation
+
+The actual coordinator leases for managed music and image-engine comparison now notify the generation-activity tracker and keep it busy through the same job drain. The idle clock restarts on release; existing ordinary media case handling and the independent idle-release observer exception for explicit runtime observations are preserved. No new calibration permission, process-stop behavior or media routing change. Source-linked coordinator, tracker and classifier checks with a controlled clock passed 15/15 versus 13/15 prior. Running calibration cancellation against native engines, 4B resident process exit, return to physical baseline VRAM and Windows are NOT RUN.
+
+Integration parent aed1783b.
+
 ## 2026-12-22 — Require ordinary exact files across the whole measured model shortlist
 
 The existing Standard single-GGUF cohort uses the shared ordinary exact path check at each held lease and again after the scope, clock and ledger observations. A second spelling of any selected file is ambiguous and cannot publish partial rankings, a leader or a recovery hint. The 16 GiB comparison budget, measured evidence and manual-review authority are unchanged. The actual measured-shortlist managed test matrix with synthetic files/ledger/fences passed 80/80, versus 77/80 on the exact preceding shortlist behavior (initial incumbent ambiguity, late second challenger ambiguity and late recovery-hint ambiguity). Current Contracts, Intelligence and full Server sources were directly compiled with cached dependencies; no model dispatch, online discovery, native hardware benchmark or Windows test was run.

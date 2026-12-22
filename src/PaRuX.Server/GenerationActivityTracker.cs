@@ -76,7 +76,7 @@ internal sealed class GenerationActivityTracker
     private IDisposable? _mediaJobLease;
 
     /// <summary>
-    /// Counts a user's media job (an exclusive lease owned by <c>media:*</c>) as an active generation for its whole run. Media
+    /// Counts an admitted user media job, including managed music and image comparison, as active for its whole run. Media
     /// work does not pass through the chat routes, so live on 2026-12-07 automatic tuning started a 27B probe (18.8 GB RAM)
     /// while Create &gt; Edit was running and the edit was refused by RAM admission. Internal leases (idle release, media
     /// engine optimisation) are not user work and are ignored.
@@ -85,7 +85,7 @@ internal sealed class GenerationActivityTracker
 
     internal void OnMediaLeaseChanged(string owner, bool acquired, long transition)
     {
-        if (!owner.StartsWith("media:", StringComparison.OrdinalIgnoreCase)) return;
+        if (!MediaIdleReleaseService.TracksUserGeneration(owner, StringComparison.OrdinalIgnoreCase)) return;
         IDisposable? release;
         lock (_mediaJobGate)
         {

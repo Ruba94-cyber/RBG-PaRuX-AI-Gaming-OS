@@ -31,10 +31,29 @@ public sealed class GenerationActivityMediaJobTests
     [Theory]
     [InlineData("media-idle:release")]
     [InlineData("media-engine-optimization")]
+    [InlineData(MediaIdleReleaseService.ExplicitMediaStartWriter)]
+    [InlineData(MediaIdleReleaseService.ExplicitMediaStartCompleted)]
+    [InlineData(MediaIdleReleaseService.OwnedMediaRuntimeReplaced)]
+    [InlineData("runtime-maintenance:text")]
+    [InlineData("engine-race:image-other")]
+    [InlineData("music-generate-other")]
     public void Internal_media_leases_are_not_user_work(string owner)
     {
         var activity = new GenerationActivityTracker();
         activity.OnMediaLeaseChanged(owner, acquired: true, transition: 1);
+        Assert.Equal(0, activity.ActiveRequests);
+    }
+
+    [Fact]
+    public void Mixed_case_ordinary_owner_is_tracked_without_changing_idle_writer_admission()
+    {
+        const string owner = "MeDiA:edit";
+        var activity = new GenerationActivityTracker();
+        activity.OnMediaLeaseChanged(owner, acquired: true, transition: 1);
+        Assert.Equal(1, activity.ActiveRequests);
+        Assert.False(MediaIdleReleaseService.TracksJob(owner));
+        Assert.True(MediaIdleReleaseService.TracksJob("media:edit"));
+        activity.OnMediaLeaseChanged(owner, acquired: false, transition: 2);
         Assert.Equal(0, activity.ActiveRequests);
     }
 
@@ -57,6 +76,47 @@ public sealed class GenerationActivityMediaJobTests
         activity.OnMediaLeaseChanged("media:video", acquired: false, transition: 4);
         activity.OnMediaLeaseChanged("media:video", acquired: true, transition: 3);
         Assert.Equal(0, activity.ActiveRequests);
+    }
+
+    [Theory]
+    [InlineData(MediaIdleReleaseService.MusicJobOwner)]
+    [InlineData(MediaIdleReleaseService.ImageRaceJobOwner)]
+    public async Task Managed_media_blocks_idle_calibration_through_drain_and_new_quiet_period(string owner)
+    {
+        DateTime now = new(2026, 12, 7, 20, 0, 0, DateTimeKind.Utc);
+        var activity = new GenerationActivityTracker(() => now);
+        var coordinator = new MediaExecutionCoordinator();
+        activity.ObserveMediaJobs(coordinator);
+        TimeSpan threshold = TimeSpan.FromMinutes(10);
+        int notifications = 0;
+        activity.Started += () => notifications++;
+        now += threshold;
+        Assert.True(activity.IsIdle(threshold));
+
+        await using (await coordinator.AcquireAsync(owner, CancellationToken.None))
+        {
+            Assert.True(notifications > 0);
+            Assert.Equal(1, activity.ActiveRequests);
+            using (activity.Begin())
+            {
+                Assert.Equal(2, activity.ActiveRequests);
+                Assert.False(activity.IsIdle(TimeSpan.Zero));
+            }
+            now += TimeSpan.FromHours(1);
+            Assert.Equal(1, activity.ActiveRequests);
+            Assert.False(activity.IsIdle(threshold));
+        }
+
+        Assert.Equal(0, activity.ActiveRequests);
+        Assert.Equal(now, activity.LastActivityUtc);
+        Assert.False(activity.IsIdle(threshold));
+        now += threshold;
+        Assert.True(activity.IsIdle(threshold));
+        int settled = notifications;
+        Assert.True(coordinator.TryAcquireMaintenance("runtime-maintenance:text", out var maintenance));
+        maintenance!.Dispose();
+        Assert.Equal(settled, notifications);
+        Assert.True(activity.IsIdle(threshold));
     }
 
     [Fact]
