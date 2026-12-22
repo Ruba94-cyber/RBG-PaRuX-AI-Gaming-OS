@@ -1,3 +1,9 @@
+## 2026-12-22 — Exclude hidden C and C++ text from saved declaration navigation
+
+89/89 source-linked controls passed versus 85/89 on exact prior. Three supported C-family fixtures and real iterative SQLite indexing cover false textual matches, genuine multiline/spliced declarations, removal after an edit, unaffected saved node IDs and manual relations. No compiler, preprocessor, real workspace, LSP, 50,000-file, Windows or WinUI test was run.
+
+Integration parent ea884d71.
+
 ## 2026-12-22 — Review an exact executable-bit-only change without inventing hunks
 
 198/198 actual source-linked saved review, persisted exact inline diff and view wiring controls passed versus 194/198 exact prior. Ordinary inverse/mixed positive cases now preserve graph and original bytes; malformed, extra, aliased or wrong-scope inputs remain refused. No workspace access, native editor, Git command, permissions change or Apply was exercised.

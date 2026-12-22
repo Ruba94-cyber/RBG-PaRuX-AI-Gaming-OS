@@ -2412,6 +2412,7 @@ public sealed class RepoIndexService
         };
 
         var results = new List<(string Name, string Signature, int LineNumber)>();
+        CppPhysicalCodeLine[]? cppCodeLines = UsesCppImportSyntax(extension) ? ReadCppPhysicalCodeLines(lines, cancellationToken) : null;
         bool rust = extension == ".rs";
         List<(string Name, string Signature, int LineNumber)>? rustMacros = rust
             && ContainsRustMacroHeader(lines, cancellationToken) ? [] : null;
@@ -2420,6 +2421,9 @@ public sealed class RepoIndexService
         foreach ((string text, int lineNumber) in sourceLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A declaration can span physical lines, but it cannot start
+            // inside an existing comment, literal or continued directive.
+            if (cppCodeLines is not null && !cppCodeLines[lineNumber - 1].StartsInCode) continue;
             Match match = matcher(text);
             if (!match.Success) continue;
             string? name = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value;
@@ -2430,8 +2434,8 @@ public sealed class RepoIndexService
             string signature = rust ? ReadContinuation(lines, ref first) : text;
             results.Add((name, Truncate(signature.Trim(), 300), lineNumber));
         }
-        if (extension != ".c" && UsesCppImportSyntax(extension))
-            AppendCppQualifiedDefinitions(lines, results, maxSymbols, cancellationToken);
+        if (extension != ".c" && cppCodeLines is not null)
+            AppendCppQualifiedDefinitions(lines, cppCodeLines, results, maxSymbols, cancellationToken);
         // Preserve the previous declaration order and projection budget.
         if (rustMacros is not null) results.AddRange(rustMacros);
         return results;
@@ -2463,10 +2467,24 @@ public sealed class RepoIndexService
         return result;
     }
 
-    private static void AppendCppQualifiedDefinitions(string[] lines,
+    private readonly record struct CppPhysicalCodeLine(bool StartsInCode, bool IsComplete);
+
+    private static CppPhysicalCodeLine[] ReadCppPhysicalCodeLines(string[] lines, CancellationToken ct)
+    {
+        var result = new CppPhysicalCodeLine[lines.Length];
+        var lexical = new CppIncludeLexicalState();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool complete = lexical.Observe(lines[i], ct, out bool startsInCode);
+            result[i] = new(startsInCode, complete);
+        }
+        return result;
+    }
+
+    private static void AppendCppQualifiedDefinitions(string[] lines, CppPhysicalCodeLine[] codeLines,
         List<(string Name, string Signature, int LineNumber)> results, int maxSymbols, CancellationToken cancellationToken)
     {
-        var lexical = new CppIncludeLexicalState();
         List<(string Name, string Signature, int LineNumber)>? functions = null;
         HashSet<string>? unique = null;
         HashSet<string>? ambiguous = null;
@@ -2474,7 +2492,7 @@ public sealed class RepoIndexService
         {
             cancellationToken.ThrowIfCancellationRequested();
             string line = lines[i];
-            if (!lexical.Observe(line, cancellationToken) || line.Length > 4096
+            if (!codeLines[i].IsComplete || line.Length > 4096
                 || !line.Contains("::", StringComparison.Ordinal))
                 continue;
             Match match = SafeMatch(CppQualifiedSpecialMember, line);

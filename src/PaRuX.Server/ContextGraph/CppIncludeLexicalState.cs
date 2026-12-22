@@ -8,7 +8,9 @@ internal sealed class CppIncludeLexicalState
     private char _quote, _splitMarker;
     private string? _rawEnd;
 
-    internal bool Observe(string line, CancellationToken ct)
+    internal bool Observe(string line, CancellationToken ct) => Observe(line, ct, out _);
+
+    internal bool Observe(string line, CancellationToken ct, out bool startsInCode)
     {
         // Some C/C++ toolchains accept horizontal blanks between a physical
         // backslash and newline. Treat this as a conservative continuation;
@@ -16,8 +18,9 @@ internal sealed class CppIncludeLexicalState
         int end = line.Length;
         while (end > 0 && line[end - 1] is ' ' or '\t') end--;
         bool spliced = end > 0 && line[end - 1] == '\\';
-        bool canReadDirective = !_continued && !_blockComment && !_lineComment
-            && _quote == '\0' && _rawEnd is null && !spliced;
+        startsInCode = !_continued && !_blockComment && !_lineComment
+            && _quote == '\0' && _rawEnd is null;
+        bool canReadDirective = startsInCode && !spliced;
         _continued = spliced;
         ReadOnlySpan<char> text = spliced ? line.AsSpan(0, end - 1) : line.AsSpan();
 
