@@ -29,6 +29,77 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         EmbedChunks = false
     });
 
+    private sealed class ControlledEmbedding(Action<IReadOnlyList<string>> observe) : IRetrievalEmbeddingProvider
+    {
+        public RetrievalEmbeddingIdentity Identity { get; } = new("local-fixture", "paged-test", "1", 2);
+        public bool IsAvailable => true;
+        public float RelevanceThreshold => 0.1f;
+        public float[]? TryEmbed(string text) => [1f, 0f];
+        public IReadOnlyList<float[]?> TryEmbedBatch(IReadOnlyList<string> texts)
+        {
+            observe(texts);
+            return texts.Select(_ => (float[]?) [1f, 0f]).ToArray();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Paged_PDF_stops_after_the_current_embedding_batch_and_reuses_the_committed_prefix(bool providerThrows)
+    {
+        MakePdf("embedding-resume.pdf", 24, "LOCAL_BATCH");
+        var options = new KnowledgeIndexOptions
+        {
+            LargePdfPageThreshold = 2,
+            EmbedChunks = true,
+            EmbedBatchSize = 2
+        };
+        using var cancel = new CancellationTokenSource();
+        var attempted = new List<string>();
+        var cancelled = new ControlledEmbedding(batch =>
+        {
+            attempted.AddRange(batch);
+            if (!batch.Any(text => text.Contains("LOCAL_BATCH_PAGE_0017", StringComparison.Ordinal))) return;
+            cancel.Cancel();
+            if (providerThrows) throw new InvalidOperationException("Synthetic failure after cancellation.");
+        });
+        using (var first = new KnowledgeIndex(Database, options, cancelled))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                first.IndexFolderAsync("corporate", Docs, ct: cancel.Token));
+            Assert.Equal(16, StagedRows(Database, "kn_pdf_staging"));
+            Assert.Equal(1, StagedRows(Database, "kn_pdf_progress"));
+            Assert.Equal(16, ExactVectorCount("kn_pdf_staging"));
+            Assert.Empty(first.Search("LOCAL_BATCH_PAGE_0016", KnowledgeSearchMode.Exact));
+        }
+
+        Assert.Equal(18, attempted.Count);
+        Assert.Contains("LOCAL_BATCH_PAGE_0018", attempted[^1], StringComparison.Ordinal);
+        var resumedTexts = new List<string>();
+        using var reopened = new KnowledgeIndex(Database, options, new ControlledEmbedding(resumedTexts.AddRange));
+        IndexProgress status = await reopened.IndexFolderAsync("corporate", Docs);
+        Assert.Equal(1, status.Indexed);
+        Assert.Equal(8, resumedTexts.Count);
+        Assert.Contains("LOCAL_BATCH_PAGE_0017", resumedTexts[0], StringComparison.Ordinal);
+        Assert.Contains("LOCAL_BATCH_PAGE_0024", resumedTexts[^1], StringComparison.Ordinal);
+        Assert.Equal((1, 25), reopened.Stats("corporate"));
+        Assert.Equal(24, ExactVectorCount("kn_chunks"));
+        for (int page = 1; page <= 24; page++)
+            Assert.Equal(page, Assert.Single(reopened.Search("LOCAL_BATCH_PAGE_" + page.ToString("D4"),
+                KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_progress"));
+        Assert.Equal(0, StagedRows(Database, "kn_pdf_staging"));
+
+        int ExactVectorCount(string table)
+        {
+            using var db = new SqliteConnection("Data Source=" + Database);
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM " + table + " WHERE length(embedding)=8;";
+            return Convert.ToInt32(command.ExecuteScalar());
+        }
+    }
+
     private sealed class ControlledOcr : IOcrEngine
     {
         public string Name => "synthetic-offline-ocr";

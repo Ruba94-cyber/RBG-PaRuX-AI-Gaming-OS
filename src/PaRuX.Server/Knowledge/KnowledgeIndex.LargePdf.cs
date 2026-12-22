@@ -46,7 +46,7 @@ public sealed partial class KnowledgeIndex
     {
         ct.ThrowIfCancellationRequested();
         if (provider?.Identity != identity) throw PdfRecipeChanged();
-        IReadOnlyList<float[]?> vectors = Embed(passages.Select(p => p.text).ToList(), provider);
+        IReadOnlyList<float[]?> vectors = Embed(passages.Select(p => p.text).ToList(), provider, ct);
         if (provider?.Identity != identity) throw PdfRecipeChanged();
         lock (_gate)
         {

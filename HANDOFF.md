@@ -1,3 +1,9 @@
+## 2026-12-22 — Stop future paged PDF embedding batches without publishing unfinished pages
+
+Actual linked PdfPig and SQLite tests passed 49/49 versus 47/49 exact prior, plus 2/2 separate repeated-cancellation replay on the same sealed source. Both normal returning and throwing provider cases retained the exact hidden 16-page prefix; only unfinished pages were later processed and published atomically. No native Windows, live ONNX, 8 GB/large-corpus validation or full suite ran. BIC-08 stays PARTIAL.
+
+Integration parent b896711b.
+
 ## 2026-12-22 — Admit only modern Ollama text shapes before resolving the embedding engine
 
 Actual linked mapped ASP.NET RequestDelegate and existing unloaded embedding service checks passed 130/130 versus 122/130 exact prior. Literal empty, nonempty ordered input, malformed cases, cancellation, truncation and legacy controls were verified. No live listener, external SDK, actual model, Windows or full suite was run. BIC-05 stays PARTIAL.

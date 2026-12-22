@@ -1688,24 +1688,32 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
 
     private IReadOnlyList<float[]?> Embed(List<string> texts) => Embed(texts, _embedder);
 
-    private IReadOnlyList<float[]?> Embed(List<string> texts, IRetrievalEmbeddingProvider? provider)
+    private IReadOnlyList<float[]?> Embed(List<string> texts, IRetrievalEmbeddingProvider? provider, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var result = new List<float[]?>(texts.Count);
         if (!_options.EmbedChunks || provider is not { IsAvailable: true } || texts.Count == 0)
             return Enumerable.Repeat<float[]?>(null, texts.Count).ToList();
         for (int i = 0; i < texts.Count; i += _options.EmbedBatchSize)
         {
+            ct.ThrowIfCancellationRequested();
             var batch = texts.Skip(i).Take(_options.EmbedBatchSize).ToList();
             try
             {
                 IReadOnlyList<float[]?> v = provider.TryEmbedBatch(batch);
+                ct.ThrowIfCancellationRequested();
                 if (v.Count != batch.Count) v = batch.Select(_ => (float[]?)null).ToList();
                 foreach (float[]? x in v)
                 {
                     result.Add(x != null && x.Length == provider.Identity.Dimensions && x.All(float.IsFinite) ? x : null);
                 }
             }
-            catch (Exception) { result.AddRange(batch.Select(_ => (float[]?)null)); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                ct.ThrowIfCancellationRequested();
+                result.AddRange(batch.Select(_ => (float[]?)null));
+            }
         }
         return result;
     }
