@@ -127,6 +127,7 @@ public sealed class ChatImageTransparentMarginsTests
         Assert.Contains("choice != ContentDialogResult.Primary", view);
         Assert.Contains("requireGamingIdle: true, ct: ct", view);
         Assert.Contains("regionEdit || requireGamingIdle, ct", service);
-        Assert.Contains("FileMode.CreateNew", service);
+        Assert.Contains("DocumentFileIntake.OpenWindowsStage(path)", service);
+        Assert.Contains("HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint", service);
     }
 }

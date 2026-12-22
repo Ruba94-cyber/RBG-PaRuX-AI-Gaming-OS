@@ -1,3 +1,9 @@
+## 2026-12-22 — Append image edit copies without replacing newer Chat history
+
+68/68 focused linked controls passed: 11 real SQLite, two source custody/ordering, and 55 image regressions. Extracted prior unconditional publication displaced newer active history and recreated a deleted conversation in the synthetic tests. New review path leaves original media and other branches intact. Generic video/picked publishing is unchanged. No native Windows stage, WinUI, codec or paired sync was exercised.
+
+Integration parent 75c5bb7e.
+
 ## 2026-12-22 — Bind paired Incognito observations to exact local .NET stack artifacts
 
 40/40 focused controls passed: 15 assessor, 19 actual guided CLI/observation cases and six synthetic SQLite/ZIP controls. The v4 observer checks canonical Desktop/Core apphost siblings and exact APK, refuses missing, linked, oversized, changed or replaced artifacts, and does not erase an observed privacy failure. Prior receipt schemas remain historically readable and explicitly weaker. No actual paired hardware, native process, installed version, private chat or physical acceptance was observed.

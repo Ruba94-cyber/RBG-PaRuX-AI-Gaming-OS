@@ -90,7 +90,8 @@ public sealed class ChatImageOpaqueCoverTests
         string service = File.ReadAllText(Path.Combine(app, "Services", "ChatSession.ImageCrop.cs"));
         Assert.Contains("png, \"covered-\"", service);
         Assert.Contains("requireGamingIdle: true, ct: ct", service);
-        Assert.Contains("FileMode.CreateNew", service);
+        Assert.Contains("DocumentFileIntake.OpenWindowsStage(path)", service);
+        Assert.Contains("HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint", service);
     }
 
 }

@@ -238,7 +238,8 @@ public sealed class ChatImageSolidCanvasTests
         Assert.Contains("ChatImageCanvasFit.IsValidBackground(background, custom)", persistence);
         Assert.Contains("canvas-white-", persistence);
         Assert.Contains("canvas-black-", persistence);
-        Assert.Contains("PublishMediaCopy(owner, copy, notice, StillOwned)", persistence);
+        Assert.Contains("HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint", persistence);
+        Assert.Contains("if (!committed) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle)", persistence);
         Assert.DoesNotContain("Generate", view);
         Assert.DoesNotContain("File.Write", view);
     }

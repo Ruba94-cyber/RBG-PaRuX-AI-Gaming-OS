@@ -823,6 +823,35 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 requireNoStoryRenderResume: true, retainSupersededPath: false, confirmExactWrite: Owns) ? staged.UpdatedUtc : null;
         }
 
+        internal static DateTime? SaveReviewedChatImageCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatAttachment original, string selectedPath, ChatMessage copy, Func<bool> ownsVisit, DeferredConversationSync deferSync)
+        {
+            bool Owns() => ownsVisit() && owner.Messages is { } messages
+                && checkpoint.Conversation.Messages is { } savedMessages && messages.Count == savedMessages.Count
+                && MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                && string.Equals(original.LocalPath, selectedPath, StringComparison.Ordinal)
+                && messages.SelectMany(message => message?.Attachments ?? [])
+                    .Count(attachment => ReferenceEquals(attachment, original)) == 1;
+            if (!Owns() || !LocalStoryboardRenderArchive.IsCanonicalId(copy.MessageId)
+                || owner.Messages.Any(row => string.Equals(row?.MessageId, copy.MessageId, StringComparison.OrdinalIgnoreCase))
+                || copy is not { Role: "assistant", IsStreaming: false, IsError: false, CharacterReferenceAction: null,
+                    CharacterStoryScopeId: null, MediaJobId: null, Attachments: [{ MediaType: "image/png", SizeBytes: > 0, MediaJobId: null }] }
+                || string.Equals(copy.Attachments[0].LocalPath, selectedPath, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(copy.Attachments[0].Id, original.Id, StringComparison.OrdinalIgnoreCase)
+                || CloneConversation(owner) is not { } staged) return null;
+            staged.Messages.Add(copy);
+
+            // Never upsert over a different conversation revision (including
+            // deletion and a newer paired import) just to append this copy.
+            return SaveCore(staged, localCheckpoint: false, checkpoint,
+                (candidate, durable) => Owns() && candidate.Messages.Count == durable.Messages.Count + 1
+                    && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)
+                    && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages[^1], JsonOpts).AsSpan()
+                        .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(copy, JsonOpts)),
+                retainSupersededPath: false, confirmExactWrite: Owns, deferSync: deferSync)
+                ? staged.UpdatedUtc : null;
+        }
+
         internal static DateTime? SaveStoryboardStillCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
             StoryboardStillComparison.Selection selection, StoryboardStillComparison.Pair reviewed, long limit,
             ChatMessage copy, Func<bool> ownsReview)

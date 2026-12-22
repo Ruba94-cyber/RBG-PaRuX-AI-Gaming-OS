@@ -67,12 +67,16 @@ public sealed class ChatImageTransformScopeContractTests
     public void Cancelled_image_save_cannot_publish_or_retain_its_owned_uncommitted_copy()
     {
         string source = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");
-        Assert.Contains("!ct.IsCancellationRequested && CanEditChatMedia(owner, source, selectedPath)", source);
-        Assert.Contains("FileMode.CreateNew, FileAccess.Write, FileShare.None", source);
-        Assert.Contains("await stream.WriteAsync(png.AsMemory(), ct);", source);
-        Assert.Contains("retained = PublishMediaCopy(owner, copy, notice, StillOwned);", source);
-        Assert.Contains("if (ownsReview?.Invoke() == false || !stillOwned()) return false;", source);
-        Assert.Contains("if (owned && !retained)", source);
+        int start = source.IndexOf("private async Task<bool> SaveChatImageCopyAsync(", StringComparison.Ordinal);
+        int end = source.IndexOf("internal bool PublishLocalMediaCopy", start, StringComparison.Ordinal);
+        string save = source[start..end];
+        Assert.Contains("!ct.IsCancellationRequested && owner.Id == ownerId && ConversationRevision == visit", save);
+        Assert.Contains("CanEditChatMedia(owner, source, selectedPath)", save);
+        Assert.Contains("DocumentFileIntake.OpenWindowsStage(path)", save);
+        Assert.Contains("await stage.WriteAsync(png.AsMemory(), ct);", save);
+        Assert.Contains("if (!StillOwned() || HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint", save);
+        Assert.Contains("if (!committed) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle)", save);
+        Assert.DoesNotContain("File.Delete", save);
     }
 
     [Fact]

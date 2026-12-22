@@ -307,35 +307,71 @@ public sealed partial class ChatSession
     private async Task<bool> SaveChatImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, string prefix, string notice, bool requireGamingIdle, CancellationToken ct)
     {
-        bool StillOwned() => !ct.IsCancellationRequested && CanEditChatMedia(owner, source, selectedPath)
-            && (!requireGamingIdle || !GamingManager.Current.IsActive);
-        if (!StillOwned() || png.Length is < 8 or > 60 * 1024 * 1024
-            || !png.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return false;
+        string ownerId = owner.Id;
+        long visit = ConversationRevision;
+        bool StillOwned() => !ct.IsCancellationRequested && owner.Id == ownerId && ConversationRevision == visit
+            && CanEditChatMedia(owner, source, selectedPath) && (!requireGamingIdle || !GamingManager.Current.IsActive);
+        if (!OperatingSystem.IsWindows() || !StillOwned() || png.Length is < 8 or > 60 * 1024 * 1024
+            || !png.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+            || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true) is not { } checkpoint
+            || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return false;
         AppPaths.EnsureCreated();
         StorageQuotaService.EnsureCapacity(png.LongLength);
-        if (!StillOwned()) return false;
-        string file = Path.Combine(AppPaths.GeneratedImagesDir, prefix + Guid.NewGuid().ToString("N") + ".png");
-        bool owned = false, retained = false;
+        if (!StillOwned() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)) return false;
+
+        string path = Path.Combine(AppPaths.GeneratedImagesDir, prefix + Guid.NewGuid().ToString("N") + ".png");
+        var deferred = new HistoryStore.DeferredConversationSync();
+        var copy = new ChatMessage
+        {
+            MessageId = Guid.NewGuid().ToString("N"), Role = "assistant", Content = notice,
+            Attachments = [new ChatAttachment
+            {
+                FileName = Path.GetFileName(path), LocalPath = path, MediaType = "image/png", SizeBytes = png.LongLength
+            }]
+        };
+        bool committed = false;
+        // Hold the create-new output through the exact history append. On
+        // Windows only this handle has delete authority over an uncommitted file.
+        await using (var stage = DocumentFileIntake.OpenWindowsStage(path))
+        {
+            try
+            {
+                DocumentFileIntake.VerifyWindowsHandle(stage.SafeFileHandle, path);
+                await stage.WriteAsync(png.AsMemory(), ct);
+                await stage.FlushAsync(ct);
+                if (stage.Length != png.LongLength || !StillOwned()) return false;
+                lock (_persistGate)
+                {
+                    if (!StillOwned() || HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint,
+                        source, selectedPath, copy, StillOwned, deferred) is not { } updated) return false;
+                    committed = true;
+                    owner.Messages.Add(copy);
+                    owner.UpdatedUtc = updated;
+                }
+            }
+            finally
+            {
+                if (!committed) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle);
+            }
+        }
+
+        // Preserve optional paired push only while the committed document
+        // is still exact, including the transport's later consent check.
         try
         {
-            await using (var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, true))
+            if (deferred.Saved is { } saved)
             {
-                owned = true;
-                await stream.WriteAsync(png.AsMemory(), ct);
+                bool OwnsPublication() => !ct.IsCancellationRequested && ReferenceEquals(owner, Conversation)
+                    && owner.Id == ownerId && ConversationRevision == visit && !owner.IsIncognito
+                    && (!requireGamingIdle || !GamingManager.Current.IsActive)
+                    && HistoryStore.MatchesDeferredStoryboardExport(saved);
+                if (OwnsPublication()) _ = ConversationSyncClient.Current.PushAsync(saved, OwnsPublication);
+                if (OwnsPublication()) MessageAdded?.Invoke(copy);
+                if (OwnsPublication()) ConversationPersisted?.Invoke();
             }
-            var copy = new ChatAttachment
-            {
-                FileName = Path.GetFileName(file), LocalPath = file, MediaType = "image/png", SizeBytes = png.LongLength
-            };
-            retained = PublishMediaCopy(owner, copy, notice, StillOwned);
-            return retained;
         }
-        finally
-        {
-            if (owned && !retained)
-                try { File.Delete(file); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+        catch (Exception) { }
+        return true;
     }
 
     internal bool PublishLocalMediaCopy(Conversation owner, ChatAttachment source, string selectedPath,
