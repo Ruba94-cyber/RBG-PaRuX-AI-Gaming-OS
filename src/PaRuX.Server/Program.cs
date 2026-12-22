@@ -3764,7 +3764,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
     // advice so the short-lived adapter witness need not survive inventory/disk work.
     try
     {
-        (status, measuredHeadroom) = await runtime.GetStatusForHardwareEndpointAsync(ct);
+        (status, measuredHeadroom) = await runtime.GetStatusForHardwareEndpointAsync(ct, gpuInventory.GetStatus);
         gpu = gpuInventory.GetStatus();
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { }

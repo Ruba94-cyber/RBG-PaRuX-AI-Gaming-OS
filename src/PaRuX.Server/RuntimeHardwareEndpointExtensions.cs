@@ -97,7 +97,7 @@ public static class RuntimeHardwareEndpointExtensions
                 return CorporateViewerRuntimeStatus.CreateResult(basicStatus);
             }
 
-            var (status, measuredHeadroom) = await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken);
+            var (status, measuredHeadroom) = await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken, gpuInventory.GetStatus);
             GpuInventoryStatus gpu = gpuInventory.GetStatus();
             RuntimeHardwareProfile accelerator = RuntimeHardwareProfileResolver.Resolve(status, gpu);
 

@@ -163,7 +163,7 @@ public sealed class DiscoverAmdIntelHeadroomTests
             read, StringComparison.Ordinal);
         Assert.True(witness > read);
         Assert.True(manager.IndexOf("observeHeadroom(witness);", witness, StringComparison.Ordinal) > witness);
-        Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken)", endpoint);
+        Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken, gpuInventory.GetStatus)", endpoint);
         Assert.Contains("RuntimeSelectedDedicatedHeadroom.BindStatus(measuredHeadroom, accelerator, gpu,", endpoint);
         Assert.Contains("DedicatedHeadroom = dedicated.DedicatedHeadroom", endpoint);
         Assert.Contains("TextLoad = RuntimeSelectedDedicatedHeadroom.BindNestedUsage(shaped.TextLoad, dedicated)", endpoint);

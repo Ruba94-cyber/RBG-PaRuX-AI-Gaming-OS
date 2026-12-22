@@ -1,3 +1,9 @@
+## 2026-12-22 — Bind the dedicated-memory sample to the fresh exact inventory
+
+Actual linked sampler/binding/Core new attach, replacement, detach and mismatch tests passed 6/6 versus 0/6 exact prior. Focused broader run was 144/148 versus 138/148; the same four inherited NVIDIA control assertions failed on both. A separate disposable negative-case replay after correcting the preliminary assertion passed 148/148 versus 142/148. Existing tests were not changed solely for green. Five sources parsed. Native AMD/Intel/eGPU, DXGI/PDH/Windows and full suite were NOT RUN. BIC-04 stays PARTIAL.
+
+Integration parent 7b4bf855.
+
 ## 2026-12-22 — Yield online model-set review to existing foreground work
 
 Actual linked exact online and local review tests passed 56/56 versus 52/56 exact prior using small held shards and inert publisher HTTP. Four previous cases continued or published evidence despite transfer/generation, including a generation that already ended. Existing Internet permission revocation and valid whole-set controls passed. No live publisher, GPU, Windows, installation, inference or full suite was run. BIC-16 stays P0 PARTIAL.

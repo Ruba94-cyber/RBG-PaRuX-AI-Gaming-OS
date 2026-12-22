@@ -69,11 +69,20 @@ public sealed class RuntimeManagerService
         RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct) =>
         (await ResolveDedicatedVramAsync(status, systemRamTotalBytes, ct).ConfigureAwait(false)).FreeMib;
 
-    private async Task<(int? FreeMib, int? UsedMib, string? UsedSource)> ResolveDedicatedVramAsync(
+    internal async Task<(int? FreeMib, int? UsedMib, string? UsedSource)> ResolveDedicatedVramAsync(
         RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct,
-        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null)
+        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null,
+        Func<GpuInventoryStatus>? readCurrentInventory = null)
     {
-        GpuInventoryStatus? inventory = _inventoryProvider?.Invoke();
+        if (readCurrentInventory is not null) ct.ThrowIfCancellationRequested();
+        // These status callers already verify the selected adapter with a
+        // fresh inventory after telemetry. Select against a fresh inventory
+        // before telemetry too, not the routing cache's earlier topology.
+        GpuInventoryStatus? inventory = readCurrentInventory is null
+            ? _inventoryProvider?.Invoke() : readCurrentInventory();
+        if (readCurrentInventory is not null &&
+            inventory is not { Available: true, Error: null, Source: "dxgi" })
+            return (null, null, null); // An incomplete current observation has no legacy replacement.
         RuntimeHardwareProfile hardware = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(
             status, inventory, systemRamTotalBytes);
         if (!hardware.AcceleratorEligible
@@ -107,16 +116,17 @@ public sealed class RuntimeManagerService
     }
 
     internal async Task<(RuntimeManagerStatus Status, RuntimeSelectedDedicatedHeadroom? Headroom)>
-        GetStatusForHardwareEndpointAsync(CancellationToken ct)
+        GetStatusForHardwareEndpointAsync(CancellationToken ct, Func<GpuInventoryStatus> readCurrentInventory)
     {
         RuntimeSelectedDedicatedHeadroom? headroom = null;
         RuntimeManagerStatus status = await GetStatusAsync(ct, TryGetSystemRamSnapshot(),
-            sample => headroom = sample).ConfigureAwait(false);
+            sample => headroom = sample, readCurrentInventory).ConfigureAwait(false);
         return (status, headroom);
     }
 
     internal async Task<RuntimeManagerStatus> GetStatusAsync(CancellationToken ct, SystemRamSnapshot? ramSnapshot,
-        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null)
+        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null,
+        Func<GpuInventoryStatus>? readCurrentInventory = null)
     {
         // Corporate Lite never scans the GPU just to report status (low-power office machines); the optional
         // Vulkan offload is decided once per model start in LocalAiProcessManager, not here.
@@ -243,7 +253,7 @@ public sealed class RuntimeManagerService
         }
         int? usedMib = null;
         string? usedSource = null;
-        try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct, observeHeadroom).ConfigureAwait(false); }
+        try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct, observeHeadroom, readCurrentInventory).ConfigureAwait(false); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { result.VramFreeMib = null; } // a failed sample is unknown, never a guess
         // The same attested sample is useful before model load and after unload;
