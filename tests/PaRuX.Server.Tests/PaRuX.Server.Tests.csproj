@@ -143,6 +143,7 @@
     <Compile Include="..\..\src\PaRuX.App\Models\ConversationBranch.cs" Link="Models\ConversationBranch.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ConversationBranching.cs" Link="Branching\ConversationBranching.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ConversationRewind.cs" Link="Branching\ConversationRewind.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\ConversationWriteGuard.cs" Link="Branching\ConversationWriteGuard.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\DocumentFolderIntake.cs" Link="Linked\DocumentFolderIntake.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateVideoSeed.cs" Link="Linked\CreateVideoSeed.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OnboardingChatAssignmentFile.cs" Link="Linked\OnboardingChatAssignmentFile.cs" />

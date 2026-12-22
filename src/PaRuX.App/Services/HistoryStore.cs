@@ -19,8 +19,13 @@ namespace PaRuX.Services
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions();
         private static readonly object Gate = new object();
         private const int MaxRetainedBranches = 64;
+        private static readonly ConversationWriteGuard WriteGuard = new(JsonOpts);
         private static bool _initialized;
         private static bool _backupChecked;
+
+        /// <summary>A save was diverted to a recovery copy, named by the argument. Raised after the commit,
+        /// possibly off the UI thread and while the store is locked: handlers only queue work.</summary>
+        internal static event Action<string>? RecoveryCopyKept;
 
         // Startup preload: the sidebar needs every conversation before the first paint, and reading them is independent
         // of building the window, so the read starts early on a worker thread and the first sidebar build consumes it.
@@ -367,6 +372,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         }
                         catch (SqliteException) { Log.Write("Local Chat Computer Use receipts could not be loaded."); }
                         result.RecoverInterruptedText();
+                        WriteGuard.Observe(result, json);
                         return result;
                     }
                 }
@@ -1390,6 +1396,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             List<ConversationBranch> prunedBranches = new List<ConversationBranch>();
             try
             {
+                string submittedView = WriteGuard.ViewOf(candidate);
                 lock (Gate)
                 {
                     // Reviewed exact writes require an existing store. Do not create,
@@ -1397,10 +1404,9 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     using (SqliteConnection connection = requireNoStoryRenderResume || !retainSupersededPath || confirmExactWrite is not null || pairedImport is not null
                         ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open())
                     {
-                        // Reviewed storyboard writes reserve the row before matching the captured predecessor.
+                        // Every write reserves the row before comparing it with its predecessor.
                         // A newer write cannot replace it between verification and commit.
-                        using SqliteTransaction? guardedWrite = checkpoint is null && !requireMissingConversation && pairedImport is null
-                            ? null : connection.BeginTransaction(deferred: false);
+                        using SqliteTransaction? guardedWrite = connection.BeginTransaction(deferred: false);
                         if (requireNoStoryRenderResume && (guardedWrite is null
                             || !LocalStoryboardRenderArchive.ProvesNoResumeRow(connection, guardedWrite, candidate.Id)))
                             return false;
@@ -1435,7 +1441,18 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                             previous = null;
                         }
                         else if (checkpoint is null)
-                            previous = LoadExisting(connection, candidate.Id);
+                        {
+                            previous = LoadExisting(connection, candidate.Id, guardedWrite);
+                            string? recoveryTitle = null;
+                            if (!WriteGuard.MayOverwrite(connection, guardedWrite!, conversation, candidate, submittedView, previous,
+                                copyKept: title => recoveryTitle = title))
+                            {
+                                guardedWrite!.Commit(); // Keeps the recovery copy, when one was needed.
+                                Log.Write("HistoryStore.Save kept the newer saved chat; a stale view did not replace it.");
+                                if (recoveryTitle is not null) RecoveryCopyKept?.Invoke(recoveryTitle);
+                                return false;
+                            }
+                        }
                         else
                         {
                             NamedStoryboardCheckpoint? durable = ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite);
@@ -1493,6 +1510,10 @@ ON CONFLICT(id) DO UPDATE SET
                             }
                         }
                         guardedWrite?.Commit();
+                        // A paired import is another writer's document, never a predecessor of a local view.
+                        if (pairedImport is null)
+                            WriteGuard.Committed(conversation, json, WriteGuard.ViewOf(candidate),
+                                checkpoint?.Identity.DocumentSha256);
                         // Fresh installs skip their empty startup backup. Make
                         // the first durable conversation eligible for a real
                         // daily recovery snapshot without changing Save success
@@ -1552,13 +1573,39 @@ ON CONFLICT(id) DO UPDATE SET
             if (branch?.Messages == null || branch.Messages.Count == 0) return false;
 
             candidate.Messages = CloneMessages(branch.Messages);
+            // A stale view cannot switch versions; nothing new was typed, so no recovery copy either.
+            WriteGuard.Inherit(conversation, candidate, keepRefusedWork: false);
             if (!Save(candidate)) return false;
 
             // candidate now contains exactly the storage-owned branch metadata that was committed.
             conversation.Messages = CloneMessages(candidate.Messages);
             conversation.Branches = candidate.Branches;
             conversation.UpdatedUtc = candidate.UpdatedUtc;
+            WriteGuard.Inherit(candidate, conversation, keepRefusedWork: true);
             return true;
+        }
+
+        /// <summary>Whether this view may still write to its saved chat: nothing newer replaced or removed it.
+        /// Read only; the save itself repeats the check atomically.</summary>
+        internal static bool IsCurrentForWrite(Conversation conversation)
+        {
+            if (conversation.IsIncognito || CloneConversation(conversation) is not { } candidate) return true;
+            try
+            {
+                string view = WriteGuard.ViewOf(candidate);
+                lock (Gate)
+                {
+                    using SqliteConnection connection = Open();
+                    using SqliteTransaction probe = connection.BeginTransaction(deferred: true);
+                    return WriteGuard.MayOverwrite(connection, probe, conversation, candidate, view,
+                        LoadExisting(connection, candidate.Id, probe), keepCopy: false);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("HistoryStore could not check the saved chat.");
+                return true;
+            }
         }
 
         private static Conversation? CloneConversation(Conversation conversation)
@@ -1630,9 +1677,10 @@ ON CONFLICT(id) DO UPDATE SET
                 reader.GetString(1), reader.GetString(2), reader.GetString(3)));
         }
 
-        private static Conversation? LoadExisting(SqliteConnection connection, string id)
+        private static Conversation? LoadExisting(SqliteConnection connection, string id, SqliteTransaction? transaction)
         {
             using SqliteCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = "SELECT document_json FROM conversations WHERE id = $id;";
             command.Parameters.AddWithValue("$id", id);
             object? value = command.ExecuteScalar();
@@ -1950,6 +1998,7 @@ ON CONFLICT(id) DO UPDATE SET
                         command.Parameters.AddWithValue("$id", id);
                         command.ExecuteNonQuery();
                         transaction.Commit();
+                        WriteGuard.Deleted(id);
                     }
                 }
             }

@@ -21,7 +21,7 @@ public sealed class DesktopRetainedPredecessorPrivacyTests
         int refusal = previous.IndexOf("throw new InvalidDataException", StringComparison.Ordinal);
         int parse = previous.IndexOf("JsonSerializer.Deserialize<Conversation>", StringComparison.Ordinal);
         Assert.True(gate >= 0 && refusal > gate && parse > refusal);
-        Assert.Contains("previous = LoadExisting(connection, candidate.Id);", source);
+        Assert.Contains("previous = LoadExisting(connection, candidate.Id, guardedWrite);", source);
         Assert.Contains("prunedBranches = RetainSupersededPath(candidate, previous);", source);
     }
 }

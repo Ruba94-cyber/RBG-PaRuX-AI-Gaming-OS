@@ -120,6 +120,7 @@ namespace PaRuX
             // (The Games tools page is created on first open; its game-guide handoff is wired in EnsurePage.)
 
             ChatSession.Current.ConversationChanged += OnConversationChanged;
+            HistoryStore.RecoveryCopyKept += OnRecoveryCopyKept;
             ChatSession.Current.MessageAdded += _ => OnConversationTouched();
             ChatSession.Current.DictationRowAdded += _ => OnConversationTouched();
             ChatSession.Current.WholeSceneEditRowAdded += _ => OnConversationTouched();
@@ -322,6 +323,18 @@ namespace PaRuX
         private void OnConversationChanged()
         {
             _dispatcher.TryEnqueue(RefreshHistory);
+        }
+
+        // The text went to another chat: say which one, and list it.
+        private void OnRecoveryCopyKept(string title)
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                RefreshHistory();
+                ChatPageIfCreated?.ShowTransientStatus(T(
+                    $"This chat changed elsewhere. Your text was saved in \"{title}\" in the chat list.",
+                    $"Questa chat è cambiata altrove. Il testo è stato salvato in \"{title}\" nell'elenco delle chat."));
+            });
         }
 
         /// <summary>A message landed, so the sidebar title/order may have moved.</summary>
@@ -669,8 +682,8 @@ namespace PaRuX
             var favorite = new MenuFlyoutItem { Text = conversation.IsFavorite ? T("Remove from favorites", "Rimuovi dai preferiti") : T("Add to favorites", "Aggiungi ai preferiti") };
             favorite.Click += (s, e) =>
             {
-                conversation.IsFavorite = !conversation.IsFavorite;
-                HistoryStore.Save(conversation);
+                bool value = !conversation.IsFavorite;
+                SaveSidebarChange(conversation.Id, saved => saved.IsFavorite = value);
                 RefreshHistory();
             };
             flyout.Items.Add(favorite);
@@ -748,12 +761,19 @@ namespace PaRuX
             string newTitle = (input.Text ?? string.Empty).Trim();
             if (newTitle.Length == 0) return;
 
-            conversation.Title = newTitle;
-            if (ChatSession.Current.Conversation.Id == conversation.Id)
-                ChatSession.Current.Conversation.Title = newTitle;
-
-            HistoryStore.Save(conversation);
+            SaveSidebarChange(conversation.Id, saved => saved.Title = newTitle);
             RefreshHistory();
+        }
+
+        // The listed object is only a snapshot. Change the open chat when it is still current,
+        // otherwise a fresh copy of the saved one, so a rename or favorite never writes old messages.
+        private static void SaveSidebarChange(string id, Action<Conversation> change)
+        {
+            Conversation live = ChatSession.Current.Conversation;
+            Conversation? target = live.Id == id && HistoryStore.IsCurrentForWrite(live) ? live : HistoryStore.Load(id);
+            if (target is null) return;
+            change(target);
+            HistoryStore.Save(target);
         }
 
         private async Task DeleteConversationAsync(Conversation conversation)

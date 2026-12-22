@@ -347,6 +347,23 @@ namespace PaRuX.Services
                     "Scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica, senza allegati."), error: true);
                 return;
             }
+            // Check the saved predecessor before any work starts. Persist keeps unsaved work as a
+            // recovery copy; the open chat is then replaced by the saved one.
+            if (ReferenceEquals(owner, Conversation) && !HistoryStore.IsCurrentForWrite(owner))
+            {
+                Persist();
+                string changed = T("This chat changed after it was opened. No image edit was started; send it again after checking the saved chat.",
+                    "Questa chat è cambiata dopo l’apertura. Nessuna modifica dell’immagine è stata avviata; controlla la chat salvata e invia di nuovo.");
+                if (HistoryStore.Load(owner.Id) is not { } current)
+                {
+                    RecordStoryNotice(changed, error: true, persist: false);
+                    return;
+                }
+                Conversation = current;
+                ConversationChanged?.Invoke();
+                RecordCharacterNotice(changed, error: true);
+                return;
+            }
             var pinned = ChatCharacterReferencePolicy.ChoosePinnedVideoReference(owner, CharacterImageLimit);
             if (pinned is null || !IsManagedCharacterImage(pinned.Image))
             {
