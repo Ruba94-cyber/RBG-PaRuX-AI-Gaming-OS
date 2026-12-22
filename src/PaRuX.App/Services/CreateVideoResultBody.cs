@@ -122,7 +122,7 @@ internal static class CreateVideoResultBody
         }
         if (!current() || await source.ReadAsync(buffer.AsMemory(0, 1), ct) != 0 || !current() || stage.Length != length)
             return false;
-        try { await CompleteMp4Envelope.RequireCompleteAsync(stage, ct); }
+        try { await CompleteMp4Envelope.RequireCompleteAsync(stage, ct, refuseKnownAudioOnly: true); }
         catch (InvalidDataException) { return false; }
         return current() && stage.Length == length;
     }

@@ -8,9 +8,10 @@ internal static class CompleteMp4Envelope
     internal readonly record struct ReviewedStoryShape(int Width, int Height, int EncodedSamples);
 
     internal static async Task RequireCompleteAsync(Stream stream, CancellationToken ct, bool requireNarration = false,
-        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false, ReviewedStoryShape? reviewedStoryShape = null) =>
+        int? expectedJoinedSamples = null, bool requirePortraitCanvas = false, ReviewedStoryShape? reviewedStoryShape = null,
+        bool refuseKnownAudioOnly = false) =>
         _ = await InspectAsync(stream, ct, requireNarration, expectedJoinedSamples, requirePortraitCanvas,
-            inspectShortSilent: false, reviewedStoryShape).ConfigureAwait(false);
+            inspectShortSilent: false, reviewedStoryShape, refuseKnownAudioOnly).ConfigureAwait(false);
 
     internal static async Task<JoinedMp4VideoSamples.ShortSilentShape> InspectShortSilentAsync(Stream stream, CancellationToken ct) =>
         await InspectAsync(stream, ct, requireNarration: false, expectedJoinedSamples: null,
@@ -19,7 +20,7 @@ internal static class CompleteMp4Envelope
 
     private static async Task<JoinedMp4VideoSamples.ShortSilentShape?> InspectAsync(Stream stream, CancellationToken ct,
         bool requireNarration, int? expectedJoinedSamples, bool requirePortraitCanvas, bool inspectShortSilent,
-        ReviewedStoryShape? reviewedStoryShape = null)
+        ReviewedStoryShape? reviewedStoryShape = null, bool refuseKnownAudioOnly = false)
     {
         ct.ThrowIfCancellationRequested();
         if (!stream.CanRead || !stream.CanSeek) throw InvalidOutput();
@@ -80,7 +81,18 @@ internal static class CompleteMp4Envelope
             offset += (long)declaredLength;
         }
         if (!sawMovie || !sawMedia) throw InvalidOutput();
-        if (requireNarration) await RequireNarrationAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
+        if (requireNarration)
+        {
+            var tracks = await InspectTrackHandlersAsync(stream, movieStart, movieEnd, header, ct).ConfigureAwait(false);
+            // The narrated assembler explicitly maps one video and one audio input.
+            if (tracks.Video != 1 || tracks.Audio != 1)
+                throw new InvalidDataException("The generated story does not declare exactly one video and one narration track.");
+        }
+        else if (refuseKnownAudioOnly && !fragmented &&
+            await DeclaresOnlyAudioAsync(stream, movieStart, movieEnd, ct).ConfigureAwait(false))
+        {
+            throw new InvalidDataException("The completed result declares only audio tracks. No final video was published.");
+        }
         JoinedMp4VideoSamples.ShortSilentShape? result = null;
         bool observeStory = reviewedStoryShape.HasValue && !fragmented
             && movieEnd - movieStart <= JoinedMp4VideoSamples.MaximumMovieBytes;
@@ -120,14 +132,29 @@ internal static class CompleteMp4Envelope
             throw new InvalidDataException("The generated story video declares a different untransformed canvas than the reviewed plan. No story result was published.");
     }
 
-    /// <summary>Inspect only moov/trak/mdia/hdlr; sample data and unknown children are never buffered or scanned.</summary>
-    private static async Task RequireNarrationAsync(Stream stream, long movieStart, long movieEnd, byte[] header,
+    // This optional check proves an audio-only declaration, not codec support, samples or decode.
+    // Unknown or unsupported inner layouts retain the generic framing result above.
+    private static async Task<bool> DeclaresOnlyAudioAsync(Stream stream, long movieStart, long movieEnd,
         CancellationToken ct)
+    {
+        try
+        {
+            var tracks = await InspectTrackHandlersAsync(stream, movieStart, movieEnd, new byte[24], ct,
+                requireCanonicalReservedFields: true).ConfigureAwait(false);
+            return tracks.Total > 0 && tracks.Audio == tracks.Total;
+        }
+        catch (InvalidDataException) { return false; }
+    }
+
+    /// <summary>Inspect only moov/trak/mdia/hdlr; sample data and unknown children are never buffered or scanned.</summary>
+    private static async Task<(int Total, int Video, int Audio)> InspectTrackHandlersAsync(
+        Stream stream, long movieStart, long movieEnd, byte[] header,
+        CancellationToken ct, bool requireCanonicalReservedFields = false)
     {
         const uint trak = 0x7472616b, mdia = 0x6d646961, hdlr = 0x68646c72;
         const uint video = 0x76696465, audio = 0x736f756e;
         int boxesRemaining = 4096;
-        int videoTracks = 0, audioTracks = 0;
+        int totalTracks = 0, videoTracks = 0, audioTracks = 0;
         for (long offset = movieStart; offset < movieEnd;)
         {
             var child = await ReadChildAsync(offset, movieEnd).ConfigureAwait(false);
@@ -152,21 +179,22 @@ internal static class CompleteMp4Envelope
                     // FullBox version/flags, pre_defined, handler type and three reserved words.
                     if (handler.HasValue || mediaChild.End - mediaChild.Start < 24) throw InvalidOutput();
                     stream.Position = mediaChild.Start;
-                    await ReadHeaderAsync(stream, header.AsMemory(0, 12), ct).ConfigureAwait(false);
+                    await ReadHeaderAsync(stream, header.AsMemory(0, requireCanonicalReservedFields ? 24 : 12), ct).ConfigureAwait(false);
                     if (BinaryPrimitives.ReadUInt32BigEndian(header) != 0
-                        || BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4, 4)) != 0) throw InvalidOutput();
+                        || BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4, 4)) != 0
+                        || requireCanonicalReservedFields && header.AsSpan(12, 12).ContainsAnyExcept((byte)0))
+                        throw InvalidOutput();
                     handler = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(8, 4));
                 }
             }
 
             if (!handler.HasValue) throw InvalidOutput();
+            totalTracks++;
             if (handler == video) videoTracks++;
             if (handler == audio) audioTracks++;
         }
 
-        // The narrated assembler explicitly maps one video and one audio input.
-        if (videoTracks != 1 || audioTracks != 1)
-            throw new InvalidDataException("The generated story does not declare exactly one video and one narration track.");
+        return (totalTracks, videoTracks, audioTracks);
 
         async Task<(uint Type, long Start, long End)> ReadChildAsync(long offset, long end)
         {

@@ -34,6 +34,12 @@ public sealed class CreateVideoResultBodyTests
     [InlineData("asset-truncated", 2, 1, false)]
     [InlineData("asset-extra", 2, 1, false)]
     [InlineData("asset-broken-mp4", 2, 1, false)]
+    [InlineData("asset-audio-only", 2, 1, false)]
+    [InlineData("asset-narrated", 2, 1, true)]
+    [InlineData("asset-silent", 2, 1, true)]
+    [InlineData("asset-unknown-track", 2, 1, true)]
+    [InlineData("asset-unrecognizable-handler", 2, 1, true)]
+    [InlineData("asset-fragmented", 2, 1, true)]
     [InlineData("view-return-during-body", 2, 1, false)]
     public async Task Existing_exact_result_requires_whole_local_metadata_and_bytes(
         string scenario, int expectedRequests, int expectedReceive, bool expectedSaved)
@@ -43,7 +49,16 @@ public sealed class CreateVideoResultBodyTests
         bool Owns() => visibleVisit == 10;
         var review = Review();
         int requests = 0, receives = 0;
-        byte[] source = Mp4();
+        byte[] source = scenario switch
+        {
+            "asset-audio-only" => Mp4WithTracks(["soun", "soun"]),
+            "asset-narrated" => Mp4WithTracks(["soun", "vide"]),
+            "asset-silent" => Mp4WithTracks(["vide"]),
+            "asset-unknown-track" => Mp4WithTracks(["soun", "hint"]),
+            "asset-unrecognizable-handler" => Mp4WithTracks(["soun", "soun"], unknownReservedField: true),
+            "asset-fragmented" => Mp4WithTracks(["soun"], fragmented: true),
+            _ => Mp4()
+        };
         using var http = new HttpClient(new Fake(request =>
         {
             requests++;
@@ -102,6 +117,44 @@ public sealed class CreateVideoResultBodyTests
         Assert.Equal(expectedSaved, saved);
         Assert.Equal(expectedRequests, requests);
         Assert.Equal(expectedReceive, receives);
+    }
+
+    [Fact]
+    public async Task A_complete_audio_container_can_remain_generic_but_cannot_commit_a_create_video_result()
+    {
+        byte[] source = Mp4WithTracks(["soun"]);
+        using var generic = new MemoryStream(source);
+        await CompleteMp4Envelope.RequireCompleteAsync(generic, default);
+        var root = Directory.CreateTempSubdirectory("parux-create-video-track-");
+        try
+        {
+            string pending = Path.Combine(root.FullName, "owned.partial");
+            string final = Path.Combine(root.FullName, "published.mp4");
+            using var input = new MemoryStream(source);
+            bool saved;
+            await using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                 saved = await CreateVideoResultBody.CopyAsync(input, output, source.Length, () => true, default);
+            // The Windows saver similarly reaches its held-handle rename only on true.
+            if (saved) File.Move(pending, final);
+            Assert.False(saved);
+            Assert.False(File.Exists(final));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Existing_strict_narration_checks_still_require_video_and_audio(bool video, bool audio)
+    {
+        var handlers = new List<string>();
+        if (video) handlers.Add("vide");
+        if (audio) handlers.Add("soun");
+        using var stream = new MemoryStream(Mp4WithTracks(handlers.ToArray()));
+        Task check = CompleteMp4Envelope.RequireCompleteAsync(stream, default, requireNarration: true);
+        if (video && audio) await check;
+        else await Assert.ThrowsAsync<InvalidDataException>(() => check);
     }
 
     [Fact]
@@ -182,6 +235,28 @@ public sealed class CreateVideoResultBodyTests
         Core, Core, new MediaJobStatus { Id = Id, Type = "video" })!;
 
     private static byte[] Mp4() => [.. Box("ftyp", 8), .. Box("mdat", 7), .. Box("moov", 8)];
+
+    private static byte[] Mp4WithTracks(string[] handlers, bool fragmented = false, bool unknownReservedField = false)
+    {
+        var tracks = new List<byte>();
+        foreach (string handler in handlers)
+        {
+            byte[] hdlr = Box("hdlr", 24);
+            Encoding.ASCII.GetBytes(handler).CopyTo(hdlr, 16);
+            if (unknownReservedField && tracks.Count > 0) hdlr[20] = 1;
+            byte[] mdia = Wrap("mdia", hdlr);
+            tracks.AddRange(Wrap("trak", mdia));
+        }
+        return [.. Box("ftyp", 8), .. Box("mdat", 7), .. Wrap("moov", tracks.ToArray()),
+            .. (fragmented ? Box("moof", 8) : [])];
+
+        static byte[] Wrap(string kind, byte[] payload)
+        {
+            byte[] box = Box(kind, payload.Length);
+            payload.CopyTo(box, 8);
+            return box;
+        }
+    }
 
     private static byte[] Box(string type, int payload)
     {

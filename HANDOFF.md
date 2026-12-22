@@ -1,3 +1,9 @@
+## 2026-12-22 — Refuse positively audio-only Create Video results
+
+Create Video opts into the exact held-stage MP4 track inspection before final publication. A nonfragmented MP4 with supported handlers all declaring audio cannot be saved as a video. Silent and narrated video, unknown track layouts and existing other callers keep their previous behavior. The exact managed parser and fake transport covered rejection without final output, compatible controls and separate existing narrated semantics. Three small locally encoded AAC/AVC fixtures were verified and passed through that same parser. Focused replay: 37/37 versus 34/37 prior. No native Windows file rename, interactive UI, GPU renderer or provider service was exercised.
+
+Integration parent e8df7c68.
+
 ## 2026-12-22 — Retire queued media at the exact Core Gaming transition
 
 New queued media work carries its exact captured Core Gaming epoch alongside the ordinary job cancellation token. A retired epoch cannot proceed to later resource or graph stages or enqueue a legacy text restore after it is already retired; a fresh operation can proceed under the new open epoch. Ordinary manual cancellation, existing Gaming stop bookkeeping, direct generation and durable recovery contracts retain their behavior. The actual source-linked queue, Core epoch, resource and restored-text guard tests passed 7/7; the earlier epoch-only candidate missed 3 restore checks, and the original missed all 4 original epoch scenarios. Four existing actual local FakeComfy Gaming/recovery cases passed. No real game, GPU, renderer or Windows was used; a new transition after a particular admission check remains outside this proof.
