@@ -155,6 +155,23 @@ try {
     . $admission
     . $readback
     $checks++
+    $schema = $code.IndexOf('        schemaVersion = 2', [StringComparison]::Ordinal)
+    if ($schema -lt 0) { throw 'The exact capture receipt version is absent.' }
+    $emit = $code.Substring($code.LastIndexOf('    [ordered]@{', $schema, [StringComparison]::Ordinal))
+    $emit = $emit.Substring(0, $emit.IndexOf('} finally {', [StringComparison]::Ordinal))
+    $ExactSourceCommit = 'a' * 40
+    $review = @{ scale = @{ scalePercent = 125 } }
+    $capture = (& ([scriptblock]::Create($emit))) | ConvertFrom-Json
+    if ($capture.schemaVersion -ne 2 -or $capture.cleanSourceCommitObservedBeforeAndAfter -cne $ExactSourceCommit -or
+        $capture.matrix -cne 'NOT RUN' -or $capture.artifactSourceIndependentlyAttested -or
+        $capture.prebuiltCoreFiles.executableSha256 -cne $coreBefore -or
+        $capture.prebuiltCoreFiles.assemblySha256 -cne $coreCompanions.assembly -or
+        $capture.prebuiltCoreFiles.depsSha256 -cne $coreCompanions.deps -or
+        $capture.prebuiltCoreFiles.runtimeConfigSha256 -cne $coreCompanions.runtimeConfig -or
+        $capture.prebuiltUiAssemblySha256 -cne $uiBefore -or $capture.scaleReceipt.scalePercent -ne 125) {
+        throw 'The single-scale capture did not preserve the already observed identities.'
+    }
+    $checks++
     foreach ($name in $names) {
         $path = Join-Path $fixture $name
         [IO.File]::Delete($path)

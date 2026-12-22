@@ -463,6 +463,91 @@ try {
     if (!$refused) { throw 'Wrong scale supplied evidence to a different scale.' }
     $checked++
 
+    $commit = 'c' * 40
+    $fresh = '2026-02-01T10:00:00Z'
+    if ($proof.recordedExactCaptureStack -cne 'NOT REVIEWED') {
+        throw 'TRX-only navigation observations asserted an exact capture stack.'
+    }
+    $checked++
+    $captureFiles = @()
+    foreach ($row in $proof.scales) {
+        $capture = [ordered]@{
+            schemaVersion = 2
+            status = 'SINGLE_SCALE_EVIDENCE_REVIEWED'
+            matrix = 'NOT RUN'
+            cleanSourceCommitObservedBeforeAndAfter = $commit
+            artifactSourceIndependentlyAttested = $false
+            scaleReceipt = $row
+            prebuiltUiAssemblySha256 = 'f' * 64
+            prebuiltCoreFiles = [ordered]@{
+                executableSha256 = '1' * 64; assemblySha256 = '2' * 64
+                depsSha256 = '3' * 64; runtimeConfigSha256 = '4' * 64
+            }
+        }
+        $captureFile = Join-Path $temp ("capture-$($row.scalePercent).json")
+        [IO.File]::WriteAllText($captureFile, ($capture | ConvertTo-Json -Depth 6))
+        $captureFiles += $captureFile
+    }
+    $options = @{ CaptureReceipts = @($captureFiles[1], $captureFiles[2], $captureFiles[0])
+        ExactCaptureSourceCommit = $commit; CaptureNotBeforeUtc = $fresh }
+    $matrix = (& $checker $a $b $c @options) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $matrix.status -cne 'EXACT_STACK_EVIDENCE_REVIEWED' -or
+        $matrix.recordedExactCaptureStack -cne 'MATCHING DECLARED CAPTURE STACK' -or
+        $matrix.artifactSourceIndependentlyAttested -or $matrix.nativeExecutionIndependentlyAttested) {
+        throw 'Same exact capture stack was not reported within its proper scope.'
+    }
+    $checked++
+
+    function Assert-CaptureRefused([string]$Name, [string[]]$Paths, [string]$Source = $commit,
+        [string]$Cutoff = $fresh, [string]$Report125 = $b) {
+        $refused = $false
+        try { $null = & $checker $a $Report125 $c -CaptureReceipts $Paths -ExactCaptureSourceCommit $Source -CaptureNotBeforeUtc $Cutoff }
+        catch { $refused = $_.Exception.Message -like '*no DPI matrix result was issued*' }
+        if (!$refused) { $failures.Add($Name) }
+        $script:checked++
+    }
+
+    $refused = $false
+    try { $null = & $checker $a $b $c -CaptureReceipts $captureFiles -ExactCaptureSourceCommit $commit }
+    catch { $refused = $_.Exception.Message -like '*no DPI matrix result was issued*' }
+    if (!$refused) { $failures.Add('missing-reviewed-capture-cutoff') }
+    $checked++
+
+    Assert-CaptureRefused 'stale-capture-cutoff' $captureFiles $commit '2026-02-01T10:11:00Z'
+    Assert-CaptureRefused 'other-expected-commit' $captureFiles ('d' * 40)
+    Assert-CaptureRefused 'missing-capture' @($captureFiles[0], $captureFiles[2])
+    Assert-CaptureRefused 'duplicate-capture' @($captureFiles[0], $captureFiles[0], $captureFiles[2])
+    Assert-CaptureRefused 'different-same-scale-trx' $captureFiles $commit $fresh (New-Fixture 'replacement-125.trx' 120)
+    Assert-CaptureRefused 'legacy-trx-cannot-satisfy-exact-stack' $captureFiles $commit $fresh $legacyFocus
+    $text = [IO.File]::ReadAllText($captureFiles[1])
+    foreach ($fault in @(
+        @{ Name = 'mixed-core-apphost'; Needle = ('1' * 64); Replacement = ('5' * 64) },
+        @{ Name = 'mixed-core-assembly'; Needle = ('2' * 64); Replacement = ('5' * 64) },
+        @{ Name = 'mixed-core-deps'; Needle = ('3' * 64); Replacement = ('5' * 64) },
+        @{ Name = 'mixed-core-runtime-config'; Needle = ('4' * 64); Replacement = ('5' * 64) },
+        @{ Name = 'mixed-test-harness'; Needle = ('f' * 64); Replacement = ('e' * 64) },
+        @{ Name = 'swapped-trx-digest'; Needle = $proof.scales[1].trxSha256; Replacement = $proof.scales[0].trxSha256 },
+        @{ Name = 'changed-declared-start'; Needle = '2026-02-01T10:16:00'; Replacement = '2026-02-01T10:16:01' },
+        @{ Name = 'fake-attestation'; Needle = '"artifactSourceIndependentlyAttested": false'; Replacement = '"artifactSourceIndependentlyAttested": true' },
+        @{ Name = 'aliased-core-key'; Needle = '"depsSha256"'; Replacement = '"DepsSha256"' },
+        @{ Name = 'ambiguous-schema'; Needle = '"schemaVersion": 2'; Replacement = '"schemaVersion": 1, "schemaVersion": 2' },
+        @{ Name = 'legacy-sidecar'; Needle = '"schemaVersion": 2'; Replacement = '"schemaVersion": 1' }
+    )) {
+        if (!$text.Contains($fault.Needle)) { throw "Missing capture fixture anchor: $($fault.Name)." }
+        $bad = Join-Path $temp ($fault.Name + '.json')
+        [IO.File]::WriteAllText($bad, $text.Replace($fault.Needle, $fault.Replacement))
+        Assert-CaptureRefused $fault.Name @($captureFiles[0], $bad, $captureFiles[2])
+    }
+    $largeCapture = Join-Path $temp 'oversized-capture.json'
+    [IO.File]::WriteAllText($largeCapture, (' ' * (16KB + 1)))
+    Assert-CaptureRefused 'oversized-capture' @($captureFiles[0], $largeCapture, $captureFiles[2])
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+        $alias = Join-Path $temp 'linked-capture.json'
+        [IO.File]::CreateSymbolicLink($alias, $captureFiles[1]) | Out-Null
+        try { Assert-CaptureRefused 'linked-capture' @($captureFiles[0], $alias, $captureFiles[2]) }
+        finally { [IO.File]::Delete($alias) }
+    }
+
     if ($failures.Count -gt 0) { throw ('Synthetic defects not rejected: ' + ($failures -join ', ')) }
     Write-Host "$checked synthetic DPI evidence tests passed; all native execution NOT RUN."
 } finally { [IO.Directory]::Delete($temp, $true) }

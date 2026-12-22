@@ -205,13 +205,19 @@ try {
     $review = $reviewed | ConvertFrom-Json
     Assert-DpiScaleMatchesCapture $review ([int]$Scale) $desktopBefore $desktopLibraryBefore $started $finished
     [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
         status = 'SINGLE_SCALE_EVIDENCE_REVIEWED'
         matrix = 'NOT RUN'
         cleanSourceCommitObservedBeforeAndAfter = $ExactSourceCommit
         artifactSourceIndependentlyAttested = $false
         scaleReceipt = $review.scale
         prebuiltUiAssemblySha256 = $uiBefore
+        prebuiltCoreFiles = [ordered]@{
+            executableSha256 = $coreBefore
+            assemblySha256 = $coreCompanions.assembly
+            depsSha256 = $coreCompanions.deps
+            runtimeConfigSha256 = $coreCompanions.runtimeConfig
+        }
     } | ConvertTo-Json -Depth 5
 } finally {
     Exit-PaRuXThrottledRun -Lease ([ref]$gate)

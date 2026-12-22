@@ -1,3 +1,9 @@
+## 2026-12-22 — Corroborate the exact stack across the three DPI captures
+
+144/144 portable parser checks and 25/25 inert wrapper checks passed, compared with 122 and 24 inherited checks, respectively. Mixed builds, stale cutoff, wrong TRX or Desktop inventory, missing or linked receipt and unsupported attestation fail the strict review. Already measured artifact hashes are recorded; no new native actions or claims. Real Windows interaction, physical DPI capture and owner-only acceptance remain NOT RUN.
+
+Integration parent 96e598b5.
+
 ## 2026-12-22 — Let reviewed research Stop preempt a single status read
 
 83/83 focused source-linked presenter and wiring controls passed, including six new gated read/Stop/peer cases; 77/77 inherited controls also passed on exact prior. Three files parsed; existing Stop route and receipt, no-retry behavior, publication policy and schedules are unchanged. No native WinUI, active research job, Gaming, external request or real Stop was executed.

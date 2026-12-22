@@ -4,6 +4,9 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 0)][string]$Scale100Trx,
     [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 1)][string]$Scale125Trx,
     [Parameter(Mandatory, ParameterSetName = 'Matrix', Position = 2)][string]$Scale150Trx,
+    [Parameter(ParameterSetName = 'Matrix')][string[]]$CaptureReceipts,
+    [Parameter(ParameterSetName = 'Matrix')][ValidatePattern('^[0-9a-f]{40}$')][string]$ExactCaptureSourceCommit,
+    [Parameter(ParameterSetName = 'Matrix')][string]$CaptureNotBeforeUtc,
     [Parameter(Mandatory, ParameterSetName = 'SingleScale')]
     [ValidateSet('100', '125', '150')][string]$SingleScale,
     [Parameter(Mandatory, ParameterSetName = 'SingleScale')][string]$ScaleTrx
@@ -94,6 +97,104 @@ function Get-PlainDpiEvidenceFile([string]$Path) {
         throw 'Linked, unavailable or non-file TRX input.'
     }
     return $item
+}
+
+# Capture receipts are bounded declarations from the owner-run wrapper.
+# Read exactly one held local JSON snapshot per reviewed scale.
+function Read-DpiCaptureJson([string]$Path) {
+    $file = Get-PlainDpiEvidenceFile $Path
+    if ($file.Extension -ine '.json' -or $file.Length -lt 1 -or $file.Length -gt 16KB) {
+        throw 'Expected an ordinary bounded DPI capture receipt.'
+    }
+    $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -ne $file.Length -or $length -gt 16KB) { throw 'DPI capture receipt changed.' }
+        $bytes = [byte[]]::new([int]$length)
+        for ($offset = 0; $offset -lt $bytes.Length; $offset += $read) {
+            $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+            if ($read -le 0) { throw 'DPI capture receipt ended before its declared length.' }
+        }
+        if ($stream.ReadByte() -ne -1 -or $stream.Length -ne $length) { throw 'DPI capture receipt changed.' }
+        $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+        $options = [System.Text.Json.JsonDocumentOptions]::new()
+        $options.MaxDepth = 8
+        return [System.Text.Json.JsonDocument]::Parse($text, $options)
+    } finally { $stream.Dispose() }
+}
+
+function Get-DpiCaptureMembers([System.Text.Json.JsonElement]$Element, [string[]]$Expected) {
+    if ($Element.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
+        throw 'Expected a DPI capture receipt object.'
+    }
+    $fields = [Collections.Generic.Dictionary[string,System.Text.Json.JsonElement]]::new([StringComparer]::Ordinal)
+    foreach ($pair in $Element.EnumerateObject()) {
+        if ($pair.Name -cnotin $Expected -or -not $fields.TryAdd($pair.Name, $pair.Value)) {
+            throw 'Unexpected or ambiguous DPI capture receipt field.'
+        }
+    }
+    if ($fields.Count -ne $Expected.Count) { throw 'Incomplete DPI capture receipt.' }
+    return ,$fields
+}
+
+function Get-DpiCaptureDigest([System.Text.Json.JsonElement]$Item) {
+    $value = $Item.GetString()
+    if ($value -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Invalid DPI capture file digest.' }
+    return $value
+}
+
+function Assert-DpiExactCaptureStack([string[]]$Paths, [string]$Commit, [string]$NotBeforeUtc, [object[]]$Records) {
+    if ($null -eq $Paths -or $Paths.Count -ne 3 -or $Commit -cnotmatch '\A[0-9a-f]{40}\z') {
+        throw 'Provide three scale capture receipts and the independently reviewed source commit.'
+    }
+    $notBefore = Read-DpiEvidenceTime $NotBeforeUtc
+    $now = [DateTimeOffset]::UtcNow
+    $seen = [Collections.Generic.HashSet[int]]::new()
+    $common = $null
+    foreach ($path in $Paths) {
+        $document = Read-DpiCaptureJson $path
+        try {
+            $receipt = Get-DpiCaptureMembers $document.RootElement @(
+                'schemaVersion', 'status', 'matrix', 'cleanSourceCommitObservedBeforeAndAfter',
+                'artifactSourceIndependentlyAttested', 'scaleReceipt', 'prebuiltUiAssemblySha256', 'prebuiltCoreFiles')
+            if ($receipt['schemaVersion'].GetInt32() -ne 2 -or
+                $receipt['status'].GetString() -cne 'SINGLE_SCALE_EVIDENCE_REVIEWED' -or
+                $receipt['matrix'].GetString() -cne 'NOT RUN' -or
+                $receipt['artifactSourceIndependentlyAttested'].ValueKind -ne [System.Text.Json.JsonValueKind]::False -or
+                $receipt['cleanSourceCommitObservedBeforeAndAfter'].GetString() -cne $Commit) {
+                throw 'DPI capture must declare the exact reviewed source and scoped capture status.'
+            }
+            $case = Get-DpiCaptureMembers $receipt['scaleReceipt'] @(
+                'observedDesktopFiles', 'scalePercent', 'observedDpi', 'cases', 'trxSha256',
+                'historySearchFocusCases', 'runStartedUtc', 'runFinishedUtc')
+            $scale = $case['scalePercent'].GetInt32()
+            $scaleMatches = @($Records | Where-Object { $_.scalePercent -eq $scale })
+            if ($scaleMatches.Count -ne 1 -or -not $seen.Add($scale)) { throw 'Missing or repeated DPI capture scale.' }
+            $record = $scaleMatches[0]
+            if ((Read-DpiEvidenceTime $record.runStartedUtc) -lt $notBefore -or
+                (Read-DpiEvidenceTime $record.runFinishedUtc) -gt $now) {
+                throw 'A DPI capture falls outside the reviewed acceptance window.'
+            }
+            $desktop = Get-DpiCaptureMembers $case['observedDesktopFiles'] @('executableSha256', 'assemblySha256')
+            if ($case['observedDpi'].GetInt32() -ne $record.observedDpi -or $case['cases'].GetInt32() -ne $record.cases -or
+                $case['historySearchFocusCases'].GetInt32() -ne $record.historySearchFocusCases -or
+                (Get-DpiCaptureDigest $case['trxSha256']) -cne $record.trxSha256 -or
+                (Read-DpiEvidenceTime $case['runStartedUtc'].GetString()) -ne (Read-DpiEvidenceTime $record.runStartedUtc) -or
+                (Read-DpiEvidenceTime $case['runFinishedUtc'].GetString()) -ne (Read-DpiEvidenceTime $record.runFinishedUtc) -or
+                (Get-DpiCaptureDigest $desktop['executableSha256']) -cne $record.observedDesktopFiles.executableSha256 -or
+                (Get-DpiCaptureDigest $desktop['assemblySha256']) -cne $record.observedDesktopFiles.assemblySha256) {
+                throw 'DPI capture receipt does not match the reviewed TRX scope, bytes or timing.'
+            }
+            $fields = @('executableSha256', 'assemblySha256', 'depsSha256', 'runtimeConfigSha256')
+            $core = Get-DpiCaptureMembers $receipt['prebuiltCoreFiles'] $fields
+            $digests = @((Get-DpiCaptureDigest $receipt['prebuiltUiAssemblySha256']))
+            foreach ($field in $fields) { $digests += Get-DpiCaptureDigest $core[$field] }
+            $stack = $digests -join ':'
+            if ($null -eq $common) { $common = $stack }
+            elseif ($common -cne $stack) { throw 'DPI capture receipts mix declared Core or UI test artifacts.' }
+        } finally { $document.Dispose() }
+    }
+    if ($seen.Count -ne $Records.Count) { throw 'DPI capture inventory does not cover the matrix.' }
 }
 
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
@@ -475,12 +576,20 @@ try {
     # Keep private host labels out of the evidence summary.
     foreach ($record in $records) { $record.PSObject.Properties.Remove('declaredHost') }
     $focusComplete = @($records | Where-Object { $_.historySearchFocusCases -eq 2 }).Count -eq $records.Count
+    $complete = $dated.Count -ne 0 -and $bound.Count -ne 0 -and $focusComplete -and $hosts.Count -ne 0
+    $exactStack = $PSBoundParameters.ContainsKey('CaptureReceipts') -or
+        $PSBoundParameters.ContainsKey('ExactCaptureSourceCommit') -or $PSBoundParameters.ContainsKey('CaptureNotBeforeUtc')
+    if ($exactStack) {
+        if (!$complete) { throw 'Exact-stack review also requires complete native navigation diagnostics.' }
+        Assert-DpiExactCaptureStack $CaptureReceipts $ExactCaptureSourceCommit $CaptureNotBeforeUtc $records
+    }
     [ordered]@{
         schemaVersion = 2
         status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' }
             elseif ($bound.Count -eq 0) { 'INCOMPLETE_ARTIFACT_BINDING' }
             elseif (!$focusComplete) { 'INCOMPLETE_FOCUS_BINDING' }
-            elseif ($hosts.Count -eq 0) { 'INCOMPLETE_HOST_BINDING' } else { 'EVIDENCE_COMPLETE' }
+            elseif ($hosts.Count -eq 0) { 'INCOMPLETE_HOST_BINDING' }
+            elseif ($exactStack) { 'EXACT_STACK_EVIDENCE_REVIEWED' } else { 'EVIDENCE_COMPLETE' }
         scope = 'BIC-06 operator-recorded navigation and history search focus tests only'
         nativeExecutionIndependentlyAttested = $false
         artifactSourceIndependentlyAttested = $false
@@ -488,6 +597,7 @@ try {
         recordedTestHost = if ($hosts.Count -eq 0) { 'NOT REPORTED' } else { 'MATCHING DECLARED TEST HOST LABELS' }
         recordedHistorySearchFocus = if ($focusComplete) { 'COMPLETE' } else { 'INCOMPLETE OR NOT REPORTED' }
         recordedTimeline = if ($dated.Count -eq 0) { 'NOT REPORTED' } else { 'DISJOINT DECLARED WINDOWS' }
+        recordedExactCaptureStack = if ($exactStack) { 'MATCHING DECLARED CAPTURE STACK' } else { 'NOT REVIEWED' }
         scales = $records
     } | ConvertTo-Json -Depth 4
     # Incomplete old receipts describe missing evidence, not a native UI failure.

@@ -673,6 +673,43 @@ No clipped, overlapping or off-screen control at 100, 125 or 150 percent; the he
 
 Status: NOT RUN
 
+### Optional exact-stack navigation evidence (unpackaged build)
+
+The existing owner-run FlaUI launcher requires the prepared unpackaged Release x64
+Desktop/Core/tests and a clean checkout. It does not build, restore, change display
+settings or install anything. On the Windows test desktop set each scale manually;
+repeat the launch once each at 100, 125 and 150. Save only its JSON output and
+retain the TRX path it reports. Keep both outside the repository and any shared folder.
+
+Record one UTC cutoff before the first run and keep that exact value in the
+private run notes across logoffs. Set the independently reviewed full lowercase
+commit and private output paths in each PowerShell 7 session. Change the
+scale argument and private receipt name for each capture:
+
+~~~powershell
+# First scale only: keep this value for the later matrix review.
+$cutoff = [DateTimeOffset]::UtcNow.ToString('o')
+.\tools\validation-runs\run-native-dpi-scale.ps1 -Run -Scale 100 -ExactSourceCommit $reviewedCommit |
+    Set-Content -LiteralPath $capture100 -Encoding utf8
+~~~
+
+Review the three TRX files and the three corresponding capture JSON files together:
+
+~~~powershell
+$review = @{
+    Scale100Trx = $trx100; Scale125Trx = $trx125; Scale150Trx = $trx150
+    CaptureReceipts = @($capture100, $capture125, $capture150)
+    ExactCaptureSourceCommit = $reviewedCommit; CaptureNotBeforeUtc = $cutoff
+}
+.\tools\validation-runs\verify-native-dpi-evidence.ps1 @review
+~~~
+
+A stronger result checks that each receipt refers to that exact TRX and window
+and that the three declare matching Core files, UI test assembly and reviewed source.
+It does not independently attest the loaded runtime, provide a package signature,
+or replace the manual installed/physical checks above. Older TRX-only summaries
+remain useful navigation diagnostics but do not establish this exact-stack result.
+
 ## 11. Strict-local network egress capture
 
 ### Purpose
