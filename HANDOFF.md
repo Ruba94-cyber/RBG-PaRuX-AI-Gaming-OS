@@ -1,3 +1,9 @@
+## 2026-12-22 — Require a positively retained row before automatic local history recovery
+
+Actual linked HistoryBackupSafety and Microsoft.Data.Sqlite passed 3/3 focused cases versus 1/3 exact prior, plus 29/29 inherited controls on both. Ordinary false and old missing-marker copies remain recoverable, ambiguous or private-only snapshots neither rank nor stage, and original files remain unchanged. Mixed backups are not sanitized by this slice. Native Windows, paired Android/PC, live history and full suite were NOT RUN.
+
+Integration parent 3c5d0f9a.
+
 ## 2026-12-22 — Include authored local Word block controls in visible extraction
 
 Actual linked WordExtractor and WordCurrentText with real synthetic OpenXML DOCX passed 4/4 versus 1/4 exact prior. Ordered nested/table references, malformed and placeholder exclusion, hidden/deleted text, stored bound-control content and existing budgets were covered. Native Office/UI, SQL indexing runtime and full suite were NOT RUN.

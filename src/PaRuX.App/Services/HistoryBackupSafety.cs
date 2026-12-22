@@ -40,7 +40,11 @@ namespace PaRuX.Services
         /// <summary>The on-disk backup has a usable conversation table and real
         /// rows. The fast SQLite integrity check rejects torn/corrupt snapshots
         /// before recovery. Uses a read-only handle and does not alter the file.</summary>
-        public static bool IsUsableSnapshot(string path)
+        public static bool IsUsableSnapshot(string path) => CheckSnapshot(path, requireRetained: false);
+
+        private static bool IsRecoverableSnapshot(string path) => CheckSnapshot(path, requireRetained: true);
+
+        private static bool CheckSnapshot(string path, bool requireRetained)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
             try
@@ -52,10 +56,34 @@ namespace PaRuX.Services
                     }.ToString());
                 connection.Open();
                 using var check = connection.CreateCommand();
+                if (requireRetained)
+                {
+                    check.CommandText = "PRAGMA trusted_schema=OFF;";
+                    check.ExecuteNonQuery();
+                }
                 check.CommandText = "PRAGMA quick_check;";
                 if (!string.Equals(check.ExecuteScalar()?.ToString(), "ok", StringComparison.OrdinalIgnoreCase))
                     return false;
-                return CountRows(connection) > 0;
+                if (!requireRetained) return CountRows(connection) > 0;
+
+                check.CommandText = """
+                    SELECT 1 FROM main.sqlite_master
+                    WHERE type = 'table' AND name = 'conversations' AND rootpage > 0 LIMIT 1;
+                    """;
+                if (check.ExecuteScalar() is null) return false;
+                check.CommandText = """
+                    SELECT EXISTS(SELECT 1 FROM main.conversations NOT INDEXED WHERE
+                        CASE
+                        WHEN typeof(document_json) <> 'text' OR json_valid(document_json) <> 1 THEN 0
+                        WHEN json_type(document_json) <> 'object' THEN 0
+                        ELSE (SELECT count(*) = 0 OR
+                                     (count(*) = 1 AND max(key = 'IsIncognito' AND type = 'false') = 1)
+                              FROM json_each(document_json) WHERE key = 'IsIncognito' COLLATE NOCASE)
+                        END);
+                    """;
+                // Match the retained conversation envelope. This only qualifies
+                // recovery; a mixed backup is not sanitized by this probe.
+                return check.ExecuteScalar() is long retained && retained == 1;
             }
             catch (Exception) { return false; }
         }
@@ -73,7 +101,7 @@ namespace PaRuX.Services
         /// caller moves any live files. The source snapshot is never opened for writing.</summary>
         internal static void StageRecoverySnapshot(string backup, string staging)
         {
-            if (!IsUsableSnapshot(backup))
+            if (!IsRecoverableSnapshot(backup))
                 throw new IOException("The selected history recovery snapshot is not usable.");
             bool ownsStaging = false;
             try
@@ -100,7 +128,7 @@ namespace PaRuX.Services
                         throw new IOException("The recovery copy is not standalone.");
                     DiscardTransientStoryboardResume(copy);
                 }
-                if (!IsUsableSnapshot(staging) || File.Exists(staging + "-wal") || File.Exists(staging + "-shm"))
+                if (!IsRecoverableSnapshot(staging) || File.Exists(staging + "-wal") || File.Exists(staging + "-shm"))
                     throw new IOException("The sanitized recovery copy is not usable.");
             }
             catch
@@ -164,7 +192,7 @@ namespace PaRuX.Services
                 }, StringComparer.Ordinal)
                 .ThenBy(path => Path.GetFileName(path).Contains(".previous-", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenByDescending(path => path, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(IsUsableSnapshot);
+                .FirstOrDefault(IsRecoverableSnapshot);
         }
 
         private const int DailySnapshotsToKeep = 7;
