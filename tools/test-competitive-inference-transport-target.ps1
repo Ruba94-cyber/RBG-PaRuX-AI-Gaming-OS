@@ -424,6 +424,34 @@ public static class PaRuXCompetitiveTargetFixture
         return content.Reads == 1 && HasComparableReceipt(result);
     }
 
+    public static bool ChecksStreamFraming(string name, bool accepted)
+    {
+        var content = new ProbeContent(ExactFrames);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        switch (name)
+        {
+            case "identity": content.Headers.TryAddWithoutValidation("Content-Encoding", "identity"); break;
+            case "gzip": content.Headers.TryAddWithoutValidation("Content-Encoding", "gzip"); break;
+            case "multiple-identity":
+                content.Headers.TryAddWithoutValidation("Content-Encoding", new[] { "identity", "identity" });
+                break;
+            case "chunked": response.Headers.TryAddWithoutValidation("Transfer-Encoding", "chunked"); break;
+            case "chunked-and-length":
+                response.Headers.TryAddWithoutValidation("Transfer-Encoding", "chunked");
+                content.Headers.ContentLength = Encoding.UTF8.GetByteCount(ExactFrames);
+                break;
+            case "mixed-transfer": response.Headers.TryAddWithoutValidation("Transfer-Encoding", "gzip, chunked"); break;
+            case "empty-transfer": response.Headers.TryAddWithoutValidation("Transfer-Encoding", ""); break;
+            default: throw new InvalidOperationException("Unrecognized fixture.");
+        }
+        var result = Invoke(response);
+        return accepted ? content.Reads == 1 && HasComparableReceipt(result)
+            : content.Reads == 0 && !result.Success && !result.Comparable
+                && !result.VisibleTimingComplete && result.WinnerCompletionTokens == 0
+                && result.InconclusiveReason == "configured benchmark target declared incompatible stream framing";
+    }
+
     public static bool RetainsDirectReceipt()
     {
         var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
@@ -627,6 +655,18 @@ $cases = [ordered]@{
     'JSON media type cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('application/json'), $false)
     'duplicate identical media types cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream', 'text/event-stream'), $false)
     'combined media types cannot certify an otherwise exact stream' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream, application/json'), $false)
+    'absent charset and an unrelated parameter remain comparable' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream; profile=test'), $true)
+    'one quoted case-insensitive UTF-8 charset remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream; charset="UTF-8"'), $true)
+    'announced UTF-16 cannot qualify an otherwise canonical ASCII answer' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream; charset=utf-16'), $false)
+    'contradictory charsets cannot qualify an otherwise canonical ASCII answer' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream; charset=utf-8; Charset=utf-16'), $false)
+    'repeated UTF-8 charset does not attest one encoding' = [PaRuXCompetitiveTargetFixture]::ChecksEventStreamMediaType(@('text/event-stream; charset=utf-8; charset=utf-8'), $false)
+    'explicit identity coding remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('identity', $true)
+    'announced gzip cannot qualify bytes decoded as raw UTF-8' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('gzip', $false)
+    'multiple identity codings remain unconfirmed' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('multiple-identity', $false)
+    'ordinary dechunked stream remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('chunked', $true)
+    'contradictory transfer and content length cannot qualify a stream' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('chunked-and-length', $false)
+    'alternative transfer coding cannot qualify raw UTF-8' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('mixed-transfer', $false)
+    'an empty transfer declaration is not ordinary omitted framing' = [PaRuXCompetitiveTargetFixture]::ChecksStreamFraming('empty-transfer', $false)
     'canonical UTF-8 body remains comparable' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8', $true)
     'UTF-8 preamble stays compatible' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('utf8-bom', $true)
     'corrupt UTF-8 in ignored metadata cannot certify a win' = [PaRuXCompetitiveTargetFixture]::ChecksBodyEncoding('bad-metadata', $false)

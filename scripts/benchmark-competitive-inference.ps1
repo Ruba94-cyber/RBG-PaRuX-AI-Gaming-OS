@@ -661,6 +661,41 @@ public static class PaRuXCompetitiveHttpBench
             System.Globalization.CultureInfo.InvariantCulture, out count);
     }
 
+    private static bool IsDeclaredUtf8EventStream(MediaTypeHeaderValue mediaType)
+    {
+        if (!string.Equals(mediaType.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+            return false;
+        bool seenCharset = false;
+        foreach (var parameter in mediaType.Parameters)
+        {
+            if (!string.Equals(parameter.Name, "charset", StringComparison.OrdinalIgnoreCase)) continue;
+            if (seenCharset || (!string.Equals(parameter.Value, "utf-8", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(parameter.Value, "\"utf-8\"", StringComparison.OrdinalIgnoreCase)))
+                return false;
+            seenCharset = true;
+        }
+        // SSE is UTF-8 by definition; a missing charset is ordinary.
+        return true;
+    }
+
+    private static bool HasUnambiguousDirectResponseFraming(HttpResponseMessage response)
+    {
+        if (response.Content.Headers.NonValidated.TryGetValues("Content-Encoding", out var encodings)
+            && (encodings.Count != 1 || !string.Equals(encodings.Single().Trim(' ', '\t'), "identity", StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        // The standard HTTP client removes ordinary chunk framing, not
+        // alternative transfer codings. In particular a declaration with
+        // both chunking and Content-Length cannot bound the same receipt.
+        if (response.Headers.NonValidated.TryGetValues("Transfer-Encoding", out var transfer)
+            && (transfer.Count != 1
+                || !string.Equals(transfer.Single().Trim(' ', '\t'), "chunked", StringComparison.OrdinalIgnoreCase)
+                || response.Content.Headers.NonValidated.Contains("Content-Length")))
+            return false;
+
+        return true;
+    }
+
     private static async Task<PaRuXBenchResult> RunOne(HttpClient client, string endpoint, string body, int timeoutSeconds, int requestedPromptTokens, string expectedModel, string expectedOutput, long batchOrigin)
     {
         var result = new PaRuXBenchResult {
@@ -723,10 +758,18 @@ public static class PaRuXCompetitiveHttpBench
                         if (!response.Content.Headers.NonValidated.TryGetValues("Content-Type", out var mediaTypes)
                             || mediaTypes.Count != 1
                             || !MediaTypeHeaderValue.TryParse(mediaTypes.Single(), out var mediaType)
-                            || !string.Equals(mediaType.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+                            || !IsDeclaredUtf8EventStream(mediaType))
                         {
                             result.InconclusiveReason = "configured benchmark target did not declare one event-stream response";
                             result.Error = "HTTP 200: benchmark response was not a declared event stream";
+                            result.EndToEndMs = Stopwatch.GetElapsedTime(requestOrigin).TotalMilliseconds;
+                            return result;
+                        }
+
+                        if (!HasUnambiguousDirectResponseFraming(response))
+                        {
+                            result.InconclusiveReason = "configured benchmark target declared incompatible stream framing";
+                            result.Error = "HTTP 200: benchmark stream framing is unconfirmed";
                             result.EndToEndMs = Stopwatch.GetElapsedTime(requestOrigin).TotalMilliseconds;
                             return result;
                         }
