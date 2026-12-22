@@ -10,7 +10,7 @@ public sealed class CorporateNamedRoleHydrationContractTests
         string view = ReadView();
         string signIn = Between(view, "private async Task BeginNamedDesktopSessionAsync", "private async Task ReadInitialNamedRoleAsync");
         After(signIn, "if (!accepted || result.Capability is not string capability)",
-            "var session = _namedDesktopSession = new(visit, peer, capability);",
+            "var session = _namedDesktopSession = new(visit, peer, capability, account);",
             "status.Text = confirmed;", "renderSession();", "_ = ReadInitialNamedRoleAsync(status, owns, session, confirmed);");
         Assert.Equal(1, view.Split("_ = ReadInitialNamedRoleAsync(", StringSplitOptions.None).Length - 1);
 

@@ -1,3 +1,9 @@
+## 2026-12-22 — Retire the exact local named session after confirmed revocation
+
+10/10 source-linked presenter controls passed versus 4/10 on exact prior behavior, with sibling, replaced, cancelled and ambiguous operations retaining their prior behavior. The exact already existing same-peer status response alone can retire the reviewed asset session; no extra status, end, audit or data request. WinUI, DPAPI, Windows named-account sign-in and Corporate acceptance remain NOT RUN.
+
+Integration parent b68896e2.
+
 ## 2026-12-22 — Distinguish broad model discovery from a single repository refresh
 
 295/295 source-linked focused and regression controls passed versus 284/295 on exact prior behavior with the additive DTO seam, including production discovery/advisor/presenters and inert publisher metadata responses. A single-repository lookup stayed browseable without certifying broad freshness; existing explicit cooldown and later four feed checks remained unchanged. No live publisher, weights, AUTO authority, Windows UI or RTX 5080 inference.

@@ -51,13 +51,21 @@ public sealed partial class SettingsView
     }
 
     // Per card and attested peer, never reflected into ordinary settings or app sessions.
-    private sealed class NamedDesktopSession(AuditReviewVisit.Read visit, WorkflowQueueIdentity peer, string capability)
+    private sealed class NamedDesktopSession(AuditReviewVisit.Read visit, WorkflowQueueIdentity peer, string capability,
+        CorporateNamedAccountRow reviewedAccount)
     {
         private readonly CancellationTokenSource _operations = new();
         internal CancellationToken OperationToken => _operations.Token;
         internal AuditReviewVisit.Read Visit { get; } = visit;
         internal WorkflowQueueIdentity Peer { get; } = peer;
         internal string Capability { get; } = capability;
+        // The row is already owned by this reviewed card. Do not retain another
+        // account identifier or match by label/value after a review retires.
+        internal bool IsReviewedAccount(AuditReviewVisit.Read expectedVisit, WorkflowQueueIdentity expectedPeer,
+            CorporateNamedAccountRow expectedAccount) =>
+            ReferenceEquals(Visit, expectedVisit) && !Visit.Token.IsCancellationRequested && Peer == expectedPeer
+                && ReferenceEquals(reviewedAccount, expectedAccount);
+
         internal Action? CloseHistory { get; set; }
         internal bool OperatorHint { get; set; } // Presentation only; Core always checks the live role.
         internal object? InitialRoleReview { get; set; } = new();
@@ -288,11 +296,12 @@ public sealed partial class SettingsView
                         session, RefreshNamedSessionControls);
                     roleControls.Children.Add(history);
                     var asset = new Button { Content = T("Check offline MiniLM model file", "Controlla il file offline del modello MiniLM") };
-                    asset.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot, Owns, session);
+                    asset.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot, Owns,
+                        session, RefreshNamedSessionControls);
                     roleControls.Children.Add(asset);
                     var starter = new Button { Content = T("Check offline Chat fallback", "Controlla il modello di riserva offline per la chat") };
                     starter.Click += async (_, _) => await CheckNamedEmbeddingAssetAsync(button, status, VisibleRoot,
-                        Owns, session, chatStarter: true);
+                        Owns, session, RefreshNamedSessionControls, chatStarter: true);
                     roleControls.Children.Add(starter);
                     roleControls.Visibility = Visibility.Visible;
                 }
@@ -322,7 +331,7 @@ public sealed partial class SettingsView
                         var buttonForRow = new Button { Content = caption };
                         AutomationProperties.SetName(buttonForRow, $"{caption}: {name}");
                         buttonForRow.Click += async (_, _) => await ChangeNamedAccountAccessAsync(button, buttonForRow, list, status,
-                            VisibleRoot, Owns, peer, visit, account, selection, action);
+                            VisibleRoot, Owns, peer, visit, account, selection, action, RefreshNamedSessionControls);
                         list.Children.Add(buttonForRow);
                     }
                     AddAction(T("Review saved access", "Verifica accesso salvato"), CorporateNamedAccountAccess.Change);
@@ -340,7 +349,7 @@ public sealed partial class SettingsView
                         var signIn = new Button { Content = T("Sign in to this named account", "Accedi con questo account nominativo") };
                         AutomationProperties.SetName(signIn, $"{signIn.Content}: {name}");
                         signIn.Click += async (_, _) => await BeginNamedDesktopSessionAsync(button, status, VisibleRoot, Owns,
-                            peer, visit, selection, name, RefreshNamedSessionControls);
+                            peer, visit, selection, account, RefreshNamedSessionControls);
                         list.Children.Add(signIn);
                     }
                 }
@@ -356,10 +365,11 @@ public sealed partial class SettingsView
         }
     }
     private async Task BeginNamedDesktopSessionAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
-        Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, string selection, string name, Action renderSession)
+        Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit, string selection,
+        CorporateNamedAccountRow account, Action renderSession)
     {
         bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
-        if (!refresh.IsEnabled || visibleRoot() is not { } root || !Current()) return;
+        if (!refresh.IsEnabled || account.DisplayName is not { } name || visibleRoot() is not { } root || !Current()) return;
         if (_namedDesktopSession is not null)
         {
             status.Text = T("Sign out of the named account on this card before signing in again.",
@@ -417,7 +427,7 @@ public sealed partial class SettingsView
                 status.Text = NamedSignInUnavailable();
                 return;
             }
-            var session = _namedDesktopSession = new(visit, peer, capability);
+            var session = _namedDesktopSession = new(visit, peer, capability, account);
             string confirmed = T("Named sign-in confirmed on this card.", "Login nominativo confermato in questa scheda.");
             status.Text = confirmed;
             renderSession();
@@ -885,7 +895,7 @@ public sealed partial class SettingsView
     }
 
     private async Task CheckNamedEmbeddingAssetAsync(Button refresh, TextBlock status, Func<XamlRoot?> visibleRoot,
-        Func<bool> owns, NamedDesktopSession session, bool chatStarter = false)
+        Func<bool> owns, NamedDesktopSession session, Action renderSession, bool chatStarter = false)
     {
         if (!refresh.IsEnabled || !session.OperatorHint || visibleRoot() is not { } root
             || !owns() || !ReferenceEquals(_namedDesktopSession, session) || session.Visit.Token.IsCancellationRequested)
@@ -958,12 +968,18 @@ public sealed partial class SettingsView
                 string active = await OwnerRecordsClient.Current.CheckOrEndNamedHumanAtPeerAsync(session.Peer,
                     CorporateNamedHumanSignIn.Status, session.Capability, operation.Token);
                 if (!Current()) return;
-                if (active != CorporateNamedHumanSignIn.Active)
+                if (active == CorporateNamedHumanSignIn.Unavailable)
                 {
+                    // This is the exact peer's typed Status for this capability,
+                    // not the generic file-check result or a transport failure.
+                    RetireNamedDesktopSession();
                     status.Text = T("Named sign-in could not be confirmed after the check. No file result is shown.",
                         "Login nominativo non confermato dopo il controllo. Nessun esito del file è mostrato.");
+                    renderSession();
+                    if (owns() && !session.Visit.Token.IsCancellationRequested) refresh.IsEnabled = true;
                     return;
                 }
+                if (active != CorporateNamedHumanSignIn.Active) return;
             }
 
             status.Text = chatStarter ? DescribeNamedOfflineChatStarter(result.State) : result.State switch
@@ -1144,12 +1160,24 @@ public sealed partial class SettingsView
 
     private async Task ChangeNamedAccountAccessAsync(Button refresh, Button button, StackPanel list, TextBlock status,
         Func<XamlRoot?> visibleRoot, Func<bool> owns, WorkflowQueueIdentity peer, AuditReviewVisit.Read visit,
-        CorporateNamedAccountRow account, string selection, string action)
+        CorporateNamedAccountRow account, string selection, string action, Action renderSession)
     {
         bool Current() => owns() && PaRuXServerController.TryReadReviewedCoreIdentity() == peer && owns();
         if (!refresh.IsEnabled || !button.IsEnabled || account.DisplayName is not { } name
             || visibleRoot() is not { } root || !Current()) return;
+        var reviewedSession = _namedDesktopSession;
         refresh.IsEnabled = button.IsEnabled = false;
+
+        void RetireConfirmedTarget()
+        {
+            if (!Current() || reviewedSession is null || !ReferenceEquals(_namedDesktopSession, reviewedSession)
+                || !reviewedSession.IsReviewedAccount(visit, peer, account)) return;
+            // Core already advanced the target generation. Release only this
+            // card's stale grant and presentation; do not send a second End.
+            RetireNamedDesktopSession();
+            renderSession();
+        }
+
         string Role(string selected) => selected == CorporateNamedAccountReview.Viewer ? T("Viewer", "Lettore") : T("Operator", "Operatore");
         string Saved(bool value) => value ? T("Enabled in the store", "Abilitato nell’archivio")
             : T("Disabled in the store", "Disabilitato nell’archivio");
@@ -1184,7 +1212,9 @@ public sealed partial class SettingsView
                 try
                 {
                     bool applied = await OwnerRecordsClient.Current.ReadNamedCorporateAccessReceiptAtPeerAsync(peer, exact, visit.Token);
-                    if (Current()) status.Text = applied
+                    if (!Current()) return;
+                    if (applied) RetireConfirmedTarget();
+                    status.Text = applied
                         ? T("Earlier request confirmed: ", "Richiesta precedente confermata: ") + AppliedMessage()
                         : UnconfirmedMessage();
                 }
@@ -1314,6 +1344,7 @@ public sealed partial class SettingsView
                 OfferResultCheck();
                 return;
             }
+            if (confirmed.State == CorporateNamedAccountAccess.Applied) RetireConfirmedTarget();
             list.Children.Clear();
             status.Text = confirmed.State switch
             {
