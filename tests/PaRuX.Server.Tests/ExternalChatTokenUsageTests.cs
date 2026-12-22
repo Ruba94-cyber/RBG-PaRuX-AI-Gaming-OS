@@ -39,6 +39,40 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData("{}", true)]
+    [InlineData("""{"accepted_prediction_tokens":null}""", true)]
+    [InlineData("""{"accepted_prediction_tokens":0}""", true)]
+    [InlineData("""{"accepted_prediction_tokens":3}""", true)]
+    [InlineData("""{"accepted_prediction_tokens":4}""", false)]
+    [InlineData("""{"accepted_prediction_tokens":-1}""", false)]
+    [InlineData("""{"accepted_prediction_tokens":0.5}""", false)]
+    [InlineData("""{"accepted_prediction_tokens":"2"}""", false)]
+    [InlineData("""{"Accepted_Prediction_Tokens":0}""", false)]
+    [InlineData("""{"accepted_prediction_tokens":2,"Accepted_Prediction_Tokens":2}""", false)]
+    public void Direct_terminal_accepted_predictions_must_fit_the_authoritative_completion(string details, bool exact)
+    {
+        string report = PromptOnlyReport(""", "completion_tokens":3, "total_tokens":27, "prompt_tokens_details":{"cached_tokens":2}, "completion_tokens_details":""" + details);
+        var usage = Assert.IsType<ExternalChatTokenUsage>(ExternalChatTokenUsage.ReadExternalFinalReport(report,
+            relayedReasoning: false, relayedOutput: true, promptOnlyModel: "fixture"));
+        Assert.Equal(24, usage.Prompt);
+        Assert.Equal(2, usage.CachedPrompt);
+        Assert.Equal(exact ? 3 : (int?)null, usage.Completion);
+        if (!exact)
+        {
+            Assert.DoesNotContain("completion_tokens", usage.ToUsageFrame());
+            Assert.DoesNotContain("total_tokens", usage.ToUsageFrame());
+            Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(report, false, true, "different"));
+        }
+    }
+
+    [Fact]
+    public void Duplicate_accepted_prediction_fields_do_not_certify_an_ambiguous_envelope()
+    {
+        string report = PromptOnlyReport(""", "completion_tokens":3, "total_tokens":27, "completion_tokens_details":{"accepted_prediction_tokens":1,"accepted_prediction_tokens":2}""");
+        Assert.Null(ExternalChatTokenUsage.ReadExternalFinalReport(report, false, true, "fixture"));
+    }
+
+    [Theory]
     [InlineData(""", "completion_tokens":0""")]
     [InlineData(""", "completion_tokens":-1""")]
     [InlineData(""", "completion_tokens":"2" """)]

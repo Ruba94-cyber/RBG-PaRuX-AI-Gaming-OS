@@ -158,6 +158,10 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     [InlineData("at-cap", 3, 2, 3, 3, "full", true)]
     [InlineData("below-cap", 6, null, 3, 6, "full", true)]
     [InlineData("uncapped", null, null, 3, null, "full", true)]
+    [InlineData("prediction-valid", null, null, 3, null, "full", true)]
+    [InlineData("prediction-overlap", null, null, 3, null, "prompt", true)]
+    [InlineData("prediction-alias", null, null, 3, null, "prompt", true)]
+    [InlineData("prediction-duplicate", null, null, 3, null, "none", true)]
     [InlineData("output-absent", 2, null, null, 2, "prompt", true)]
     public async Task External_stream_checks_usage_against_its_exact_dispatched_output_cap_without_changing_text(
         string scenario, int? modern, int? legacy, int? reported, int? wireCap, string expected, bool includeDone)
@@ -194,11 +198,20 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
             };
             if (reasoning)
                 usage["completion_tokens_details"] = new JsonObject { ["reasoning_tokens"] = 1 };
+            if (scenario is "prediction-valid" or "prediction-overlap" or "prediction-alias")
+                usage["completion_tokens_details"] = new JsonObject
+                {
+                    [scenario == "prediction-alias" ? "Accepted_Prediction_Tokens" : "accepted_prediction_tokens"]
+                        = scenario == "prediction-overlap" ? 4 : 3
+                };
+            string reportedUsage = usage.ToJsonString();
+            if (scenario == "prediction-duplicate")
+                reportedUsage = reportedUsage.Insert(1, "\"completion_tokens_details\":{\"accepted_prediction_tokens\":1,\"accepted_prediction_tokens\":2},");
             List<string> frames =
             [
                 "data: {" + identity + "\"choices\":[{\"index\":0,\"delta\":" + firstDelta + "}]}",
                 "data: {" + identity + """ "choices":[{"index":0,"finish_reason":"stop","delta":{}}]}""",
-                "data: {" + terminalIdentity + "\"choices\":[],\"usage\":" + usage.ToJsonString() + "}"
+                "data: {" + terminalIdentity + "\"choices\":[],\"usage\":" + reportedUsage + "}"
             ];
             if (includeDone) frames.Add("data: [DONE]");
             if (scenario == "over-partial-http")

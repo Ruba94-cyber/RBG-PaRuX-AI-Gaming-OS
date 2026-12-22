@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep accepted prediction counts within reported completion
+
+For direct compatible terminal usage, accepted-prediction tokens are an already included subset, not an additive adjustment (OpenAI Chat Completions streaming events reference: https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events). An ambiguous, invalid, or oversized subset withholds only the unproved completion and total, preserving visible text and independently verified input/cache. Shared Responses and MCP scope is unchanged. The source-linked parser and actual local compatible HTTP/SSE service with stream bridge and reply reader passed 284/284 versus 276/284 on the exact previous implementation. No live provider, credentials, or native Windows tests were run.
+
+Integration parent c26c481a.
+
 ## 2026-12-22 — Apply exact ordinary-file evidence to direct reviewed model comparison
 
 The direct reviewed pair opens both managed models under the ordinary uniquely spelled path gate, checks current scope after the held read, and refuses stale pair data before publishing speed or a proof witness. The actual-launch endpoint checks reviewed files before calibration and before attaching a witness; legacy non-actual comparison ordering and shared activation policies remain unchanged. Direct comparison and final-publication fixtures plus the shortlist regression passed 137/137 versus 130/137 on the previous comparison behavior (initial, late and final-callback path ambiguity). Full current Server source was directly compiled with cached dependencies; live HTTP comparison, actual model execution, GPU timing and native Windows remain NOT RUN.

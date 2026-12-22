@@ -13,10 +13,10 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
     // Other consumers of the shared parser still require complete accounting.
     internal static ExternalChatTokenUsage? ReadExternalFinalReport(string data, bool relayedReasoning, bool relayedOutput,
         string? promptOnlyModel, int? dispatchedOutputCap = null) =>
-        ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel, dispatchedOutputCap);
+        ReadFinalReportCore(data, relayedReasoning, relayedOutput, promptOnlyModel, dispatchedOutputCap, checkAcceptedPrediction: true);
 
     private static ExternalChatTokenUsage? ReadFinalReportCore(string data, bool relayedReasoning, bool relayedOutput,
-        string? promptOnlyModel, int? dispatchedOutputCap = null)
+        string? promptOnlyModel, int? dispatchedOutputCap = null, bool checkAcceptedPrediction = false)
     {
         if (data.Length > 4096) return null;
         try
@@ -54,6 +54,7 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
 
             // A provider can include tokens for output this text bridge did
             // not relay, even without sending the corresponding output delta.
+            bool invalidAcceptedPrediction = false;
             if (HasCaseAlias(usage, "completion_tokens_details")) return null;
             if (usage.TryGetProperty("completion_tokens_details", out var completionDetails)
                 && completionDetails.ValueKind != JsonValueKind.Null)
@@ -63,6 +64,15 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
                     || HasCaseAlias(completionDetails, "reasoning_tokens", "audio_tokens", "rejected_prediction_tokens")
                     || HasUnrelayedSubset(completionDetails, "audio_tokens")
                     || HasUnrelayedSubset(completionDetails, "rejected_prediction_tokens")) return null;
+                // Accepted prediction tokens are already part of the completion.
+                // Do not add them, or certify an aggregate smaller than that subset.
+                if (checkAcceptedPrediction)
+                    invalidAcceptedPrediction = HasCaseAlias(completionDetails, "accepted_prediction_tokens")
+                        || completionDetails.TryGetProperty("accepted_prediction_tokens", out var accepted)
+                        && accepted.ValueKind != JsonValueKind.Null
+                        && (!Count(completionDetails, "accepted_prediction_tokens", out int acceptedCount)
+                            || completion is not int authoritative || acceptedCount > authoritative);
+
                 if (completionDetails.TryGetProperty("reasoning_tokens", out var reasoning)
                     && reasoning.ValueKind != JsonValueKind.Null
                     && (!Count(completionDetails, "reasoning_tokens", out int reasoningCount)
@@ -81,7 +91,7 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int? Completion, int? 
                 ? count : null;
             // An explicit wire cap bounds all generated tokens, including
             // reasoning. Do not equate refused accounting with truncated text.
-            if (dispatchedOutputCap is int cap && completion is int measured && measured > cap)
+            if (invalidAcceptedPrediction || dispatchedOutputCap is int cap && completion is int measured && measured > cap)
                 return CanKeepPromptOnly() ? new(prompt, null, cached) : null;
             return new(prompt, completion, cached);
         }
