@@ -15,6 +15,7 @@ internal static class Wan14BImageValidationGraph
     internal const int Pixels = 640 * 352;
     internal const int MaximumFrames = 17;
     internal const int NativeFps = 16;
+    internal const long ExpectedAssetBytes = 35_579_207_879L;
     internal const string High = "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors";
     internal const string Low = "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors";
     internal const string TextEncoder = "umt5_xxl_fp8_e4m3fn_scaled.safetensors";
@@ -90,7 +91,11 @@ internal static class Wan14BImageValidationGraph
         internal JsonObject PrepareGraph(string validationId, string startImage) =>
             Prepare(validationId, startImage, Prompt, Width, Height, Frames, 7);
 
-        internal string MakeReceipt(Stream startImage, string imageExtension, ReadOnlySpan<byte> graph)
+        internal string MakeReceipt(Stream startImage, string imageExtension, ReadOnlySpan<byte> graph) =>
+            MakeReceipt(startImage, imageExtension, graph, includePublisherPins: true);
+
+        private string MakeReceipt(Stream startImage, string imageExtension, ReadOnlySpan<byte> graph,
+            bool includePublisherPins)
         {
             if (graph.Length is < 1 or > 64 * 1024)
                 throw new InvalidDataException("A bounded graph is required.");
@@ -98,24 +103,65 @@ internal static class Wan14BImageValidationGraph
             if (!HasSupportedImageHeader(image, imageExtension))
                 throw new InvalidDataException("A bounded supported start-image header is required.");
 
-            return JsonSerializer.Serialize(new
+            var fields = new Dictionary<string, object>
             {
-                schemaVersion = 1,
-                scope = "Isolated image-to-video profile and input bytes only",
-                nativeExecution = "NOT RUN",
-                modelAssetVerification = "NOT RUN",
-                width = Width,
-                height = Height,
-                frames = Frames,
-                fps = NativeFps,
-                graph = Identify(graph),
-                image = Identify(image)
-            }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                ["schemaVersion"] = includePublisherPins ? 2 : 1,
+                ["scope"] = "Isolated image-to-video profile and input bytes only",
+                ["nativeExecution"] = "NOT RUN",
+                ["modelAssetVerification"] = "NOT RUN",
+                ["width"] = Width,
+                ["height"] = Height,
+                ["frames"] = Frames,
+                ["fps"] = NativeFps,
+                ["graph"] = Identify(graph),
+                ["image"] = Identify(image)
+            };
+            if (includePublisherPins)
+            {
+                // Commit to the current immutable publisher pins without opening
+                // a model or claiming any of those expected bytes already exist.
+                fields["publisher"] = Publisher;
+                fields["publisherRevision"] = Revision;
+                fields["expectedAssets"] = ExpectedAssets;
+            }
+            return JsonSerializer.Serialize(fields, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         }
 
         /// <summary>Recheck exact graph, saved receipt and image bytes; no model, decoder or native execution proof.</summary>
-        internal void VerifyReceipt(string validationId, string imageName, Stream image,
-            Stream graph, Stream receipt)
+        internal void VerifyReceipt(string validationId, string imageName, Stream image, Stream graph, Stream receipt) =>
+            VerifyPreparedProfile(validationId, imageName, image, graph, receipt, requirePublisherPins: false);
+
+        /// <summary>Explicit byte-only recheck. Held Windows input/model handles belong to the separate lab CLI.</summary>
+        internal string VerifyStagedPackage(string validationId, string imageName, Stream image, Stream graph,
+            Stream receipt, Func<Asset, Stream> openAsset)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            JsonElement verified = VerifyPreparedProfile(validationId, imageName, image, graph, receipt, requirePublisherPins: true);
+            return Wan14BSpeechValidationGraph.VerifyAssetRoster(ExpectedAssets, openAsset,
+                () => elapsed.Elapsed < TimeSpan.FromMinutes(30),
+                (count, bytes) => JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    scope = "Isolated image-to-video staged package byte recheck",
+                    status = "PASS",
+                    modelAssetVerification = "VERIFIED",
+                    nativeExecution = "NOT RUN",
+                    renderer = "NOT RUN",
+                    publisher = Publisher,
+                    publisherRevision = Revision,
+                    modelFiles = count,
+                    modelBytes = bytes,
+                    width = Width,
+                    height = Height,
+                    frames = Frames,
+                    fps = NativeFps,
+                    graph = verified.GetProperty("graph"),
+                    image = verified.GetProperty("image")
+                }, new JsonSerializerOptions(JsonSerializerDefaults.Web)), maximumTotalBytes: ExpectedAssetBytes);
+        }
+
+        private JsonElement VerifyPreparedProfile(string validationId, string imageName, Stream image,
+            Stream graph, Stream receipt, bool requirePublisherPins)
         {
             byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(PrepareGraph(validationId, imageName),
                 new JsonSerializerOptions { WriteIndented = true });
@@ -131,9 +177,18 @@ internal static class Wan14BImageValidationGraph
                     MaxDepth = 4,
                     AllowDuplicateProperties = false
                 });
-                using JsonDocument actual = JsonDocument.Parse(MakeReceipt(image, Path.GetExtension(imageName), observed));
-                if (!JsonElement.DeepEquals(reported.RootElement, actual.RootElement))
-                    throw new InvalidDataException("The saved image profile receipt does not match the current graph and input.");
+                var root = reported.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("schemaVersion", out JsonElement schema)
+                    || schema.ValueKind != JsonValueKind.Number
+                    || !schema.TryGetInt32(out int version)
+                    || version is not (1 or 2) || requirePublisherPins && version != 2)
+                    throw new InvalidDataException("The image profile receipt does not contain the required evidence version.");
+                using JsonDocument actual = JsonDocument.Parse(MakeReceipt(image, Path.GetExtension(imageName), observed,
+                    includePublisherPins: version == 2));
+                if (!JsonElement.DeepEquals(root, actual.RootElement))
+                    throw new InvalidDataException("The saved image profile receipt does not match the current graph, input or pinned roster.");
+                return actual.RootElement.Clone();
             }
             catch (JsonException)
             {

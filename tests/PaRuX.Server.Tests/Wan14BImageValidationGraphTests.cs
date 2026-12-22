@@ -157,6 +157,102 @@ public sealed class Wan14BImageValidationGraphTests
     }
 
     [Fact]
+    public void New_profile_records_the_ordered_publisher_commitment_without_asset_or_render_pass()
+    {
+        var profile = new Wan14BImageValidationGraph.ValidationProfile(640, 352, 17);
+        byte[] image = CreateReference();
+        byte[] graph = EncodeProfile(profile);
+        using var prepared = JsonDocument.Parse(profile.MakeReceipt(new MemoryStream(image), ".png", graph));
+        var row = prepared.RootElement;
+        Assert.Equal(2, row.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(Wan14BImageValidationGraph.Publisher, row.GetProperty("publisher").GetString());
+        Assert.Equal(Wan14BImageValidationGraph.Revision, row.GetProperty("publisherRevision").GetString());
+        Assert.Equal("NOT RUN", row.GetProperty("modelAssetVerification").GetString());
+        Assert.Equal("NOT RUN", row.GetProperty("nativeExecution").GetString());
+        var pins = row.GetProperty("expectedAssets").EnumerateArray().ToArray();
+        Assert.Equal(35_579_207_879L, pins.Sum(pin => pin.GetProperty("bytes").GetInt64()));
+        Assert.Equal(Wan14BImageValidationGraph.ExpectedAssets.Select(asset => (asset.Folder, asset.File, asset.Bytes, asset.Sha256)),
+            pins.Select(pin => (pin.GetProperty("folder").GetString(), pin.GetProperty("file").GetString(),
+                pin.GetProperty("bytes").GetInt64(), pin.GetProperty("sha256").GetString())));
+    }
+
+    [Theory]
+    [InlineData("exact", 4)]
+    [InlineData("first pin missing", 1)]
+    [InlineData("legacy", 0)]
+    [InlineData("publisher revision changed", 0)]
+    [InlineData("asset digest changed", 0)]
+    [InlineData("asset removed", 0)]
+    [InlineData("asset order changed", 0)]
+    [InlineData("audio receipt", 0)]
+    [InlineData("image changed", 0)]
+    [InlineData("graph changed", 0)]
+    [InlineData("receipt claims assets already verified", 0)]
+    public void Package_check_requires_exact_v2_media_and_pins_before_it_opens_any_asset(string change, int expectedOpens)
+    {
+        var profile = new Wan14BImageValidationGraph.ValidationProfile(640, 352, 17);
+        byte[] image = CreateReference();
+        byte[] graph = EncodeProfile(profile);
+        var receipt = JsonNode.Parse(profile.MakeReceipt(new MemoryStream(image), ".png", graph))!.AsObject();
+        switch (change)
+        {
+            case "legacy":
+                receipt["schemaVersion"] = 1;
+                receipt.Remove("publisher");
+                receipt.Remove("publisherRevision");
+                receipt.Remove("expectedAssets");
+                // Legacy still provides exact graph/input-only review.
+                profile.VerifyReceipt("exact-i2v", "seed.png", new MemoryStream(image), new MemoryStream(graph), EncodeReceipt(receipt));
+                break;
+            case "publisher revision changed": receipt["publisherRevision"] = new string('0', 40); break;
+            case "asset digest changed": receipt["expectedAssets"]![1]!["sha256"] = new string('0', 64); break;
+            case "asset removed": receipt["expectedAssets"]!.AsArray().RemoveAt(1); break;
+            case "asset order changed":
+                var pins = receipt["expectedAssets"]!.AsArray();
+                var first = pins[0]!.DeepClone();
+                pins.RemoveAt(0);
+                pins.Add(first);
+                break;
+            case "audio receipt":
+                // This Boolean/digest shape cannot promote a different workflow.
+                receipt["scope"] = "Isolated sound-to-video staged package byte recheck";
+                receipt["speechWav"] = receipt["image"]!.DeepClone();
+                break;
+            case "image changed": image[^1] ^= 1; break;
+            case "graph changed": graph[^1] ^= 1; break;
+            case "receipt claims assets already verified": receipt["modelAssetVerification"] = "VERIFIED"; break;
+        }
+
+        int opened = 0;
+        var held = new List<DeclaredLengthStream>();
+        var error = Record.Exception(() => profile.VerifyStagedPackage("exact-i2v", "seed.png",
+            new MemoryStream(image), new MemoryStream(graph), EncodeReceipt(receipt), pin =>
+            {
+                Assert.Equal(Wan14BImageValidationGraph.ExpectedAssets[opened++], pin);
+                if (change == "first pin missing" || held.Count == 3) throw new FileNotFoundException();
+                var synthetic = new DeclaredLengthStream(pin.Bytes);
+                held.Add(synthetic);
+                return synthetic;
+            }));
+        Assert.True(error is IOException or InvalidDataException);
+        Assert.Equal(expectedOpens, opened);
+        Assert.All(held, stream => Assert.False(stream.CanRead));
+    }
+
+    private sealed class DeclaredLengthStream(long declared) : MemoryStream
+    {
+        public override long Length => declared;
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new InvalidOperationException("The missing held member must be noticed before large reads.");
+    }
+
+    private static byte[] CreateReference() => [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 1];
+    private static byte[] EncodeProfile(Wan14BImageValidationGraph.ValidationProfile profile) =>
+        JsonSerializer.SerializeToUtf8Bytes(profile.PrepareGraph("exact-i2v", "seed.png"), new JsonSerializerOptions { WriteIndented = true });
+    private static MemoryStream EncodeReceipt(JsonNode receipt) =>
+        new(JsonSerializer.SerializeToUtf8Bytes(receipt));
+
+    [Fact]
     public void Explicit_profile_refuses_mismatched_magic_without_a_receipt()
     {
         var profile = Wan14BImageValidationGraph.ValidationProfile.Parse("352", "640", "9");

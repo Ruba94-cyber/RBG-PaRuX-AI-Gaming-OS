@@ -1,3 +1,9 @@
+## 2026-12-22 — Verify exact prepared Wan image-to-video assets without a runtime launch
+
+Actual linked replay passed 96/96 versus 84/85 comparable exact prior, with 11 extra missing, reordered or mismatched package controls. Existing speech/legacy controls stayed unchanged. Exact CLI compiled; Linux returned NOT RUN before input reads. Native handles, real model-file hashing, GPU fit, rendering, Windows and production Wan 14B I2V/S2V are NOT RUN or not implemented. BIC-13 stays PARTIAL.
+
+Integration parent c6b8c743.
+
 ## 2026-12-22 — Batch exact semantic manifest writes without moving transaction boundaries
 
 Actual linked typed C-sharp/SQLite tests passed 36/36 versus 35/36 exact prior. Synthetic full 335-row and incremental 130-row projections used 3 and 2 actual UPSERT statements versus 335 and 130, with no-op zero. Exact hashes, times, IDs, manual links and pending retry remained unchanged; late cancellation rolled back all manifest rows. Native editor, LSP, 50000-file run and full suite were NOT RUN. BIC-10 stays PARTIAL.

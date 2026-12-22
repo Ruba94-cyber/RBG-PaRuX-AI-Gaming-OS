@@ -191,15 +191,17 @@ internal static class Wan14BSpeechValidationGraph
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
-    // The production caller supplies exactly the compile-time four-file pins.
+    // The lab package callers supply their exact compile-time four-file pins.
     // Isolate bounded stream custody for small deterministic validation fixtures.
     internal static T VerifyAssetRoster<T>(IReadOnlyList<Wan14BImageValidationGraph.Asset> expectedAssets,
-        Func<Wan14BImageValidationGraph.Asset, Stream> openAsset, Func<bool> withinBudget, Func<int,long,T> report)
+        Func<Wan14BImageValidationGraph.Asset, Stream> openAsset, Func<bool> withinBudget, Func<int,long,T> report,
+        long maximumTotalBytes = 24_015_552_011L)
     {
-        if (expectedAssets.Count != 4 || expectedAssets.Select(asset => (asset.Folder, asset.File)).Distinct().Count() != 4
+        if (maximumTotalBytes is not (24_015_552_011L or Wan14BImageValidationGraph.ExpectedAssetBytes)
+            || expectedAssets.Count != 4 || expectedAssets.Select(asset => (asset.Folder, asset.File)).Distinct().Count() != 4
             || expectedAssets.Any(asset => asset.Bytes is <= 0 or > 17_000_000_000L
                 || asset.Sha256.Length != 64 || !asset.Sha256.All(char.IsAsciiHexDigit))
-            || expectedAssets.Sum(asset => asset.Bytes) > 24_015_552_011L)
+            || expectedAssets.Sum(asset => asset.Bytes) > maximumTotalBytes)
             throw new InvalidDataException("A bounded four-file validation pin set is required.");
 
         var held = new List<(Stream File, Wan14BImageValidationGraph.Asset Pin)>(expectedAssets.Count);

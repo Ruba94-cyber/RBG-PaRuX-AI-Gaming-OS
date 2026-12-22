@@ -15,7 +15,8 @@ string? mode = args.Length == 0 ? null : args[0];
 bool speechInputsOnly = mode is "--speech-inputs" or "--verify-speech-inputs";
 bool verifySpeechPackage = mode == "--verify-speech-package";
 bool verifySpeech = verifySpeechPackage || mode is "--verify-speech" or "--verify-speech-inputs";
-bool verifyImageProfile = mode == "--verify-image-profile";
+bool verifyImagePackage = mode == "--verify-image-package";
+bool verifyImageProfile = verifyImagePackage || mode == "--verify-image-profile";
 bool customImage = verifyImageProfile || mode == "--image-profile";
 bool speech = verifySpeech || mode is "--speech" or "--speech-inputs";
 if (args.Length != (verifyImageProfile ? 9 : verifySpeech ? 7 : speech ? 6 : customImage ? 8 : 4))
@@ -26,6 +27,8 @@ if (args.Length != (verifyImageProfile ? 9 : verifySpeech ? 7 : speech ? 6 : cus
     Console.Error.WriteLine("  or: --verify-speech-package <ComfyUI directory> <start image basename> <input WAV basename> <validation id> <existing graph JSON> <saved full-preparation input receipt JSON>");
     Console.Error.WriteLine("  or: --image-profile <ComfyUI directory> <start image basename> <validation id> <new output JSON path> <width> <height> <frames>");
     Console.Error.WriteLine("  or: --verify-image-profile <ComfyUI directory> <start image basename> <validation id> <existing graph JSON> <saved receipt JSON> <width> <height> <frames>");
+    Console.Error.WriteLine("  or: --verify-image-package <ComfyUI directory> <start image basename> <validation id> <existing graph JSON> <saved v2 receipt JSON> <width> <height> <frames>");
+    Console.Error.WriteLine("       Explicit opt-in; reads up to 35,579,207,879 bytes of existing model assets. No renderer is started.");
     Console.Error.WriteLine("  or: use --speech-inputs / --verify-speech-inputs for input-only preparation / review (no model asset approval).");
     return 2;
 }
@@ -48,7 +51,8 @@ try
     string root = OrdinaryLocalPath(args[speech || customImage ? 1 : 0], directory: true);
     string rootInput = Path.Combine(root, "input");
     string input = OrdinaryLocalPath(Path.Combine(rootInput, imageName), directory: false);
-    FileStream OpenInput(string path) => verifySpeechPackage ? WindowsPackageRead.OpenExact(path) : OpenLeased(path);
+    FileStream OpenInput(string path) => verifySpeechPackage || verifyImagePackage
+        ? WindowsPackageRead.OpenExact(path) : OpenLeased(path);
     FileStream startImage = OpenInput(input);
     files.Add(startImage);
     Wan14BSpeechValidationGraph.ObservedInputs? speechInputs = null;
@@ -61,10 +65,18 @@ try
     }
     if (verifyImageProfile)
     {
-        FileStream graph = OpenLeased(OrdinaryLocalPath(outputPath, directory: false));
+        FileStream graph = OpenInput(OrdinaryLocalPath(outputPath, directory: false));
         files.Add(graph);
-        FileStream receipt = OpenLeased(OrdinaryLocalPath(args[5], directory: false));
+        FileStream receipt = OpenInput(OrdinaryLocalPath(args[5], directory: false));
         files.Add(receipt);
+        if (verifyImagePackage)
+        {
+            string report = profile.VerifyStagedPackage(args[3], imageName, startImage, graph, receipt,
+                asset => OpenInput(OrdinaryLocalPath(
+                    Path.Combine(root, "models", asset.Folder, asset.File), directory: false)));
+            Console.WriteLine(report);
+            return 0;
+        }
         profile.VerifyReceipt(args[3], imageName, startImage, graph, receipt);
         Console.WriteLine("PASS: exact image profile receipt, graph and staged image match. No model assets or rendering were checked.");
         return 0;
@@ -152,7 +164,9 @@ try
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
 {
     // Do not echo paths or arbitrary exception content into a release-validation report.
-    Console.Error.WriteLine(verifyImageProfile
+    Console.Error.WriteLine(verifyImagePackage
+        ? "BLOCKED: the exact staged image graph, v2 receipt or pinned model package could not be rechecked. No renderer was started."
+        : verifyImageProfile
         ? "BLOCKED: the saved image profile receipt did not match the exact local graph and image."
         : verifySpeechPackage
         ? "BLOCKED: the exact staged graph, inputs or pinned model package could not be rechecked. No renderer was started."
