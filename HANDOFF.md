@@ -1,3 +1,9 @@
+## 2026-12-22 — Apply exact ordinary-file evidence to direct reviewed model comparison
+
+The direct reviewed pair opens both managed models under the ordinary uniquely spelled path gate, checks current scope after the held read, and refuses stale pair data before publishing speed or a proof witness. The actual-launch endpoint checks reviewed files before calibration and before attaching a witness; legacy non-actual comparison ordering and shared activation policies remain unchanged. Direct comparison and final-publication fixtures plus the shortlist regression passed 137/137 versus 130/137 on the previous comparison behavior (initial, late and final-callback path ambiguity). Full current Server source was directly compiled with cached dependencies; live HTTP comparison, actual model execution, GPU timing and native Windows remain NOT RUN.
+
+Integration parent 8e76433f.
+
 ## 2026-12-22 — Count managed music and image comparison as foreground generation
 
 The actual coordinator leases for managed music and image-engine comparison now notify the generation-activity tracker and keep it busy through the same job drain. The idle clock restarts on release; existing ordinary media case handling and the independent idle-release observer exception for explicit runtime observations are preserved. No new calibration permission, process-stop behavior or media routing change. Source-linked coordinator, tracker and classifier checks with a controlled clock passed 15/15 versus 13/15 prior. Running calibration cancellation against native engines, 4B resident process exit, return to physical baseline VRAM and Windows are NOT RUN.

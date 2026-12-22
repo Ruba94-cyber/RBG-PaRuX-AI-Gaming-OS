@@ -765,10 +765,10 @@ internal sealed partial class CandidateEvidenceService
     internal bool IsReviewedComparisonPublisherPinCurrent(string candidateKey, string managedFileName,
         CandidateUtilityReviewedPublisherPin pin) =>
         IsReviewedPublisherPinCurrent(candidateKey, managedFileName,
-            identity => pin.Matches(identity.LocalSha256, identity.SizeBytes));
+            identity => pin.Matches(identity.LocalSha256, identity.SizeBytes), requireOrdinaryPath: true);
 
     private bool IsReviewedPublisherPinCurrent(string candidateKey, string managedFileName,
-        Func<CandidateEvidenceIdentity, bool> match)
+        Func<CandidateEvidenceIdentity, bool> match, bool requireOrdinaryPath = false)
     {
         try
         {
@@ -776,7 +776,10 @@ internal sealed partial class CandidateEvidenceService
             {
                 CandidateEvidenceIdentity? identity = TryCaptureProvenanceSnapshot(candidateKey, managedFileName);
                 return identity is not null && match(identity)
-                    && IsManagedFilePathCurrent(managedFileName, identity.SizeBytes) && HasVerifiedPublisherPin(identity);
+                    && (requireOrdinaryPath
+                        ? IsOrdinaryReviewedManagedFilePath(managedFileName, identity.SizeBytes)
+                        : IsManagedFilePathCurrent(managedFileName, identity.SizeBytes))
+                    && HasVerifiedPublisherPin(identity);
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
@@ -834,7 +837,8 @@ internal sealed partial class CandidateEvidenceService
         CandidateEvidenceIdentity active = mapped[0];
         includeDecodeSpeed = includeDecodeSpeed && expectedDecodeReference is not null
             && SameIdentity(active, expectedDecodeReference);
-        using FileStream? lease = TryOpenManagedFileReadLease(activeFile, active.SizeBytes);
+        using FileStream? lease = TryOpenManagedFileReadLease(activeFile, active.SizeBytes,
+            requireOrdinaryReviewedPath: reviewedPublisherPin is not null);
         if (lease is null || !PathsEqual(activePath!, Path.Combine(_modelsDirectory, activeFile)))
             return NoUtilityWinner("active_model_file_unavailable");
         string digest;
@@ -862,7 +866,8 @@ internal sealed partial class CandidateEvidenceService
         if (!finalHealthy || !PathsEqual(activePath!, finalPath)
             || !activeSource.IsSameLiveModel(activePath!, digest, finalHealthy)
             || TryCaptureDecodeReferenceIdentity(activePath) is not { } currentActive
-            || !SameIdentity(active, currentActive) || !IsProvenanceSnapshotCurrent(active))
+            || !SameIdentity(active, currentActive) || !IsProvenanceSnapshotCurrent(active)
+            || reviewedPublisherPin is not null && !IsComparisonOrdinaryPathCurrent(activeFile, active.SizeBytes))
             return NoUtilityWinner("active_runtime_changed_during_comparison");
         if (reviewedPublisherPin is not null
             && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
@@ -870,6 +875,15 @@ internal sealed partial class CandidateEvidenceService
         if (result.PositiveEvidenceLedger is not null && !IsCurrentPositiveComparisonEvidence(result, cancellationToken))
             return NoUtilityWinner("comparison_evidence_changed_during_comparison");
         CandidateDecodeSpeedComparison? speed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken);
+        // Time and ledger reads are not a path witness. Recheck both exact
+        // ordinary paths after them, without weakening unreviewed compatibility.
+        if (reviewedPublisherPin is not null)
+        {
+            if (!IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
+                return NoUtilityWinner("comparison_reviewed_pin_changed");
+            if (!IsComparisonOrdinaryPathCurrent(activeFile, active.SizeBytes))
+                return NoUtilityWinner("active_runtime_changed_during_comparison");
+        }
         return result with
         {
             DecodeSpeed = speed,
@@ -925,8 +939,15 @@ internal sealed partial class CandidateEvidenceService
         finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
     }
 
+    private bool IsComparisonOrdinaryPathCurrent(string name, long size)
+    {
+        try { return IsOrdinaryReviewedManagedFilePath(name, size); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return false; }
+    }
+
     private bool IsCurrentDecodeSubject(CandidateEvidenceIdentity identity)
-        => IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
+        => IsOrdinaryReviewedManagedFilePath(identity.ManagedFileName, identity.SizeBytes)
             && IsProvenanceSnapshotCurrent(identity) && HasVerifiedPublisherPin(identity);
 
     private static string? CaptureComparisonLedgerDigest(CandidateComparisonLedgerWitness witness, CandidateEvidenceLedger ledger) =>
@@ -1387,7 +1408,8 @@ internal sealed partial class CandidateEvidenceService
         }
 
         using CandidateEvidenceIdentityReadLease? candidateSnapshot = await TryCaptureSnapshotReadLeaseAsync(
-            candidateKey, candidateManagedFileName, cancellationToken).ConfigureAwait(false);
+            candidateKey, candidateManagedFileName, cancellationToken,
+            requireOrdinaryReviewedPath: reviewedPublisherPin is not null).ConfigureAwait(false);
         using CandidateEvidenceIdentityReadLease? referenceSnapshot = prevalidatedReference is null
             ? await TryCaptureSnapshotReadLeaseAsync(referenceCandidateKey, referenceManagedFileName, cancellationToken).ConfigureAwait(false)
             : null;

@@ -149,6 +149,9 @@ internal static class CandidateUtilityEndpoints
                 CandidateUtilityReviewedPublisherPin.FromRequest(request);
             if (reviewedPublisherPin is null)
                 return Results.Ok(NoWinner("comparison_reviewed_pin_missing_or_invalid", policy.Capability));
+            if (profile.ActualLaunchScope
+                && !evidence.IsReviewedComparisonPublisherPinCurrent(request.CandidateKey, request.ManagedFileName, reviewedPublisherPin))
+                return Results.Ok(NoWinner("comparison_reviewed_pin_changed", policy.Capability));
 
             // Actual-launch scopes: the Candidate's planned launch must be exactly the incumbent's planned launch,
             // otherwise the two cannot be compared under one AUTO configuration.
@@ -158,15 +161,20 @@ internal static class CandidateUtilityEndpoints
                 ? new(process.GetVerifiedCurrentTextLaunchBinding(), ExecutionProfileStore.Current.RoutingRevision,
                     local.CaptureGamingEpochRetirement()) : null;
             string? incumbentPath = NullIfEmpty(process.GetActiveTextModelPath());
+            CandidateEvidenceIdentity? expectedDecodeReference = profile.ActualLaunchScope
+                ? evidence.TryCaptureDecodeReferenceIdentity(incumbentPath) : null;
+            if (profile.ActualLaunchScope && (expectedDecodeReference is not { } exactReference
+                || !evidence.IsReviewedComparisonPublisherPinCurrent(exactReference.CandidateKey, exactReference.ManagedFileName,
+                    new(exactReference.LocalSha256, exactReference.SizeBytes))))
+                return Results.Ok(NoWinner("active_model_file_unavailable", policy.Capability));
+
             CandidateUtilityPolicyCalibrationService.EvaluationScope scope = await calibration.ResolveScopeAsync(
                 profile, candidatePath, cancellationToken).ConfigureAwait(false);
             if (scope.Quality is not { } quality || scope.Performance is not { } performance)
                 return Results.Ok(NoWinner(scope.ReasonCode, policy.Capability));
             CandidateUtilityPolicyCalibrationService.EvaluationScope? incumbentScope = null;
-            CandidateEvidenceIdentity? expectedDecodeReference = null;
             if (profile.ActualLaunchScope)
             {
-                expectedDecodeReference = evidence.TryCaptureDecodeReferenceIdentity(incumbentPath);
                 incumbentScope = await calibration.ResolveScopeAsync(profile, incumbentPath, cancellationToken)
                     .ConfigureAwait(false);
                 if (incumbentScope.Quality is null
@@ -204,6 +212,10 @@ internal static class CandidateUtilityEndpoints
                 return Results.Ok(NoWinner("comparison_reviewed_pin_changed", policy.Capability));
 
             bool policyMarginMet = result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin;
+            if (profile.ActualLaunchScope && (policyMarginMet || result.DecodeSpeed is not null || result.EvidenceRecovery is not null)
+                && (expectedDecodeReference is not { } previouslyReviewed
+                    || !ReferenceCurrent(CandidateProofIdentity.From(previouslyReviewed))))
+                return Results.Ok(NoWinner("active_runtime_changed_during_comparison", policy.Capability));
             CandidatePairRecommendationProofWitness? witness = null;
             bool proofReadBusy = false;
             if (request.IncludeRecommendationProofWitness && policyMarginMet

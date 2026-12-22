@@ -61,7 +61,18 @@ internal static class CandidatePairPositivePublication
                 if (!ReferenceEquals(reviewedScope.Launch, readLaunch()))
                     return Refuse("active_runtime_changed_during_comparison");
                 ct.ThrowIfCancellationRequested();
-                return ownsReview() ? response : Refuse("comparison_scope_changed");
+                if (!ownsReview()) return Refuse("comparison_scope_changed");
+                // An alias can appear while reading the ledger. Do not publish even
+                // a read-only witness or a measured refusal for a retired pair.
+                if (!challengerCurrent()) return Refuse("comparison_reviewed_pin_changed");
+                if (!referenceCurrent(expectedReference)
+                    || !ReferenceEquals(reviewedScope.Launch, readLaunch()))
+                    return Refuse("active_runtime_changed_during_comparison");
+                if (GamingLost()) return Refuse("gaming_active");
+                if (reviewedScope.RoutingRevision != readRoutingRevision())
+                    return Refuse("comparison_environment_changed_during_comparison");
+                ct.ThrowIfCancellationRequested();
+                return response;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
                 or ArgumentException or NotSupportedException)

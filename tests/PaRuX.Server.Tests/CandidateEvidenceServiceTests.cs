@@ -937,6 +937,11 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData(true, true, true, false, true, 0, "response-matching-failure")]
     [InlineData(true, true, true, false, true, 0, "response-other-hardware")]
     [InlineData(true, true, true, false, true, 0, "active-read-incumbent-pin")]
+    [InlineData(true, true, true, false, true, 0, "initial-incumbent-case-alias")]
+    [InlineData(true, true, true, false, true, 0, "initial-challenger-case-alias")]
+    [InlineData(true, true, true, false, true, 0, "active-read-incumbent-case-alias")]
+    [InlineData(true, true, true, false, true, 0, "active-read-challenger-case-alias")]
+    [InlineData(true, true, true, false, true, 0, "response-incumbent-case-alias")]
     [InlineData(true, true, true, false, true, 0, "response-incumbent-pin")]
     [InlineData(true, true, true, false, true, 0, "response-challenger-pin")]
     [InlineData(true, true, true, false, true, 0, "response-incumbent-length")]
@@ -1003,8 +1008,28 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         if (rollbackMilliseconds > 0)
             _readObservationClock = () => ++clockReads == 1 ? Now : Now.AddMilliseconds(-rollbackMilliseconds);
 
+        bool caseAliasCreated = false;
+        void ObserveAlternateSpelling()
+        {
+            string fileName = lateWrite.Contains("-challenger-", StringComparison.Ordinal)
+                ? challenger.ManagedFileName : incumbent.ManagedFileName;
+            string original = Path.Combine(_models, fileName);
+            string alternate = Path.Combine(_models, fileName.ToUpperInvariant());
+            Assert.NotEqual(original, alternate);
+            // On a case-insensitive filesystem this spells the existing ordinary file.
+            if (File.Exists(alternate)) return;
+            File.Copy(original, alternate);
+            caseAliasCreated = true;
+        }
+        if (lateWrite.StartsWith("initial-", StringComparison.Ordinal)) ObserveAlternateSpelling();
+
         void ChangeAfterComparison()
         {
+            if (lateWrite.EndsWith("-case-alias", StringComparison.Ordinal))
+            {
+                ObserveAlternateSpelling();
+                return;
+            }
             if (lateWrite.EndsWith("-pin", StringComparison.Ordinal))
             {
                 string key = lateWrite switch
@@ -1056,6 +1081,30 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             expectedDecodeReferencePath: Path.Combine(_models, expectedIncumbent ? "active.gguf" : "another.gguf"),
             expectedDecodeReference: expectedIdentity ? incumbent : challenger,
             reviewedPublisherPin: lateWrite == "legacy-unreviewed" ? null : new(challenger.LocalSha256, challenger.SizeBytes));
+
+        if (lateWrite.EndsWith("-case-alias", StringComparison.Ordinal))
+        {
+            if (lateWrite.StartsWith("response-", StringComparison.Ordinal))
+            {
+                Assert.NotNull(result.DecodeSpeed);
+                ObserveAlternateSpelling();
+                Assert.Equal(!caseAliasCreated,
+                    _service.ReadCurrentComparisonDecodeSpeed(result, CancellationToken.None) is not null);
+            }
+            else if (caseAliasCreated)
+            {
+                Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+                Assert.Null(result.DecodeSpeed);
+                Assert.Null(result.EvidenceRecovery);
+                Assert.Null(result.VerifiedActiveReference);
+            }
+            else
+            {
+                Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
+                Assert.NotNull(result.DecodeSpeed);
+            }
+            return;
+        }
 
         bool unusableTime = lateWrite is "clock-unspecified" or "clock-zero-utc" or "future-performance";
         bool futureScopedQuality = (futureQuality && lateWrite != "legacy-unreviewed")
