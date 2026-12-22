@@ -1,3 +1,9 @@
+## 2026-12-22 — Bind story continuation to the exact preceding clip
+
+Compiled managed Core and replayed 216/216 exact source-linked media, recovery and framing controls. The real restarted job store and local fake Comfy endpoint refused a same-size replacement and an old unverified receipt before any decode, upload or second POST; a matching saved clip and a newly finished exact clip produced one continuation each. Two supplementary Linux FFmpeg checks decoded the expected red and blue final frames from verified private copies. Added the explicit global namespace for an existing recovery-test channel declaration; not a skipped assertion. No native Windows handles, live Comfy/GPU, generation, media identity or resident runtime evidence.
+
+Integration parent 6bc7f1f3.
+
 ## 2026-12-22 — Retire the exact local named session after confirmed revocation
 
 10/10 source-linked presenter controls passed versus 4/10 on exact prior behavior, with sibling, replaced, cancelled and ambiguous operations retaining their prior behavior. The exact already existing same-peer status response alone can retire the reviewed asset session; no extra status, end, audit or data request. WinUI, DPAPI, Windows named-account sign-in and Corporate acceptance remain NOT RUN.

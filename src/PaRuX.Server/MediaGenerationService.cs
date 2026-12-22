@@ -235,7 +235,9 @@ public sealed class MediaGenerationService
                     skipPromptRefinement: request.PromptAlreadyReviewed,
                     startImage: videoStartImage, mediaModelId: request.MediaModelId,
                     startImageCheckpoint: videoCheckpoint, queuedStartImageRoute: videoReference?.Route,
-                    standardPreflight: standardPreflight),
+                    standardPreflight: standardPreflight,
+                    requireStoryIntermediate: request.StoryClip is not null
+                        && StoryClipProvenance.OutputShapeReviewVersionFor(videoReference?.Route) != 0),
                 "edit" => await _comfy.RunEditAsync(request.Prompt.Trim(), seed,
                     Convert.FromBase64String(request.SourceImageBase64), "source.png", runCt, mediaModelId: request.MediaModelId),
                 "img2img" => await _comfy.RunImg2ImgAsync(request.Prompt.Trim(), seed,

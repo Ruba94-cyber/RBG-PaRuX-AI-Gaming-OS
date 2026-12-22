@@ -295,5 +295,7 @@ internal sealed record StoryCoreClip(StoryClipBinding Binding, string StartImage
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool PreferStreaming = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    int OutputShapeReviewVersion = 0);
+    int OutputShapeReviewVersion = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    int IntermediateClipWitnessVersion = 0);
 internal sealed record StoryCoreOutput(string Path, string MediaType, long SizeBytes, string Sha256);

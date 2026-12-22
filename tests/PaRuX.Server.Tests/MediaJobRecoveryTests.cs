@@ -167,8 +167,8 @@ public sealed class MediaJobRecoveryTests : IDisposable
     {
         private long _ticks;
         private long _utcTicks = DateTimeOffset.UtcNow.UtcTicks;
-        private readonly System.Threading.Channels.Channel<Timer> _timers =
-            System.Threading.Channels.Channel.CreateUnbounded<Timer>();
+        private readonly global::System.Threading.Channels.Channel<Timer> _timers =
+            global::System.Threading.Channels.Channel.CreateUnbounded<Timer>();
 
         public override long TimestampFrequency => 1_000;
         public override long GetTimestamp() => Interlocked.Read(ref _ticks);
@@ -847,6 +847,105 @@ public sealed class MediaJobRecoveryTests : IDisposable
             Assert.Equal(Encoding.ASCII.GetBytes("clip-one"), File.ReadAllBytes(firstPath));
             if (receipt is "legacy" or "legacy-names-only" || unresolved)
                 Assert.Equal(0, comfy.CountRequests("POST /upload/image"));
+        }
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("changed", false)]
+    [InlineData("old", false)]
+    [InlineData("newly-finished", true)]
+    public async Task Recovered_reviewed_story_submits_only_after_exact_private_continuity_source(
+        string outcome, bool expectedSubmission)
+    {
+        using IDisposable localRoot = LocalAiPaths.UseRootForTests(Path.Combine(_root, "localai"));
+        await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true, videoOutput: true);
+        const string clientId = "parux-reviewed-story-clip-one";
+        string promptId = await PostRawPromptAsync(comfy.BaseUrl, clientId);
+        string runId = Guid.NewGuid().ToString("N");
+        string file = "PaRuX_" + runId + "_clip_1_fixture.mp4";
+        string path = Path.Combine(OutputRoot, "LocalAI_videos", file);
+        byte[] reviewed = StoryVideoContinuitySourceTests.Fixture(false);
+        byte[] actual = StoryVideoContinuitySourceTests.Fixture(outcome == "changed");
+        var expected = StoryVideoContinuitySourceTests.Witness(reviewed);
+        Assert.Equal(reviewed.Length, actual.Length);
+        WriteFakeVideoOutput(file, actual);
+        comfy.SetOutputFileName(promptId, file, "LocalAI_videos");
+        comfy.Complete(promptId);
+
+        string jobId = Guid.NewGuid().ToString("N");
+        var record = Record(jobId, "running", DateTime.UtcNow, type: "video");
+        record.Width = 640;
+        record.Height = 352;
+        record.DurationSeconds = 73d / 24;
+        record.Fps = 24;
+        record.Steps = 20;
+        record.HasSourceImage = true;
+        record.ClientIds = [clientId];
+        record.PromptIds = [promptId];
+        record.VideoRunId = runId;
+        record.VideoPrompt = "a continuous shot of a lighthouse";
+        record.VideoRequestedFrames = 73;
+        ConfigAssets.EnsureAll();
+        using (MediaRoutingContext.Begin(record.Prompt))
+        {
+            var effective = VideoFamilyContracts.RequireStartImageCheckpoint(MediaCheckpointResolution.ResolveForJob("video"));
+            var family = VideoFamilyContracts.For(effective);
+            record.VideoFamilyId = family.FamilyId;
+            record.VideoStartImageRoute = QueuedVideoRouteObservation.Observe(effective, family,
+                new VideoRenderPlan(640, 352, 24, 73, [49, 25]));
+        }
+        var graph = JsonNode.Parse(ConfigAssets.ReadEmbedded("wan-video-smoke-api.json")!)!.AsObject();
+        record.VideoContinuationLoaders = Assert.IsType<VideoSubmissionModels.Checkpoints>(
+            VideoSubmissionModels.ReadContinuation(graph, VideoFamilyContracts.Wan));
+        record.StoryClip = new StoryCoreClip(new StoryClipBinding(Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N")),
+            new string('A', 64), null, false, 1, outcome == "old" ? 0 : StoryVideoContinuitySource.Version);
+        record.VideoClips =
+        [
+            new()
+            {
+                FrameCount = 49, ClientId = clientId, PromptId = promptId,
+                OutputPath = outcome == "newly-finished" ? null : path,
+                IntermediateWitness = outcome is "old" or "newly-finished" ? null : expected
+            },
+            new() { FrameCount = 25 }
+        ];
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[] { record });
+
+        ComfyWorkflowRunner runner = NewRunner(comfy.BaseUrl);
+        runner.MediaTempRoot = Path.Combine(_root, "media-temp");
+        int decoderCalls = 0;
+        runner.MediaProcessOverride = (args, outputPath, _) =>
+        {
+            decoderCalls++;
+            Assert.Contains("verified-clip-", args[args.ToList().IndexOf("-i") + 1], StringComparison.Ordinal);
+            Assert.Equal(reviewed, File.ReadAllBytes(args[args.ToList().IndexOf("-i") + 1]));
+            MediaVideoClipRecord persisted = Assert.Single(store.Load()).VideoClips[0];
+            Assert.Equal(expected, persisted.IntermediateWitness);
+            Assert.Equal(path, persisted.OutputPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+            File.WriteAllBytes(outputPath, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAoAAAAFgAQAAAAADGvWRAAAAMklEQVR42u3BMQEAAADCoPVPbQwfoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOBvb2AAAdIANWAAAAAASUVORK5CYII="));
+            return Task.CompletedTask;
+        };
+        MediaJobService jobs = NewService(store, runner);
+        Task recovery = jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(30));
+        if (expectedSubmission)
+        {
+            await comfy.WaitForPromptAsync(2);
+            Assert.True(jobs.Cancel(jobId));
+        }
+        await recovery.WaitAsync(TimeSpan.FromSeconds(20));
+        MediaJobStatus status = jobs.Get(jobId)!;
+        Assert.Equal(expectedSubmission ? "cancelled" : "failed", status.Status);
+        Assert.Equal(expectedSubmission ? 2 : 1, comfy.CountRequests("POST /prompt"));
+        Assert.Equal(expectedSubmission ? 1 : 0, comfy.CountRequests("POST /upload/image"));
+        Assert.Equal(expectedSubmission ? 1 : 0, decoderCalls);
+        if (!expectedSubmission)
+        {
+            Assert.Equal("video_continuation_source_changed", status.ErrorCode);
+            Assert.Equal(actual, File.ReadAllBytes(path));
         }
     }
 

@@ -320,7 +320,7 @@ public sealed class ComfyWorkflowRunner
         double durationSeconds, int fps, int steps, CancellationToken ct, IProgress<int>? progressPercent,
         byte[]? startImage, bool skipPromptRefinement, string? mediaModelId, MediaCheckpointEffective? startImageCheckpoint,
         QueuedVideoRouteObservation? queuedStartImageRoute = null,
-        StandardVideoPreflightLease? standardPreflight = null)
+        StandardVideoPreflightLease? standardPreflight = null, bool requireStoryIntermediate = false)
     {
         // Freeze the exact job family and reject impossible plans before starting the media runtime.
         MediaCheckpointEffective effective = startImageCheckpoint
@@ -397,12 +397,19 @@ public sealed class ComfyWorkflowRunner
                         submittedModels.Observe(request, contract);
                     }, standardPreflight: ownedPreflightScope).ConfigureAwait(false);
                 paths.Add(clipPath);
-                VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
+                bool reviewedPredecessor = requireStoryIntermediate && i + 1 < clipFrameCounts.Count;
+                if (!reviewedPredecessor)
+                    VideoClipObserver.Value?.Invoke(i, null, null, clipPath, null);
 
                 if (i + 1 < clipFrameCounts.Count)
                 {
-                    byte[] frameBytes = await VideoContinuityFrame.ExtractAsync(
-                        clipPath, frameTempDir, clipFrameCounts[i], RunMediaCommandAsync, ct).ConfigureAwait(false);
+                    byte[] frameBytes = reviewedPredecessor
+                        ? await StoryVideoContinuitySource.UseAsync(clipPath, frameTempDir, null,
+                            witness => VideoClipObserver.Value?.Invoke(clipIndex, null, null, clipPath, witness),
+                            (path, token) => VideoContinuityFrame.ExtractAsync(path, frameTempDir, clipFrameCounts[clipIndex],
+                                RunMediaCommandAsync, token), ct).ConfigureAwait(false)
+                        : await VideoContinuityFrame.ExtractAsync(clipPath, frameTempDir, clipFrameCounts[clipIndex],
+                            RunMediaCommandAsync, ct).ConfigureAwait(false);
                     RequireQueuedStartImageRoute();
                     previousImageName = await UploadImageAsync(
                         frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct);
@@ -426,6 +433,11 @@ public sealed class ComfyWorkflowRunner
             ComfyCancelReport report = await SettleForCancelAsync(clientIds, Array.Empty<string>());
             foreach (string path in paths) TryDeleteFile(path);
             throw new ComfyCancellationException(report, ct);
+        }
+        catch (VideoContinuityWitnessException)
+        {
+            // Keep the original story outputs available after a refusal.
+            throw;
         }
         catch
         {
@@ -459,9 +471,20 @@ public sealed class ComfyWorkflowRunner
         if (completedClip.PromptId != null && !string.Equals(completedClip.PromptId, promptId, StringComparison.Ordinal))
             throw new InvalidDataException("The reattached ComfyUI prompt does not match the saved video clip plan.");
         string ownedOutput = ValidateOwnedWanClipPath(outputPath, intent.VideoRunId!, completedClipIndex + 1);
+        bool reviewedStory = intent.StoryClip is not null
+            && StoryClipProvenance.OutputShapeReviewVersionFor(intent.VideoStartImageRoute) != 0;
+        bool mayNeedContinuation = intent.VideoClips.Skip(completedClipIndex + 1)
+            .Any(clip => string.IsNullOrWhiteSpace(clip.OutputPath));
+        bool newReviewedPredecessor = reviewedStory && mayNeedContinuation && completedClip.OutputPath is null
+            && completedClip.IntermediateWitness is null && completedClip.PromptId is not null;
+        if (reviewedStory && mayNeedContinuation && (completedClip.OutputPath is { } savedPath
+            && !string.Equals(savedPath, ownedOutput, StringComparison.Ordinal)
+            || completedClip.OutputPath is null && !newReviewedPredecessor))
+            throw new VideoContinuityWitnessException();
         completedClip.PromptId = promptId;
         completedClip.OutputPath = ownedOutput;
-        VideoClipObserver.Value?.Invoke(completedClipIndex, null, promptId, ownedOutput);
+        if (!newReviewedPredecessor)
+            VideoClipObserver.Value?.Invoke(completedClipIndex, null, promptId, ownedOutput, completedClip.IntermediateWitness);
 
         var paths = new List<string>(intent.VideoClips.Count);
         for (int i = 0; i < intent.VideoClips.Count; i++)
@@ -523,11 +546,30 @@ public sealed class ComfyWorkflowRunner
                     recoveredRoute.RequireSame(QueuedVideoRouteObservation.Observe(effective, contract, recoveredPlan!));
                 videoFamily = ResolveVideoRegistryFamily(effective, contract);
             }
+            int freshPredecessorIndex = newReviewedPredecessor ? completedClipIndex : -1;
             for (int i = paths.Count; i < intent.VideoClips.Count; i++)
             {
                 if (i == 0) throw new InvalidDataException("The first saved video clip is missing.");
-                byte[] frameBytes = await VideoContinuityFrame.ExtractAsync(
-                    paths[^1], tempDir, intent.VideoClips[i - 1].FrameCount, RunMediaCommandAsync, ct).ConfigureAwait(false);
+                int predecessorIndex = i - 1;
+                MediaVideoClipRecord predecessor = intent.VideoClips[predecessorIndex];
+                string predecessorPath = paths[^1];
+                byte[] frameBytes;
+                if (reviewedStory)
+                {
+                    if (intent.StoryClip?.IntermediateClipWitnessVersion != StoryVideoContinuitySource.Version
+                        || predecessor.IntermediateWitness is null && predecessorIndex != freshPredecessorIndex)
+                        throw new VideoContinuityWitnessException();
+                    frameBytes = await StoryVideoContinuitySource.UseAsync(predecessorPath, tempDir,
+                        predecessor.IntermediateWitness, witness =>
+                        {
+                            VideoClipObserver.Value?.Invoke(predecessorIndex, null, predecessor.PromptId, predecessorPath, witness);
+                            predecessor.IntermediateWitness = witness;
+                        }, (path, token) => VideoContinuityFrame.ExtractAsync(path, tempDir, predecessor.FrameCount,
+                            RunMediaCommandAsync, token), ct).ConfigureAwait(false);
+                }
+                else
+                    frameBytes = await VideoContinuityFrame.ExtractAsync(predecessorPath, tempDir, predecessor.FrameCount,
+                        RunMediaCommandAsync, ct).ConfigureAwait(false);
                 RequireRecoveredRoute();
                 string conditioningImage = await UploadImageAsync(
                     frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct).ConfigureAwait(false);
@@ -547,7 +589,10 @@ public sealed class ComfyWorkflowRunner
                     .ConfigureAwait(false);
                 intent.VideoClips[i].OutputPath = clipPath;
                 paths.Add(clipPath);
-                VideoClipObserver.Value?.Invoke(i, null, null, clipPath);
+                if (reviewedStory && i + 1 < intent.VideoClips.Count)
+                    freshPredecessorIndex = i;
+                else
+                    VideoClipObserver.Value?.Invoke(i, null, null, clipPath, null);
             }
 
             if (paths.Count != intent.VideoClips.Count)
@@ -1078,7 +1123,7 @@ public sealed class ComfyWorkflowRunner
             // Recorded before the POST, inside the try, so a submission that cannot be recorded is never sent (and is settled if it was).
             observeSubmission?.Invoke(request);
             if (videoClipIndex.HasValue)
-                VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, null, null);
+                VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, null, null, null);
             SubmissionObserver.Value?.Invoke(clientId, null, saveNode);
             using var content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
             using HttpResponseMessage queueResponse = await Http.PostAsync(new Uri(CurrentComfyUiBaseAddress, "prompt"), content, ct);
@@ -1098,7 +1143,7 @@ public sealed class ComfyWorkflowRunner
             string id = idEl.GetString()!;
             promptId = id;
             if (videoClipIndex.HasValue)
-                VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, id, null);
+                VideoClipObserver.Value?.Invoke(videoClipIndex.Value, clientId, id, null, null);
             SubmissionObserver.Value?.Invoke(clientId, id, saveNode);
 
             DateTime deadline = DateTime.UtcNow + timeout;
@@ -1439,7 +1484,7 @@ public sealed class ComfyWorkflowRunner
     /// <summary>Told which video family the job runs, before the clip plan is saved, so a restart continues with the same graph.</summary>
     internal static readonly AsyncLocal<Action<string>?> VideoFamilyObserver = new();
     internal static readonly AsyncLocal<Action<VideoSubmissionModels.Checkpoints>?> VideoContinuationLoadersObserver = new();
-    internal static readonly AsyncLocal<Action<int, string?, string?, string?>?> VideoClipObserver = new();
+    internal static readonly AsyncLocal<Action<int, string?, string?, string?, StoryIntermediateClipWitness?>?> VideoClipObserver = new();
     internal static readonly AsyncLocal<Action<string>?> VideoFinalOutputObserver = new();
     // What ComfyUI still holds for a job's prompts after a Core restart (ComfyPromptRecovery).
     internal Task<ComfyPromptRecovery.Probe> ProbeRecoveryAsync(

@@ -115,7 +115,7 @@ public sealed class VideoFamilyContractTests
                 ComfyWorkflowRunner.VideoFamilyObserver.Value!.Invoke("wan2.2-14b");
                 ComfyWorkflowRunner.VideoClipPlanObserver.Value!.Invoke(Guid.NewGuid().ToString("N"), "sample", plan);
                 ComfyWorkflowRunner.VideoContinuationLoadersObserver.Value!.Invoke(expectedLoaders);
-                ComfyWorkflowRunner.VideoClipObserver.Value!.Invoke(0, "client-fixture", null, null);
+                ComfyWorkflowRunner.VideoClipObserver.Value!.Invoke(0, "client-fixture", null, null, null);
                 captured.SetResult(Assert.Single(store.Load()));
                 return Task.FromResult(new MediaAsset { FileName = "fixture.mp4", MediaType = "video/mp4" });
             });

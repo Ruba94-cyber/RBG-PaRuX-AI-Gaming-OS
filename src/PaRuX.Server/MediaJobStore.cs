@@ -199,4 +199,6 @@ internal sealed class MediaVideoClipRecord
     public string? ClientId { get; set; }
     public string? PromptId { get; set; }
     public string? OutputPath { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StoryIntermediateClipWitness? IntermediateWitness { get; set; }
 }

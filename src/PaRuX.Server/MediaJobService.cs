@@ -295,7 +295,8 @@ public sealed class MediaJobService
             catch (MediaRoutingRefusedException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (storyBinding != null)
                 storyClip = new StoryCoreClip(storyBinding, videoReference.Sha256, null, request.StoryClipPreferStreaming,
-                    StoryClipProvenance.OutputShapeReviewVersionFor(videoReference.Route));
+                    StoryClipProvenance.OutputShapeReviewVersionFor(videoReference.Route),
+                    StoryClipProvenance.OutputShapeReviewVersionFor(videoReference.Route) == 0 ? 0 : StoryVideoContinuitySource.Version);
         }
 
         // Resolve with the same prompt-aware routing as the generator. Check
@@ -912,7 +913,8 @@ public sealed class MediaJobService
         FrameCount = clip.FrameCount,
         ClientId = clip.ClientId,
         PromptId = clip.PromptId,
-        OutputPath = clip.OutputPath
+        OutputPath = clip.OutputPath,
+        IntermediateWitness = clip.IntermediateWitness
     };
 
     // Status changes are saved best-effort: a failed write must not stop a job that is already running, and the next
@@ -991,16 +993,22 @@ public sealed class MediaJobService
         PersistNow();
     }
 
-    private void RecordVideoClip(Entry entry, int clipIndex, string? clientId, string? promptId, string? outputPath)
+    private void RecordVideoClip(Entry entry, int clipIndex, string? clientId, string? promptId, string? outputPath,
+        StoryIntermediateClipWitness? witness)
     {
         lock (entry.Gate)
         {
             if (clipIndex < 0 || clipIndex >= entry.Intent.VideoClips.Count)
                 throw new InvalidDataException("ComfyUI reported a clip outside the saved video plan.");
             MediaVideoClipRecord clip = entry.Intent.VideoClips[clipIndex];
+            if (witness is not null && outputPath is null
+                || clip.IntermediateWitness is { } saved && (witness is not null && witness != saved
+                    || outputPath is not null && !string.Equals(clip.OutputPath, outputPath, StringComparison.Ordinal)))
+                throw new VideoContinuityWitnessException();
             if (clientId != null) clip.ClientId = clientId;
             if (promptId != null) clip.PromptId = promptId;
             if (outputPath != null) clip.OutputPath = outputPath;
+            if (witness is not null) clip.IntermediateWitness = witness;
             // Keep the general recovery lookup ids in the same durable snapshot as their clip association.
             if (clientId != null && !entry.Intent.ClientIds.Contains(clientId)) entry.Intent.ClientIds.Add(clientId);
             if (promptId != null && !entry.Intent.PromptIds.Contains(promptId)) entry.Intent.PromptIds.Add(promptId);
@@ -1036,8 +1044,8 @@ public sealed class MediaJobService
             RecordVideoClipPlan(entry, runId, prompt, plan);
         ComfyWorkflowRunner.VideoFamilyObserver.Value = familyId => { lock (entry.Gate) entry.Intent.VideoFamilyId = familyId; };
         ComfyWorkflowRunner.VideoContinuationLoadersObserver.Value = loaders => RecordVideoContinuationLoaders(entry, loaders);
-        ComfyWorkflowRunner.VideoClipObserver.Value = (index, clientId, promptId, outputPath) =>
-            RecordVideoClip(entry, index, clientId, promptId, outputPath);
+        ComfyWorkflowRunner.VideoClipObserver.Value = (index, clientId, promptId, outputPath, witness) =>
+            RecordVideoClip(entry, index, clientId, promptId, outputPath, witness);
         ComfyWorkflowRunner.VideoFinalOutputObserver.Value = path => RecordVideoFinalOutput(entry, path);
     }
 
@@ -1207,6 +1215,10 @@ public sealed class MediaJobService
                 catch (VideoContinuationAlreadySubmittedException ex)
                 {
                     FailInterrupted(entry, lastStage, ex.Message, "video_continuation_submission_unresolved");
+                }
+                catch (VideoContinuityWitnessException ex)
+                {
+                    FailInterrupted(entry, lastStage, ex.Message, "video_continuation_source_changed");
                 }
                 catch (VideoContinuationLoaderException ex)
                 {
@@ -1386,6 +1398,10 @@ public sealed class MediaJobService
         catch (VideoContinuationAlreadySubmittedException ex)
         {
             Fail(entry, ex.Message, "video_continuation_submission_unresolved");
+        }
+        catch (VideoContinuityWitnessException ex)
+        {
+            Fail(entry, ex.Message, "video_continuation_source_changed");
         }
         catch (VideoContinuationLoaderException ex)
         {
