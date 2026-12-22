@@ -803,7 +803,11 @@ namespace PaRuX.Services
                 : null;
         }
 
-        internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
+        internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length)
+        {
+            // Present only for a complete ordinary metadata-only section.
+            internal bool? ModeOnlyExecutableAfterChange { get; init; }
+        }
         internal sealed record SavedDiffFileChange(string Label, int Hunks, int Additions, int Removals)
         {
             internal bool? SavedExecutableAfterChange { get; init; }
@@ -927,10 +931,16 @@ namespace PaRuX.Services
                 // All records must participate. Do not present counts for only
                 // the subset that parses or count the same source range twice.
                 var grouped = _hunks.ToLookup(hunk => hunk.RelativePath, StringComparer.Ordinal);
-                if (grouped.Count != _files.Count) return null;
+                if (grouped.Count + _files.Count(file => file.ModeOnlyExecutableAfterChange.HasValue) != _files.Count) return null;
                 var rows = new List<SavedDiffFileChange>(_files.Count);
                 foreach (var file in _files)
                 {
+                    if (file.ModeOnlyExecutableAfterChange is bool executable)
+                    {
+                        if (grouped.Contains(file.Path)) return null;
+                        rows.Add(new(file.Label, 0, 0, 0) { SavedExecutableAfterChange = executable });
+                        continue;
+                    }
                     int blocks = 0, additions = 0, removals = 0;
                     long priorOldEnd = 0, priorNewEnd = 0;
                     bool sawFileEnd = false;
@@ -1033,7 +1043,7 @@ namespace PaRuX.Services
                 // Use both the parser's exact path and the offsets into its own immutable text.
                 // A finding-supplied path never permits a path search, a normalized alias, or an adjacent file.
                 var file = _files.SingleOrDefault(found => string.Equals(found.Path, path, StringComparison.Ordinal));
-                if (file is null || firstLine < 1 || lastLine < firstLine) return null;
+                if (file is null || file.ModeOnlyExecutableAfterChange.HasValue || firstLine < 1 || lastLine < firstLine) return null;
                 return new(file.Label, _exact.Substring(file.Offset, file.Length),
                     ReadReportedContext(file.Path, firstLine, lastLine));
             }
@@ -1510,14 +1520,14 @@ namespace PaRuX.Services
             const string Prefix = "diff --git a/";
             const int MaximumFiles = 64;
             if (exact.StartsWith("diff --git \"a/", StringComparison.Ordinal))
-                return ReadSavedDiffWithSpacedSections(exact, Prefix, MaximumFiles);
+                return ReadSavedDiffWithSpecialSections(exact, Prefix, MaximumFiles);
             if (!exact.StartsWith(Prefix, StringComparison.Ordinal)) return null;
 
             // The ordinary parser must first account for every file header,
             // marker and hunk; a header-like line inside a hunk is not a file.
             IReadOnlyList<CodingReviewHunk> hunks;
             try { hunks = ParseCore(exact, null, allowSavedLifecycle: true); }
-            catch (FormatException) { return ReadSavedDiffWithSpacedSections(exact, Prefix, MaximumFiles); }
+            catch (FormatException) { return ReadSavedDiffWithSpecialSections(exact, Prefix, MaximumFiles); }
             catch (ArgumentException) { return null; }
             var paths = hunks.Select(hunk => hunk.RelativePath).Distinct(StringComparer.Ordinal).ToArray();
             var starts = new List<(string Path, string Label, int Offset)>();
@@ -1549,7 +1559,7 @@ namespace PaRuX.Services
             return new(sections, hunks, exact);
         }
 
-        private static SavedDiffSnapshot? ReadSavedDiffWithSpacedSections(string exact, string prefix, int maximumFiles)
+        private static SavedDiffSnapshot? ReadSavedDiffWithSpecialSections(string exact, string prefix, int maximumFiles)
         {
             // A valid hunk record always has a leading marker. Only complete
             // raw file-header lines can delimit the unchanged saved bytes.
@@ -1569,7 +1579,7 @@ namespace PaRuX.Services
             var files = new List<SavedDiffFile>(offsets.Count);
             var hunks = new List<CodingReviewHunk>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool sawSpacedFile = false, sawQuotedFile = false;
+            bool sawSpacedFile = false, sawQuotedFile = false, sawModeOnlyFile = false;
             for (int i = 0; i < offsets.Count; i++)
             {
                 int offset = offsets[i];
@@ -1607,6 +1617,17 @@ namespace PaRuX.Services
                 string? label = quoted is not null ? FormatQuotedSavedPath(path) : spaced ? path : FormatPickerPath(path);
                 if (label is null) return null;
                 sawSpacedFile |= spaced;
+                if (quoted is null && !spaced && path.All(char.IsAscii) && IsSafeQuotedSavedPath(path)
+                    && section[headerEnd - 1] != '\r'
+                    && ReadCanonicalSavedModeOnly(section.AsSpan(headerEnd + 1)) is bool executable)
+                {
+                    // Git omits index and hunk records for this exact
+                    // metadata-only change. Preserve the file's raw section
+                    // without creating source rows or evidence for Apply.
+                    sawModeOnlyFile = true;
+                    files.Add(new(path, label, offset, end - offset) { ModeOnlyExecutableAfterChange = executable });
+                    continue;
+                }
                 try
                 {
                     // Each section is separately proved by its existing parser.
@@ -1633,7 +1654,23 @@ namespace PaRuX.Services
                     if (!IsSafeQuotedSavedPath(localKey) || !localKeys.Add(localKey)) return null;
                 }
             }
-            return sawSpacedFile || sawQuotedFile ? new(files.ToArray(), hunks, exact) : null;
+            else if (sawModeOnlyFile)
+            {
+                try
+                {
+                    if (files.Select(file => file.Path.Normalize(NormalizationForm.FormKC))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count) return null;
+                }
+                catch (ArgumentException) { return null; }
+            }
+            return sawSpacedFile || sawQuotedFile || sawModeOnlyFile ? new(files.ToArray(), hunks, exact) : null;
+        }
+
+        private static bool? ReadCanonicalSavedModeOnly(ReadOnlySpan<char> records)
+        {
+            if (records.SequenceEqual("old mode 100644\nnew mode 100755\n")) return true;
+            if (records.SequenceEqual("old mode 100755\nnew mode 100644\n")) return false;
+            return null;
         }
 
         private static SavedQuotedPath? ReadSavedQuotedPath(ReadOnlySpan<char> heading)

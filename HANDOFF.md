@@ -1,3 +1,9 @@
+## 2026-12-22 — Review an exact executable-bit-only change without inventing hunks
+
+198/198 actual source-linked saved review, persisted exact inline diff and view wiring controls passed versus 194/198 exact prior. Ordinary inverse/mixed positive cases now preserve graph and original bytes; malformed, extra, aliased or wrong-scope inputs remain refused. No workspace access, native editor, Git command, permissions change or Apply was exercised.
+
+Integration parent 54e07a45.
+
 ## 2026-12-22 — Check only exact packaged startup payload in a staged Corporate root
 
 112/112 portable archive/CLI checks passed versus 106/106 prior, with exact separately staged known files, locked non-package settings and an unlisted ordinary model, same-length replaced runtime and starter bytes, stale or absent seed files, and invalid archive refusal before inspecting the staged path. Active documentation no longer describes an unverified whole-data transplant. No existing workspace, migration, account, startup, clean Windows or real upgrade acceptance was exercised.
