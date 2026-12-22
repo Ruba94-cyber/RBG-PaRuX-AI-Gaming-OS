@@ -1,3 +1,9 @@
+## 2026-12-22 — Index typed saved Word table controls in order
+
+29/29 source-linked controls passed: seven direct real Open XML/SQLite cases versus 4/7 on exact prior, five inherited Word visibility and 17 PDF recipe checks. Covered physical control order, guarded row budgets, suppressed placeholders/admin metadata, explicit unchanged-document refresh, and preserved old searchable rows when re-observation failed. No live Office, external binding resolution, WinUI, Windows handle acceptance or user corpus was exercised.
+
+Integration parent c73f45e2.
+
 ## 2026-12-22 — Exclude hidden C and C++ text from saved declaration navigation
 
 89/89 source-linked controls passed versus 85/89 on exact prior. Three supported C-family fixtures and real iterative SQLite indexing cover false textual matches, genuine multiline/spliced declarations, removal after an edit, unaffected saved node IDs and manual relations. No compiler, preprocessor, real workspace, LSP, 50,000-file, Windows or WinUI test was run.

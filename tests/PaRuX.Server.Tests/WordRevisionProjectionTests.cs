@@ -108,7 +108,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.DOCX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("docx-style-outlines-v5", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("docx-stored-table-controls-v6", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("deletedword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("choiceonly", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("explicitlyhidden", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));

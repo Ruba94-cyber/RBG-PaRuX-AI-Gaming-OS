@@ -574,10 +574,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 ArchiveExtractor.NeedsAdditiveLegacyRefresh(existing?.extractor, file, info.Length, limits, ct);
             bool refreshMarkdown = existing is { extractor: MarkdownExtractor.PriorName, textProjection: true, failed: false }
                 && MarkdownExtractor.IsPath(file);
+            // The previous Word projection remains useful and visible. Revisit
+            // unchanged bytes only on an explicit source scan, not watcher churn.
+            bool refreshWordControls = !isWatchedRefresh && existing is { extractor: WordExtractor.BlockControlName, failed: false }
+                && Path.GetExtension(file).ToLowerInvariant() is ".docx" or ".docm";
             // A failed decode is an observation, not a successfully reusable projection.
             // Retrying must re-open it even when the file metadata and digest still match.
             bool refreshParser = existing is { } old
-                && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting || refreshMarkdown);
+                && (recoverPdfOcr || old.failed || NeedsOcrRefresh(old.ocrMode, old.textProjection) || (largePdf && old.extractor != "pdf-paged") || withheldTarget != null || additiveExisting || refreshMarkdown || refreshWordControls);
             // The watcher never names a file to open: 'file' has already passed
             // this run's normal enumeration and policy. A bounded exact event
             // only defeats the size/time shortcut; the normal hash, parser and
@@ -765,7 +769,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 }
                 continue;
             }
-            ExtractedDocument doc = await LowPriorityRunner.Run(() => StructuredDocumentExtractor.Extract(file, limits, ct), priority, ct).ConfigureAwait(false);
+            // Keep a read lease for this additive replacement. The original
+            // indexing hash and the later parser may otherwise observe a different
+            // ordinary version that must not replace the old safe SQLite row.
+            FileStream? TryHoldWordSource()
+            {
+                if (!refreshWordControls || info.Length > limits.MaxStructuredFileBytes) return null;
+                try { return File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            }
+            using FileStream? wordSource = TryHoldWordSource();
+            ExtractedDocument doc = refreshWordControls && wordSource is null
+                ? StructuredDocumentExtractor.Failed(file, "Could not hold the Word source.", WordExtractor.CurrentName)
+                : await LowPriorityRunner.Run(() => StructuredDocumentExtractor.Extract(file, limits, ct), priority, ct).ConfigureAwait(false);
             // A single decoder may finish after a pause; do not begin a new storage/embedding step
             // until it clears. No SQLite transaction or index lock is held while waiting.
             await Checkpoint().ConfigureAwait(false);
@@ -807,12 +823,39 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 continue;
             }
 
+            if (refreshWordControls)
+            {
+                bool sourceCurrent = false;
+                if (wordSource is not null && doc.Tier != DocumentTier.Failed && !doc.Truncated && doc.Extractor == WordExtractor.CurrentName)
+                {
+                    try
+                    {
+                        sourceCurrent = wordSource.Length == info.Length
+                            && string.Equals(await HashStreamAsync(wordSource, ct, Checkpoint, afterRead: null).ConfigureAwait(false),
+                                hash, StringComparison.OrdinalIgnoreCase)
+                            && wordSource.Length == info.Length
+                            && new FileInfo(file) is { Exists: true } current && current.Length == info.Length
+                            && current.LastWriteTimeUtc.Ticks == ticks;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+                if (!sourceCurrent)
+                {
+                    failed++;
+                    if (existing is { } prior && prior.hash != hash) MarkPreviousIndexedVersion(prior.id, sourceId, file, prior.hash);
+                    AddProblem(Rel(root, file), "failed", "Could not finish the Word table-control rebuild. The last successful searchable projection was kept.");
+                    continue;
+                }
+            }
+
             LegacyExtractorReplacement? replacement = existing switch
             {
                 { extractor: RtfExtractor.PriorName } priorRtf when doc.Tier != DocumentTier.Failed && doc.Extractor == RtfExtractor.CurrentName
                     => new(RtfExtractor.PriorName, priorRtf.hash, RtfExtractor.CurrentName),
                 { } priorMarkdown when refreshMarkdown
                     => new(MarkdownExtractor.PriorName, priorMarkdown.hash, MarkdownExtractor.CurrentName),
+                { } priorWord when refreshWordControls
+                    => new(WordExtractor.BlockControlName, priorWord.hash, WordExtractor.CurrentName),
                 _ => null
             };
             if (replacement != null && !Store(sourceId, file, info, ticks, hash, doc, duplicateOf,

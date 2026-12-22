@@ -302,13 +302,14 @@ internal sealed class WordExtractor : IDocumentExtractor
     internal const string DirectRunVisibilityName = "docx-directly-visible-runs-v2";
     internal const string AlternateVisibilityName = "docx-unresolved-alternates-omitted-v3";
     internal const string DirectOutlineName = "docx-outline-levels-v4";
-    internal const string CurrentName = "docx-style-outlines-v5";
+    internal const string BlockControlName = "docx-style-outlines-v5";
+    internal const string CurrentName = "docx-stored-table-controls-v6";
     private const int MaximumStylePartBytes = 1024 * 1024;
     private const int MaximumStyleXmlNodes = 32_768;
     private const int MaximumStyleXmlDepth = 64;
     private const int MaximumParagraphStyles = 4096;
     private const int MaximumStyleDepth = 32;
-    private const int MaximumBlockControlDepth = 16;
+    private const int MaximumControlDepth = 16;
 
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
@@ -347,7 +348,8 @@ internal sealed class WordExtractor : IDocumentExtractor
         }
 
         IEnumerable<OpenXmlElement> blocks = document.MainDocumentPart?.Document?.Body?.ChildElements ?? Enumerable.Empty<OpenXmlElement>();
-        foreach (OpenXmlElement block in ReadStoredBlocks(blocks, 0, ct))
+        foreach (OpenXmlElement block in ReadStoredChildren<SdtBlock, SdtContentBlock, OpenXmlElement>(blocks, 0, ct, static node =>
+            node is Paragraph or DocumentFormat.OpenXml.Wordprocessing.Table))
         {
             ct.ThrowIfCancellationRequested();
             if (block is Paragraph paragraph)
@@ -369,7 +371,7 @@ internal sealed class WordExtractor : IDocumentExtractor
             }
             else if (block is DocumentFormat.OpenXml.Wordprocessing.Table table)
             {
-                foreach (TableRow row in table.Elements<TableRow>())
+                foreach (TableRow row in ReadStoredChildren<SdtRow, SdtContentRow, TableRow>(table.ChildElements, 0, ct))
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!TryReadRow(row, Remaining(), ct, out string line))
@@ -387,28 +389,29 @@ internal sealed class WordExtractor : IDocumentExtractor
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, note, Name);
     }
 
-    private static IEnumerable<OpenXmlElement> ReadStoredBlocks(
-        IEnumerable<OpenXmlElement> children, int depth, CancellationToken ct)
+    private static IEnumerable<TElement> ReadStoredChildren<TControl, TContent, TElement>(
+        IEnumerable<OpenXmlElement> children, int depth, CancellationToken ct, Func<TElement, bool>? admit = null)
+        where TControl : OpenXmlElement where TContent : OpenXmlElement where TElement : OpenXmlElement
     {
         foreach (OpenXmlElement child in children)
         {
             ct.ThrowIfCancellationRequested();
-            if (child is Paragraph or DocumentFormat.OpenXml.Wordprocessing.Table)
+            if (child is TElement element && (admit is null || admit(element)))
             {
-                yield return child;
+                yield return element;
                 continue;
             }
 
-            // Only a typed saved block is a supported wrapper. In particular,
+            // Only a typed saved control at the expected Word level is a wrapper. In particular,
             // metadata, bindings, alternate branches and placeholder text are
             // not document content and do not authorize any additional reads.
-            if (child is not SdtBlock control || depth == MaximumBlockControlDepth) continue;
-            SdtContentBlock? stored = null;
+            if (child is not TControl control || depth == MaximumControlDepth) continue;
+            TContent? stored = null;
             bool ambiguous = false, hasProperties = false, hasEndProperties = false;
             foreach (OpenXmlElement member in control.ChildElements)
             {
                 ct.ThrowIfCancellationRequested();
-                if (member is SdtContentBlock block && stored is null) stored = block;
+                if (member is TContent block && stored is null) stored = block;
                 else if (member is SdtProperties properties && !hasProperties)
                 {
                     hasProperties = true;
@@ -429,8 +432,9 @@ internal sealed class WordExtractor : IDocumentExtractor
             }
 
             if (!ambiguous && stored is not null)
-                foreach (OpenXmlElement block in ReadStoredBlocks(stored.ChildElements, depth + 1, ct))
-                    yield return block;
+                foreach (TElement nested in ReadStoredChildren<TControl, TContent, TElement>(
+                    stored.ChildElements, depth + 1, ct, admit))
+                    yield return nested;
         }
     }
 
@@ -439,7 +443,7 @@ internal sealed class WordExtractor : IDocumentExtractor
         var line = new StringBuilder();
         int separators = 0;
         text = string.Empty;
-        foreach (TableCell cell in row.Elements<TableCell>())
+        foreach (TableCell cell in ReadStoredChildren<SdtCell, SdtContentCell, TableCell>(row.ChildElements, 0, ct))
         {
             ct.ThrowIfCancellationRequested();
             int available = Math.Max(0, limit - line.Length - separators);
