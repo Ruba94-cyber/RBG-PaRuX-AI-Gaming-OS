@@ -80,6 +80,7 @@ public sealed class DocumentSkillsAndRagWipeUiTests
             if (DocumentsSwitch(toggle) != ToggleState.Off) toggle.Patterns.Toggle.Pattern.Toggle();
             return DocumentsSwitch(toggle) == ToggleState.Off;
         }, "Documents switched off before the skill button");
+        UiWait.ExpandById(app.MainWindow, "Chat_Documents_Skills_Expander");
         UiWait.ById(app.MainWindow, skillId, ControlType.Button).AsButton().Invoke();
         UiWait.For(() => !FlyoutOpen(app), "the flyout closing after the skill button");
     }

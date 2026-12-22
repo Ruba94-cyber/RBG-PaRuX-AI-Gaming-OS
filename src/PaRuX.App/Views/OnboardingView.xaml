@@ -115,9 +115,14 @@
                                               AutomationProperties.Name="Keep runtimes up to date in the background (off by default)" loc:Loc.ItName="Mantieni i runtime aggiornati in background (spento per impostazione predefinita)"
                                               Toggled="BackgroundDownloadsToggle_Toggled" />
                             </Grid>
-                            <TextBlock x:Name="BackgroundDownloadsExplanationText" TextWrapping="Wrap"
-                                       AutomationProperties.AutomationId="Onboarding_BackgroundDownloads_Explanation_Text"
-                                       Style="{StaticResource PaRuXCaptionTextStyle}" />
+                            <Expander Header="What this does" loc:Loc.ItHeader="Cosa fa"
+                                      AutomationProperties.AutomationId="Onboarding_BackgroundDownloads_Details_Expander"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      IsExpanded="False">
+                                <TextBlock x:Name="BackgroundDownloadsExplanationText" TextWrapping="Wrap"
+                                           AutomationProperties.AutomationId="Onboarding_BackgroundDownloads_Explanation_Text"
+                                           Style="{StaticResource PaRuXCaptionTextStyle}" />
+                            </Expander>
                             <TextBlock x:Name="BackgroundDownloadsStatusText" TextWrapping="Wrap"
                                        AutomationProperties.AutomationId="Onboarding_BackgroundDownloads_Status_Text"
                                        Style="{StaticResource PaRuXMicroTextStyle}" />
@@ -167,13 +172,16 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Installer Hash Guidance -->
-                            <StackPanel Spacing="2">
+                            <!-- Installer Hash Guidance: for people who check downloads; folded away for everyone else. -->
+                            <Expander Header="Check the installer file" loc:Loc.ItHeader="Controlla il file di installazione"
+                                      AutomationProperties.AutomationId="Onboarding_InstallerHash_Expander"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      IsExpanded="False">
                                 <TextBlock x:Name="InstallerHashGuidanceText"
                                            AutomationProperties.AutomationId="Onboarding_InstallerHashGuidance_Text"
                                            Text="Verify installer integrity: run 'Get-FileHash -Algorithm SHA256 .\PaRuX-*.msi' in PowerShell and compare with SHA256SUMS.txt. See docs/AI_LOCAL_SETUP.md." loc:Loc.ItText="Verifica l&#x27;integrità dell&#x27;installer: esegui &#x27;Get-FileHash -Algorithm SHA256 .\PaRuX-*.msi&#x27; in PowerShell e confronta con SHA256SUMS.txt. Vedi docs/AI_LOCAL_SETUP.md."
                                            Style="{StaticResource PaRuXMicroTextStyle}" TextWrapping="Wrap" Opacity="0.8" />
-                            </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </Border>
                     </Expander>

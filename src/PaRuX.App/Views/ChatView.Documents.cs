@@ -27,6 +27,7 @@ namespace PaRuX.Views
         private TextBlock? _documentsSourcePageLabel;
         private Button? _documentsPreviousPage;
         private Button? _documentsNextPage;
+        private Button? _documentsAddFolder;
         private readonly List<Button> _documentSkillButtons = new();
         private List<RagSourceDto> _documentsAvailableSources = new List<RagSourceDto>();
         private int _documentsPageIndex;
@@ -168,15 +169,30 @@ namespace PaRuX.Views
             pagination.Children.Add(_documentsNextPage);
             panel.Children.Add(pagination);
             panel.Children.Add(_documentsNote);
-            panel.Children.Add(new TextBlock { Text = DT("Work with evidence", "Lavora con le fonti"), FontSize = 12, Opacity = 0.8 });
-            panel.Children.Add(SkillButton(DT("Summarize with sources", "Riassumi con le fonti"),
+            _documentsAddFolder = new Button
+            {
+                Content = DT("Add a folder in Document search", "Aggiungi una cartella in Ricerca documenti"),
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(_documentsAddFolder, "Chat_Documents_AddFolder_Button");
+            _documentsAddFolder.Click += (_, _) =>
+            {
+                DocumentsButton?.Flyout?.Hide();
+                App.MainWin?.ShowDocumentSearch();
+            };
+            panel.Children.Add(_documentsAddFolder);
+            var skills = new StackPanel { Spacing = 8 };
+            skills.Children.Add(SkillButton(DT("Summarize with sources", "Riassumi con le fonti"),
                 "Chat_Documents_Skill_Summary",
                 DT("Summarize only the retrieved passages relevant to this topic. Cite each key point, explain missing coverage, and do not claim to have read every file. Topic: ",
                    "Riassumi solo i passaggi recuperati pertinenti a questo argomento. Cita ogni punto, indica le parti non coperte e non affermare di aver letto tutti i file. Argomento: ")));
-            panel.Children.Add(SkillButton(DT("Compare two versions", "Confronta due versioni"), "Chat_Documents_Skill_Diff", "/diff  |  ", caret: "/diff ".Length));
-            panel.Children.Add(SkillButton(DT("List indexed sections", "Elenca le sezioni indicizzate"),
+            skills.Children.Add(SkillButton(DT("Compare two versions", "Confronta due versioni"), "Chat_Documents_Skill_Diff", "/diff  |  ", caret: "/diff ".Length));
+            skills.Children.Add(SkillButton(DT("List indexed sections", "Elenca le sezioni indicizzate"),
                 "Chat_Documents_Skill_Outline", "/outline "));
-            panel.Children.Add(SkillButton(DT("Check for contradictions", "Cerca contraddizioni"), "Chat_Documents_Skill_Contradictions", "/contradictions "));
+            skills.Children.Add(SkillButton(DT("Check for contradictions", "Cerca contraddizioni"), "Chat_Documents_Skill_Contradictions", "/contradictions "));
+            var skillsSection = GuidanceUi.Advanced(skills, "Chat_Documents_Skills_Expander");
+            skillsSection.Header = DT("Work with evidence", "Lavora con le fonti");
+            panel.Children.Add(skillsSection);
             flyout.Content = panel;
         }
 
@@ -253,6 +269,7 @@ namespace PaRuX.Views
             _documentsSourceSnapshotCurrent = false;
             RenderDocumentSourcePage();
             InvalidateDocumentsReadiness("checking");
+            if (_documentsAddFolder != null) _documentsAddFolder.Visibility = Visibility.Collapsed;
             _documentsNote.Text = DT("Loading local folders…", "Caricamento delle cartelle locali…");
             bool OwnsSourceRead() => generation == _documentsSourceLoadGeneration && DocumentsFlyoutOwnsConversation()
                 && string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal);
@@ -430,6 +447,8 @@ namespace PaRuX.Views
         {
             if (_documentsNote == null || !CanEditDocumentSources()) return;
             int selected = ChatDocumentScopeState.SelectedCount;
+            if (_documentsAddFolder != null)
+                _documentsAddFolder.Visibility = _documentsAvailableSources.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (_documentsScopeRevoked)
                 _documentsNote.Text = DT(
                     "The last selected folder is no longer in scope. Documents were turned off to prevent searching all folders. Choose a folder and turn Documents on again.",

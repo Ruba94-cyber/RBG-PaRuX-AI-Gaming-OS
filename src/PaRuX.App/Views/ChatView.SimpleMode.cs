@@ -622,6 +622,8 @@ namespace PaRuX.Views
             if (corporate) advanced = false; // Chat stays usable even with a legacy Advanced setting.
             _isSimpleMode = !advanced;
             CodeFolderButton.Visibility = corporate || advanced ? Visibility.Collapsed : Visibility.Visible;
+            // The code starter is an Advanced shortcut; Normal Chat leads with everyday starters.
+            HomeCodeSuggestion.Visibility = advanced ? Visibility.Visible : Visibility.Collapsed;
             if (corporate)
             {
                 HomeCodeSuggestion.Visibility = Visibility.Collapsed;

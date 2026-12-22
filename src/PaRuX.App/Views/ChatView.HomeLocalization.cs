@@ -18,6 +18,9 @@ public sealed partial class ChatView
             ? (it ? "Fai una domanda o lavora con i documenti autorizzati. L'elaborazione è locale sul PC."
                   : "Ask a question or work with approved documents. Processing stays local to this PC.")
             : (it ? "Inizia una conversazione con PaRuX." : "Start a conversation with PaRuX.");
+        SetHomeSuggestion(HomeWriteSuggestion, HomeWriteLabel,
+            it ? "Aiutami a scrivere un messaggio" : "Help me write a message",
+            it ? "Aiutami a scrivere un messaggio breve e cortese su:" : "Help me write a short, polite message about:");
         SetHomeSuggestion(HomeCodeSuggestion, HomeCodeLabel,
             it ? "Migliora questo progetto" : "Improve this codebase",
             it ? "Migliora il codice di questo progetto:" : "Improve the code in this project:");

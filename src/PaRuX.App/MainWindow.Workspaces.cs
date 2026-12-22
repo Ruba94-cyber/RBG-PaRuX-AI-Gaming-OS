@@ -245,6 +245,9 @@ namespace PaRuX
         /// <summary>Opens the Runtime Manager workspace (engine installs), whichever interface mode is active.</summary>
         public void ShowRuntimeManager() => TryNavigateWorkspace("__runtime__");
 
+        /// <summary>Opens Document search, where folders are added.</summary>
+        internal void ShowDocumentSearch() => TryNavigateWorkspace("__documents__");
+
         /// <summary>Opens the slim Games tools page (same setup-profile gate as Games).</summary>
         internal void ShowGamesTools() => TryNavigateWorkspace(WorkspaceNavigationOrder.GamesToolsWorkspaceTag);
 

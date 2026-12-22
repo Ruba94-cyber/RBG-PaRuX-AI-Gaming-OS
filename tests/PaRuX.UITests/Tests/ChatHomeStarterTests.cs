@@ -17,11 +17,11 @@ public sealed class ChatHomeStarterTests
         {
             var description = UiWait.ById(app.MainWindow, "Chat_Home_Description_Text", ControlType.Text);
             Assert.True(description.Name == "Start a conversation with PaRuX." || description.Name == "Inizia una conversazione con PaRuX.");
-            var suggestion = UiWait.ById(app.MainWindow, "Chat_Home_Code_Button", ControlType.Button);
-            Assert.True(suggestion.Name == "Improve this codebase" || suggestion.Name == "Migliora questo progetto");
+            var suggestion = UiWait.ById(app.MainWindow, "Chat_Home_Write_Button", ControlType.Button);
+            Assert.True(suggestion.Name == "Help me write a message" || suggestion.Name == "Aiutami a scrivere un messaggio");
             suggestion.Patterns.Invoke.Pattern.Invoke();
             var composer = UiWait.ById(app.MainWindow, "Chat_Prompt_TextBox", ControlType.Edit).AsTextBox();
-            UiWait.For(() => composer.Text.StartsWith("Improve the code in this project:", StringComparison.Ordinal) || composer.Text.StartsWith("Migliora il codice di questo progetto:", StringComparison.Ordinal), "starter prefilled composer");
+            UiWait.For(() => composer.Text.StartsWith("Help me write a short, polite message about:", StringComparison.Ordinal) || composer.Text.StartsWith("Aiutami a scrivere un messaggio breve e cortese su:", StringComparison.Ordinal), "starter prefilled composer");
             Assert.False(description.Properties.IsOffscreen.ValueOrDefault);
         }
         catch (Exception ex) { app.CaptureFailure(name, ex); throw; }

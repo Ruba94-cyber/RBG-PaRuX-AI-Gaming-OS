@@ -434,9 +434,10 @@ namespace PaRuX.Views
             panel.Children.Add(GuidanceUi.TemplateRow("Create_Image_Template", WorkspaceTemplateCatalog.For(TemplateWorkspaces.MediaImage), ApplyImageTemplate));
             panel.Children.Add(_enhanceImage);
             panel.Children.Add(_imageModelRow);
+            var imageAdvanced = new StackPanel { Spacing = 8 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_imageNegativePrompt, "Create_Image_NegativePrompt");
-            panel.Children.Add(_imageNegativePrompt);
-            panel.Children.Add(new TextBlock
+            imageAdvanced.Children.Add(_imageNegativePrompt);
+            imageAdvanced.Children.Add(new TextBlock
             {
                 Text = T("Only compatible image models can use these exclusions. Leave blank for the model default.",
                     "Solo i modelli immagine compatibili possono usare queste esclusioni. Lascia vuoto per mantenere le impostazioni del modello."),
@@ -446,16 +447,16 @@ namespace PaRuX.Views
             var dimensions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             dimensions.Children.Add(Labeled("Width", _imageWidth, ControlHelpIds.MediaWidth));
             dimensions.Children.Add(Labeled("Height", _imageHeight, ControlHelpIds.MediaHeight));
-            panel.Children.Add(dimensions);
+            imageAdvanced.Children.Add(dimensions);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_imageSeed, "Create_Image_Seed");
-            panel.Children.Add(_imageSeed);
-            panel.Children.Add(new TextBlock
+            imageAdvanced.Children.Add(_imageSeed);
+            imageAdvanced.Children.Add(new TextBlock
             {
                 Text = T("A fixed seed does not guarantee identical images.", "Un seed fisso non garantisce immagini identiche."),
                 TextWrapping = TextWrapping.Wrap,
                 Opacity = 0.72
             });
-            panel.Children.Add(BuildLoraStackPanel());
+            imageAdvanced.Children.Add(BuildLoraStackPanel());
             _imagePrompt.TextChanged += (_, _) => RetireImageDraft();
             _imageNegativePrompt.TextChanged += (_, _) => RetireImageDraft();
             _imageSeed.TextChanged += (_, _) => RetireImageDraft();
@@ -467,6 +468,7 @@ namespace PaRuX.Views
             panel.Children.Add(SizePresets("Create_Image_Size", _imageWidth, _imageHeight,
                 ("Square", T("Square", "Quadrato"), 1024, 1024), ("Portrait", T("Portrait", "Verticale"), 896, 1152),
                 ("Landscape", T("Landscape", "Orizzontale"), 1344, 768), ("Phone", T("Phone", "Telefono"), 768, 1344)));
+            panel.Children.Add(GuidanceUi.Advanced(imageAdvanced, "Create_Image_Advanced_Expander"));
             var run = new Button { Content = T("Generate image", "Genera l'immagine") };
             run.Click += async (_, _) => await GenerateMediaAsync("image");
             _runButtons.Add(run);

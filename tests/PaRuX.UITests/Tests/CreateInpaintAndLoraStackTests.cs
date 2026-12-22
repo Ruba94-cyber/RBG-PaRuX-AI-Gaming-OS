@@ -21,6 +21,7 @@ public sealed class CreateInpaintAndLoraStackTests
         {
             new MainWindowPage(app.MainWindow).Click("Navigation_Create_Item", ControlType.ListItem);
 
+            UiWait.ExpandById(app.MainWindow, "Create_Image_Advanced_Expander");
             AutomationElement combo = UiWait.ById(app.MainWindow, "Create_LoraStack_Slot1_Combo", ControlType.ComboBox);
             UiWait.AssertEnabled(combo);
             UiWait.ById(app.MainWindow, "Create_LoraStack_Slot1_Strength_Slider", ControlType.Slider);

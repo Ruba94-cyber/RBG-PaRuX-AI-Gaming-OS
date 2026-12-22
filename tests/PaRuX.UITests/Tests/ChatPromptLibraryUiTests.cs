@@ -37,7 +37,7 @@ public sealed class ChatPromptLibraryUiTests
                 return text.Contains("Explain quantization simply", StringComparison.Ordinal) && !text.Contains("{{", StringComparison.Ordinal);
             }, "the filled prompt is in the composer");
             // Nothing was sent: the empty-chat starter list is still the page content.
-            Assert.NotNull(Find(app, "Chat_Home_Code_Button"));
+            Assert.NotNull(Find(app, "Chat_Home_Write_Button"));
         }
         catch (Exception ex) { app.CaptureFailure(name, ex); throw; }
     }

@@ -124,6 +124,7 @@ public sealed class CreateModeTabsAndSetupTests
     public void Create_size_presets_fill_width_and_height() => Run(
         nameof(Create_size_presets_fill_width_and_height), (app, page) =>
         {
+            UiWait.ExpandById(app.MainWindow, "Create_Image_Advanced_Expander");
             Assert.Equal((1024.0, 1024.0), (ReadNumber(page, "Create_Image_Width_Box"), ReadNumber(page, "Create_Image_Height_Box")));
 
             page.ClickById("Create_Image_Size_Landscape", ControlType.Button);

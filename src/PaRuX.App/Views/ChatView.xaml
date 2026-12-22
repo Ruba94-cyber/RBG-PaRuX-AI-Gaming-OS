@@ -339,11 +339,11 @@
             <!-- Starters. These only prefill the composer; they never send. -->
             <StackPanel Spacing="{StaticResource PaRuXSpaceS}" Margin="0,8,0,0">
                 <Button
-                    x:Name="HomeCodeSuggestion"
+                    x:Name="HomeWriteSuggestion"
                     Click="Suggestion_Click"
-                    AutomationProperties.AutomationId="Chat_Home_Code_Button"
-                    AutomationProperties.Name="Improve this codebase" loc:Loc.ItName="Migliora questo codice"
-                    Tag="Improve the code in this project:"
+                    AutomationProperties.AutomationId="Chat_Home_Write_Button"
+                    AutomationProperties.Name="Help me write a message" loc:Loc.ItName="Aiutami a scrivere un messaggio"
+                    Tag="Help me write a short, polite message about:"
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
                     MinHeight="40"
@@ -354,29 +354,8 @@
                     BorderThickness="1">
                     <Grid ColumnSpacing="{StaticResource PaRuXSpaceM}" VerticalAlignment="Center" HorizontalAlignment="Stretch">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE943;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
-                        <TextBlock Grid.Column="1" x:Name="HomeCodeLabel" Text="Improve this codebase" loc:Loc.ItText="Migliora questo codice" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
-                    </Grid>
-                </Button>
-
-                <Button
-                    x:Name="HomeAnalysisSuggestion"
-                    Click="Suggestion_Click"
-                    AutomationProperties.AutomationId="Chat_Home_Analysis_Button"
-                    AutomationProperties.Name="Analyse a problem in depth" loc:Loc.ItName="Analizza un problema a fondo"
-                    Tag="Analyse this problem in depth:"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    MinHeight="40"
-                    Padding="12,0,12,0"
-                    CornerRadius="{StaticResource PaRuXRadiusMedium}"
-                    Background="{ThemeResource PaRuXSurfaceCardBrush}"
-                    BorderBrush="{ThemeResource PaRuXStrokeBrush}"
-                    BorderThickness="1">
-                    <Grid ColumnSpacing="{StaticResource PaRuXSpaceM}" VerticalAlignment="Center" HorizontalAlignment="Stretch">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE9CE;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
-                        <TextBlock Grid.Column="1" x:Name="HomeAnalysisLabel" Text="Analyse a problem in depth" loc:Loc.ItText="Analizza un problema a fondo" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
+                        <FontIcon Glyph="&#xE70F;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
+                        <TextBlock Grid.Column="1" x:Name="HomeWriteLabel" Text="Help me write a message" loc:Loc.ItText="Aiutami a scrivere un messaggio" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
                     </Grid>
                 </Button>
 
@@ -419,6 +398,48 @@
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <FontIcon Glyph="&#xEB9F;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
                         <TextBlock Grid.Column="1" x:Name="HomeImageLabel" Text="Generate an image" loc:Loc.ItText="Genera un&#x27;immagine" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
+                    </Grid>
+                </Button>
+
+                <Button
+                    x:Name="HomeAnalysisSuggestion"
+                    Click="Suggestion_Click"
+                    AutomationProperties.AutomationId="Chat_Home_Analysis_Button"
+                    AutomationProperties.Name="Analyse a problem in depth" loc:Loc.ItName="Analizza un problema a fondo"
+                    Tag="Analyse this problem in depth:"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    MinHeight="40"
+                    Padding="12,0,12,0"
+                    CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                    Background="{ThemeResource PaRuXSurfaceCardBrush}"
+                    BorderBrush="{ThemeResource PaRuXStrokeBrush}"
+                    BorderThickness="1">
+                    <Grid ColumnSpacing="{StaticResource PaRuXSpaceM}" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE9CE;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
+                        <TextBlock Grid.Column="1" x:Name="HomeAnalysisLabel" Text="Analyse a problem in depth" loc:Loc.ItText="Analizza un problema a fondo" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
+                    </Grid>
+                </Button>
+
+                <Button
+                    x:Name="HomeCodeSuggestion"
+                    Click="Suggestion_Click"
+                    AutomationProperties.AutomationId="Chat_Home_Code_Button"
+                    AutomationProperties.Name="Improve this codebase" loc:Loc.ItName="Migliora questo codice"
+                    Tag="Improve the code in this project:"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    MinHeight="40"
+                    Padding="12,0,12,0"
+                    CornerRadius="{StaticResource PaRuXRadiusMedium}"
+                    Background="{ThemeResource PaRuXSurfaceCardBrush}"
+                    BorderBrush="{ThemeResource PaRuXStrokeBrush}"
+                    BorderThickness="1">
+                    <Grid ColumnSpacing="{StaticResource PaRuXSpaceM}" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE943;" FontSize="14" Foreground="{ThemeResource PaRuXBrandTextBrush}" />
+                        <TextBlock Grid.Column="1" x:Name="HomeCodeLabel" Text="Improve this codebase" loc:Loc.ItText="Migliora questo codice" TextWrapping="Wrap" Style="{StaticResource PaRuXBodyTextStyle}" />
                     </Grid>
                 </Button>
             </StackPanel>
