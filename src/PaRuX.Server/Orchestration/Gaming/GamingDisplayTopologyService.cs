@@ -128,28 +128,39 @@ public sealed class GamingDisplayTopologyService
     /// per-user-readable Windows device registry. The raw serial never leaves this method; only the code, model name and hash do.
     /// Returns an empty identity when Windows or the registry does not expose it.
     /// </summary>
-    internal static ConsoleMonitorIdentity.Info ReadMonitorIdentity(string id)
+    internal static ConsoleMonitorIdentity.Info ReadMonitorIdentity(string id) =>
+        ReadMonitorIdentityFromInterface(ReadMonitorInterfaceName(id));
+
+    internal static string? ReadMonitorInterfaceName(string id)
     {
-        // Keep this shared reader safe even when called outside the topology entry point.
-        if (!OperatingSystem.IsWindows()) return new(null, null, null);
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             var device = new DisplayDevice { Size = (uint)Marshal.SizeOf<DisplayDevice>() };
-            if (!EnumDisplayDevices(id, 0, ref device, GetDeviceInterfaceName)) return new(null, null, null);
-            (string? code, string? instance) = ConsoleMonitorIdentity.ParseInterfaceName(device.DeviceId);
+            return EnumDisplayDevices(id, 0, ref device, GetDeviceInterfaceName) ? device.DeviceId : null;
+        }
+        catch (Exception ex) when (IsMonitorIdentityFailure(ex)) { return null; }
+    }
+
+    internal static ConsoleMonitorIdentity.Info ReadMonitorIdentityFromInterface(string? interfaceName)
+    {
+        if (!OperatingSystem.IsWindows()) return new(null, null, null);
+        try
+        {
+            (string? code, string? instance) = ConsoleMonitorIdentity.ParseInterfaceName(interfaceName);
             if (code is null || instance is null) return new(null, null, null);
             using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
                 @"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + code + @"\" + instance + @"\Device Parameters", writable: false);
             ConsoleMonitorIdentity.Info info = ConsoleMonitorIdentity.FromEdid(key?.GetValue("EDID") as byte[], instance);
             return info.StableId is not null ? info : ConsoleMonitorIdentity.FromInstancePath(code, instance);
         }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
-            or System.ComponentModel.Win32Exception or System.Security.SecurityException or UnauthorizedAccessException
-            or IOException or ArgumentException)
-        {
-            return new(null, null, null);
-        }
+        catch (Exception ex) when (IsMonitorIdentityFailure(ex)) { return new(null, null, null); }
     }
+
+    private static bool IsMonitorIdentityFailure(Exception ex) =>
+        ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+            or System.ComponentModel.Win32Exception or System.Security.SecurityException or UnauthorizedAccessException
+            or IOException or ArgumentException;
 
     private static string? ReadFriendlyName(string id)
     {

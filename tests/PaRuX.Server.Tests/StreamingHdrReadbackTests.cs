@@ -27,6 +27,7 @@ public sealed class StreamingHdrReadbackTests : IDisposable
         public string Value = "off";
         public int Writes;
         public Action? DuringRead;
+        public Action? DuringWriteAdmission;
         public WindowsStreamingDisplayController Controller { get; }
 
         public Fixture()
@@ -57,9 +58,11 @@ public sealed class StreamingHdrReadbackTests : IDisposable
             return Value;
         }
 
-        private bool Write(string alias, string expected, string requested)
+        private bool Write(string alias, string stable, string expected, string requested)
         {
+            DuringWriteAdmission?.Invoke();
             Assert.Equal(_alias, alias);
+            if (!string.Equals(stable, _stable, StringComparison.OrdinalIgnoreCase)) return false;
             Assert.Equal(Value, expected);
             Writes++;
             Value = requested;
@@ -69,6 +72,30 @@ public sealed class StreamingHdrReadbackTests : IDisposable
 
     private static DisplayJournalEntry Entry() => new("receipt", DisplayChangeKind.Hdr, "D1", "off", "on",
         DateTime.UnixEpoch, StreamingModeService.JournalOwner, "tvA");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_setter_never_receives_authority_to_mutate_a_replacement_at_the_same_alias(bool restoring)
+    {
+        var f = new Fixture();
+        var prepared = Assert.IsType<DisplayJournalEntry>(f.Controller.PrepareJournaled(Entry()));
+        var journal = new DisplayChangeJournal(Path.Combine(_dir, "display.json"));
+        journal.Begin(prepared);
+        if (restoring)
+        {
+            Assert.True(f.Controller.ApplyJournaled(prepared));
+            Assert.True(journal.ConfirmObservedMode(prepared));
+        }
+        f.DuringWriteAdmission = () => f.Interrupt(incomplete: false);
+        if (restoring)
+            Assert.Equal(1, journal.RecoverAfterCrash(f.Controller, StreamingModeService.JournalOwner).Failed);
+        else
+            Assert.False(f.Controller.ApplyJournaled(prepared));
+        Assert.Equal(restoring ? 1 : 0, f.Writes);
+        Assert.Equal(restoring ? "on" : "off", f.Value);
+        Assert.Equal(restoring, Assert.Single(journal.Pending()).AppliedModeObserved);
+    }
 
     [Theory]
     [InlineData(true)]

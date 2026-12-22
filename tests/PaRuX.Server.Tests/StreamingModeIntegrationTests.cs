@@ -149,8 +149,9 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         var states = new Dictionary<string, string> { ["D1"] = "off", ["D2"] = "on" };
         var writes = new List<string>();
         var controller = new WindowsStreamingDisplayController(new FakeModeApi(), topology,
-            id => states.GetValueOrDefault(id), (id, before, after) =>
+            id => states.GetValueOrDefault(id), (id, stable, before, after) =>
             {
+                Assert.Equal("tvA", stable);
                 Assert.Single(journal.Pending());
                 if (states[id] != before) return false;
                 writes.Add(id + ":" + after);
@@ -194,7 +195,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
                 if (journal.Pending().Count != 0 && current == "off") current = "on";
                 return current;
             },
-            (_, _, value) => { writes++; current = value; return true; });
+            (_, _, _, value) => { writes++; current = value; return true; });
         var svc = new StreamingModeService(new FakeHost(), controller, journal, TimeSpan.FromSeconds(2),
             () => StreamingModeService.FromTopology(topology.Snapshot()));
 
@@ -289,7 +290,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         });
         int writes = 0;
         var controller = new WindowsStreamingDisplayController(new FakeModeApi(), topology,
-            _ => "on", (_, _, _) => { writes++; return true; });
+            _ => "on", (_, _, _, _) => { writes++; return true; });
         var entry = new DisplayJournalEntry("h", DisplayChangeKind.Hdr, "D1", "off", "on",
             DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
         entry = entry with { ExpectedAppliedMode = "on" };

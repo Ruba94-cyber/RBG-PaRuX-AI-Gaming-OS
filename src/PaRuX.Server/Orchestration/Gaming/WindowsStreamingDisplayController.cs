@@ -15,10 +15,10 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
     private readonly IDisplayModeApi _api;
     private readonly GamingDisplayTopologyService _topology;
     private readonly Func<string, string?> _readHdr;
-    private readonly Func<string, string, string, bool> _setHdr;
+    private readonly Func<string, string, string, string, bool> _setHdr;
 
     public WindowsStreamingDisplayController(IDisplayModeApi api, GamingDisplayTopologyService topology,
-        Func<string, string?>? readHdr = null, Func<string, string, string, bool>? setHdr = null)
+        Func<string, string?>? readHdr = null, Func<string, string, string, string, bool>? setHdr = null)
     {
         _api = api; _topology = topology;
         _readHdr = readHdr ?? GamingHdrDisplayProbe.ReadTransactionalHdr;
@@ -133,7 +133,7 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
                 || !string.Equals(id, entry.DisplayId, StringComparison.OrdinalIgnoreCase)
                 || ReadHdrAfterIdentityCheck(id, stable) != entry.PreviousValue) return false;
             if (entry.PreviousValue == entry.AppliedValue) return true; // Exact already-present state; no write.
-            return _setHdr(id, entry.PreviousValue, entry.AppliedValue) &&
+            return _setHdr(id, stable, entry.PreviousValue, entry.AppliedValue) &&
                 ReadHdrForMonitor(id, stable) == entry.AppliedValue;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return false; }
@@ -180,7 +180,7 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
             // write from another actor or a driver transition after a refusal.
             if (!entry.AppliedModeObserved || entry.ExpectedAppliedMode != entry.AppliedValue
                 || current != entry.ExpectedAppliedMode) return RestoreOutcome.Failed;
-            return _setHdr(id, current, entry.PreviousValue) &&
+            return _setHdr(id, stable, current, entry.PreviousValue) &&
                 ReadHdrForMonitor(id, stable) == entry.PreviousValue ? RestoreOutcome.Restored : RestoreOutcome.Failed;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return RestoreOutcome.Failed; }

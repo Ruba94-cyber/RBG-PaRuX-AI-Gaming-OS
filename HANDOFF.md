@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep the existing HDR setter on the exact journal monitor
+
+Actual linked controller, rollback, journal, managed ABI and inert target fixtures passed 72/72 versus 51/53 comparable exact prior, plus 19 new inert target controls. Previous boundary fixtures wrote the replacement on apply and restore. Nine C-sharp sources parsed. No native Windows call, HDR write, driver, television, actual rollback or full suite was run.
+
+Integration parent 3ec84f07.
+
 ## 2026-12-22 — Leave a passive route from completed Speech packages to existing local file checks
 
 Actual linked presenter/Core typed guided receipts passed 63/63 versus 61/63 exact prior, plus 9/9 exact extracted navigation callbacks. Other Ready lanes stay hidden; wrong, replaced, cancelled or retired receipts cannot navigate. Native WinUI, actual speech/runtime, local model verification and full suite were NOT RUN. BIC-13 stays PARTIAL.

@@ -228,7 +228,7 @@ public sealed class StreamingExactAppliedModeTests : IDisposable
         new(_api, new GamingDisplayTopologyService(() => [new GamingDisplayModeDto("D1", true, Previous.X, Previous.Y,
                 Previous.Width, Previous.Height, Previous.RefreshRateHz) { StableId = Stable }]),
             _ => throw new InvalidOperationException("No HDR probe"),
-            (_, _, _) => throw new InvalidOperationException("No HDR mutation"));
+            (_, _, _, _) => throw new InvalidOperationException("No HDR mutation"));
 
     private static DisplayJournalEntry Prepared(WindowsStreamingDisplayController controller)
     {

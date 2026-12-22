@@ -84,7 +84,7 @@ internal static partial class GamingHdrDisplayProbe
         or ArgumentException or System.ComponentModel.Win32Exception;
 
     // Resolve only one active, available CCD target; mirrored outputs are ambiguous.
-    private static (Luid Adapter, uint Id)? FindTarget(string displayId)
+    private static (Luid Adapter, uint Id)? FindTarget(string displayId, bool requireCompleteSources = false)
     {
         if (!OperatingSystem.IsWindows() || !NativeX64LayoutValid() ||
             !ConsoleDisplaySelectionPolicy.ValidDisplayId(displayId)) return null;
@@ -127,9 +127,12 @@ internal static partial class GamingHdrDisplayProbe
                         },
                         DeviceName = string.Empty
                     };
-                    if (DisplayConfigGetSourceName(ref source) != 0 ||
-                        !string.Equals(source.DeviceName?.TrimEnd('\0'),
-                            displayId, StringComparison.OrdinalIgnoreCase))
+                    if (DisplayConfigGetSourceName(ref source) != 0 || string.IsNullOrWhiteSpace(source.DeviceName))
+                    {
+                        if (requireCompleteSources) return null;
+                        continue;
+                    }
+                    if (!string.Equals(source.DeviceName.TrimEnd('\0'), displayId, StringComparison.OrdinalIgnoreCase))
                         continue;
                     // Multiple output targets for a mirrored GDI display are
                     // ambiguous. Fail rather than attribute HDR to the wrong TV.

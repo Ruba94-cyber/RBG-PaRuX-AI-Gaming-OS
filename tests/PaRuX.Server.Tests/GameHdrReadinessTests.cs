@@ -47,7 +47,7 @@ public sealed class GameHdrReadinessTests
     {
         Assert.Equal(IntPtr.Size == 8, GamingHdrDisplayProbe.NativeHdrSetterLayoutValid());
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
-            Assert.False(GamingHdrDisplayProbe.TrySetTransactionalHdr(@"\\.\DISPLAY1", "off", "on"));
+            Assert.False(GamingHdrDisplayProbe.TrySetTransactionalHdr(@"\\.\DISPLAY1", "mock-monitor", "off", "on"));
     }
 
     [Theory]
