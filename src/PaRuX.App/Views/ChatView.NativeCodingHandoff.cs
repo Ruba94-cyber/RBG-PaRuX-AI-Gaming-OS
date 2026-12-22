@@ -1604,10 +1604,10 @@ namespace PaRuX.Views
                     summary.Text = T(
                         $"Saved diff only: {exact.Files.Count} files, {exact.Hunks} hunks, +{exact.Additions} / −{exact.Removals} lines.",
                         $"Solo diff salvato: {exact.Files.Count} file, {exact.Hunks} blocchi, +{exact.Additions} / −{exact.Removals} righe.");
-                    if (exact.Files.Count == 1) summary.Text += "\n" + exact.Files[0].Label;
+                    if (exact.Files.Count == 1) summary.Text += "\n" + exact.Files[0].Label + SavedModeNote(exact.Files[0]);
                     foreach (var file in exact.Files)
                         chooser.Items.Add(T($"{file.Label}  ·  +{file.Additions} / −{file.Removals}  ·  {file.Hunks} hunks",
-                            $"{file.Label}  ·  +{file.Additions} / −{file.Removals}  ·  {file.Hunks} blocchi"));
+                            $"{file.Label}  ·  +{file.Additions} / −{file.Removals}  ·  {file.Hunks} blocchi") + SavedModeNote(file));
                     chooser.SelectedIndex = fileScope.SelectedIndex > 0 ? fileScope.SelectedIndex - 1 : -1;
                 }
                 finally
@@ -1616,6 +1616,15 @@ namespace PaRuX.Views
                     UpdateChoice();
                 }
             };
+            static string SavedModeNote(CodingHunkReviewPlanner.SavedDiffFileChange file) =>
+                file.SavedExecutableAfterChange switch
+                {
+                    true => T("  ·  Saved mode 100644 → 100755 (executable bit added)",
+                        "  ·  Modalità salvata 100644 → 100755 (bit eseguibile aggiunto)"),
+                    false => T("  ·  Saved mode 100755 → 100644 (executable bit removed)",
+                        "  ·  Modalità salvata 100755 → 100644 (bit eseguibile rimosso)"),
+                    null => string.Empty
+                };
             void Clear()
             {
                 observed = null;

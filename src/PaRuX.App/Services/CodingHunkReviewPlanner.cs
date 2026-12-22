@@ -16,6 +16,7 @@ namespace PaRuX.Services
         int NewStart, int NewCount, string Header, string Text)
     {
         internal bool HasExplicitCrLf { get; init; }
+        internal bool? SavedExecutableAfterChange { get; init; }
     }
 
     public sealed record CodingReviewChoice(string HunkId, CodingHunkDecision Decision);
@@ -86,7 +87,9 @@ namespace PaRuX.Services
             var oldPath = string.Empty;
             var expectedPath = string.Empty;
             bool insideDiff = false;
-            bool priorDiffHasHunk = false;
+            bool priorDiffHasHunk = false, modeDiffHasChangedRow = false;
+            bool? savedExecutableAfterChange = null;
+            int fileHeaderLine = -1;
             bool indexSeen = false, fileHasLf = false, fileHasCrLf = false;
             SavedFileLifecycle lifecycle = SavedFileLifecycle.Existing;
             long oldEnd = 0, newEnd = 0;
@@ -98,9 +101,11 @@ namespace PaRuX.Services
                 {
                     if (insideDiff && (exactSpacedPath is not null || quoted is not null))
                         throw new FormatException("Only the exact requested Git file is allowed.");
-                    if (insideDiff && !priorDiffHasHunk)
+                    if (insideDiff && (!priorDiffHasHunk || (savedExecutableAfterChange is not null && !modeDiffHasChangedRow)))
                         throw new FormatException("A changed file has no reviewable text hunks.");
-                    priorDiffHasHunk = false;
+                    priorDiffHasHunk = modeDiffHasChangedRow = false;
+                    savedExecutableAfterChange = null;
+                    fileHeaderLine = i;
                     indexSeen = false;
                     lifecycle = SavedFileLifecycle.Existing;
                     fileHasLf = fileHasCrLf = false;
@@ -139,6 +144,22 @@ namespace PaRuX.Services
                         throw new FormatException("Only unquoted same-file text diffs are supported.");
                     expectedPath = from;
                     insideDiff = true;
+                    continue;
+                }
+                if (allowSavedLifecycle && line is "old mode 100644" or "old mode 100755")
+                {
+                    bool wasExecutable = line == "old mode 100755";
+                    if (!insideDiff || i != fileHeaderLine + 1 || indexSeen
+                        || lifecycle != SavedFileLifecycle.Existing || i + 3 >= lines.Length
+                        || DisplayLine(i + 1) != (wasExecutable ? "new mode 100644" : "new mode 100755")
+                        || !IsSavedLifecycleIndex(DisplayLine(i + 2), SavedFileLifecycle.Existing)
+                        || !DisplayLine(i + 3).StartsWith("--- ", StringComparison.Ordinal))
+                        throw new FormatException("The saved executable-bit change does not identify a complete ordinary text diff.");
+                    // Only the saved read-only parser admits mode metadata. The
+                    // same ordinary path and counted hunks are still required.
+                    savedExecutableAfterChange = !wasExecutable;
+                    indexSeen = true;
+                    i += 2;
                     continue;
                 }
                 if (allowSavedLifecycle && line is "new file mode 100644" or "new file mode 100755"
@@ -301,12 +322,15 @@ namespace PaRuX.Services
                 if (!hasChange) throw new FormatException("A diff hunk has no changed lines.");
                 string id = path + ":" + oldStart + ":" + newStart + ":" + result.Count;
                 result.Add(new CodingReviewHunk(id, path, oldStart, oldCount, newStart, newCount,
-                    line, string.Join("\n", body)) { HasExplicitCrLf = hunkHasCrLf });
+                    line, string.Join("\n", body))
+                    { HasExplicitCrLf = hunkHasCrLf, SavedExecutableAfterChange = savedExecutableAfterChange });
+                if (savedExecutableAfterChange is not null && body.Any(row => row.StartsWith('+') || row.StartsWith('-')))
+                    modeDiffHasChangedRow = true;
                 oldEnd = oldOffset + oldCount;
                 newEnd = newOffset + newCount;
                 priorDiffHasHunk = true;
             }
-            if (insideDiff && !priorDiffHasHunk)
+            if (insideDiff && (!priorDiffHasHunk || (savedExecutableAfterChange is not null && !modeDiffHasChangedRow)))
                 throw new FormatException("The final changed file has no reviewable text hunks.");
             return result;
         }
@@ -780,7 +804,10 @@ namespace PaRuX.Services
         }
 
         internal sealed record SavedDiffFile(string Path, string Label, int Offset, int Length);
-        internal sealed record SavedDiffFileChange(string Label, int Hunks, int Additions, int Removals);
+        internal sealed record SavedDiffFileChange(string Label, int Hunks, int Additions, int Removals)
+        {
+            internal bool? SavedExecutableAfterChange { get; init; }
+        }
         internal sealed record SavedDiffFileOverview(IReadOnlyList<SavedDiffFileChange> Files,
             int Hunks, int Additions, int Removals);
 
@@ -907,19 +934,22 @@ namespace PaRuX.Services
                     int blocks = 0, additions = 0, removals = 0;
                     long priorOldEnd = 0, priorNewEnd = 0;
                     bool sawFileEnd = false;
+                    bool? executableAfter = null;
                     foreach (var hunk in grouped[file.Path])
                     {
-                        if (sawFileEnd || ReadHunkReviewFrame(hunk) is not { } exact
+                        if (sawFileEnd || (blocks > 0 && executableAfter != hunk.SavedExecutableAfterChange)
+                            || ReadHunkReviewFrame(hunk) is not { } exact
                             || !Advance(hunk.OldStart, hunk.OldCount, ref priorOldEnd)
                             || !Advance(hunk.NewStart, hunk.NewCount, ref priorNewEnd))
                             return null;
                         sawFileEnd = exact.Rows.Any(row => row.HasNoFinalNewline);
+                        executableAfter = hunk.SavedExecutableAfterChange;
                         blocks++;
                         additions += exact.Additions;
                         removals += exact.Removals;
                     }
                     if (blocks == 0) return null;
-                    rows.Add(new(file.Label, blocks, additions, removals));
+                    rows.Add(new(file.Label, blocks, additions, removals) { SavedExecutableAfterChange = executableAfter });
                 }
                 return new(rows.AsReadOnly(), rows.Sum(file => file.Hunks),
                     rows.Sum(file => file.Additions), rows.Sum(file => file.Removals));

@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep exact saved text diff review across an executable-bit change
+
+Actual linked saved diff replays passed 184/184 versus 181/184 exact prior, plus 2/2 extracted read-only display callbacks. Three synthetic Git-produced diff fixtures verified identical raw bytes, exact supported mode change and source/hunk behavior. Native WinUI, actual editor integration, real workspace and full suite were NOT RUN. BIC-09 stays PARTIAL.
+
+Integration parent 58caa419.
+
 ## 2026-12-22 — Verify exact prepared Wan image-to-video assets without a runtime launch
 
 Actual linked replay passed 96/96 versus 84/85 comparable exact prior, with 11 extra missing, reordered or mismatched package controls. Existing speech/legacy controls stayed unchanged. Exact CLI compiled; Linux returned NOT RUN before input reads. Native handles, real model-file hashing, GPU fit, rendering, Windows and production Wan 14B I2V/S2V are NOT RUN or not implemented. BIC-13 stays PARTIAL.
