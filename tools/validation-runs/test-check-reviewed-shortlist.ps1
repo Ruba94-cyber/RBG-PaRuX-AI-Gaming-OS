@@ -272,7 +272,8 @@ $command = [IO.File]::ReadAllText($source)
 Check ($command.Contains("'/api/v1/models/candidate-utility/measured-shortlist'") -and
     $command.Contains("'/api/v1/models/candidate-utility/check-local-file'") -and
     $command.Contains("'/api/v1/models/candidate-utility/compare'") -and
-    ($command -split '/api/v1/').Count -eq 4) 'Only three fixed read-only local routes may be called.'
+        $command.Contains("'/api/v1/runtime/status'") -and
+    ($command -split '/api/v1/').Count -eq 5) 'Only four fixed read-only local routes may be called.'
 $candidateRepository = 'Fixture/Model'
 $candidateRevision = 'e' * 40
 $candidatePublisherFile = 'subdir/source fixture.gguf'
@@ -461,5 +462,96 @@ foreach ($mode in @('current','expired-before','expires-after-read','expires-aft
         $state.receipts -eq $(if ($mode -ceq 'expired-before') { 0 } else { 1 }) -and
         $report.gates.candidateUseCustody.status -ceq 'NOT RUN') "Input cannot stand in for live exact witness: $mode."
 }
+
+# Current capacity observation is a new, opt-in phase. This fixture uses
+# synthetic recorded status and never connects or samples hardware.
+function New-ReferenceCapacityFixture {
+    @{
+        gpuInventoryAvailable = $true; gpuInventorySource = 'dxgi'; gpuInventoryError = $null
+        gamingActive = $false; gamingShutdownPending = $false
+        activeModelPath = 'private-fixture-model-path'
+        gpuAdapters = @(
+            @{ index = 0; isSoftware = $false; vendorId = 0x1002; deviceId = 1; name = 'Fixture iGPU'
+                dedicatedVideoMemoryBytes = 512MB; sharedSystemMemoryBytes = 16GB }
+            @{ index = 1; isSoftware = $false; vendorId = 0x10de; deviceId = 0x7a2c; name = 'NVIDIA GeForce RTX 5080'
+                dedicatedVideoMemoryBytes = 16GB; sharedSystemMemoryBytes = 8GB; driverVersion = '32.0.15.6094' }
+        )
+        acceleratorProfile = @{
+            gpuPresent = $true; acceleratorEligible = $true; sharedMemoryPrimary = $false; vendor = 'nvidia'
+            backend = 'text-cuda'; inventorySource = 'dxgi'; adapterName = 'NVIDIA GeForce RTX 5080'; dedicatedVideoMemoryBytes = 16GB
+        }
+    }
+}
+
+foreach ($mode in @('matched','software','wrong-pci','duplicate','shared-only','profile-bytes','legacy',
+    'wrong-backend','no-driver','wrong-name','wrong-type','gaming','changing','before-peer-changed','after-peer-changed','no-winner')) {
+    $counter = @{ hardware = 0; peers = 0; receipts = 0 }
+    $report = New-ExactPairReport
+    $report.gates.referenceCapacity = New-ShortlistGate 'NOT RUN' 'reference-dxgi-capacity-not-confirmed'
+    $report = Invoke-ExactPairObservation $report $exactRequest $exactIncumbent 24 {
+        $counter.peers++
+        $peer = $testPeer.Clone()
+        if (($mode -ceq 'before-peer-changed' -and $counter.peers -eq 3) -or
+            ($mode -ceq 'after-peer-changed' -and $counter.peers -eq 5)) { $peer.start++ }
+        return $peer
+    } {
+        param($peer)
+        $counter.receipts++
+        Check (Test-SameShortlistPeer $peer $testPeer) 'Comparison used wrong process.'
+        $pair = New-WholePairReply
+        if ($mode -ceq 'no-winner') {
+            $pair.disposition = 'NoWinner'
+            $pair.reasonCode = 'candidate_does_not_meet_reference_margin'
+            $pair.interpretation = 'no_candidate_recommendation'
+            $pair.recommendationProofWitness = $null
+            $pair.recommendationProofStatus = 'not_applicable'
+        }
+        @{ reply = To-Wire $pair; start = $start; finish = $end }
+    } -expectedPciDeviceId 0x7a2c -readReferenceCapacity {
+        param($peer)
+        $counter.hardware++
+        Check (Test-SameShortlistPeer $peer $testPeer) 'Capacity read used wrong process.'
+        $fixture = New-ReferenceCapacityFixture
+        switch -CaseSensitive ($mode) {
+            'software' { $fixture.gpuAdapters[1].isSoftware = $true }
+            'wrong-pci' { $fixture.gpuAdapters[1].deviceId = 0x7a2d }
+            'duplicate' {
+                $clone = $fixture.gpuAdapters[1].Clone()
+                $clone.index = 2
+                $fixture.gpuAdapters = @($fixture.gpuAdapters[0], $fixture.gpuAdapters[1], $clone)
+            }
+            'shared-only' { $fixture.acceleratorProfile.sharedMemoryPrimary = $true }
+            'profile-bytes' { $fixture.acceleratorProfile.dedicatedVideoMemoryBytes = 15GB }
+            'legacy' { $fixture.gpuInventorySource = 'nvidia-legacy' }
+            'wrong-backend' { $fixture.acceleratorProfile.backend = 'text-vulkan' }
+            'no-driver' { $fixture.gpuAdapters[1].driverVersion = $null }
+            'wrong-name' { $fixture.acceleratorProfile.adapterName += ' Laptop GPU'; $fixture.gpuAdapters[1].name += ' Laptop GPU' }
+            'wrong-type' { $fixture.acceleratorProfile.adapterName = @('NVIDIA GeForce RTX 5080') }
+            'gaming' { $fixture.gamingShutdownPending = $true }
+            'changing' { if ($counter.hardware -eq 2) { $fixture.gpuAdapters[1].driverVersion = '32.0.15.6095' } }
+        }
+        return ,(To-Wire $fixture)
+    }
+    $pairWasRead = $mode -cin @('matched','changing','after-peer-changed','no-winner')
+    Check (($counter.receipts -eq 1) -eq $pairWasRead) "Unexpected pair call: $mode."
+    Check ($counter.hardware -eq $(if ($pairWasRead) { 2 } else { 1 })) "Unexpected reference observations: $mode."
+    Check ($report.status -ceq $(if ($mode -ceq 'matched') { 'PASS' } else { 'NOT RUN' })) "Unexpected overall scope: $mode."
+    Check ($report.gates.referenceCapacity.status -ceq $(if ($mode -cin @('matched','no-winner')) { 'PASS' } else { 'NOT RUN' })) "Unexpected capacity gate: $mode."
+    Check ($report.gates.physicalBenchmark.status -ceq 'NOT RUN' -and $report.gates.nativeUi.status -ceq 'NOT RUN') 'Capacity observation is not native benchmark or UI proof.'
+    $json = ConvertTo-Json -InputObject $report -Depth 5
+    foreach ($privateField in @('private-fixture-model-path', '32.0.15.6094','NVIDIA GeForce RTX 5080', $testPeer.token, $testPeer.image)) {
+        Check (-not $json.Contains($privateField)) "Unexpected reference observation output: $mode."
+    }
+    if ($mode -ceq 'matched') { Check ($report.observation.referenceDedicatedVideoMemoryBytes -eq 16GB) 'Exact capacity bytes not retained.' }
+    if ($mode -ceq 'no-winner') { Check (-not $report.Contains('observation')) 'Capacity cannot make a NoWinner a measured positive.' }
+}
+
+$capacityGet = New-ReferenceCapacityRequest $testPeer
+try {
+    Check ($capacityGet.Method -eq [Net.Http.HttpMethod]::Get -and
+        $capacityGet.RequestUri.PathAndQuery -ceq '/api/v1/runtime/status' -and
+        ( @($capacityGet.Headers.GetValues('X-PaRuX-Token')) -ceq @($testPeer.token)).Count -eq 1 -and
+        $capacityGet.Headers.CacheControl.NoCache -and $null -eq $capacityGet.Content) 'Only the existing status GET is sent for capacity.'
+} finally { $capacityGet.Dispose() }
 
 Write-Output "$count checks PASS. Windows, Core attachment, providers, GPU and native UI NOT RUN."

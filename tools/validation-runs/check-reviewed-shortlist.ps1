@@ -4,6 +4,9 @@
 # gate, not a change to Core policy. NoWinner without a whole witness is NOT RUN.
 # Optionally use -ExactReviewedPairInputPath with a current private JSON selection from Model Hub.
 # This replaces only the two literal pinned model argument sets, not explicit mode or peer paths.
+# Optionally bracket that read with selected reference RTX 5080 capacity observations from
+# the same already-running Core. Supply the reviewed PCI device ID from the local inventory.
+# This opt-in reports observed capacity, not free memory, model fit or new inference.
 [CmdletBinding()]
 param(
     [switch]$ReviewExistingEvidence,
@@ -28,6 +31,8 @@ param(
     [string]$ExpectedReferenceRevision,
     [string]$ExpectedReferenceSha256,
     [long]$ExpectedReferenceSizeBytes,
+    [switch]$ObserveReference5080Capacity,
+    [string]$ReferenceAdapterPciDeviceId,
     [ValidateRange(1,168)][int]$MaximumMeasurementAgeHours = 24
 )
 $ErrorActionPreference = 'Stop'
@@ -215,9 +220,80 @@ function Test-ExactReviewedPair($reply, $request, $reference, [int]$maximumAgeHo
     } }
 }
 
+# Existing status makes the physical inventory and selected accelerator
+# independent fields. Boot-scoped adapter LUID is intentionally not exported;
+# use one unambiguous owner-reviewed PCI/model row, and compare the observations
+# without emitting identity fields or claiming physical continuity between reads.
+function Get-Reference5080Capacity($status, [int]$expectedPciDeviceId) {
+    if ($expectedPciDeviceId -le 0 -or $expectedPciDeviceId -gt 65535 -or
+        $status -isnot [Collections.IDictionary] -or
+        $status['gpuInventoryAvailable'] -isnot [bool] -or -not $status['gpuInventoryAvailable'] -or
+        $status['gpuInventorySource'] -isnot [string] -or $status['gpuInventorySource'] -cne 'dxgi' -or $null -ne $status['gpuInventoryError'] -or
+        $status['gamingActive'] -isnot [bool] -or $status['gamingActive'] -or
+        $status['gamingShutdownPending'] -isnot [bool] -or $status['gamingShutdownPending']) { return $null }
+    $profile = $status['acceleratorProfile']
+    if ($profile -isnot [Collections.IDictionary] -or
+        $profile['gpuPresent'] -isnot [bool] -or -not $profile['gpuPresent'] -or
+        $profile['acceleratorEligible'] -isnot [bool] -or -not $profile['acceleratorEligible'] -or
+        $profile['sharedMemoryPrimary'] -isnot [bool] -or $profile['sharedMemoryPrimary'] -or
+        $profile['vendor'] -isnot [string] -or $profile['vendor'] -cne 'nvidia' -or
+        $profile['backend'] -isnot [string] -or $profile['backend'] -cne 'text-cuda' -or
+        $profile['inventorySource'] -isnot [string] -or $profile['inventorySource'] -cne 'dxgi' -or
+        $profile['adapterName'] -isnot [string] -or $profile['adapterName'] -cne 'NVIDIA GeForce RTX 5080' -or
+        -not (Test-ShortlistInt $profile['dedicatedVideoMemoryBytes'])) { return $null }
+    $rows = $status['gpuAdapters']
+    if ($rows -isnot [Collections.IList] -or $rows.Count -lt 1 -or $rows.Count -gt 32) { return $null }
+    $selected = $null
+    $seen = [Collections.Generic.HashSet[int]]::new()
+    foreach ($row in $rows) {
+        if ($row -isnot [Collections.IDictionary] -or $row['isSoftware'] -isnot [bool] -or
+            -not (Test-ShortlistInt $row['index']) -or $row['index'] -lt 0 -or $row['index'] -gt 63 -or
+            -not $seen.Add([int]$row['index']) -or -not (Test-ShortlistInt $row['vendorId']) -or
+            -not (Test-ShortlistInt $row['deviceId']) -or $row['name'] -isnot [string]) { return $null }
+        if ($row['vendorId'] -ne 0x10de -or
+            ($row['deviceId'] -ne $expectedPciDeviceId -and $row['name'] -ine $profile['adapterName'])) { continue }
+        $bytes = $row['dedicatedVideoMemoryBytes']
+        $driver = $row['driverVersion']
+        if ($null -ne $selected -or $row['isSoftware'] -or
+            $row['deviceId'] -ne $expectedPciDeviceId -or $row['name'] -cne $profile['adapterName'] -or
+            -not (Test-ShortlistInt $bytes) -or $bytes -lt (31 * 512MB) -or $bytes -gt 16GB -or
+            $bytes -ne $profile['dedicatedVideoMemoryBytes'] -or $driver -isnot [string] -or
+            $driver -cnotmatch '\A[0-9]{1,5}(?:[.][0-9]{1,5}){3}\z') { return $null }
+        $selected = @{ ordinal = $row['index']; bytes = $bytes; driver = $driver }
+    }
+    return $selected
+}
+
+function New-ReferenceCapacityRequest($peer) {
+    $message = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get,
+        [uri]::new($peer.uri, '/api/v1/runtime/status'))
+    try {
+        $message.Headers.Add('X-PaRuX-Token', $peer.token)
+        $message.Headers.CacheControl = [Net.Http.Headers.CacheControlHeaderValue]::new()
+        $message.Headers.CacheControl.NoCache = $true
+        return $message
+    } catch { $message.Dispose(); throw }
+}
+
+function Read-ReferenceCapacityReply($peer) {
+    $handler = [PaRuX.LocalValidation.ReviewedShortlistAttestedPeer]::CreateHandler(
+        $peer.uri.Port, $peer.pid, $peer.start, $peer.image)
+    $client = [Net.Http.HttpClient]::new($handler)
+    $budget = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+    try {
+        $message = New-ReferenceCapacityRequest $peer
+        try {
+            $response = $client.SendAsync($message, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $budget.Token).GetAwaiter().GetResult()
+            try { return ,(Read-ShortlistResponseEnvelope $response $budget.Token (64 * 1024)) }
+            finally { $response.Dispose() }
+        } finally { $message.Dispose() }
+    } finally { $budget.Dispose(); $client.Dispose() }
+}
+
 function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximumAgeHours,
     [scriptblock]$readPeer, [scriptblock]$readReceipt, $profileIssued = $null,
-    [scriptblock]$utcNow = { [DateTimeOffset]::UtcNow }) {
+    [scriptblock]$utcNow = { [DateTimeOffset]::UtcNow },
+    [scriptblock]$readReferenceCapacity = $null, [int]$expectedPciDeviceId = 0) {
     function Test-CurrentExactPairInput {
         if ($null -eq $profileIssued -or (Test-ExactPairInputFresh $profileIssued (& $utcNow))) { return $true }
         $report.gates.reviewedInput = New-ShortlistGate 'NOT RUN' 'reviewed-pair-input-expired'
@@ -227,6 +303,15 @@ function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximu
         if (-not (Test-CurrentExactPairInput)) { return $report }
         $peer = & $readPeer
         if (-not (Test-SameShortlistPeer $peer (& $readPeer)) -or -not (Test-CurrentExactPairInput)) { return $report }
+        $before = $null
+        if ($null -ne $readReferenceCapacity) {
+            $before = Get-Reference5080Capacity (& $readReferenceCapacity $peer) $expectedPciDeviceId
+            if ($null -eq $before) {
+                $report.gates.referenceCapacity = New-ShortlistGate 'NOT RUN' 'reference-dxgi-capacity-not-confirmed'
+                return $report
+            }
+            if (-not (Test-SameShortlistPeer $peer (& $readPeer)) -or -not (Test-CurrentExactPairInput)) { return $report }
+        }
         $receipt = & $readReceipt $peer $request
         if (-not (Test-CurrentExactPairInput)) { return $report }
         if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
@@ -234,6 +319,20 @@ function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximu
             return $report
         }
         if (-not (Test-CurrentExactPairInput)) { return $report }
+        if ($null -ne $readReferenceCapacity) {
+            $after = Get-Reference5080Capacity (& $readReferenceCapacity $peer) $expectedPciDeviceId
+            if (-not (Test-SameShortlistPeer $peer (& $readPeer))) {
+                $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'reviewed-core-changed'
+                return $report
+            }
+            if (-not (Test-CurrentExactPairInput)) { return $report }
+            if ($null -eq $after -or $before.ordinal -ne $after.ordinal -or $before.bytes -ne $after.bytes -or
+                $before.driver -cne $after.driver) {
+                $report.gates.referenceCapacity = New-ShortlistGate 'NOT RUN' 'reference-dxgi-capacity-changed'
+                return $report
+            }
+            $report.gates.referenceCapacity = New-ShortlistGate 'PASS' 'matching-selected-dxgi-dedicated-capacity'
+        }
         $report.gates.coreRead = New-ShortlistGate 'PASS' 'same-local-core-before-and-after-read'
         $checked = if ($receipt.ContainsKey('invalidEnvelope')) {
             @{ status = 'FAIL'; reason = 'invalid-local-response-envelope' }
@@ -244,6 +343,7 @@ function Invoke-ExactPairObservation($report, $request, $reference, [int]$maximu
             $report.gates.incumbentComparison = New-ShortlistGate 'PASS' 'comparable-saved-exact-pair'
             $report.gates.expectedOutcome = New-ShortlistGate 'PASS' 'exact-saved-pair-observed'
             $report.observation = $checked.observation
+            if ($null -ne $before) { $report.observation.referenceDedicatedVideoMemoryBytes = $before.bytes }
         }
     } catch { $report.gates.coreRead = New-ShortlistGate 'NOT RUN' 'local-core-read-could-not-be-confirmed' }
     return $report
@@ -518,6 +618,18 @@ function Invoke-CandidateFileObservation($report, $request, [string]$expectFile,
 }
 
 $report = if ($ReviewExactExistingPair) { New-ExactPairReport } elseif ($CheckExistingCandidateFile) { New-CandidateFileReport } else { New-ShortlistReport }
+[int]$expectedPciDeviceId = 0
+if ($ObserveReference5080Capacity) {
+    $report.gates.referenceCapacity = New-ShortlistGate 'NOT RUN' 'reference-dxgi-capacity-not-confirmed'
+}
+if (($ObserveReference5080Capacity -and (-not $ReviewExactExistingPair -or
+         $ReferenceAdapterPciDeviceId -cnotmatch '\A[0-9a-fA-F]{4}\z' -or
+         -not [int]::TryParse($ReferenceAdapterPciDeviceId, [Globalization.NumberStyles]::AllowHexSpecifier,
+             [Globalization.CultureInfo]::InvariantCulture, [ref]$expectedPciDeviceId) -or $expectedPciDeviceId -eq 0)) -or
+    (-not $ObserveReference5080Capacity -and $PSBoundParameters.ContainsKey('ReferenceAdapterPciDeviceId'))) {
+    $report | ConvertTo-Json -Depth 5
+    exit 2
+}
 try {
     . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
     Assert-PaRuXNativeWindowsAmd64
@@ -606,7 +718,9 @@ if ($ReviewExactExistingPair) {
     } {
         param($peer, $selection)
         Read-ReviewedShortlistReply $peer $selection $false $true
-    } -profileIssued $profileIssued
+    } -profileIssued $profileIssued -readReferenceCapacity $(if ($ObserveReference5080Capacity) {
+        { param($peer) Read-ReferenceCapacityReply $peer }
+    }) -expectedPciDeviceId $expectedPciDeviceId
 } elseif ($CheckExistingCandidateFile) {
     $report = Invoke-CandidateFileObservation $report $request $ExpectFile {
         Read-ReviewedShortlistPeer $BootstrapPath $CoreExecutable

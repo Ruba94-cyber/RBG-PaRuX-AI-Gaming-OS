@@ -1,3 +1,9 @@
+## 2026-12-22 — Add optional host capacity observation to the exact shortlist check
+
+Actual linked inert PowerShell tests passed 492/492 including all 305 exact prior inherited controls. Existing same-Core fixed status reads, independent inventory/CUDA agreement, shared memory rejection, stable observations and redacted results were covered. Native Windows, installed GPU, WinUI, inference, fresh publisher data and actual benchmark were NOT RUN. BIC-16 stays P0 PARTIAL.
+
+Integration parent 3d36120b.
+
 ## 2026-12-22 — Do not qualify ambiguous SSE representation as equivalent benchmark evidence
 
 Actual linked transport observer passed 68/68 versus 60/68 exact prior; all 56 inherited controls remained green. Independent cell-evidence regression 314/314 and fresh Add-Type compilation passed. Live APIs, actual models, GPU, Windows and matched competitor performance were NOT RUN. BIC-03 stays PARTIAL.
