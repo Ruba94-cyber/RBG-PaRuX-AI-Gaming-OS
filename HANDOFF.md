@@ -1,3 +1,9 @@
+## 2026-12-22 — Retire an obsolete D-pad axis only after exact opposing-button calibration
+
+Actual linked raw sample, mapper, JSON store and extracted existing panel callbacks passed 86/86 versus 80/86 exact prior. The old exact synthetic Up case also emitted Down. Other plane, duplicate/skip/mixed/reset and unrelated stick hat were covered; three sources parsed. No physical controller, WinUI, Playnite, TV, native Windows or full suite was run.
+
+Integration parent 0527002a.
+
 ## 2026-12-22 — Batch existing retained portable media projections without changing row eligibility
 
 Actual linked real SQLite projection passed 38/38 versus 36/38 exact prior; 259 synthetic media links used 3 statements instead of 259, preserving exact retained order and IDs. Binary parent filtering, off-scope and malformed rows, and rollback were covered. All 33 included inherited controls passed; one unrelated migration was not included. Native Windows, real backup, elapsed performance and full suite were NOT RUN. BIC-15 stays PARTIAL.

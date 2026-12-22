@@ -447,6 +447,7 @@ internal sealed partial class GamingDevicesPanel : StackPanel
         Children.Add(liveView);
 
         // Guided mapping (XOutput style): press each control when asked; the numbers below fill themselves.
+        var dpadVisit = new RawMappingDpadVisit();
         var wizard = _rawMappingWizard = new ControllerMappingWizard(new[]
         {
             new MappingStep("button A", "il pulsante A", _rawA, true), new MappingStep("button B", "il pulsante B", _rawB, true),
@@ -464,8 +465,8 @@ internal sealed partial class GamingDevicesPanel : StackPanel
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, true, d)) },
             new MappingStep("the right trigger (RT)", "il grilletto destro (RT)", null, false)
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, false, d)) },
-            DpadStep(DpadDirection.Up, "up", "su"), DpadStep(DpadDirection.Down, "down", "giù"),
-            DpadStep(DpadDirection.Left, "left", "sinistra"), DpadStep(DpadDirection.Right, "right", "destra"),
+            DpadStep(dpadVisit, DpadDirection.Up, "up", "su"), DpadStep(dpadVisit, DpadDirection.Down, "down", "giù"),
+            DpadStep(dpadVisit, DpadDirection.Left, "left", "sinistra"), DpadStep(dpadVisit, DpadDirection.Right, "right", "destra"),
         });
         var startWizard = MakeButton(T("Guided mapping: press each control", "Mappatura guidata: premi ogni controllo"), "GameDevices_Wizard_Start_Button", () =>
         {
@@ -475,11 +476,16 @@ internal sealed partial class GamingDevicesPanel : StackPanel
             var preset = info is null ? null : PadMappingPresets.Find(info.VendorId, info.ProductId)
                 ?? RawMappingWizardModel.GenericStart(T("Generic HID layout", "Layout HID generico"), info.VendorId, info.ProductId,
                     info.ButtonCount, info.AxisCount, info.SwitchCount);
+            dpadVisit.Reset();
             if (!wizard.Begin(id, preset, p => ApplyRawMapping(p.Mapping.Clone())))
                 _rawDeviceStatus.Text = T("Choose a controller first (Find controllers).", "Scegli prima un controller (Trova controller).");
             return System.Threading.Tasks.Task.CompletedTask;
         });
-        wizard.Ended += message => _rawDeviceStatus.Text = message;
+        wizard.Ended += message =>
+        {
+            dpadVisit.Reset();
+            _rawDeviceStatus.Text = message;
+        };
         _onRawEditorSelectionChanged = append => OnRawEditorSelectionChanged(wizard, liveView, liveToggle, append);
         _rawDevices.SelectionChanged += (_, _) =>
         {
@@ -1133,7 +1139,7 @@ internal sealed partial class GamingDevicesPanel : StackPanel
         return 0;
     }
 
-    private MappingStep DpadStep(DpadDirection direction, string english, string italian) =>
+    private MappingStep DpadStep(RawMappingDpadVisit visit, DpadDirection direction, string english, string italian) =>
         new(english, italian, null, false)
         {
             Control = WizardControl.Dpad,
@@ -1142,7 +1148,7 @@ internal sealed partial class GamingDevicesPanel : StackPanel
             OnDetected = d =>
             {
                 bool all = false;
-                ApplyDetected(m => all = RawMappingWizardModel.ApplyDpad(m, direction, d));
+                ApplyDetected(m => all = visit.Apply(m, direction, d));
                 return all ? 3 - DpadIndexOf(direction) : 0;
             }
         };

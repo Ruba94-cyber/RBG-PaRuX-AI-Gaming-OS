@@ -99,6 +99,65 @@ namespace PaRuX.Services
         }
     }
 
+    /// <summary>Button evidence from one guided visit. Manual and preset bindings are not observations.</summary>
+    internal sealed class RawMappingDpadVisit
+    {
+        private sealed record ButtonEvidence(int Index, int? Axis, bool Invert);
+        private readonly ButtonEvidence?[] _buttons = new ButtonEvidence?[4];
+
+        internal void Reset() => Array.Clear(_buttons);
+
+        internal bool Apply(PadMapping mapping, DpadDirection requested, DetectedControl hit)
+        {
+            if (!Enum.IsDefined(requested)) return false;
+            DpadDirection opposite = requested switch
+            {
+                DpadDirection.Up => DpadDirection.Down,
+                DpadDirection.Down => DpadDirection.Up,
+                DpadDirection.Left => DpadDirection.Right,
+                _ => DpadDirection.Left
+            };
+            bool keepOtherHat = mapping.HatIsDpad && mapping.HatTarget is (PadHatTarget.LeftStick or PadHatTarget.RightStick)
+                && hit.Kind is (DetectedKind.Button or DetectedKind.Axis);
+            bool fullHat = RawMappingWizardModel.ApplyDpad(mapping, requested, hit);
+            if (keepOtherHat) mapping.HatIsDpad = true;
+            if (fullHat) Reset();
+            else if (hit.Kind == DetectedKind.Axis)
+            {
+                _buttons[(int)requested] = null;
+                _buttons[(int)opposite] = null;
+            }
+            else if (hit.Kind == DetectedKind.Button)
+            {
+                bool vertical = requested is DpadDirection.Up or DpadDirection.Down;
+                int? axis = vertical ? mapping.DpadYAxis : mapping.DpadXAxis;
+                bool invert = vertical ? mapping.InvertDpadY : mapping.InvertDpadX;
+                _buttons[(int)requested] = new(hit.Index, axis, invert);
+                if (axis is not null && _buttons[(int)opposite] is { } first
+                    && first.Index != hit.Index && first.Axis == axis && first.Invert == invert
+                    && mapping.Buttons.TryGetValue(first.Index, out ushort oppositeBit)
+                    && oppositeBit == RawMappingWizardModel.DpadBit(opposite)
+                    && mapping.Buttons.TryGetValue(hit.Index, out ushort requestedBit)
+                    && requestedBit == RawMappingWizardModel.DpadBit(requested))
+                {
+                    // Both directions on this plane were relearned as buttons.
+                    // Do not OR an obsolete digital axis with those buttons.
+                    if (vertical)
+                    {
+                        mapping.DpadYAxis = null;
+                        mapping.InvertDpadY = false;
+                    }
+                    else
+                    {
+                        mapping.DpadXAxis = null;
+                        mapping.InvertDpadX = false;
+                    }
+                }
+            }
+            return fullHat;
+        }
+    }
+
     /// <summary>
     /// Pure logic behind the guided mapping wizard, so that any layout (hat or digital-axis D-pad, triggers as axes or buttons,
     /// any VID/PID) can be detected and written into a <see cref="PadMapping"/> without a window or a device. The wizard only
