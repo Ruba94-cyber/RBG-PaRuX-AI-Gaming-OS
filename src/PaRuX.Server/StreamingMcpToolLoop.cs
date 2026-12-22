@@ -566,9 +566,9 @@ internal sealed class StreamingMcpToolLoop
                     ? choices[0] as JsonObject : null;
                 JsonObject? delta = choice?["delta"] as JsonObject;
                 string? finishReason = StringOf(choice?["finish_reason"]);
-                // Only an accounting observation. Opaque legacy payloads
-                // still take the unchanged rendering/processing path below.
-                if (finishReason == "function_call" || ContainsOpaqueCompletionOutput(delta))
+                // A filtered terminal can account for withheld output, even
+                // after a visible prefix. Preserve rendering and prompt usage.
+                if (finishReason is "function_call" or "content_filter" || ContainsOpaqueCompletionOutput(delta))
                     turn.WithholdOpaqueCompletion();
                 bool hasFinish = finishReason is not null;
                 bool hasToolDelta = false;

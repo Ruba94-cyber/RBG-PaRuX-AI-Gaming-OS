@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not present filtered MCP output as a precise completion count
+
+411/411 source-linked focused and regression controls passed versus 409/411 on exact prior behavior. The two previous failures were a filtered single response and a filtered final round after one successfully interpreted synthetic tool call. Normal stop/length and native tool receipts retain exact independently observed usage. No live provider, billing, Windows or UI evidence.
+
+Integration parent 77549241.
+
 ## 2026-12-22 — Bind story continuation to the exact preceding clip
 
 Compiled managed Core and replayed 216/216 exact source-linked media, recovery and framing controls. The real restarted job store and local fake Comfy endpoint refused a same-size replacement and an old unverified receipt before any decode, upload or second POST; a matching saved clip and a newly finished exact clip produced one continuation each. Two supplementary Linux FFmpeg checks decoded the expected red and blue final frames from verified private copies. Added the explicit global namespace for an existing recovery-test channel declaration; not a skipped assertion. No native Windows handles, live Comfy/GPU, generation, media identity or resident runtime evidence.

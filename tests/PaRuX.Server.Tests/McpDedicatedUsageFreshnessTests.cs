@@ -805,23 +805,46 @@ public sealed class McpDedicatedUsageFreshnessTests
         Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
     }
 
-    [Fact]
-    public async Task Legacy_function_finish_without_modern_calls_keeps_reply_but_not_completion_totals()
+    [Theory]
+    [InlineData("function_call", true)]
+    [InlineData("content_filter", true)]
+    [InlineData("stop", false)]
+    [InlineData("length", false)]
+    public async Task Terminal_accounting_reports_only_represented_output(string reason, bool withheld)
     {
-        const string legacy = """{"choices":[{"index":0,"delta":{},"finish_reason":"function_call"}]}""";
-        var result = await RunAsync([Sse(First, legacy, Usage)]);
+        const string prefix = """
+            {"id":"round-one","model":"fixture","choices":[{"index":0,"delta":{"content":"first"}}]}
+            """;
+        const string usage = """
+            {"id":"round-one","model":"fixture","choices":[],"usage":{"prompt_tokens":8,
+             "completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}
+            """;
+        var finish = new JsonObject
+        {
+            ["id"] = "round-one",
+            ["model"] = "fixture",
+            ["choices"] = new JsonArray(new JsonObject
+            {
+                ["index"] = 0, ["delta"] = new JsonObject(), ["finish_reason"] = reason
+            })
+        };
+        var result = await RunAsync([Sse(prefix, finish.ToJsonString(), JsonNode.Parse(usage)!.ToJsonString())]);
         Assert.Empty(result.Calls);
         Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
-        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null)["usage"]!;
-        Assert.Equal(8, summary["prompt_tokens"]!.GetValue<int>());
-        Assert.Null(summary["completion_tokens"]);
-        Assert.Null(summary["total_tokens"]);
+        Assert.Contains(result.Frames, frame => frame["choices"] is JsonArray { Count: > 0 } choices
+            && choices[0]?["finish_reason"]?.GetValue<string>() == reason);
+        var summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)3, summary["usage"]!["completion_tokens"]?.GetValue<int>());
+        Assert.Equal(withheld ? null : (int?)11, summary["usage"]!["total_tokens"]?.GetValue<int>());
+        Assert.Equal(2, summary["timings"]!["cache_n"]!.GetValue<int>());
     }
 
     [Theory]
     [InlineData("none", false)]
     [InlineData("first-after-early-usage", true)]
     [InlineData("last-with-fresh-usage", true)]
+    [InlineData("last-filtered-with-fresh-usage", true)]
     public async Task Exact_multi_round_report_keeps_modern_tool_behavior_and_only_sums_represented_output(string stage, bool withheld)
     {
         static string Bind(string frame, string id)
@@ -846,9 +869,13 @@ public sealed class McpDedicatedUsageFreshnessTests
         string firstWire = stage == "first-after-early-usage"
             ? Sse(Bind(First, "round-one"), firstUsage, Bind(opaque, "round-one"), first, firstUsage)
             : Sse(first, firstUsage);
-        string lastWire = stage == "last-with-fresh-usage"
-            ? Sse(answer, Bind(opaque, "round-two"), stop, lastUsage)
-            : Sse(answer, stop, lastUsage);
+        string lastWire = stage switch
+        {
+            "last-with-fresh-usage" => Sse(answer, Bind(opaque, "round-two"), stop, lastUsage),
+            "last-filtered-with-fresh-usage" => Sse(answer,
+                Bind(Stop.Replace("stop", "content_filter", StringComparison.Ordinal), "round-two"), lastUsage),
+            _ => Sse(answer, stop, lastUsage)
+        };
 
         var result = await RunAsync([firstWire, lastWire], allowFixtureTool: true);
         Assert.Equal(("local_fixture", "{\"page\":1}"), Assert.Single(result.Calls));
