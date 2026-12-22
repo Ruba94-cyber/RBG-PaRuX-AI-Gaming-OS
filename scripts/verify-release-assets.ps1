@@ -171,6 +171,73 @@ function Read-WindowsReleaseAssetBytes([string]$Path, [string]$Extension, [long]
     } finally { $held.Dispose() }
 }
 
+# Bound one materialized CycloneDX snapshot. Its JSON and the manifest
+# measurement describe the same bytes rather than separate opens of a path.
+function Read-WindowsReleaseSbom([string]$Path) {
+    $maximumBytes = 16MB
+    $file = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension '.json'
+    $beforeLength = $file.Length
+    $beforeWrite = $file.LastWriteTimeUtc
+    $beforeCreation = $file.CreationTimeUtc
+    $held = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $size = $held.Length
+        if ($size -le 0 -or $size -gt $maximumBytes -or $size -ne $beforeLength) {
+            throw 'Windows release SBOM must be a nonempty local JSON file of at most 16 MiB.'
+        }
+        $bytes = [byte[]]::new([int]$size)
+        $position = 0
+        while ($position -lt $bytes.Length) {
+            $count = $held.Read($bytes, $position, $bytes.Length - $position)
+            if ($count -le 0) { throw 'Windows release SBOM was incomplete.' }
+            $position += $count
+        }
+        $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) { 3 } else { 0 }
+        $document = $null
+        try {
+            $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes, $offset, $bytes.Length - $offset)
+            $document = [Text.Json.JsonDocument]::Parse($text)
+            if ($document.RootElement.ValueKind -ne [Text.Json.JsonValueKind]::Object) {
+                throw 'Expected a CycloneDX object.'
+            }
+            $fields = [Collections.Generic.Dictionary[string,Text.Json.JsonElement]]::new([StringComparer]::Ordinal)
+            foreach ($property in $document.RootElement.EnumerateObject()) {
+                if ($property.Name -in @('bomFormat', 'specVersion')) {
+                    if ($property.Name -cnotin @('bomFormat', 'specVersion') -or !$fields.TryAdd($property.Name, $property.Value)) {
+                        throw 'Ambiguous CycloneDX identity.'
+                    }
+                }
+            }
+            if (!$fields.ContainsKey('bomFormat') -or !$fields.ContainsKey('specVersion') -or
+                $fields['bomFormat'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+                $fields['specVersion'].ValueKind -ne [Text.Json.JsonValueKind]::String -or
+                $fields['bomFormat'].GetString() -cne 'CycloneDX' -or
+                [string]::IsNullOrWhiteSpace($fields['specVersion'].GetString())) {
+                throw 'Expected a CycloneDX object.'
+            }
+        } catch { throw 'Windows release SBOM is not an unambiguous CycloneDX JSON object.' }
+        finally { if ($null -ne $document) { $document.Dispose() } }
+
+        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+        $observed = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension '.json'
+        if ($held.Position -ne $size -or $held.Length -ne $size -or $observed.Length -ne $size -or
+            $observed.LastWriteTimeUtc -ne $beforeWrite -or $observed.CreationTimeUtc -ne $beforeCreation) {
+            throw 'Windows release SBOM changed during the byte observation.'
+        }
+        return [pscustomobject]@{
+            SizeBytes = $size; Sha256 = $digest; LastWriteTimeUtc = $beforeWrite; CreationTimeUtc = $beforeCreation
+        }
+    } finally { $held.Dispose() }
+}
+
+function Assert-WindowsReleaseSbomUnchanged([string]$Path, $Expected) {
+    $actual = Read-WindowsReleaseAssetBytes $Path '.json' 16MB
+    if ($actual.SizeBytes -ne $Expected.SizeBytes -or $actual.Sha256 -cne $Expected.Sha256 -or
+        $actual.LastWriteTimeUtc -ne $Expected.LastWriteTimeUtc -or $actual.CreationTimeUtc -ne $Expected.CreationTimeUtc) {
+        throw 'Windows release SBOM changed after its exact JSON was verified. No manifest was written or confirmed.'
+    }
+}
+
 function Assert-WindowsReleaseAssetObservation([string]$Path, [string]$Extension, $Expected) {
     $current = Get-PaRuXResidentCandidateFile -ArtifactPath $Path -Extension $Extension
     if ($current.Length -ne $Expected.SizeBytes -or $current.LastWriteTimeUtc -ne $Expected.LastWriteTimeUtc -or
@@ -634,15 +701,15 @@ if (-not [string]::IsNullOrWhiteSpace($PublishDirectory)) {
 
 # ---- SBOM -----------------------------------------------------------------------------------------
 $sbomAsset = $null
+$sbomObservation = $null
 if ([string]::IsNullOrWhiteSpace($SbomPath) -and -not $installerDirectoryOverridden) {
     $defaultSbom = Join-Path $root "artifacts\sbom\SBOM.windows.cyclonedx.json"
     if (Test-Path -LiteralPath $defaultSbom -PathType Leaf) { $SbomPath = $defaultSbom }
 }
 if (-not [string]::IsNullOrWhiteSpace($SbomPath)) {
-    if (-not (Test-Path -LiteralPath $SbomPath -PathType Leaf)) { throw "SBOM not found: $SbomPath" }
-    $sbom = Get-Content -LiteralPath $SbomPath -Raw | ConvertFrom-Json
-    if ([string]$sbom.bomFormat -ne "CycloneDX" -or [string]::IsNullOrWhiteSpace([string]$sbom.specVersion)) { throw "SbomPath is not a CycloneDX SBOM." }
-    $sbomAsset = [ordered]@{ fileName = [IO.Path]::GetFileName($SbomPath); sizeBytes = (Get-Item -LiteralPath $SbomPath).Length; sha256 = (Get-CanonicalHash $SbomPath) }
+    $SbomPath = [IO.Path]::GetFullPath($SbomPath)
+    $sbomObservation = Read-WindowsReleaseSbom $SbomPath
+    $sbomAsset = [ordered]@{ fileName = [IO.Path]::GetFileName($SbomPath); sizeBytes = $sbomObservation.SizeBytes; sha256 = $sbomObservation.Sha256 }
     $manifestAssets += $sbomAsset
     Write-Host "[release verify] SBOM bound: $($sbomAsset.fileName) $($sbomAsset.sha256)"
 }
@@ -891,6 +958,11 @@ Assert-UniqueReleaseAssetNames $manifestAssets
 # requested. This is a second observation, not an atomic path/loader binding.
 Assert-WindowsSignedReleaseByteJoin $signedWindowsReceipt (Read-WindowsReleaseAssetBytes $msi '.msi') `
     (Read-WindowsReleaseAssetBytes $envelope '.json' $maximumSignedWindowsEnvelopeBytes)
+
+# Check the optional artifact again before success even without ManifestOutput.
+if ($null -ne $sbomObservation) {
+    Assert-WindowsReleaseSbomUnchanged $SbomPath $sbomObservation
+}
 
 if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
     $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_].sha256)" }) -join "`n"

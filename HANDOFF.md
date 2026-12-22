@@ -1,3 +1,9 @@
+## 2026-12-22 — Bind optional SBOM validation and manifest evidence to the same bytes
+
+Actual linked PowerShell optional SBOM/final guard passed 9/9 versus 3/9 exact prior on synthetic files; 13 inherited existing-manifest checks and 21 inert signed byte-join checks passed. Optional absent, unchanged and BOM cases stayed green, while definite removal or replacement failed. Native Windows, MSI launch, signing and full suite were NOT RUN. BIC-07 stays PARTIAL.
+
+Integration parent 62eb3974.
+
 ## 2026-12-22 — Require a positively retained row before automatic local history recovery
 
 Actual linked HistoryBackupSafety and Microsoft.Data.Sqlite passed 3/3 focused cases versus 1/3 exact prior, plus 29/29 inherited controls on both. Ordinary false and old missing-marker copies remain recoverable, ambiguous or private-only snapshots neither rank nor stage, and original files remain unchanged. Mixed backups are not sanitized by this slice. Native Windows, paired Android/PC, live history and full suite were NOT RUN.
