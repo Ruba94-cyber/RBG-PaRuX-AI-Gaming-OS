@@ -115,7 +115,8 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (details.overview.canChangeSchedule && schedule.running &&
                             schedule.activeRunId != null && !schedule.stopRequested)
-                            TextButton(onClick = { controller.stopActiveRun(details, reviewNonce) }, enabled = !state.busy) {
+                            TextButton(onClick = { controller.stopActiveRun(details, reviewNonce) },
+                                enabled = !state.busy || state.stopCanPreemptRead) {
                                 Text(stringResource(R.string.research_schedule_stop))
                             }
                         if (schedule.canCheckRun())

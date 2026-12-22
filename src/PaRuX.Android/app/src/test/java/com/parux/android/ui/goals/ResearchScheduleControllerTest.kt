@@ -78,6 +78,124 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun exactStopRetiresAStatusReadEvenIfItIgnoresCancellation() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        val runId = "00000000-0000-0000-0000-000000000001"
+        val ordinary = details("revision-a", true)
+        val active = ordinary.copy(overview = ordinary.overview.copy(schedule =
+            ordinary.overview.schedule.copy(running = true, activeRunId = runId)))
+        var oldRead: Continuation<MobileResearchDetailsDto>? = null
+        var pendingStop: Continuation<Response<StopMobileResearchRunReceiptDto>>? = null
+        try {
+            var gets = 0
+            var stops = 0
+            var updates = 0
+            val pc = client("pc-a", active, read = { args ->
+                assertEquals("revision-a", args.first())
+                if (++gets == 1) active else {
+                    @Suppress("UNCHECKED_CAST")
+                    oldRead = args.last() as Continuation<MobileResearchDetailsDto>
+                    COROUTINE_SUSPENDED
+                }
+            }, stop = { args ->
+                assertEquals("revision-a", args.first())
+                assertEquals(StopMobileResearchRunDto(runId), args[1])
+                stops++
+                @Suppress("UNCHECKED_CAST")
+                pendingStop = args.last() as Continuation<Response<StopMobileResearchRunReceiptDto>>
+                COROUTINE_SUSPENDED
+            }) { updates++; error("Do not unlock a schedule mutation") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.openFixture("revision-a")
+            await { state.state.value.details === active }
+            val nonce = state.state.value.reviewNonce
+            state.checkRun(active, nonce)
+            await { oldRead != null }
+            state.stopActiveRun(active.copy(), nonce)
+            state.stopActiveRun(active, Any())
+            state.setEnabled(active, nonce, false)
+            yield()
+            assertEquals(0, stops)
+            assertEquals(0, updates)
+
+            state.stopActiveRun(active, nonce)
+            state.stopActiveRun(active, nonce)
+            yield()
+            assertEquals(1, stops)
+            assertTrue(state.state.value.busy)
+            oldRead!!.resume(ordinary) // Cancellation-ignoring dispatcher delivers stale ended status.
+            oldRead = null
+            yield()
+            assertTrue(state.state.value.busy)
+            assertTrue(state.state.value.details === active)
+            assertTrue(state.state.value.reviewNonce === nonce)
+
+            pendingStop!!.resume(Response.success(202, StopMobileResearchRunReceiptDto(runId, "requested")))
+            pendingStop = null
+            await { state.state.value.details?.overview?.schedule?.stopRequested == true && !state.state.value.busy }
+            val pending = state.state.value.details!!
+            state.checkRun(pending, state.state.value.reviewNonce)
+            await { oldRead != null }
+            state.stopActiveRun(pending, state.state.value.reviewNonce)
+            assertEquals(1, stops)
+            assertEquals(0, updates)
+            oldRead!!.resume(pending)
+            oldRead = null
+            await { !state.state.value.busy }
+        } finally {
+            oldRead?.resume(ordinary)
+            pendingStop?.resume(Response.success(202, StopMobileResearchRunReceiptDto(runId, "requested")))
+            scope.cancel()
+        }
+    }
+
+    @Test fun retiringThePairWithAnInFlightCheckStillRefusesStop() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        val runId = "00000000-0000-0000-0000-000000000002"
+        val ordinary = details("revision-a", true)
+        val active = ordinary.copy(overview = ordinary.overview.copy(schedule =
+            ordinary.overview.schedule.copy(running = true, activeRunId = runId)))
+        var oldRead: Continuation<MobileResearchDetailsDto>? = null
+        try {
+            var gets = 0
+            var stops = 0
+            val pc = client("same-address", active, read = { args ->
+                if (++gets == 1) active else {
+                    @Suppress("UNCHECKED_CAST")
+                    oldRead = args.last() as Continuation<MobileResearchDetailsDto>
+                    COROUTINE_SUSPENDED
+                }
+            }, stop = { stops++; StopMobileResearchRunReceiptDto(runId, "requested") }) { error("Unexpected update") }
+            val replacement = client("same-address", details("revision-b")) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            var persisted: PaRuXHttpClient.AuthenticatedClient? = pc
+            val state = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { it === persisted }
+            await { state.state.value.loaded }
+            state.openFixture("revision-a")
+            await { state.state.value.details === active }
+            val nonce = state.state.value.reviewNonce
+            state.checkRun(active, nonce)
+            await { oldRead != null }
+            persisted = replacement
+            state.stopActiveRun(active, nonce)
+            yield()
+            assertEquals(0, stops)
+            assertNull(state.state.value.details)
+            clients.value = replacement
+            await { state.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
+            oldRead!!.resume(active)
+            oldRead = null
+            yield()
+            assertNull(state.state.value.details)
+            assertEquals(0, stops)
+        } finally {
+            oldRead?.resume(ordinary)
+            scope.cancel()
+        }
+    }
+
     @Test fun persistedPairingChangeBeforeFlowPublicationPreventsExactStop() = runBlocking {
         val scope = SupervisorJob(coroutineContext[Job])
         try {

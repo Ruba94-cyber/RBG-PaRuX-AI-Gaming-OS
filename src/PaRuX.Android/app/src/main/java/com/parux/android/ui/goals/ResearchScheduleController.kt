@@ -28,6 +28,7 @@ internal data class ResearchScheduleUiState(
     val paired: Boolean = false,
     val loaded: Boolean = false,
     val busy: Boolean = false,
+    val stopCanPreemptRead: Boolean = false,
     val entries: List<MobileResearchScheduleDto> = emptyList(),
     val details: MobileResearchDetailsDto? = null,
     val message: String? = null,
@@ -48,6 +49,7 @@ internal class ResearchScheduleController(
     private var current: PaRuXHttpClient.AuthenticatedClient? = null
     private var session: ResearchScheduleSession? = null
     private var active: Job? = null
+    private var activeOperation: Operation? = null
     private var stopObservation: Job? = null
 
     private data class ReviewedSelection(
@@ -56,12 +58,28 @@ internal class ResearchScheduleController(
         val ownsSnapshot: (ResearchScheduleUiState) -> Boolean
     )
 
+    private class ExactRunReview(
+        val owner: ResearchScheduleSession,
+        val client: PaRuXHttpClient.AuthenticatedClient,
+        val detail: MobileResearchDetailsDto,
+        val nonce: Any,
+        val revision: String,
+        val runId: String
+    ) {
+        fun matches(other: ExactRunReview): Boolean =
+            owner === other.owner && client === other.client && detail === other.detail &&
+                nonce === other.nonce && revision == other.revision && runId == other.runId
+    }
+
+    private class Operation(val canStopRead: ExactRunReview?)
+
     init {
         scope.launch {
             clients.collect { client ->
                 if (current !== client) {
                     stopObservation?.cancel()
                     stopObservation = null
+                    activeOperation = null
                     active?.cancel()
                     active = null
                     current = client
@@ -109,7 +127,9 @@ internal class ResearchScheduleController(
         val revision = reviewed.overview.schedule.approval.revision
         val selected = ReviewedSelection(owner, client) { state -> state.details === reviewed && state.reviewNonce === reviewNonce }
         val pendingStop = reviewed.overview.schedule.takeIf { activeRun && it.stopRequested }?.activeRunId
-        start(mutation = false, detailsCall = true, reviewedSelection = selected) { client ->
+        val stoppableRead = if (activeRun && pendingStop == null && owner.canStop(clients.value, reviewed, visible.details))
+            exactRunReview(selected, reviewed, reviewNonce) else null
+        start(mutation = false, detailsCall = true, reviewedSelection = selected, stoppableRead = stoppableRead) { client ->
             if (pendingStop == null) {
                 val detail = client.api.getResearchSchedule(revision)
                 check(detail.overview.schedule.approval.revision == revision)
@@ -136,6 +156,19 @@ internal class ResearchScheduleController(
         }
     }
 
+    private fun exactRunReview(
+        selected: ReviewedSelection, reviewed: MobileResearchDetailsDto, reviewNonce: Any
+    ): ExactRunReview? {
+        val schedule = reviewed.overview.schedule
+        val runId = schedule.activeRunId ?: return null
+        if (runId.length != 36) return null
+        // This extra preemption capability needs the exact canonical run ID;
+        // it does not change ordinary Stop or its existing Core validation.
+        val canonical = try { UUID.fromString(runId) } catch (_: IllegalArgumentException) { return null }
+        if (canonical.toString() != runId || canonical == UUID(0, 0)) return null
+        return ExactRunReview(selected.owner, selected.client, reviewed, reviewNonce, schedule.approval.revision, runId)
+    }
+
     fun setEnabled(reviewed: MobileResearchDetailsDto, reviewNonce: Any, enabled: Boolean) {
         val selected = reviewedDetails(reviewed, reviewNonce) ?: return
         if (!selected.owner.canApply(clients.value, reviewed, _state.value.details, enabled)) return
@@ -159,7 +192,7 @@ internal class ResearchScheduleController(
         val revision = schedule.approval.revision
         start(mutation = true, detailsCall = true, afterSuccess = { client ->
             observeExactStop(client, revision, runId)
-        }, reviewedSelection = selected) { client ->
+        }, reviewedSelection = selected, stoppingReview = exactRunReview(selected, reviewed, reviewNonce)) { client ->
             val response = withTimeoutOrNull(12_000) {
                 client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
             } ?: error("No Stop acknowledgement")
@@ -270,6 +303,8 @@ internal class ResearchScheduleController(
         proposalCall: Boolean = false,
         afterSuccess: ((PaRuXHttpClient.AuthenticatedClient) -> Unit)? = null,
         reviewedSelection: ReviewedSelection? = null,
+        stoppableRead: ExactRunReview? = null,
+        stoppingReview: ExactRunReview? = null,
         block: suspend (PaRuXHttpClient.AuthenticatedClient) -> ResearchScheduleUiState
     ) {
         val client = reviewedSelection?.client ?: current ?: return
@@ -293,21 +328,32 @@ internal class ResearchScheduleController(
             retireOldState()
             return
         }
-        if (!ownsReviewedSelection() || _state.value.busy) return
+        if (!ownsReviewedSelection()) return
+        val preempted = if (_state.value.busy) {
+            if (stoppingReview == null || activeOperation?.canStopRead?.matches(stoppingReview) != true) return
+            active ?: return
+        } else null
+        val operation = Operation(stoppableRead)
+        // Retire the read before cancellation: even its late catch path must
+        // never clear the next Stop's busy state or the reviewed run.
+        activeOperation = operation
+        preempted?.cancel()
         stopObservation?.cancel()
         stopObservation = null
         val admitted = _state.value.copy(
-            busy = true, message = null,
+            busy = true, stopCanPreemptRead = stoppableRead != null, message = null,
             pendingProposal = if (proposalCall) null else _state.value.pendingProposal,
             proposalMessage = if (proposalCall) null else _state.value.proposalMessage
         )
         _state.value = admitted
         fun finishRetiredReview() {
-            if (_state.value === admitted) _state.value = admitted.copy(busy = false)
+            if (activeOperation === operation && _state.value === admitted)
+                _state.value = admitted.copy(busy = false, stopCanPreemptRead = false)
         }
         active = scope.launch {
             try {
                 // The credential can be replaced before its flow publishes a different client.
+                if (activeOperation !== operation) return@launch
                 if (!stillCurrent()) {
                     retireOldState()
                     return@launch
@@ -318,20 +364,23 @@ internal class ResearchScheduleController(
                 }
                 val result = block(client)
                 currentCoroutineContext().ensureActive()
+                if (activeOperation !== operation) return@launch
                 if (stillCurrent()) {
                     if (!ownsReviewedSelection()) finishRetiredReview()
                     else {
-                        _state.value = result.copy(busy = false)
+                        _state.value = result.copy(busy = false, stopCanPreemptRead = false)
                         afterSuccess?.invoke(client)
                     }
                 } else retireOldState()
             } catch (e: CancellationException) {
+                if (activeOperation !== operation) throw e
                 if (stillCurrent()) {
                     if (!ownsReviewedSelection()) finishRetiredReview()
-                    else _state.value = _state.value.copy(busy = false, details = null)
+                    else _state.value = _state.value.copy(busy = false, stopCanPreemptRead = false, details = null)
                 } else retireOldState()
                 throw e
             } catch (e: Exception) {
+                if (activeOperation !== operation) return@launch
                 if (!stillCurrent()) {
                     retireOldState()
                     return@launch
@@ -350,7 +399,7 @@ internal class ResearchScheduleController(
                             else -> R.string.research_proposal_unknown
                         }
                     }
-                    _state.value = _state.value.copy(busy = false, proposalMessage = getString(id))
+                    _state.value = _state.value.copy(busy = false, stopCanPreemptRead = false, proposalMessage = getString(id))
                     return@launch
                 }
                 val id = when {
@@ -361,8 +410,10 @@ internal class ResearchScheduleController(
                 }
                 // Do not keep showing evidence whose access may have been withdrawn, or retry a mutation.
                 _state.value = _state.value.copy(
-                    loaded = false, busy = false, entries = emptyList(), details = null, message = getString(id)
+                    loaded = false, busy = false, stopCanPreemptRead = false, entries = emptyList(), details = null, message = getString(id)
                 )
+            } finally {
+                if (activeOperation === operation) activeOperation = null
             }
         }
     }

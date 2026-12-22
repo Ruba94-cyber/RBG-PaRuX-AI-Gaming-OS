@@ -1,3 +1,9 @@
+## 2026-12-22 — Give paired Android Stop priority over one exact status read
+
+47/47 focused Kotlin/JUnit and linked Compose checks passed versus 46/47 on exact prior. A cancellation-ignoring old read cannot clear the new busy state or repaint the exact reviewed run, and a changed persisted pairing cannot send Stop or receive stale UI state. Existing response contract and pending-Stop handling are unchanged. No live network, phone, Windows, or actual run was used.
+
+Integration parent 0b492aaa.
+
 ## 2026-12-22 — Refuse contradictory text-only benchmark prompt audio evidence
 
 335/335 exact source-linked clock and paired evaluator controls passed versus 320/335 on exact prior. Additional 68/68 in-memory transport checks passed after the final guard, and the unchanged saved counterbalance/schedule replays passed 31 and 162 cases. The negative matched pair has identical scalar counts and visible output but cannot award a winner when prompt audio contradicts the request. No provider, network listener, real inference, Windows, hardware or measured competitive claim.
