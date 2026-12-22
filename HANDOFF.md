@@ -1,3 +1,9 @@
+## 2026-12-22 — Refuse contradicted selected Vulkan fit in Guided setup
+
+295/295 source-linked estimator and actual setup coordinator controls passed versus 285/295 exact prior. AMD and Intel fixtures cover a stable adapter, genuine missing inventory, measured zero, removal/replacement, capacity disagreement and competing name; contradictory final checks admit no operation, assignment or setup. Native DXGI/RTX/AMD/Intel, physical VRAM, WinUI and runtime installation were not executed.
+
+Integration parent eae265a8.
+
 ## 2026-12-22 — Index typed saved Word table controls in order
 
 29/29 source-linked controls passed: seven direct real Open XML/SQLite cases versus 4/7 on exact prior, five inherited Word visibility and 17 PDF recipe checks. Covered physical control order, guarded row budgets, suppressed placeholders/admin metadata, explicit unchanged-document refresh, and preserved old searchable rows when re-observation failed. No live Office, external binding resolution, WinUI, Windows handle acceptance or user corpus was exercised.

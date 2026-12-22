@@ -139,6 +139,12 @@ namespace PaRuX.Services
             if (available == 0)
                 return ModelFitVerdict.Big;
 
+            // Unlike absent telemetry, a complete inventory that contradicts
+            // this selected Vulkan adapter cannot supply a nominal fallback.
+            // Guided setup must not infer a different accelerator or CPU plan.
+            if (ResourceHardwareSnapshotMapper.HasConflictingSelectedWindowsVulkanCapacity(hardware))
+                return ModelFitVerdict.Unknown;
+
             ModelHardwareFitEstimate fit = EstimateWithObservedDedicatedBudget(modelFileBytes, hardware, nowUtc, out _)
                 ?? Estimate(modelFileBytes, hardware);
             if (fit.RequiresExplicitMultiGpuSplit)

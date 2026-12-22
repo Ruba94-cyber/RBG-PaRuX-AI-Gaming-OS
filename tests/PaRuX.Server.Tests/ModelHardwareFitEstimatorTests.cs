@@ -191,7 +191,10 @@ public sealed class ModelHardwareFitEstimatorTests
 
         Assert.Null(ModelHardwareFitEstimator.EstimateWithObservedDedicatedBudget(4 * GiB, hardware, now, out var observation));
         Assert.Null(observation);
-        Assert.Equal(ModelFitVerdict.Fits, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware, now));
+        // A duplicate DXGI ordinal makes this an incomplete observation, not
+        // a complete proof that the selected adapter was replaced.
+        var expected = scenario == "duplicate-index" ? ModelFitVerdict.Fits : ModelFitVerdict.Unknown;
+        Assert.Equal(expected, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware, now));
     }
 
     [Theory]

@@ -1489,6 +1489,61 @@ namespace PaRuX.Server.Tests
             Assert.Contains("Nessun download è partito", OnboardingAutoSetupPresenter.Present(outcome, italian: true).Detail);
         }
 
+        [Theory]
+        [InlineData("amd", 0x1002u, "stable", true)]
+        [InlineData("intel", 0x8086u, "stable", true)]
+        [InlineData("amd", 0x1002u, "missing-inventory", true)]
+        [InlineData("amd", 0x1002u, "removed", false)]
+        [InlineData("intel", 0x8086u, "replaced", false)]
+        [InlineData("intel", 0x8086u, "capacity-changed", false)]
+        [InlineData("amd", 0x1002u, "competing-name", false)]
+        [InlineData("intel", 0x8086u, "measured-zero", false)]
+        public async Task Guided_setup_cannot_use_retired_selected_vulkan_capacity_after_review(
+            string vendor, uint vendorId, string observation, bool admitted)
+        {
+            GpuAdapterStatus Adapter(string name = "Fixture accelerator", int index = 0, int gibibytes = 16) =>
+                new() { Name = name, Index = index, VendorId = vendorId, DedicatedVideoMemoryBytes = gibibytes * Gb };
+            var hardware = new RuntimeManagerHardwareStatus
+            {
+                RamTotalBytes = 32 * Gb, RamAvailableBytes = Gb, GpuInventoryAvailable = true,
+                GpuInventorySource = "dxgi", GpuAdapters = [Adapter()],
+                AcceleratorProfile = new RuntimeAcceleratorProfile
+                {
+                    Backend = "text-vulkan", Vendor = vendor, InventorySource = "dxgi", GpuPresent = true,
+                    AcceleratorEligible = true, DedicatedVideoMemoryBytes = 16 * Gb,
+                    UsableSystemRamBytes = 24 * Gb, AdapterName = "Fixture accelerator",
+                    DedicatedHeadroom = new(8 * Gb, DiscoveryNow.UtcDateTime)
+                }
+            };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.Fit = bytes => ModelHardwareFitEstimator.EstimateForOnboarding(bytes, hardware, DiscoveryNow.UtcDateTime) switch
+            {
+                ModelFitVerdict.Fits => AutoSetupFit.Fits, ModelFitVerdict.Tight => AutoSetupFit.Tight,
+                ModelFitVerdict.Big => AutoSetupFit.TooBig, _ => AutoSetupFit.Unknown
+            };
+            host.OnStart = _ =>
+            {
+                Assert.Single(host.FitReadSizes);
+                switch (observation)
+                {
+                    case "missing-inventory": hardware.GpuInventoryAvailable = false; break;
+                    case "removed": hardware.GpuAdapters = []; break;
+                    case "replaced": hardware.GpuAdapters = [Adapter(name: "Replacement adapter")]; break;
+                    case "capacity-changed": hardware.GpuAdapters = [Adapter(gibibytes: 2)]; break;
+                    case "competing-name": hardware.GpuAdapters.Add(Adapter(index: 1)); break;
+                    case "measured-zero": hardware.AcceleratorProfile!.DedicatedHeadroom = new(0, DiscoveryNow.UtcDateTime); break;
+                }
+                return Task.CompletedTask;
+            };
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(admitted ? AutoSetupPhase.Ready : AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(new[] { 4 * Gb, 4 * Gb }, host.FitReadSizes);
+            Assert.Equal(1, host.PlanCalls);
+            Assert.Equal(admitted ? 1 : 0, host.AdmissionCalls);
+            Assert.Equal(admitted ? 1 : 0, host.AssignCalls);
+            Assert.Equal(0, host.RuntimeInstallCalls);
+        }
+
         [Fact]
         public async Task A_replaced_publisher_pin_during_the_final_fit_read_is_not_submitted()
         {
