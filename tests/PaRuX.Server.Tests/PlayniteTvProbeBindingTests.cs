@@ -101,6 +101,7 @@ public sealed class PlayniteTvProbeBindingTests
         Assert.Contains("new PlayniteTvProbeBinding(watcher, ticket, selection, incarnation)", probe);
         Assert.Contains("_tvConnectionSelectionKey, EligibleTvConnectionSelectionKey(), SettingsStore.Current.CommittedTvConnection)", probe);
         Assert.Contains("ownsAutomaticTv: OwnsProbe", probe);
+        Assert.Contains("reviewedAutomaticTvCore: dispatchCore", probe);
 
         string startup = Read("MainWindow.PlayniteStartup.cs");
         int procedure = startup.IndexOf("Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
@@ -113,8 +114,32 @@ public sealed class PlayniteTvProbeBindingTests
         int launch = handoff.IndexOf("await PlayniteClient.Current.LaunchForConnectedTvAsync", StringComparison.Ordinal);
         Assert.True(before >= 0 && before < status && status < after && after < launch);
         Assert.Contains("ownsAutomaticTv?.Invoke() == true", handoff[..before]);
+        Assert.Contains("TryReadReviewedCoreIdentity() == reviewedAutomaticTvCore", handoff[..before]);
+        Assert.Contains("ReadConnectedTvStatusAsync(", handoff[status..after]);
+        Assert.Contains("automaticTv, reviewedAutomaticTvCore!, CanDispatchAutomaticTv, cancellationToken", handoff[launch..]);
         Assert.Contains("result = automaticTv == null", handoff[after..launch]);
     }
+    [Fact]
+    public void Topology_evidence_never_moves_to_a_different_core_lifetime()
+    {
+        const string relative = "src/PaRuX.App/MainWindow.PlayniteTvConnection.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int admission = source.IndexOf("observationCore = await PlayniteClient.Current.AdmitConnectedTvCoreAsync(", StringComparison.Ordinal);
+        int reset = source.IndexOf("if (_tvConnectionBaselineCore != observationCore)", StringComparison.Ordinal);
+        int first = source.IndexOf("GamingDisplaySnapshotDto? first =", StringComparison.Ordinal);
+        int bridge = source.IndexOf("absence.Core == observationCore", StringComparison.Ordinal);
+        int dispatch = source.IndexOf("var dispatchCore = observationCore;", StringComparison.Ordinal);
+        Assert.True(admission >= 0 && admission < reset && reset < first && first < bridge && bridge < dispatch);
+        Assert.Contains("_tvConnectionGate.Reset();", source[reset..first]);
+        Assert.Contains("_tvConnectionBaselineCore = observationCore;", source[reset..first]);
+        Assert.Contains("observationCore is null || PaRuXServerController.TryReadReviewedCoreIdentity() == observationCore", source);
+        Assert.Contains("_tvConnectionBaselineCore = peer;", source);
+        Assert.Contains("_tvConnectionBaselineCore = null;", source);
+    }
+
     [Fact]
     public void The_automatic_start_acknowledgement_is_fenced_before_any_shell_handoff()
     {
@@ -130,7 +155,7 @@ public sealed class PlayniteTvProbeBindingTests
         int lease = followUp.IndexOf("|| !CanDispatchAutomaticTv()))", StringComparison.Ordinal);
         int refusal = followUp.IndexOf("return ConsolePlayniteStartResult.Unavailable;", StringComparison.Ordinal);
         int handoff = followUp.IndexOf("_playniteConsoleHandoffActive = true;", StringComparison.Ordinal);
-        int read = followUp.IndexOf(".ReadRunningDisplayTopologyAsync(cancellationToken)", StringComparison.Ordinal);
+        int read = followUp.IndexOf(".ReadConnectedTvTopologyAsync(", StringComparison.Ordinal);
         int recheck = followUp.IndexOf("if (!CanDispatchAutomaticTv() || !PlayniteTvConnectionGate.Matches(currentTopology, automaticTv))",
             StringComparison.Ordinal);
         Assert.True(acknowledgement >= 0 && acknowledgement < lease && lease < refusal

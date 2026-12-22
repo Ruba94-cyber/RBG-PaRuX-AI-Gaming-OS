@@ -8,10 +8,10 @@ public sealed class PlayniteTvInitialBaselineFallbackWiringTests
     public void Only_initial_enumeration_arms_the_single_passive_retry_for_the_live_probe()
     {
         string view = Read("MainWindow.PlayniteTvConnection.cs");
-        Assert.Contains("if (_tvConnectionWatcher != sender || _tvInitialEnumerationCompleted) return;", view);
+        Assert.Contains("if (!OwnsTvWatcher(sender) || _tvInitialEnumerationCompleted) return;", view);
         Assert.Contains("QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, retryUnavailableInitialBaseline: true);", view);
         Assert.Contains("if (!retryUnavailableInitialBaseline || allowLaunch) return;", view);
-        int start = view.IndexOf("var recovered = await GamingOrchestratorClient.Current.ReadRunningDisplayTopologyAsync(ct);", StringComparison.Ordinal);
+        int start = view.IndexOf("var recovered = await PlayniteClient.Current.ReadConnectedTvTopologyAsync(observationCore, OwnsProbe, ct);", StringComparison.Ordinal);
         Assert.True(start > 0);
         string recovered = view[start..view.IndexOf("GamingDisplaySnapshotDto? latest", start, StringComparison.Ordinal)];
         Assert.Contains("if (!OwnsProbe()) return;", recovered);
@@ -21,34 +21,27 @@ public sealed class PlayniteTvInitialBaselineFallbackWiringTests
     }
 
     [Fact]
-    public void Additional_read_stays_on_the_existing_authenticated_running_Core_read_route()
+    public void Attested_topology_reads_are_bounded_and_do_not_start_core()
     {
-        string client = Read("Services/GamingOrchestratorClient.cs");
-        int start = client.IndexOf("internal async Task<GamingDisplaySnapshotDto?> ReadRunningDisplayTopologyAsync", StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        string read = client[start..client.IndexOf("public Task<GamingCallResult<List<GamingDisplayModeOptionDto>>> GetDisplayModesAsync", start, StringComparison.Ordinal)];
-        Assert.Contains("TryGetAuthenticatedRunningAsync(", read);
-        Assert.Contains("if (bootstrap is null) return null;", read);
-        Assert.Contains("HttpMethod.Get", read);
+        string client = Read("Services/PlayniteClient.cs");
+        int start = client.IndexOf("internal Task<GamingDisplaySnapshotDto?> ReadConnectedTvTopologyAsync(", StringComparison.Ordinal);
+        int end = client.IndexOf("internal Task<PlayniteStatusDto?> ReadConnectedTvStatusAsync(", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string read = client[start..end];
+        Assert.Contains("SendReviewedStartupRequestAsync<GamingDisplaySnapshotDto>(peer, HttpMethod.Get", read);
         Assert.Contains("/api/v1/gaming/displays", read);
+        Assert.Contains("128 * 1024, TimeSpan.FromSeconds(2)", read);
         Assert.DoesNotContain("EnsureRunningAsync", read);
-    }
 
-    [Fact]
-    public void The_running_Core_attempt_bounds_headers_body_and_parse_without_settling_watcher_cancellation()
-    {
-        string client = Read("Services/GamingOrchestratorClient.cs");
-        int start = client.IndexOf("internal async Task<GamingDisplaySnapshotDto?> ReadRunningDisplayTopologyAsync", StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        string read = client[start..client.IndexOf("public Task<GamingCallResult<List<GamingDisplayModeOptionDto>>> GetDisplayModesAsync", start, StringComparison.Ordinal)];
-        Assert.Contains("new CancellationTokenSource(TimeSpan.FromSeconds(2), timeProvider ?? TimeProvider.System)", read);
-        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token)", read);
-        Assert.Contains("TryGetAuthenticatedRunningAsync(readToken)", read);
-        Assert.Contains("HttpCompletionOption.ResponseHeadersRead, readToken", read);
-        Assert.Contains("LoadIntoBufferAsync(128 * 1024, readToken)", read);
-        Assert.Contains("ReadAsync<GamingDisplaySnapshotDto>(response, JsonOptions, readToken)", read);
-        Assert.Contains("catch (OperationCanceledException) when (timeout.IsCancellationRequested)", read);
-        Assert.Contains("ct.ThrowIfCancellationRequested();", read[read.IndexOf("catch (OperationCanceledException)", StringComparison.Ordinal)..]);
+        int transport = client.IndexOf("private static async Task<T?> SendReviewedStartupRequestAsync<T>", StringComparison.Ordinal);
+        Assert.True(transport >= 0);
+        string reviewed = client[transport..client.IndexOf("public Task<GamingCallResult<PlayniteLaunchResultDto>> SwitchReviewedAsync(", transport,
+            StringComparison.Ordinal)];
+        Assert.Contains("budget.CancelAfter(timeout)", reviewed);
+        Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", reviewed);
+        Assert.Contains("HttpCompletionOption.ResponseHeadersRead, budget.Token", reviewed);
+        Assert.Contains("ReviewedAuditHttpBody.ReadAsync<T>(response, maximumBytes, budget.Token", reviewed);
+        Assert.Contains("ct.ThrowIfCancellationRequested();", reviewed[reviewed.IndexOf("catch (Exception", StringComparison.Ordinal)..]);
     }
 
     private static string Read(string relative)

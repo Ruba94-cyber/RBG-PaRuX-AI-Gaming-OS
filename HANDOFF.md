@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep selected-TV boot and hot-plug claim on the same attested Core
+
+Actual linked shell/client/custody and source contracts passed 166/166 versus 152/166 exact prior. Nineteen inert shell cases include witnessed boot carry, replacement during boot or before dispatch, single admitted cold start, and fresh reconnect. Native Windows, TV/HDMI/eGPU, Playnite, launcher/power/Game Bar/helper effects, UAC, games and full suite were NOT RUN.
+
+Integration parent 95943cfa.
+
 ## 2026-12-22 — Allow exact read-only receipt checks during pending independent review
 
 Actual linked SQLite, TestServer owner route and App parser/state/wiring checks passed 78/78 versus 71/78 exact prior. Replaced attempts and changed receipt, Core or verdict retire the check. The verifier delegate was inert; no signing, key access, Computer Use action, native Windows, CNG, WinUI or whole suite ran. UAI-07 remains PARTIAL.

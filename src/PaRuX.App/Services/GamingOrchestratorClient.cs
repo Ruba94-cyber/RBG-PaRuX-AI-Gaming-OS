@@ -274,41 +274,6 @@ namespace PaRuX.Services
         public Task<GamingCallResult<GamingDisplaySnapshotDto>> GetDisplayTopologyAsync(CancellationToken ct = default) =>
             SendAsync<GamingDisplaySnapshotDto>(HttpMethod.Get, "/api/v1/gaming/displays", null, ct);
 
-        internal async Task<GamingDisplaySnapshotDto?> ReadRunningDisplayTopologyAsync(
-            CancellationToken ct, TimeProvider? timeProvider = null)
-        {
-            // The one passive recovery read gets its own wall-clock budget, including
-            // bootstrap authentication and the body after the headers have arrived.
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), timeProvider ?? TimeProvider.System);
-            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            CancellationToken readToken = attempt.Token;
-            try
-            {
-                readToken.ThrowIfCancellationRequested();
-                var bootstrap = await PaRuXServerController.Current.TryGetAuthenticatedRunningAsync(readToken).ConfigureAwait(false);
-                readToken.ThrowIfCancellationRequested();
-                if (bootstrap is null) return null;
-                using var request = new HttpRequestMessage(HttpMethod.Get,
-                    bootstrap.Endpoint.TrimEnd('/') + "/api/v1/gaming/displays");
-                request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
-                using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken)
-                    .ConfigureAwait(false);
-                readToken.ThrowIfCancellationRequested();
-                if (!response.IsSuccessStatusCode) return null;
-                await response.Content.LoadIntoBufferAsync(128 * 1024, readToken).ConfigureAwait(false);
-                var result = await GamingResponseReader.ReadAsync<GamingDisplaySnapshotDto>(response, JsonOptions, readToken)
-                    .ConfigureAwait(false);
-                readToken.ThrowIfCancellationRequested();
-                return result.Succeeded && result.Value is { Supported: true } ? result.Value : null;
-            }
-            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-            {
-                // A local attempt timeout is not retirement of the owner's probe.
-                ct.ThrowIfCancellationRequested();
-                return null;
-            }
-        }
-
         public Task<GamingCallResult<List<GamingDisplayModeOptionDto>>> GetDisplayModesAsync(string displayId, CancellationToken ct = default) =>
             SendAsync<List<GamingDisplayModeOptionDto>>(HttpMethod.Get,
                 "/api/v1/gaming/displays/modes?display=" + Uri.EscapeDataString(displayId), null, ct);

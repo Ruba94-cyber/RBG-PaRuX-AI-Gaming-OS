@@ -128,7 +128,7 @@ public sealed class ConsoleStartupCompleteTopologyTests
             "GetStatusAsync(cancellationToken)",
             "if (!CanDispatchManual())", "ReadAsync(cancellationToken)", "if (!CanDispatchManual())",
             "if (automaticTv == null && !CanDispatchManual())", "LaunchAsync(PlayniteModes.Console, PlayniteDisplayId()",
-            "LaunchForConnectedTvAsync(automaticTv",
+            "LaunchForConnectedTvAsync(",
             "if (automaticTv == null && !CanDispatchManual())", "ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff");
     }
 

@@ -784,8 +784,16 @@ public sealed class PlayniteTvConnectionGateTests
         }
         var watch = Source("PlayniteTvConnection");
         var logon = Source("LogonStartup");
-        Assert.Contains("RememberStartupTvAbsence(probe, hotPlugPreference);", Source("ConsoleStartup"));
-        Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe, hotPlugPreference);", logon);
+        var console = Source("ConsoleStartup");
+        Assert.Contains("reviewedTopology, () => SettingsStore.Current.Data.ConsoleTvs", console);
+        Assert.Contains("RememberStartupTvAbsence(probe, hotPlugPreference, reviewedTopology.Peer);", console);
+        Assert.Contains("quick ? GamingCoreTopologyProvider.Provider : reviewedTopology", logon);
+        Assert.Contains("if (!quick)\n            {\n                RememberStartupTvAbsence(probe, hotPlugPreference, reviewedTopology.Peer);", logon);
+        Assert.Contains("Peer = await PlayniteClient.Current.AdmitConnectedTvCoreAsync(OwnsPeer, ct);", watch);
+        Assert.Contains("TryReadReviewedCoreIdentity() == Peer", watch);
+        Assert.Contains("ReadConnectedTvTopologyAsync(reviewed, OwnsPeer, ct)", watch);
+        Assert.Contains("reviewedCore is null || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore", watch);
+        Assert.Contains("absence.Core == observationCore", watch);
         Assert.Contains("ReconcilePlayniteTvConnectionObserverCore(null)", watch);
         Assert.Contains("_initialWatcherAbsence = null;", watch);
         Assert.Contains("pending.Binding.MayCarryStartupAbsence(trigger, _tvConnectionGate.HasTvBaseline", watch);

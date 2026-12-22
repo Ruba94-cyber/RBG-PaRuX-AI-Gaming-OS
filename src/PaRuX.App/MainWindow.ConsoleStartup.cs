@@ -30,8 +30,10 @@ public sealed partial class MainWindow
             await MigrateLegacyTvChoiceAsync();
             // Any selected TV (from the persistent list) that is connected counts; no TV selected means nothing to wait for.
             var hotPlugPreference = SettingsStore.Current.CommittedTvConnection;
+            var reviewedTopology = new StartupTvTopologySource(GamingCoreTopologyProvider.Provider,
+                () => !App.IsShuttingDown && ConsoleStartupPreferenceStillEnabled(alwaysConsole: false));
             ConsoleStartupTvProbe.Result probe = await ConsoleStartupTvProbe.RunAsync(
-                GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
+                reviewedTopology, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, ConsoleStartupProbeInterval);
             // Once this boot reached the selected-present path, a stale
@@ -39,7 +41,7 @@ public sealed partial class MainWindow
             if (probe.TvPresent) _reviewedTvStartupClaimed = true;
             if (App.IsShuttingDown || !ConsoleStartupPreferenceStillEnabled(alwaysConsole: false)
                 || !probe.MatchesTvSelection(SettingsStore.Current.Data.ConsoleTvs)) return;
-            RememberStartupTvAbsence(probe, hotPlugPreference);
+            RememberStartupTvAbsence(probe, hotPlugPreference, reviewedTopology.Peer);
             RefreshTvSettingsFromSnapshot(probe.Snapshot);
 
             var current = SettingsStore.Current.Data;

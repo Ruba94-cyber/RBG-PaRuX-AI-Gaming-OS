@@ -92,8 +92,30 @@ namespace PaRuX.Services
             SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch-at-startup",
                 new PlayniteLaunchRequest { DisplayId = displayId }, default);
 
-        internal Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchForConnectedTvAsync(PlayniteConnectedTvLaunchRequest target, CancellationToken ct) =>
-            SendAsync<PlayniteLaunchResultDto>(HttpMethod.Post, Root + "/launch-connected-tv", target, ct);
+        internal Task<WorkflowQueueIdentity?> AdmitConnectedTvCoreAsync(Func<bool> ownsTicket, CancellationToken ct) =>
+            AdmitCurrentCoreOrStartAsync(ownsTicket, ct);
+
+        internal Task<GamingDisplaySnapshotDto?> ReadConnectedTvTopologyAsync(WorkflowQueueIdentity peer,
+            Func<bool> ownsTicket, CancellationToken ct) =>
+            SendReviewedStartupRequestAsync<GamingDisplaySnapshotDto>(peer, HttpMethod.Get, "/api/v1/gaming/displays",
+                null, 128 * 1024, TimeSpan.FromSeconds(2), requireNoStore: false, ownsTicket, ct);
+
+        internal Task<PlayniteStatusDto?> ReadConnectedTvStatusAsync(WorkflowQueueIdentity peer,
+            Func<bool> ownsTicket, CancellationToken ct) =>
+            SendReviewedStartupRequestAsync<PlayniteStatusDto>(peer, HttpMethod.Get, Root + "/status",
+                null, PlayniteReturnObservation.ForegroundResponseLimit, TimeSpan.FromSeconds(10),
+                requireNoStore: false, ownsTicket, ct);
+
+        internal async Task<GamingCallResult<PlayniteLaunchResultDto>> LaunchForConnectedTvAsync(
+            PlayniteConnectedTvLaunchRequest target, WorkflowQueueIdentity peer, Func<bool> ownsTicket, CancellationToken ct)
+        {
+            var result = await SendReviewedStartupRequestAsync<PlayniteLaunchResultDto>(peer, HttpMethod.Post,
+                Root + "/launch-connected-tv", target, 8192, TimeSpan.FromSeconds(15),
+                requireNoStore: false, ownsTicket, ct).ConfigureAwait(false);
+            return result is { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }
+                ? GamingCallResult<PlayniteLaunchResultDto>.Ok(result)
+                : GamingCallResult<PlayniteLaunchResultDto>.Fail("The connected TV launch was not confirmed.");
+        }
 
         internal async Task<bool> IsReviewedStartupTvStillPresentAsync(WorkflowQueueIdentity peer,
             PlayniteConnectedTvLaunchRequest target, CancellationToken ct)
@@ -116,15 +138,18 @@ namespace PaRuX.Services
                 : GamingCallResult<PlayniteLaunchResultDto>.Fail("The reviewed TV startup was not confirmed.");
         }
 
-        internal async Task<WorkflowQueueIdentity?> AdmitControllerSwitchCoreAsync(Func<bool> mayDispatch, CancellationToken ct)
+        internal Task<WorkflowQueueIdentity?> AdmitControllerSwitchCoreAsync(Func<bool> mayDispatch, CancellationToken ct) =>
+            AdmitCurrentCoreOrStartAsync(mayDispatch, ct);
+
+        private static async Task<WorkflowQueueIdentity?> AdmitCurrentCoreOrStartAsync(Func<bool> mayDispatch, CancellationToken ct)
         {
             if (!mayDispatch()) return null;
             if (PaRuXServerController.TryReadReviewedCoreIdentity() is { } running)
                 return mayDispatch() && PaRuXServerController.TryReadReviewedCoreIdentity() == running ? running : null;
             try
             {
-                // Preserve the controller's original cold first press. Once
-                // this startup answers, its exact peer must own the entire switch.
+                // Preserve the original cold entry point. Once Core answers,
+                // bind that returned bootstrap, rather than retrying on a replacement.
                 if (!mayDispatch()) return null;
                 ServerBootstrap started = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
                 WorkflowQueueIdentity? peer = PaRuXServerController.TryReadReviewedCoreIdentity();
