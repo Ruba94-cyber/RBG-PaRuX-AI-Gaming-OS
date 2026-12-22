@@ -824,7 +824,18 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         }
 
         internal static DateTime? SaveReviewedChatImageCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
-            ChatAttachment original, string selectedPath, ChatMessage copy, Func<bool> ownsVisit, DeferredConversationSync deferSync)
+            ChatAttachment original, string selectedPath, ChatMessage copy, Func<bool> ownsVisit, DeferredConversationSync deferSync) =>
+            SaveReviewedChatMediaCopy(owner, checkpoint, original, selectedPath, copy, ownsVisit, deferSync, "image/png", 60L * 1024 * 1024);
+
+        internal static DateTime? SaveReviewedChatVideoCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatAttachment original, string selectedPath, ChatMessage copy, Func<bool> ownsVisit,
+            DeferredConversationSync deferSync, bool frame) =>
+            SaveReviewedChatMediaCopy(owner, checkpoint, original, selectedPath, copy, ownsVisit, deferSync,
+                frame ? "image/png" : "video/mp4", frame ? ChatVideoRangePolicy.MaximumFrameBytes : ChatVideoRangePolicy.MaximumClipBytes);
+
+        private static DateTime? SaveReviewedChatMediaCopy(Conversation owner, NamedStoryboardCheckpoint checkpoint,
+            ChatAttachment original, string selectedPath, ChatMessage copy, Func<bool> ownsVisit,
+            DeferredConversationSync deferSync, string mediaType, long maximumBytes)
         {
             bool Owns() => ownsVisit() && owner.Messages is { } messages
                 && checkpoint.Conversation.Messages is { } savedMessages && messages.Count == savedMessages.Count
@@ -835,7 +846,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             if (!Owns() || !LocalStoryboardRenderArchive.IsCanonicalId(copy.MessageId)
                 || owner.Messages.Any(row => string.Equals(row?.MessageId, copy.MessageId, StringComparison.OrdinalIgnoreCase))
                 || copy is not { Role: "assistant", IsStreaming: false, IsError: false, CharacterReferenceAction: null,
-                    CharacterStoryScopeId: null, MediaJobId: null, Attachments: [{ MediaType: "image/png", SizeBytes: > 0, MediaJobId: null }] }
+                    CharacterStoryScopeId: null, MediaJobId: null, Attachments: [{ SizeBytes: > 0, MediaJobId: null }] }
+                || copy.Attachments[0].MediaType != mediaType || copy.Attachments[0].SizeBytes > maximumBytes
                 || string.Equals(copy.Attachments[0].LocalPath, selectedPath, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(copy.Attachments[0].Id, original.Id, StringComparison.OrdinalIgnoreCase)
                 || CloneConversation(owner) is not { } staged) return null;

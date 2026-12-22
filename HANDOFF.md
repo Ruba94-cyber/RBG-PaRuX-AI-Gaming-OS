@@ -1,3 +1,9 @@
+## 2026-12-22 — Preserve exact Chat history when saving a copy of an existing video attachment
+
+84/84 focused linked controls passed, including 14 actual SQLite video scenarios, two attachment/picker source guard checks and 68 image regressions. Independent exact prior shared-publisher controls reproduced displacement and deleted-row recreation. The reviewed final patch preserves the separate legacy picker adapter and cleanup; attached unconfirmed WinRT output is not removed by path, and attachment frames use their held stage. No Windows encoder, native caret/UI, real user file or network was exercised.
+
+Integration parent 4f9bddb3.
+
 ## 2026-12-22 — Recheck the same reviewed signed update pair after Desktop exits
 
 12/12 focused controls passed versus 2/12 on exact prior. Linked pre-dispatch source and inert callbacks covered unchanged, retired, replaced or unavailable pair after the wait; no altered candidate reached dispatch. The bounded envelope read uses one read handle and strict UTF-8. Managed source compilation only supports syntax/interop linkage; no real signatures, trust anchor exercise, MSI launch, UAC, Windows Installer or release was performed.

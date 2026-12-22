@@ -21,9 +21,20 @@ public sealed partial class ChatView
             ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
         if (XamlRoot == null || !CanSaveCopy()) return;
 
+        var attachedReview = source is null ? null : session.CaptureAttachedVideoCopy(owner, source, selectedPath);
+        if (source is not null && attachedReview is null)
+        {
+            if (ownsReview())
+                ShowTransientStatus(T("The saved conversation no longer matches this review. Reopen the video and try again.",
+                    "La conversazione salvata non coincide più con questa anteprima. Riapri il video e riprova."));
+            return;
+        }
+
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var inputProof = new ChatVideoHeldInput(reviewedBytes, cts.Token);
-        bool OwnsExportPublication() => inputProof.IsComplete && visit.IsCurrent && ownsReview();
+        bool OwnsExportPublication() => attachedReview is null
+            ? inputProof.IsComplete && visit.IsCurrent && ownsReview()
+            : !cts.IsCancellationRequested && inputProof.IsComplete && CanSaveCopy();
         void RequireCurrent()
         {
             cts.Token.ThrowIfCancellationRequested();
@@ -107,12 +118,6 @@ public sealed partial class ChatView
             AppPaths.EnsureCreated();
             StorageQuotaService.EnsureCapacity(png.LongLength);
             output = Path.Combine(AppPaths.GeneratedImagesDir, "frame-" + Guid.NewGuid().ToString("N") + ".png");
-            await using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                owned = true;
-                await stream.WriteAsync(png, cts.Token);
-            }
-            RequireCurrent();
             var copy = new ChatAttachment
             {
                 FileName = Path.GetFileName(output), LocalPath = output, MediaType = "image/png", SizeBytes = png.LongLength
@@ -120,9 +125,43 @@ public sealed partial class ChatView
             string time = ChatVideoRangePolicy.FormatMark(request.Position);
             string notice = T($"Saved the nearest frame to {time} s as a separate image. The video is unchanged.",
                 $"Ho salvato il fotogramma più vicino a {time} s come immagine separata. Il video è invariato.");
-            retained = OwnsExportPublication() && CanSaveCopy() && (source is null
-                ? session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication)
-                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true, ownsReview: OwnsExportPublication));
+            if (attachedReview is null)
+            {
+                // Keep the separately picked, potentially unsaved draft workflow unchanged.
+                await using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    owned = true;
+                    await stream.WriteAsync(png, cts.Token);
+                }
+                RequireCurrent();
+                retained = OwnsExportPublication() && CanSaveCopy()
+                    && session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication);
+            }
+            else
+            {
+                Action? publishAfterClose = null;
+                await using (var stage = DocumentFileIntake.OpenWindowsStage(output))
+                {
+                    try
+                    {
+                        DocumentFileIntake.VerifyWindowsHandle(stage.SafeFileHandle, output);
+                        await stage.WriteAsync(png.AsMemory(), cts.Token);
+                        await stage.FlushAsync(cts.Token);
+                        RequireCurrent();
+                        if (stage.Length != png.LongLength) throw new IOException("The frame staging length changed.");
+                        if (OwnsExportPublication())
+                        {
+                            publishAfterClose = session.CommitAttachedVideoCopy(attachedReview, copy, notice, frame: true, OwnsExportPublication);
+                            retained = publishAfterClose is not null;
+                        }
+                    }
+                    finally
+                    {
+                        if (!retained) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle);
+                    }
+                }
+                publishAfterClose?.Invoke();
+            }
             if (!retained && ownsReview())
                 ShowTransientStatus(T("The frame was not added to the active chat.", "Il fotogramma non è stato aggiunto alla chat attiva."));
         }
@@ -148,7 +187,7 @@ public sealed partial class ChatView
                 try { progress.Hide(); await panel; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
             }
-            if (owned && !retained && output != null)
+            if (attachedReview is null && owned && !retained && output != null)
             {
                 try { File.Delete(output); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

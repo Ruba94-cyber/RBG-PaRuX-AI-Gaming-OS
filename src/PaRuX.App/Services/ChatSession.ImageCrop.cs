@@ -374,10 +374,50 @@ public sealed partial class ChatSession
         return true;
     }
 
-    internal bool PublishLocalMediaCopy(Conversation owner, ChatAttachment source, string selectedPath,
-        ChatAttachment copy, string notice, bool requireGamingIdle = false, Func<bool>? ownsReview = null)
-        => PublishMediaCopy(owner, copy, notice, () => CanEditChatMedia(owner, source, selectedPath)
-            && (!requireGamingIdle || !GamingManager.Current.IsActive), ownsReview);
+    internal sealed record ReviewedAttachedVideoCopy(
+        Conversation Owner, ChatAttachment Source, string Path, long Visit, HistoryStore.NamedStoryboardCheckpoint History);
+
+    internal ReviewedAttachedVideoCopy? CaptureAttachedVideoCopy(Conversation owner, ChatAttachment source, string path)
+    {
+        long visit = ConversationRevision;
+        if (!CanEditChatMedia(owner, source, path) || GamingManager.Current.IsActive
+            || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true) is not { } checkpoint
+            || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+            || ConversationRevision != visit || !CanEditChatMedia(owner, source, path)) return null;
+        return new(owner, source, path, visit, checkpoint);
+    }
+
+    internal Action? CommitAttachedVideoCopy(ReviewedAttachedVideoCopy review, ChatAttachment attachment,
+        string notice, bool frame, Func<bool> ownsReview)
+    {
+        var owner = review.Owner;
+        bool Current() => ownsReview() && ConversationRevision == review.Visit && !GamingManager.Current.IsActive
+            && CanEditChatMedia(owner, review.Source, review.Path);
+        var deferred = new HistoryStore.DeferredConversationSync();
+        var copy = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "assistant", Content = notice, Attachments = [attachment] };
+        lock (_persistGate)
+        {
+            if (!Current() || HistoryStore.SaveReviewedChatVideoCopy(owner, review.History,
+                review.Source, review.Path, copy, Current, deferred, frame) is not { } updated) return null;
+            owner.Messages.Add(copy);
+            owner.UpdatedUtc = updated;
+        }
+
+        // The export owner calls this after closing its held output.
+        return () =>
+        {
+            try
+            {
+                if (deferred.Saved is not { } saved) return;
+                bool OwnsPublication() => ReferenceEquals(owner, Conversation) && !owner.IsIncognito
+                    && ConversationRevision == review.Visit && HistoryStore.MatchesDeferredStoryboardExport(saved);
+                if (Current() && OwnsPublication()) _ = ConversationSyncClient.Current.PushAsync(saved, OwnsPublication);
+                if (Current() && OwnsPublication()) MessageAdded?.Invoke(copy);
+                if (Current() && OwnsPublication()) ConversationPersisted?.Invoke();
+            }
+            catch (Exception) { }
+        };
+    }
 
     internal bool CanSavePickedMediaCopy(Conversation owner) =>
         ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !IsBusy && !GamingManager.Current.IsActive;

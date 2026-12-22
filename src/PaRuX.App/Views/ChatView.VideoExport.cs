@@ -24,9 +24,20 @@ public sealed partial class ChatView
             ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
         if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || !CanSaveCopy()) return;
 
+        var attachedReview = source is null ? null : session.CaptureAttachedVideoCopy(owner, source, selectedPath);
+        if (source is not null && attachedReview is null)
+        {
+            if (ownsReview())
+                ShowTransientStatus(T("The saved conversation no longer matches this review. Reopen the video and try again.",
+                    "La conversazione salvata non coincide più con questa anteprima. Riapri il video e riprova."));
+            return;
+        }
+
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var inputProof = new ChatVideoHeldInput(reviewedBytes, cts.Token);
-        bool OwnsExportPublication() => inputProof.IsComplete && visit.IsCurrent && ownsReview();
+        bool OwnsExportPublication() => attachedReview is null
+            ? inputProof.IsComplete && visit.IsCurrent && ownsReview()
+            : !cts.IsCancellationRequested && inputProof.IsComplete && CanSaveCopy();
         void RequireCurrent()
         {
             cts.Token.ThrowIfCancellationRequested();
@@ -107,12 +118,15 @@ public sealed partial class ChatView
                     throw new InvalidOperationException("The local video encoder did not complete successfully.");
             }
             RequireCurrent();
+            using var heldOutput = attachedReview is not null
+                ? new FileStream(output.Path, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+            if (heldOutput is not null) DocumentFileIntake.VerifyWindowsHandle(heldOutput.SafeFileHandle, output.Path);
             var verifyClip = MediaClip.CreateFromFileAsync(output);
             MediaClip result;
             using (ChatVideoNativeCancellation.Register(cts.Token, verifyClip.Cancel))
                 result = await verifyClip;
             RequireCurrent();
-            long bytes = new FileInfo(output.Path).Length;
+            long bytes = heldOutput?.Length ?? new FileInfo(output.Path).Length;
             if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, expectAudio,
                 result.EmbeddedAudioTracks?.Count))
                 throw new InvalidDataException("The encoded clip did not match the reviewed export settings.");
@@ -126,9 +140,18 @@ public sealed partial class ChatView
                     "Ho salvato una clip separata senza tracce audio. Il video originale è invariato.")
                 : T("Saved a separate clip from the selected interval. The original video is unchanged.",
                     "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato.");
-            retained = OwnsExportPublication() && CanSaveCopy() && (source is null
-                ? session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication)
-                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true, ownsReview: OwnsExportPublication));
+            if (OwnsExportPublication() && CanSaveCopy())
+            {
+                if (attachedReview is null)
+                    retained = session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication);
+                else
+                {
+                    var publish = session.CommitAttachedVideoCopy(attachedReview, copy, notice, frame: false, OwnsExportPublication);
+                    retained = publish is not null;
+                    heldOutput?.Dispose();
+                    publish?.Invoke();
+                }
+            }
             if (!retained && ownsReview())
                 ShowTransientStatus(T("The clip no longer belongs to the active chat; it was not added.",
                     "La clip non appartiene più alla chat attiva e non è stata aggiunta."));
@@ -154,10 +177,16 @@ public sealed partial class ChatView
                 try { progress.Hide(); await panel; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
             }
+            // A StorageFile path is not a retained deletion handle. If ownership
+            // cannot be proven from creation, do not delete whatever now uses it.
             if (output != null && !retained)
             {
-                try { await output.DeleteAsync(StorageDeleteOption.PermanentDelete); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { }
+                if (attachedReview is null)
+                {
+                    try { await output.DeleteAsync(StorageDeleteOption.PermanentDelete); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { }
+                }
+                else Log.Write("Unattached video export retained: output deletion ownership was not established.");
             }
         }
 

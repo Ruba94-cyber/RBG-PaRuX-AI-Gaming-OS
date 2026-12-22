@@ -22,10 +22,27 @@ public sealed class ChatVideoExportVisitWiringTests
         Assert.Contains("attachment.MediaJobId == selectedJob && attachment.SizeBytes == selectedSize", view);
         Assert.Contains("using var checkedSource = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)", view);
         Assert.Contains("visit.ReleaseOnRetire(CancelRetiredExport);", export);
-        Assert.Contains("inputProof.IsComplete && visit.IsCurrent && ownsReview()", export);
-        Assert.Contains("session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication)", export);
-        Assert.Contains("requireGamingIdle: true, ownsReview: OwnsExportPublication", export);
-        Assert.Contains("if (ownsReview?.Invoke() == false || !stillOwned()) return false;", publication);
-        Assert.Contains("if (ownsReview?.Invoke() != false) MessageAdded?.Invoke(result);", publication);
+        Assert.Contains("inputProof.IsComplete && CanSaveCopy()", export);
+        Assert.Contains("session.CaptureAttachedVideoCopy(owner, source, selectedPath)", export);
+        Assert.True(export.IndexOf("CaptureAttachedVideoCopy", StringComparison.Ordinal)
+            < export.IndexOf("CreateReviewedVideoInputAsync", StringComparison.Ordinal));
+        Assert.Contains("session.PublishPickedMediaCopy", export);
+        Assert.Contains("session.CommitAttachedVideoCopy", export);
+        Assert.Contains("HistoryStore.SaveReviewedChatVideoCopy(owner, review.History,", publication);
+        Assert.Contains("ConversationRevision == review.Visit && HistoryStore.MatchesDeferredStoryboardExport(saved)", publication);
+        Assert.Contains("MessageAdded?.Invoke(copy);", publication);
+        Assert.Contains("? inputProof.IsComplete && visit.IsCurrent && ownsReview()", export);
+        if (part == "Export")
+        {
+            Assert.Contains("using var heldOutput = attachedReview is not null", export);
+            Assert.Contains("heldOutput?.Length ?? new FileInfo(output.Path).Length", export);
+            Assert.Contains("if (attachedReview is null)\n                {\n                    try { await output.DeleteAsync", export.Replace("\r", ""));
+        }
+        else
+        {
+            Assert.Contains("if (attachedReview is null && owned && !retained && output != null)", export);
+            Assert.Contains("new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None)", export);
+            Assert.Contains("if (!retained) DocumentFileIntake.DiscardWindowsStage(stage.SafeFileHandle)", export);
+        }
     }
 }

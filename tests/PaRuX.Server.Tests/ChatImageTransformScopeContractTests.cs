@@ -68,7 +68,7 @@ public sealed class ChatImageTransformScopeContractTests
     {
         string source = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");
         int start = source.IndexOf("private async Task<bool> SaveChatImageCopyAsync(", StringComparison.Ordinal);
-        int end = source.IndexOf("internal bool PublishLocalMediaCopy", start, StringComparison.Ordinal);
+        int end = source.IndexOf("internal sealed record ReviewedAttachedVideoCopy", start, StringComparison.Ordinal);
         string save = source[start..end];
         Assert.Contains("!ct.IsCancellationRequested && owner.Id == ownerId && ConversationRevision == visit", save);
         Assert.Contains("CanEditChatMedia(owner, source, selectedPath)", save);

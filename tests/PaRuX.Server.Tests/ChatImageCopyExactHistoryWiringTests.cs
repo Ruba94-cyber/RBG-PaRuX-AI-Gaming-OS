@@ -8,7 +8,7 @@ public sealed class ChatImageCopyExactHistoryWiringTests
     public void Ordinary_image_copy_holds_a_create_only_output_and_never_uses_unconditional_history_save()
     {
         string session = Read("ChatSession.ImageCrop.cs");
-        string method = Between(session, "private async Task<bool> SaveChatImageCopyAsync(", "internal bool PublishLocalMediaCopy");
+        string method = Between(session, "private async Task<bool> SaveChatImageCopyAsync(", "internal sealed record ReviewedAttachedVideoCopy");
         Ordered(method, "ConversationRevision == visit", "HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)",
             "DocumentFileIntake.OpenWindowsStage(path)", "DocumentFileIntake.VerifyWindowsHandle(stage.SafeFileHandle, path)",
             "await stage.WriteAsync", "HistoryStore.SaveReviewedChatImageCopy(owner, checkpoint",
