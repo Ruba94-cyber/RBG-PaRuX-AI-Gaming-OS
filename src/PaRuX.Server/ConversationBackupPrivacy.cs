@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace PaRuX.Server;
@@ -6,6 +8,7 @@ namespace PaRuX.Server;
 internal static class ConversationBackupPrivacy
 {
     private const string LocalReceiptTable = "local_chat_computer_use";
+    private const string MediaTable = "conversation_media_refs";
 
     // Never ship SQL, indexes, free pages or auxiliary values copied from the original schema.
     private sealed record Table(string Name, string Columns, int IntegerColumns, string Schema);
@@ -19,7 +22,7 @@ internal static class ConversationBackupPrivacy
             );
             CREATE INDEX ix_conversations_updated ON conversations(updated_utc DESC);
             """),
-        new("conversation_media_refs", "sequence,conversation_id,device_id,job_id", 1,
+        new(MediaTable, "sequence,conversation_id,device_id,job_id", 1,
             ConversationStore.ConversationMediaSchema),
         new(LocalReceiptTable, "conversation_id,message_id,attempt_id,result_json", 0, """
             CREATE TABLE local_chat_computer_use (
@@ -53,7 +56,7 @@ internal static class ConversationBackupPrivacy
         }
     }
 
-    internal static int FilterStagedExport(string stagedPath, CancellationToken ct)
+    internal static int FilterStagedExport(string stagedPath, CancellationToken ct, Action<int>? observeMediaBatch = null)
     {
         ct.ThrowIfCancellationRequested();
         RefuseSidecars(stagedPath);
@@ -98,7 +101,7 @@ internal static class ConversationBackupPrivacy
                 {
                     if (!present.Contains(table.Name)) continue;
                     ct.ThrowIfCancellationRequested();
-                    int copied = CopyRows(source, read, target, write, table, hasScopedReceipts, ct);
+                    int copied = CopyRows(source, read, target, write, table, hasScopedReceipts, ct, observeMediaBatch);
                     if (table.Name == "conversations") retainedConversations = copied;
                 }
                 ct.ThrowIfCancellationRequested();
@@ -137,7 +140,7 @@ internal static class ConversationBackupPrivacy
     }
 
     private static int CopyRows(SqliteConnection source, SqliteTransaction read, SqliteConnection target,
-        SqliteTransaction write, Table table, bool hasScopedReceipts, CancellationToken ct)
+        SqliteTransaction write, Table table, bool hasScopedReceipts, CancellationToken ct, Action<int>? observeMediaBatch)
     {
         using var select = source.CreateCommand();
         select.Transaction = read;
@@ -153,13 +156,13 @@ internal static class ConversationBackupPrivacy
         insert.Transaction = write;
         insert.CommandText = table.Schema;
         insert.ExecuteNonQuery();
+        if (table.Name == MediaTable) return CopyMediaRows(select, insert, ct, observeMediaBatch);
         int count = table.Columns.Count(c => c == ',') + 1;
         string[] names = Enumerable.Range(0, count).Select(i => "$p" + i).ToArray();
         // The freshly built target has trusted binary keys. Filter child rows
         // via its indexed retained IDs rather than a quadratic legacy-source scan.
         insert.CommandText = $"INSERT INTO {table.Name} ({table.Columns}) SELECT {string.Join(',', names)}"
-            + (parents ? ";" : " WHERE EXISTS (SELECT 1 FROM conversations WHERE id COLLATE BINARY = "
-                + (table.Name == "conversation_media_refs" ? "$p1" : "$p0") + " COLLATE BINARY);");
+            + (parents ? ";" : " WHERE EXISTS (SELECT 1 FROM conversations WHERE id COLLATE BINARY = $p0 COLLATE BINARY);");
         foreach (string name in names) insert.Parameters.AddWithValue(name, DBNull.Value);
 
         using SqliteDataReader rows = select.ExecuteReader();
@@ -177,6 +180,70 @@ internal static class ConversationBackupPrivacy
             copied += insert.ExecuteNonQuery();
         }
         return copied;
+    }
+
+    private readonly record struct MediaLink(long Sequence, string Conversation, string Device, string Job)
+    {
+        internal long Characters => (long)Conversation.Length + Device.Length + Job.Length;
+    }
+
+    private static int CopyMediaRows(SqliteCommand select, SqliteCommand insert, CancellationToken ct, Action<int>? observeBatch)
+    {
+        // The freshly built target's binary parent index still decides which
+        // links survive. Batch only this fixed typed projection. A legacy long
+        // value is still checked and written alone, never retained in a cohort.
+        const int maxRows = 128; // Four bound values per row, beneath SQLite's 999-parameter default.
+        const long maxCharacters = 64 * 1024;
+        var batch = new List<MediaLink>(maxRows);
+        long characters = 0;
+        int copied = 0;
+
+        using SqliteDataReader rows = select.ExecuteReader();
+        while (rows.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (rows.GetValue(0) is not long sequence || rows.GetValue(1) is not string conversation
+                || rows.GetValue(2) is not string device || rows.GetValue(3) is not string job)
+                throw new InvalidDataException("The conversation export has an unsupported row layout.");
+            var link = new MediaLink(sequence, conversation, device, job);
+            if (batch.Count > 0 && characters + link.Characters > maxCharacters) Flush();
+            batch.Add(link);
+            characters += link.Characters;
+            if (batch.Count >= maxRows || characters >= maxCharacters) Flush();
+        }
+        if (batch.Count > 0) Flush();
+        return copied;
+
+        void Flush()
+        {
+            ct.ThrowIfCancellationRequested();
+            insert.Parameters.Clear();
+            var sql = new StringBuilder("WITH media(sequence,conversation_id,device_id,job_id,ordinal) AS (VALUES");
+            for (int i = 0; i < batch.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (i != 0) sql.Append(',');
+                string n = i.ToString(CultureInfo.InvariantCulture);
+                sql.Append("($s").Append(n).Append(",$c").Append(n).Append(",$d").Append(n)
+                    .Append(",$j").Append(n).Append(',').Append(n).Append(')');
+                var link = batch[i];
+                insert.Parameters.AddWithValue("$s" + n, link.Sequence);
+                insert.Parameters.AddWithValue("$c" + n, link.Conversation);
+                insert.Parameters.AddWithValue("$d" + n, link.Device);
+                insert.Parameters.AddWithValue("$j" + n, link.Job);
+            }
+            sql.Append(@")
+INSERT INTO conversation_media_refs(sequence,conversation_id,device_id,job_id)
+SELECT sequence,conversation_id,device_id,job_id FROM media
+WHERE EXISTS (SELECT 1 FROM conversations WHERE id COLLATE BINARY = media.conversation_id COLLATE BINARY)
+ORDER BY ordinal;");
+            insert.CommandText = sql.ToString();
+            ct.ThrowIfCancellationRequested();
+            copied += insert.ExecuteNonQuery();
+            observeBatch?.Invoke(batch.Count);
+            batch.Clear();
+            characters = 0;
+        }
     }
 
     private static (HashSet<string> Present, bool HasScopedReceipts) ReviewTables(SqliteConnection db, SqliteTransaction tx)

@@ -1,3 +1,9 @@
+## 2026-12-22 — Batch existing retained portable media projections without changing row eligibility
+
+Actual linked real SQLite projection passed 38/38 versus 36/38 exact prior; 259 synthetic media links used 3 statements instead of 259, preserving exact retained order and IDs. Binary parent filtering, off-scope and malformed rows, and rollback were covered. All 33 included inherited controls passed; one unrelated migration was not included. Native Windows, real backup, elapsed performance and full suite were NOT RUN. BIC-15 stays PARTIAL.
+
+Integration parent 426803d1.
+
 ## 2026-12-22 — Stop portable restore staging at the next bounded cancellation boundary
 
 Actual linked ZIP and SQLite fixture passed 5/5 versus 2/5 exact former extractor. Stored and deflated interruption stopped at the existing stage without opening the second store; a clean rerun retained exact bytes and SQLite quick_check. All 14 staged paths were checked before the unchanged commit/rollback boundary. Native Windows, live backup, packaging and full workflow suite were NOT RUN. BIC-15 stays PARTIAL.
