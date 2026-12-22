@@ -286,9 +286,9 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.True(stage >= 0 && quarantine > stage && promote > quarantine,
             "Verify a standalone staging copy before quarantining the live files, then promote without overwrite.");
         Assert.DoesNotContain("File.Copy(backup, AppPaths.DatabaseFile", history, StringComparison.Ordinal);
-        Assert.Contains("original.BackupDatabase(copy);", safety, StringComparison.Ordinal);
-        Assert.Contains("DiscardTransientStoryboardResume(copy);", safety, StringComparison.Ordinal);
-        Assert.Contains("!IsUsableSnapshot(staging) || File.Exists(staging + \"-wal\")", safety, StringComparison.Ordinal);
+        Assert.Contains("HistoryRecoveryProjection.Copy(original, copy);", safety, StringComparison.Ordinal);
+        Assert.DoesNotContain("original.BackupDatabase(copy);", safety, StringComparison.Ordinal);
+        Assert.Contains("!IsRecoverableSnapshot(targetPath) || !PositiveAbsence(targetPath + \"-wal\")", safety, StringComparison.Ordinal);
         Assert.Contains("modelMutationAttempted", Read("src", "PaRuX.Server", "GroupChatService.cs"), StringComparison.Ordinal);
         Assert.Contains("HistoryBackupSafety.CountRows(source) == 0", history, StringComparison.Ordinal);
         Assert.Contains("HistoryBackupSafety.PromoteSnapshot(staging, backup)", history, StringComparison.Ordinal);

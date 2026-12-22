@@ -44,6 +44,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CorporatePortableCoreStartup.cs" Link="Linked\CorporatePortableCoreStartup.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CorporateBackupExportCopy.cs" Link="Linked\CorporateBackupExportCopy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\HistoryBackupSafety.cs" Link="Linked\HistoryBackupSafety.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\HistoryRecoveryProjection.cs" Link="Linked\HistoryRecoveryProjection.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\UiPollCadence.cs" Link="Linked\UiPollCadence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\UiLanguage.cs" Link="Linked\UiLanguage.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SavedManagedModelOffers.cs" Link="Linked\SavedManagedModelOffers.cs" />

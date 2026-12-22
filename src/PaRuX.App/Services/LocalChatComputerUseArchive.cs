@@ -11,22 +11,24 @@ internal static class LocalChatComputerUseArchive
 {
     internal const int MaximumResultChars = 32_768;
 
+    internal const string TableSchema = """
+        CREATE TABLE IF NOT EXISTS local_chat_computer_use (
+            conversation_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            attempt_id TEXT NOT NULL CHECK(length(attempt_id)=32),
+            result_json TEXT NOT NULL CHECK(length(result_json) BETWEEN 1 AND 32768),
+            reply_scope TEXT NULL,
+            PRIMARY KEY(conversation_id, message_id),
+            FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        """;
+
     internal static void EnsureSchema(SqliteConnection connection)
     {
         using var transaction = connection.BeginTransaction(deferred: false);
         using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS local_chat_computer_use (
-                conversation_id TEXT NOT NULL,
-                message_id TEXT NOT NULL,
-                attempt_id TEXT NOT NULL CHECK(length(attempt_id)=32),
-                result_json TEXT NOT NULL CHECK(length(result_json) BETWEEN 1 AND 32768),
-                reply_scope TEXT NULL,
-                PRIMARY KEY(conversation_id, message_id),
-                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            );
-            """;
+        command.CommandText = TableSchema;
         command.ExecuteNonQuery();
 
         // Pre-scope receipts are retained verbatim, but may not be hydrated:

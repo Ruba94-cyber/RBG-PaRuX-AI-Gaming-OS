@@ -32,13 +32,15 @@ public sealed class HistoryRecoveryRetainedSelectionTests : IDisposable
     }
 
     [Fact]
-    public void Ordinary_recovery_still_stages_and_mixed_backup_is_not_claimed_sanitized()
+    public void Mixed_backup_can_stage_its_ordinary_history_without_republishing_private_rows()
     {
         string ordinary = Snapshot("history-2026-01-01.db", "{}");
         string mixed = Snapshot("history-2026-01-02.db", "{\"IsIncognito\":true}", "{\"IsIncognito\":false}");
         Assert.Equal(mixed, HistoryBackupSafety.MostRecentUsableSnapshot([ordinary, mixed]));
         string stage = Path.Combine(_fixture.FullName, "ordinary.pending");
-        HistoryBackupSafety.StageRecoverySnapshot(ordinary, stage);
+        byte[] source = File.ReadAllBytes(mixed);
+        HistoryBackupSafety.StageRecoverySnapshot(mixed, stage);
+        Assert.Equal(source, File.ReadAllBytes(mixed));
         using var recovery = new SqliteConnection("Data Source=" + stage + ";Mode=ReadOnly;Pooling=False");
         recovery.Open();
         Assert.Equal(1L, HistoryBackupSafety.CountRows(recovery));
@@ -46,17 +48,24 @@ public sealed class HistoryRecoveryRetainedSelectionTests : IDisposable
 
     private string Snapshot(string name, params string[] documents)
     {
-        string path = Create(name, "CREATE TABLE conversations (id TEXT PRIMARY KEY, document_json TEXT NOT NULL);");
+        string path = Create(name, """
+            CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL, document_json TEXT NOT NULL);
+            """);
         using var connection = new SqliteConnection("Data Source=" + path + ";Pooling=False");
         connection.Open();
         using var insert = connection.CreateCommand();
-        insert.CommandText = "INSERT INTO conversations VALUES ($id, $document);";
+        insert.CommandText = "INSERT INTO conversations VALUES ($id, 'Fixture', '2026-01-01', '2026-01-01', $document);";
         var id = insert.Parameters.Add("$id", SqliteType.Text);
         var document = insert.Parameters.Add("$document", SqliteType.Text);
         foreach (string value in documents)
         {
-            id.Value = Guid.NewGuid().ToString("N");
-            document.Value = value;
+            string chat = Guid.NewGuid().ToString("N");
+            id.Value = chat;
+            document.Value = value.StartsWith('{') && value.EndsWith('}')
+                ? "{\"Id\":\"" + chat + "\",\"Messages\":[{\"Content\":\"Ordinary fixture\"}]"
+                    + (value.Length > 2 ? "," + value[1..] : "}")
+                : value;
             insert.ExecuteNonQuery();
         }
         return path;

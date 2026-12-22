@@ -1,3 +1,9 @@
+## 2026-12-22 — Project only exact retained Desktop history during local recovery
+
+52/52 source-linked SQLite and guard controls passed versus 46/52 on exact prior. Mixed synthetic source kept exact ordinary JSON, an accepted local comic BLOB and a bound completed receipt, excluded private/orphan/unscoped/deleted-page markers, and refused unresolved ordinary work or an unknown table. The committed WAL test passed and source DB/WAL bytes stayed unchanged. Active quarantine ordering and rollback are unchanged. No real user backup, Windows handle behavior, desktop promotion or paired device was exercised.
+
+Integration parent f1dfe215.
+
 ## 2026-12-22 — Keep a known unreadable saved controller layout from falling back
 
 15/15 focused controls with real temporary RawPadMappingStore and extracted production navigator scan passed versus 10/15 on prior. Covers custom precedence, malformed and error-marked mapping, ordinary missing fallback, sibling device selection and unchanged files. Store cases that appear indistinguishable from absence, Windows HID, Playnite, TV output and physical controller remain NOT RUN.

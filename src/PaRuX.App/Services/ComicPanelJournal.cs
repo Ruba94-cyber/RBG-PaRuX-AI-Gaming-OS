@@ -28,16 +28,18 @@ internal static class ComicPanelJournal
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
+    internal const string TableSchema = """
+        CREATE TABLE IF NOT EXISTS local_comic_panel_journal(
+          chat_id TEXT NOT NULL, revision_id TEXT NOT NULL, document_json BLOB NOT NULL,
+          PRIMARY KEY(chat_id, revision_id),
+          FOREIGN KEY(chat_id) REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        """;
+
     internal static void EnsureSchema(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS local_comic_panel_journal(
-              chat_id TEXT NOT NULL, revision_id TEXT NOT NULL, document_json BLOB NOT NULL,
-              PRIMARY KEY(chat_id, revision_id),
-              FOREIGN KEY(chat_id) REFERENCES conversations(id) ON DELETE CASCADE
-            );
-            """;
+        command.CommandText = TableSchema;
         command.ExecuteNonQuery();
     }
 
@@ -268,6 +270,37 @@ internal static class ComicPanelJournal
         }
         // Reject structurally plausible missing/defaulted members rather than reopening an assumed NotStarted row.
         return bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(value, Strict)) ? value : null;
+    }
+
+    // Recovery may restore only the original bytes of a journal that the
+    // normal exact-draft validator would reopen. No archive or job is opened.
+    internal static bool CanRecoverExactJournal(SqliteConnection projected, SqliteTransaction write,
+        string chat, string revision, string parentDocument, byte[] bytes)
+    {
+        if (bytes.Length is < 1 or > MaxJournalBytes || !Id(chat) || !Id(revision)) return false;
+        try
+        {
+            ComicPanelScope scope = new(chat, revision, revision);
+            if (JsonSerializer.Deserialize<ComicPanelJournalSnapshot>(bytes, Strict) is not { } journal
+                || journal.Scope != scope) return false;
+            using var parent = JsonDocument.Parse(parentDocument,
+                new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
+            if (!parent.RootElement.TryGetProperty("Messages", out var messages)
+                || messages.ValueKind != JsonValueKind.Array) return false;
+            ComicStoryDraft? draft = null;
+            foreach (var marker in messages.EnumerateArray())
+            {
+                if (Text(marker, "MessageId") != revision || Text(marker, "CharacterReferenceAction") != DraftAction)
+                    continue;
+                if (draft is not null || !marker.TryGetProperty("ComicStory", out var value)) return false;
+                draft = value.Deserialize<ComicStoryDraft>(Strict);
+                if (draft is null) return false;
+            }
+            return draft is not null && ReadDraft(projected, write, scope, draft, journal.Reference, out string digest)
+                && Validate(bytes, scope, digest, draft, journal.Reference) is not null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        { return false; }
     }
 
     private static bool ValidState(ComicPanelState state, ComicPanelReference? reference) =>

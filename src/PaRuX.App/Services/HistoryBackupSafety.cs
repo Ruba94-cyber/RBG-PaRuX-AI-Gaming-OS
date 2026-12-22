@@ -97,49 +97,82 @@ namespace PaRuX.Services
             command.ExecuteNonQuery();
         }
 
-        /// <summary>Own, verify and sanitize a new standalone working copy before the
-        /// caller moves any live files. The source snapshot is never opened for writing.</summary>
+        /// <summary>Own and verify a fresh ordinary-history projection before
+        /// the caller quarantines live files. Never clone the source pages.</summary>
         internal static void StageRecoverySnapshot(string backup, string staging)
         {
-            if (!IsRecoverableSnapshot(backup))
-                throw new IOException("The selected history recovery snapshot is not usable.");
-            bool ownsStaging = false;
+            string? ownedStaging = null;
             try
             {
-                using (new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    ownsStaging = true;
+                string sourcePath = Path.GetFullPath(backup);
+                string targetPath = Path.GetFullPath(staging);
+                if (!OrdinaryDirectory(Path.GetDirectoryName(sourcePath)!)
+                    || !OrdinaryDirectory(Path.GetDirectoryName(targetPath)!)
+                    || !OrdinaryRecoveryFile(sourcePath) || !PositiveAbsence(sourcePath + "-journal"))
+                    throw new IOException("The history recovery source is not an ordinary local snapshot.");
+                foreach (string suffix in new[] { "-wal", "-shm", "-journal" })
+                    if (!PositiveAbsence(targetPath + suffix))
+                        throw new IOException("The recovery stage is not an unused standalone database slot.");
+
+                bool hasWal = !PositiveAbsence(sourcePath + "-wal");
+                bool hasShm = !PositiveAbsence(sourcePath + "-shm");
+                if (hasWal != hasShm || (hasWal &&
+                    (!OrdinaryRecoveryFile(sourcePath + "-wal") || !OrdinaryRecoveryFile(sourcePath + "-shm"))))
+                    throw new IOException("The source WAL and SHM must be complete and already available.");
+                // Immutable mode avoids creating source sidecars for a standalone
+                // archive. An existing complete WAL needs SQLite's actual read
+                // transaction instead, so its committed rows are not missed.
+                using FileStream? standalone = hasWal ? null : new FileStream(sourcePath,
+                    FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (!hasWal && (!PositiveAbsence(sourcePath + "-wal") || !PositiveAbsence(sourcePath + "-shm")
+                    || !PositiveAbsence(sourcePath + "-journal")))
+                    throw new IOException("The standalone recovery source changed before observation.");
+
+                using (new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    ownedStaging = targetPath;
                 using (var original = new SqliteConnection(new SqliteConnectionStringBuilder
                 {
-                    DataSource = backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+                    DataSource = hasWal ? sourcePath : new Uri(sourcePath).AbsoluteUri + "?immutable=1",
+                    Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1
                 }.ToString()))
                 using (var copy = new SqliteConnection(new SqliteConnectionStringBuilder
                 {
-                    DataSource = staging, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+                    DataSource = targetPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
                 }.ToString()))
                 {
                     original.Open();
+                    using (var settings = original.CreateCommand())
+                    {
+                        settings.CommandText = "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
+                        settings.ExecuteNonQuery();
+                    }
                     copy.Open();
-                    // A coherent SQLite snapshot also includes any committed
-                    // pages in a readable source WAL, unlike a raw file copy.
-                    original.BackupDatabase(copy);
                     using var journal = copy.CreateCommand();
                     journal.CommandText = "PRAGMA journal_mode=DELETE;";
                     if (!string.Equals(journal.ExecuteScalar()?.ToString(), "delete", StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("The recovery copy is not standalone.");
-                    DiscardTransientStoryboardResume(copy);
+                        throw new IOException("The recovery destination is not standalone.");
+                    journal.CommandText = "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;";
+                    journal.ExecuteNonQuery();
+                    HistoryRecoveryProjection.Copy(original, copy);
                 }
-                if (!IsRecoverableSnapshot(staging) || File.Exists(staging + "-wal") || File.Exists(staging + "-shm"))
-                    throw new IOException("The sanitized recovery copy is not usable.");
+                if (!IsRecoverableSnapshot(targetPath) || !PositiveAbsence(targetPath + "-wal")
+                    || !PositiveAbsence(targetPath + "-shm") || !PositiveAbsence(targetPath + "-journal"))
+                    throw new IOException("The ordinary-history recovery stage is not usable.");
             }
-            catch
+            catch (Exception ex)
             {
-                if (ownsStaging)
+                if (ownedStaging is not null)
                 {
-                    try { File.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    try { File.Delete(ownedStaging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
+                if (ex is SqliteException or System.Text.Json.JsonException)
+                    throw new IOException("The history recovery stage could not preserve the supported snapshot.", ex);
                 throw;
             }
         }
+
+        private static bool OrdinaryRecoveryFile(string path) =>
+            (File.GetAttributes(path) & (UnavailableRetentionPath | FileAttributes.Directory)) == 0;
 
         /// <summary>
         /// Promotes a SQLite-validated .pending backup without ever destroying

@@ -120,8 +120,14 @@ public sealed class HistoryBackupSafetyTests : IDisposable
         write.CommandText = "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;";
         write.ExecuteNonQuery();
         string chat = Guid.NewGuid().ToString("N");
-        write.CommandText = "INSERT INTO conversations VALUES ($id, 'Pending', '2026-11-01', '2026-11-01', '{}');";
+        write.CommandText = "INSERT INTO conversations VALUES ($id, 'Pending', '2026-11-01', '2026-11-01', $document);";
         write.Parameters.AddWithValue("$id", chat);
+        write.Parameters.AddWithValue("$document", System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Id = chat,
+            Messages = new[] { new { Role = "user", Content = "Committed WAL fixture" } },
+            IsIncognito = false
+        }));
         write.ExecuteNonQuery();
         LocalStoryboardRenderArchive.EnsureSchema(source);
         var ticket = new StoryRenderResumeTicket(Guid.NewGuid().ToString("N"), new string('a', 64),
@@ -129,10 +135,12 @@ public sealed class HistoryBackupSafetyTests : IDisposable
         Assert.True(LocalStoryboardRenderArchive.Save(source, chat, ticket));
         Assert.True(File.Exists(backup + "-wal"));
         byte[] sourceBytes = File.ReadAllBytes(backup);
+        byte[] sourceWalBytes = File.ReadAllBytes(backup + "-wal");
 
         HistoryBackupSafety.StageRecoverySnapshot(backup, staging);
 
         Assert.Equal(sourceBytes, File.ReadAllBytes(backup));
+        Assert.Equal(sourceWalBytes, File.ReadAllBytes(backup + "-wal"));
         Assert.Equal(ticket.AttemptId, LocalStoryboardRenderArchive.Read(source, chat)?.AttemptId);
         Assert.False(File.Exists(staging + "-wal"));
         Assert.False(File.Exists(staging + "-shm"));
