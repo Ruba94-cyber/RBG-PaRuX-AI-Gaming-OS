@@ -463,6 +463,87 @@ public sealed class GoalResearchStopObservationPresenterTests
     private static bool MayStop(GoalResearchScheduleOverview? observed) =>
         GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, observed);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stop_retires_an_owned_one_shot_or_watch_before_late_status_can_publish(bool follow)
+    {
+        var lane = new GoalResearchSavedCollectionPresenter.RunReviewReadLane();
+        using var lifetime = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unblock = new TaskCompletionSource<GoalResearchScheduleDetails?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = Read(true, active: Run) with { Approval = ReviewedApproval };
+        GoalResearchScheduleOverview? latest = active;
+        int publishes = 0, stops = 0;
+        var read = Assert.IsType<GoalResearchSavedCollectionPresenter.RunReviewReadLane.Lease>(
+            lane.Begin(follow, lifetime.Token, TimeSpan.FromSeconds(30)));
+        Task pending = GoalResearchSavedCollectionPresenter.ReadExactRunStatusAsync(ReviewedApproval, Run, follow,
+            _ => { entered.SetResult(); return unblock.Task; }, details =>
+            {
+                publishes++;
+                latest = details?.Overview;
+                return true;
+            }, () => read.IsCurrent, _ => throw new InvalidOperationException("Retired read cannot delay."), read.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.False(pending.IsCompleted);
+            Assert.False(lane.TryAdmitStop(false, false, Revision, Run, latest, ended: false));
+            Assert.True(read.IsCurrent); // No stop or read retirement on a replacement Core.
+            if (lane.TryAdmitStop(true, false, Revision, Run, latest, ended: false)) stops++;
+            Assert.Equal(1, stops);
+            Assert.False(read.IsCurrent);
+            Assert.True(read.Token.IsCancellationRequested);
+            Assert.False(pending.IsCompleted); // Existing Stop does not wait for transport cancellation or a late reply.
+            Assert.False(lane.TryAdmitStop(true, false, Revision, Run, latest, ended: false));
+            await using var later = Assert.IsType<GoalResearchSavedCollectionPresenter.RunReviewReadLane.Lease>(
+                lane.Begin(false, lifetime.Token, TimeSpan.FromSeconds(30)));
+            unblock.SetResult(new(active, null));
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            await read.DisposeAsync();
+            Assert.True(later.IsCurrent);
+            Assert.Equal(0, publishes);
+            Assert.Same(active, latest);
+        }
+        finally
+        {
+            unblock.TrySetResult(null);
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("ended")]
+    [InlineData("other-run")]
+    [InlineData("stop-pending")]
+    public async Task Completing_an_exact_read_retires_an_older_active_witness_when_not_stop_eligible(string state)
+    {
+        var lane = new GoalResearchSavedCollectionPresenter.RunReviewReadLane();
+        await using var read = Assert.IsType<GoalResearchSavedCollectionPresenter.RunReviewReadLane.Lease>(
+            lane.Begin(false, CancellationToken.None, TimeSpan.FromSeconds(30)));
+        GoalResearchScheduleOverview? latest = Read(true, active: Run) with { Approval = ReviewedApproval };
+        var observation = state switch
+        {
+            "ended" => Read(false, settled: Run) with { Approval = ReviewedApproval },
+            "stop-pending" => latest with { StopRequested = true },
+            "other-run" => latest with { ActiveRunId = OtherRun },
+            _ => null
+        };
+        bool ended = false, attempted = false;
+        await GoalResearchSavedCollectionPresenter.ReadExactRunStatusAsync(ReviewedApproval, Run, false,
+            _ => Task.FromResult(observation is null ? null : new GoalResearchScheduleDetails(observation, null)),
+            details =>
+            {
+                latest = details?.Overview;
+                ended = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(ended, Revision, Run, latest);
+                attempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(attempted, Revision, Run, latest);
+                return true;
+            }, () => read.IsCurrent, _ => throw new InvalidOperationException("One-shot read cannot delay."), read.Token);
+        Assert.False(lane.TryAdmitStop(true, attempted, Revision, Run, latest, ended));
+        Assert.False(read.Token.IsCancellationRequested);
+    }
+
     [Fact]
     public void Desktop_check_uses_only_the_existing_review_scoped_read_and_does_not_replay_stop()
     {
@@ -475,7 +556,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.True(begin >= 0);
         int end = view.IndexOf("stop.Click +=", begin, StringComparison.Ordinal);
         Assert.True(end > begin);
-        int controls = view.LastIndexOf("Action? cancelStatusWatch", begin, StringComparison.Ordinal);
+        int controls = view.LastIndexOf("var statusReads = ", begin, StringComparison.Ordinal);
         Assert.True(controls >= 0);
         string check = view[controls..end];
         Assert.Contains("GetGoalResearchScheduleReviewedAsync(reviewPeer, revision, deadline.Token)", check);
@@ -495,12 +576,13 @@ public sealed class GoalResearchStopObservationPresenterTests
         int updateLabel = check.IndexOf("previouslyEnded: endedObserved", retainEnd, StringComparison.Ordinal);
         Assert.True(retainEnd >= 0 && updateLabel > retainEnd);
         Assert.Contains("MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved)", check);
-        Assert.Contains("stopAttempted || endedObserved) return;", view[end..]);
-        Assert.Contains("DetachStatusWatch(); // Explicit Stop takes priority", view[end..]);
-        Assert.Contains("statusGeneration++;\n                        cancelStatusWatch = null;", check);
-        Assert.Contains("statusLifetime.CancelAsync()", check);
+        Assert.Contains("stopAttempted, revision, runId, latest, endedObserved)) return;", view[end..]);
+        Assert.Contains("statusReads.TryAdmitStop(PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer", view[end..]);
+        Assert.Contains("statusReads.Begin(follow, reviewLifetime.Token", check);
+        Assert.Contains("read.IsCurrent && OwnsReview()", check);
         Assert.Contains("if (OwnsStatusRead())", check);
-        Assert.Contains("if (follow && OwnsStatusRead() && stopControl != null)", check);
+        Assert.Contains("if (OwnsStatusRead() && stopControl != null)", check);
+        Assert.DoesNotContain("stopControl.IsEnabled = false", check);
 
         Assert.DoesNotContain("Visibility = overview.StopRequested", view[..begin]);
         int method = view.IndexOf("private async Task ManageGoalSchedulesAsync()", StringComparison.Ordinal);
@@ -521,6 +603,7 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.True(afterStop > end);
         Assert.DoesNotContain("review.Hide()", view[end..afterStop]);
         Assert.Contains("stopAttempted = true;", view[end..afterStop]);
+        Assert.Contains("if (OwnsReview() && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer)", view[end..afterStop]);
         Assert.Contains("checkRun.IsEnabled = false;", view[end..afterStop]);
         Assert.Contains("reviewLifetime.Cancel();", view[..begin]);
         int authority = view.IndexOf("if (!IsCurrentVisit()) return;", afterStop, StringComparison.Ordinal);

@@ -1,3 +1,9 @@
+## 2026-12-22 — Let reviewed research Stop preempt a single status read
+
+83/83 focused source-linked presenter and wiring controls passed, including six new gated read/Stop/peer cases; 77/77 inherited controls also passed on exact prior. Three files parsed; existing Stop route and receipt, no-retry behavior, publication policy and schedules are unchanged. No native WinUI, active research job, Gaming, external request or real Stop was executed.
+
+Integration parent 3a1bd547.
+
 ## 2026-12-22 — Check exact MSI registration during opt-in lifecycle evidence
 
 37/37 source-extracted synthetic checks passed, including compiling the read-only Windows interop without invoking it. The 46/46 lifecycle pin/scope and 66/66 payload checks remained green on prior and candidate; existing MSI/repair evidence scripts also passed. ProductCodes are read from the exact held inputs, and reports keep fixed stage observations without those identifiers. No MSI install, upgrade, repair, removal, registry write, UAC, actual native Installer query, signature or release was performed.

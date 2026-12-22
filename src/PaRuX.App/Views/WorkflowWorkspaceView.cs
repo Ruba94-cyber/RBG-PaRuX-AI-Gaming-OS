@@ -858,18 +858,8 @@ namespace PaRuX.Views
                         Content = T("Watch this run briefly", "Segui brevemente questa esecuzione")
                     };
                     AutomationProperties.SetAutomationId(watchRun, "Workflows_ResearchSchedules_WatchRun");
-                    Action? cancelStatusWatch = null;
+                    var statusReads = new GoalResearchSavedCollectionPresenter.RunReviewReadLane();
                     GoalResearchScheduleOverview? latest = overview;
-                    long statusGeneration = 0;
-                    bool DetachStatusWatch()
-                    {
-                        if (cancelStatusWatch is not { } cancel) return false;
-                        // Retire the view's read intent before signalling the transport.
-                        statusGeneration++;
-                        cancelStatusWatch = null;
-                        cancel();
-                        return true;
-                    }
                     void RestoreStatusControls()
                     {
                         watchRun.Content = T("Watch this run briefly", "Segui brevemente questa esecuzione");
@@ -883,7 +873,7 @@ namespace PaRuX.Views
                     watchRun.Click += async (_, _) =>
                     {
                         if (!OwnsReview() || !watchRun.IsEnabled) return;
-                        if (DetachStatusWatch())
+                        if (statusReads.CancelWatch())
                         {
                             RestoreStatusControls();
                             ShowObservation(T("Watch cancelled. Cancelling a status watch does not send Stop.",
@@ -895,36 +885,36 @@ namespace PaRuX.Views
                     async Task ReadRunStatusAsync(bool follow)
                     {
                         if (!OwnsReview() || !checkRun.IsEnabled || (follow && endedObserved)) return;
-                        long generation = ++statusGeneration;
-                        bool OwnsStatusRead() => generation == statusGeneration && OwnsReview();
+                        await using var read = statusReads.Begin(follow, reviewLifetime.Token,
+                            follow ? GoalResearchSavedCollectionPresenter.WatchBudget : TimeSpan.FromSeconds(15));
+                        if (read is null) return;
+                        bool OwnsStatusRead() => read.IsCurrent && OwnsReview()
+                            && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer;
                         bool published = false;
                         checkRun.IsEnabled = false;
-                        using var statusLifetime = CancellationTokenSource.CreateLinkedTokenSource(reviewLifetime.Token);
-                        statusLifetime.CancelAfter(follow ? GoalResearchSavedCollectionPresenter.WatchBudget : TimeSpan.FromSeconds(15));
-                        Task? cancellationNotifications = null;
                         if (follow)
                         {
-                            cancelStatusWatch = () => cancellationNotifications = statusLifetime.CancelAsync();
                             watchRun.Content = T("Stop watching (keep the run)", "Smetti di seguire (non ferma l’esecuzione)");
                             ShowObservation(T("Watching only this run…", "Controllo solo questa esecuzione…"));
                         }
                         else
                         {
-                            latest = null;
+                            // This read does not supersede the last exact positive
+                            // observation for Stop until it has actually completed.
                             watchRun.IsEnabled = false;
-                            if (stopControl != null) stopControl.IsEnabled = false;
+                            ShowObservation(T("Checking this run; Stop remains available for a previously confirmed active run.",
+                                "Verifica dell’esecuzione in corso; lo stop resta disponibile se l’esecuzione risultava attiva."));
                         }
                         try
                         {
                             await GoalResearchSavedCollectionPresenter.ReadExactRunStatusAsync(
                                 approval, runId, follow, ReadStatusAsync, ShowRunStatus, OwnsStatusRead,
-                                ct => Task.Delay(GoalResearchSavedCollectionPresenter.WatchCadence, ct), statusLifetime.Token);
+                                ct => Task.Delay(GoalResearchSavedCollectionPresenter.WatchCadence, ct), read.Token);
                         }
                         finally
                         {
                             if (OwnsStatusRead())
                             {
-                                cancelStatusWatch = null;
                                 if (!published)
                                 {
                                     latest = null;
@@ -932,13 +922,6 @@ namespace PaRuX.Views
                                         revision, runId, latest, italian, afterStop: stopAttempted, previouslyEnded: endedObserved));
                                 }
                                 RestoreStatusControls();
-                            }
-                            // The old watch owns CTS cleanup. Stop and Cancel Watch do not
-                            // wait on a transport cancellation callback before returning.
-                            if (cancellationNotifications is { } notifications)
-                            {
-                                try { await notifications; }
-                                catch (Exception) { /* The retired watch cannot publish. */ }
                             }
                         }
 
@@ -987,7 +970,7 @@ namespace PaRuX.Views
                                 resultPanel.Children.Clear();
                                 resultPanel.Visibility = Visibility.Collapsed;
                             }
-                            if (follow && OwnsStatusRead() && stopControl != null)
+                            if (OwnsStatusRead() && stopControl != null)
                                 stopControl.IsEnabled = !stopAttempted
                                     && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved);
                             return !endedObserved;
@@ -1008,9 +991,9 @@ namespace PaRuX.Views
                         panel.Children.Insert(4, stop);
                         stop.Click += async (_, _) =>
                         {
-                            if (!OwnsReview() || !stop.IsEnabled || (!checkRun.IsEnabled && cancelStatusWatch is null)
-                                || stopAttempted || endedObserved) return;
-                            DetachStatusWatch(); // Explicit Stop takes priority over a read in flight.
+                            if (!OwnsReview() || !stop.IsEnabled
+                                || !statusReads.TryAdmitStop(PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer,
+                                    stopAttempted, revision, runId, latest, endedObserved)) return;
                             stopAttempted = true;
                             stop.IsEnabled = false;
                             checkRun.IsEnabled = false;
@@ -1035,7 +1018,7 @@ namespace PaRuX.Views
                                     "Stop richiesto per questa esecuzione. La pianificazione futura non cambia.")
                                 : T("Stop not confirmed. Check this exact run; this review will not resend Stop.",
                                     "Stop non confermato. Controlla questa esecuzione esatta: la revisione non invierà di nuovo lo stop.");
-                            if (OwnsReview())
+                            if (OwnsReview() && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer)
                             {
                                 _status.Text = message;
                                 ShowObservation(message);

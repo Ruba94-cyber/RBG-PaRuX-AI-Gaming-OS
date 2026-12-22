@@ -58,6 +58,63 @@ internal static class GoalResearchSavedCollectionPresenter
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
+    /// <summary>One UI-thread-owned status read. Retiring a read is synchronous;
+    /// its cancellation notifications belong to the old task, not the Stop button.</summary>
+    internal sealed class RunReviewReadLane
+    {
+        private Lease? _active;
+        private bool _stopAdmitted;
+
+        internal sealed class Lease(RunReviewReadLane owner, bool follow, CancellationToken lifetime, TimeSpan budget) : IAsyncDisposable
+        {
+            private readonly CancellationTokenSource _source = Create(lifetime, budget);
+            private Task? _cancellation;
+            internal bool Follow { get; } = follow;
+            internal CancellationToken Token => _source.Token;
+            internal bool IsCurrent => ReferenceEquals(owner._active, this);
+
+            private static CancellationTokenSource Create(CancellationToken lifetime, TimeSpan budget)
+            {
+                var source = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+                source.CancelAfter(budget);
+                return source;
+            }
+
+            internal void Cancel() => _cancellation = _source.CancelAsync();
+
+            public async ValueTask DisposeAsync()
+            {
+                if (IsCurrent) owner._active = null;
+                try { if (_cancellation is { } cancellation) await cancellation; }
+                catch (AggregateException) { /* A retired read can no longer publish. */ }
+                finally { _source.Dispose(); }
+            }
+        }
+
+        internal Lease? Begin(bool follow, CancellationToken lifetime, TimeSpan budget) =>
+            _active is null && !lifetime.IsCancellationRequested ? _active = new(this, follow, lifetime, budget) : null;
+
+        internal bool CancelWatch() => _active is { Follow: true } && Retire();
+
+        internal bool TryAdmitStop(bool currentPeer, bool alreadyAttempted, string revision, Guid runId,
+            GoalResearchScheduleOverview? lastAttested, bool ended)
+        {
+            if (_stopAdmitted || !currentPeer || alreadyAttempted || !MayRequestStop(revision, runId, lastAttested, ended))
+                return false;
+            _stopAdmitted = true;
+            Retire();
+            return true;
+        }
+
+        private bool Retire()
+        {
+            if (_active is not { } read) return false;
+            _active = null;
+            read.Cancel();
+            return true;
+        }
+    }
+
     private static RunObservation ObserveRun(string revision, Guid runId, GoalResearchScheduleOverview? observed)
     {
         if (runId == Guid.Empty || observed is null || !MatchesAvailableRevision(revision, observed))
