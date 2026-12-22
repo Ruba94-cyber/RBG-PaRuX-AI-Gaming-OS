@@ -39,7 +39,7 @@ internal static class Program
         string sourceEnvelope = Path.GetFullPath(Require(options, "envelope"));
         int waitPid = RequirePositiveInt(options, "wait-pid");
 
-        VerifiedInput verified = await VerifyInputAsync(sourceMsi, sourceEnvelope).ConfigureAwait(false);
+        var verified = await VerifyInputAsync(sourceMsi, sourceEnvelope).ConfigureAwait(false);
         string stageRoot = GetStageRoot();
         Directory.CreateDirectory(stageRoot);
         CleanupOldStages(stageRoot);
@@ -106,8 +106,10 @@ internal static class Program
             || !IsDirectChildFile(stageDir, self))
             throw new InvalidDataException("Protected update staging paths are outside the PaRuX Program Files boundary.");
 
-        VerifiedInput verified = await VerifyInputAsync(msiPath, envelopePath).ConfigureAwait(false);
-        await WaitForDesktopExitAsync(waitPid).ConfigureAwait(false);
+        var verified = await VerifyInputAsync(msiPath, envelopePath).ConfigureAwait(false);
+        await ProtectedUpdateWaitReview.RequireSameAfterExitAsync(verified,
+            () => WaitForDesktopExitAsync(waitPid),
+            () => VerifyInputAsync(msiPath, envelopePath)).ConfigureAwait(false);
 
         string resultPath = Path.Combine(stageDir, "result.txt");
         int exitCode;
@@ -147,12 +149,12 @@ internal static class Program
         return exitCode is 0 or 3010 or 1641 ? 0 : exitCode;
     }
 
-    private static async Task<VerifiedInput> VerifyInputAsync(string msiPath, string envelopePath)
+    private static async Task<ProtectedUpdateWaitReview.Observed> VerifyInputAsync(string msiPath, string envelopePath)
     {
         if (!File.Exists(msiPath)) throw new FileNotFoundException("PaRuX MSI is missing.", msiPath);
         if (!File.Exists(envelopePath)) throw new FileNotFoundException("PaRuX signed update envelope is missing.", envelopePath);
 
-        string envelopeJson = await ReadBoundedTextAsync(
+        string envelopeJson = await ProtectedUpdateWaitReview.ReadExactEnvelopeAsync(
             envelopePath, SignedAppUpdateVerifier.MaximumEnvelopeBytes).ConfigureAwait(false);
         SignedAppUpdateVerification verification = SignedAppUpdateVerifier.Verify(
             envelopeJson, ReleaseTrustAnchor.PublicKeyPem);
@@ -168,7 +170,7 @@ internal static class Program
             throw new InvalidDataException("MSI filename does not match the signed PaRuX release version.");
 
         await MsiAppUpdatePackage.VerifyPackageAsync(msiPath, manifest, CancellationToken.None).ConfigureAwait(false);
-        return new VerifiedInput(manifest, envelopeJson);
+        return new ProtectedUpdateWaitReview.Observed(manifest, envelopeJson);
     }
 
     private static bool IsStrictlyNewerThanThisHelper(string targetVersion)
@@ -204,18 +206,6 @@ internal static class Program
                 throw new TimeoutException("PaRuX Desktop did not exit before the protected MSI handoff timeout.");
             }
         }
-    }
-
-    private static async Task<string> ReadBoundedTextAsync(string path, int maxBytes)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 8192,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        if (stream.Length <= 0 || stream.Length > maxBytes)
-            throw new InvalidDataException("Signed update envelope size is outside the allowed bound.");
-        using var memory = new MemoryStream((int)stream.Length);
-        await stream.CopyToAsync(memory).ConfigureAwait(false);
-        if (memory.Length > maxBytes) throw new InvalidDataException("Signed update envelope exceeded the allowed bound.");
-        return Encoding.UTF8.GetString(memory.ToArray());
     }
 
     private static async Task RequireSameHashAsync(string left, string right)
@@ -325,5 +315,4 @@ internal static class Program
         catch { }
     }
 
-    private sealed record VerifiedInput(SignedAppUpdateManifest Manifest, string EnvelopeJson);
 }

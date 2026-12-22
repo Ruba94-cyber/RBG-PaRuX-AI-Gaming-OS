@@ -323,6 +323,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ModelSuggestionLanePresenter.cs" Link="ModelHub\ModelSuggestionLanePresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SuggestionFeedContracts.cs" Link="ModelHub\SuggestionFeedContracts.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SignedAppUpdateChannel.cs" Link="Updates\SignedAppUpdateChannel.cs" />
+    <Compile Include="..\..\src\PaRuX.UpdateHelper\ProtectedUpdateWaitReview.cs" Link="Updates\ProtectedUpdateWaitReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ReleaseTrustAnchor.cs" Link="Updates\ReleaseTrustAnchor.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AppUpdateClient.cs" Link="Updates\AppUpdateClient.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AppUpdateClient.SavedStagedEnvelope.cs" Link="Updates\AppUpdateClient.SavedStagedEnvelope.cs" />

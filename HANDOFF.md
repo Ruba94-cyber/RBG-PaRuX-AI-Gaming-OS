@@ -1,3 +1,9 @@
+## 2026-12-22 — Recheck the same reviewed signed update pair after Desktop exits
+
+12/12 focused controls passed versus 2/12 on exact prior. Linked pre-dispatch source and inert callbacks covered unchanged, retired, replaced or unavailable pair after the wait; no altered candidate reached dispatch. The bounded envelope read uses one read handle and strict UTF-8. Managed source compilation only supports syntax/interop linkage; no real signatures, trust anchor exercise, MSI launch, UAC, Windows Installer or release was performed.
+
+Integration parent 330c20e6.
+
 ## 2026-12-22 — Append image edit copies without replacing newer Chat history
 
 68/68 focused linked controls passed: 11 real SQLite, two source custody/ordering, and 55 image regressions. Extracted prior unconditional publication displaced newer active history and recreated a deleted conversation in the synthetic tests. New review path leaves original media and other branches intact. Generic video/picked publishing is unchanged. No native Windows stage, WinUI, codec or paired sync was exercised.
