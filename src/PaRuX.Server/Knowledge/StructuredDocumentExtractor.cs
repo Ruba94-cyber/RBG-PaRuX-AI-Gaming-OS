@@ -308,6 +308,7 @@ internal sealed class WordExtractor : IDocumentExtractor
     private const int MaximumStyleXmlDepth = 64;
     private const int MaximumParagraphStyles = 4096;
     private const int MaximumStyleDepth = 32;
+    private const int MaximumBlockControlDepth = 16;
 
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
@@ -346,7 +347,7 @@ internal sealed class WordExtractor : IDocumentExtractor
         }
 
         IEnumerable<OpenXmlElement> blocks = document.MainDocumentPart?.Document?.Body?.ChildElements ?? Enumerable.Empty<OpenXmlElement>();
-        foreach (OpenXmlElement block in blocks)
+        foreach (OpenXmlElement block in ReadStoredBlocks(blocks, 0, ct))
         {
             ct.ThrowIfCancellationRequested();
             if (block is Paragraph paragraph)
@@ -384,6 +385,53 @@ internal sealed class WordExtractor : IDocumentExtractor
         Flush();
         string? note = truncated ? "Word extraction reached the configured text limit before admitting a complete paragraph or table row." : null;
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments, truncated, note, Name);
+    }
+
+    private static IEnumerable<OpenXmlElement> ReadStoredBlocks(
+        IEnumerable<OpenXmlElement> children, int depth, CancellationToken ct)
+    {
+        foreach (OpenXmlElement child in children)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (child is Paragraph or DocumentFormat.OpenXml.Wordprocessing.Table)
+            {
+                yield return child;
+                continue;
+            }
+
+            // Only a typed saved block is a supported wrapper. In particular,
+            // metadata, bindings, alternate branches and placeholder text are
+            // not document content and do not authorize any additional reads.
+            if (child is not SdtBlock control || depth == MaximumBlockControlDepth) continue;
+            SdtContentBlock? stored = null;
+            bool ambiguous = false, hasProperties = false, hasEndProperties = false;
+            foreach (OpenXmlElement member in control.ChildElements)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (member is SdtContentBlock block && stored is null) stored = block;
+                else if (member is SdtProperties properties && !hasProperties)
+                {
+                    hasProperties = true;
+                    // Even malformed/duplicate placeholder flags are not
+                    // evidence that stored example text was authored content.
+                    if (properties.Elements<ShowingPlaceholder>().Any())
+                    {
+                        ambiguous = true;
+                        break;
+                    }
+                }
+                else if (member is SdtEndCharProperties && !hasEndProperties) hasEndProperties = true;
+                else
+                {
+                    ambiguous = true;
+                    break;
+                }
+            }
+
+            if (!ambiguous && stored is not null)
+                foreach (OpenXmlElement block in ReadStoredBlocks(stored.ChildElements, depth + 1, ct))
+                    yield return block;
+        }
     }
 
     private static bool TryReadRow(TableRow row, int limit, CancellationToken ct, out string text)

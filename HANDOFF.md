@@ -1,3 +1,9 @@
+## 2026-12-22 — Include authored local Word block controls in visible extraction
+
+Actual linked WordExtractor and WordCurrentText with real synthetic OpenXML DOCX passed 4/4 versus 1/4 exact prior. Ordered nested/table references, malformed and placeholder exclusion, hidden/deleted text, stored bound-control content and existing budgets were covered. Native Office/UI, SQL indexing runtime and full suite were NOT RUN.
+
+Integration parent d349e065.
+
 ## 2026-12-22 — Keep selected-TV boot and hot-plug claim on the same attested Core
 
 Actual linked shell/client/custody and source contracts passed 166/166 versus 152/166 exact prior. Nineteen inert shell cases include witnessed boot carry, replacement during boot or before dispatch, single admitted cold start, and fresh reconnect. Native Windows, TV/HDMI/eGPU, Playnite, launcher/power/Game Bar/helper effects, UAC, games and full suite were NOT RUN.
