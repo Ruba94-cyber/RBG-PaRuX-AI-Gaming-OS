@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not suppress corrected recent research that changes an explicit English negation
+
+Actual linked research collection and draft pipeline with inert search/page callbacks passed 125/125 versus 123/125 exact prior. The two chronological reversal cases remain visible with exact recent quotations, and normalized apostrophe/punctuation-only reprints are still deduplicated. No live search, external publishing, Windows or full suite was run.
+
+Integration parent 7975d672.
+
 ## 2026-12-22 — Keep ordinary follow-up animation on the exact current storyboard still
 
 Actual linked fixture using real local synthetic PNG and serialized/reopened conversations passed 361/361 versus 354/361 exact prior. Seven stale or incomplete storyboard cases refuse; the prior valid direct, current and motion-only cases remain allowed. Native WinUI, synthesis/renderer, visual identity, model inference and full suite were NOT RUN. BIC-13 stays PARTIAL.

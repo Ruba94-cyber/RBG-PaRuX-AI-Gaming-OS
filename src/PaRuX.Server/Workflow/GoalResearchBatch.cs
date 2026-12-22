@@ -124,12 +124,21 @@ internal static class GoalResearchBatch
                 .Replace('\u201c', '"').Replace('\u201d', '"');
             var words = new List<string>();
             var word = new StringBuilder();
+            var contractedNegationSlots = new HashSet<int>();
+            int offset = 0;
             foreach (Rune rune in comparisonText.EnumerateRunes())
             {
+                offset += rune.Utf16SequenceLength;
                 if (Rune.IsLetterOrDigit(rune))
                     word.Append(Rune.ToLowerInvariant(rune).ToString());
                 else if (word.Length > 0)
                 {
+                    // Anchor explicit n't without changing the existing word
+                    // shingles. Apostrophe styling was normalized above.
+                    if (rune.Value == 0x27 && word[^1] == 'n' && offset < comparisonText.Length
+                        && comparisonText[offset] is ('t' or 'T')
+                        && (!Rune.TryGetRuneAt(comparisonText, offset + 1, out Rune following) || !Rune.IsLetterOrDigit(following)))
+                        contractedNegationSlots.Add(words.Count);
                     words.Add(word.ToString());
                     word.Clear();
                 }
@@ -148,7 +157,8 @@ internal static class GoalResearchBatch
             var negations = new List<string>();
             for (int i = 0; i < words.Count; i++)
             {
-                if (words[i] is not ("not" or "never" or "non" or "mai")) continue;
+                if (!contractedNegationSlots.Contains(i) && words[i] is not ("not" or "never" or "non" or "mai"))
+                    continue;
                 int start = Math.Max(0, i - 2);
                 int end = Math.Min(words.Count, i + 3);
                 // Include the marker's relative slot: moving the same word within

@@ -238,6 +238,9 @@ public sealed class GoalResearchBatchTests
     [InlineData("Il telaio non ha mai superato la prova locale.", "Il telaio ha superato la prova locale.", true, false)]
     [InlineData("The local group did not approve the frame but accepted the mount.", "The local group did approve the frame but did not accept the mount.", false, false)]
     [InlineData("The printed frame did not meet the reviewed acceptance standard.", "The printed frame did not meet the reviewed acceptance standard!", true, true)]
+    [InlineData("The printed frame met the reviewed acceptance standard.", "The printed frame didn’t meet the reviewed acceptance standard.", false, false)]
+    [InlineData("The printed frame didn't meet the reviewed acceptance standard.", "The printed frame met the reviewed acceptance standard.", true, false)]
+    [InlineData("The printed frame didn’t meet the reviewed acceptance standard.", "The printed frame didn't meet the reviewed acceptance standard!", true, true)]
     public async Task Fuzzy_reprints_preserve_changed_explicit_negation_and_exact_recent_evidence(
         string olderClaim, string recentClaim, bool recentFirst, bool duplicate)
     {
