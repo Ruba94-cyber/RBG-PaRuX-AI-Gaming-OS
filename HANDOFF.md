@@ -1,3 +1,9 @@
+## 2026-12-22 — Assert the existing exact adapter timestamp contract before negative cases
+
+Actual linked hardware suite passed 150/150 versus 144/148 exact prior. The four former precondition failures were outdated null expectations on already documented DXGI-bound NVIDIA rows; no rejection was weakened, production behavior was not changed, and two new standalone timestamp negative controls passed. Native Windows, GPUs and full suite were NOT RUN. BIC-04 remains PARTIAL.
+
+Integration parent ce077cc3.
+
 ## 2026-12-22 — Keep exact saved text diff review across an executable-bit change
 
 Actual linked saved diff replays passed 184/184 versus 181/184 exact prior, plus 2/2 extracted read-only display callbacks. Three synthetic Git-produced diff fixtures verified identical raw bytes, exact supported mode change and source/hunk behavior. Native WinUI, actual editor integration, real workspace and full suite were NOT RUN. BIC-09 stays PARTIAL.

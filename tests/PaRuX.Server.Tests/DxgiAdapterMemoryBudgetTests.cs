@@ -233,7 +233,9 @@ public sealed class DxgiAdapterMemoryBudgetTests
         Assert.Equal(0L, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
             profile, Snapshot(sampled, assembled), Now, out long? used, out DateTime? observed));
         Assert.Equal(capacity, used);
-        Assert.Equal(nvidia ? null : sampled, observed);
+        // A selected DXGI NVIDIA adapter keeps its original CLI timestamp
+        // for the later exact rebind, as AMD/Intel do for their observed row.
+        Assert.Equal(sampled, observed);
 
         DateTime checkedAt = Now;
         switch (defect)
@@ -245,6 +247,27 @@ public sealed class DxgiAdapterMemoryBudgetTests
         }
         Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
             profile, Snapshot(sampled, assembled), checkedAt, out used, out observed));
+        Assert.Null(used);
+        Assert.Null(observed);
+    }
+
+    [Theory]
+    [InlineData("nvidia-legacy", "standalone")]
+    [InlineData("nvidia", "standalone")]
+    public void Capacity_without_an_exact_dxgi_binding_does_not_carry_an_adapter_timestamp(string vendor, string source)
+    {
+        const string name = "Fixture graphics";
+        DateTime sampled = Now.AddMilliseconds(-200);
+        var standalone = Amd(vendor: vendor, name: name) with
+        {
+            InventorySource = source, SelectedDxgiLuid = null, SelectedDxgiDeviceId = null, SelectedNvidiaNameUnique = false
+        };
+        var telemetry = new GpuPerformanceTelemetrySnapshot(Now, [new GpuPerformanceTelemetryDto
+        {
+            Name = name, MemoryTotalMib = 16384, MemoryFreeMib = 4096, MemoryUsedMib = 12288, SampledUtc = sampled
+        }]);
+        Assert.Equal(4 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
+            standalone, telemetry, Now, out long? used, out DateTime? observed));
         Assert.Null(used);
         Assert.Null(observed);
     }
