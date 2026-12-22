@@ -48,7 +48,7 @@ State clearly which files are unsigned or self-signed.
 
 ## Upgrade notes
 
-- MSI: <in-app Updates or manual>. Corporate Lite: replace application files, keep `PaRuXData`.
+- MSI: <in-app Updates or manual>. Corporate Lite: preserve the existing installation and refer to the current portable guide; do not advise a complete `PaRuXData` transplant.
 
 ## Links
 

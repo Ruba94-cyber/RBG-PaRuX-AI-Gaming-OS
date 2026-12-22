@@ -91,7 +91,7 @@ Back up before uninstalling or changing machines. See [PRIVACY.md](PRIVACY.md).
 
 Open **Updates** (shown in the Advanced interface). PaRuX checks the release metadata, a signed envelope and the MSI SHA-256, then offers
 **Download & install verified MSI**. Installation is done by an elevated helper and only for a signed, strictly newer release.
-Details: [WINDOWS_MSI_RELEASE.md](../WINDOWS_MSI_RELEASE.md). Corporate Lite has no in-app updater: replace the application files and keep `PaRuXData`. The Standard Portable channel is closed (see below).
+Details: [WINDOWS_MSI_RELEASE.md](../WINDOWS_MSI_RELEASE.md). Corporate Lite has no in-app updater or validated full-data transplant; see [Portable use](PORTABLE.md#not-included) before changing an existing package. The Standard Portable channel is closed (see below).
 
 ## Moving from the discontinued Standard Portable
 

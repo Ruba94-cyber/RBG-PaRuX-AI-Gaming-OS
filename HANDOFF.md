@@ -1,3 +1,9 @@
+## 2026-12-22 — Check only exact packaged startup payload in a staged Corporate root
+
+112/112 portable archive/CLI checks passed versus 106/106 prior, with exact separately staged known files, locked non-package settings and an unlisted ordinary model, same-length replaced runtime and starter bytes, stale or absent seed files, and invalid archive refusal before inspecting the staged path. Active documentation no longer describes an unverified whole-data transplant. No existing workspace, migration, account, startup, clean Windows or real upgrade acceptance was exercised.
+
+Integration parent e1b5446e.
+
 ## 2026-12-22 — Keep delimiter-aware citations accurate after file moves
 
 82/82 source-linked KnowledgeIndex and actual temporary SQLite controls passed versus 80/82 exact prior. Two prior failures covered the equivalent tab alias losing IDs and a changed destination losing previous-citation protection. Successful distinct delimiter extraction and independent copies also passed on prior. No user corpus, Windows file custody or WinUI was executed.

@@ -411,7 +411,7 @@ In Model Hub > Start, **Import GGUF file** copies a selected compatible model to
 
 Double-clicking **`PaRuX.exe`** within the extracted marked Corporate folder also recognizes its sibling `PaRuXData` automatically and starts in default offline mode. The CMD files are still the recommended explicit way to select the network permission.
 
-**Remaining restrictions:** CPU-only runtime, AI/documents only, no gaming, no media runtime, no cloud inference, no automatic updates, no automatic runtime downloads and no broad web access. Text GGUF only; projectors/safetensors are rejected from the Corporate download lane. The Internet switch for web tools remains off. Copying a large model requires enough local free disk space. Corporate features do not bypass Defender, SmartScreen, enterprise proxies, firewalls, or policy. Keep `PaRuXData` when replacing the app directory during an upgrade.
+**Remaining restrictions:** CPU-only runtime, AI/documents only, no gaming, no media runtime, no cloud inference, no automatic updates, no automatic runtime downloads and no broad web access. Text GGUF only; projectors/safetensors are rejected from the Corporate download lane. The Internet switch for web tools remains off. Copying a large model requires enough local free disk space. Corporate features do not bypass Defender, SmartScreen, enterprise proxies, firewalls, or policy. Keep the existing installation intact while staging a candidate separately; see the [portable update limitations](guides/PORTABLE.md#not-included).
 
 **Required Windows checks before signing/release:** offline ZIP/CPU loader/hash smoke, real first chat on a weak CPU without Internet; import a local GGUF and change the active Chat role, restart and confirm role/fallback persistence; verify offline 403 for model download and no outbound traffic; with explicit IT-approved test network start the online launcher, download a pinned licensed GGUF and confirm the saved file/role, then close and restart offline; run xUnit, FlaUI and compare RSS/TTFT/disk size against the prior Corporate ZIP. Source changes do not establish these runtime results.
 
@@ -422,7 +422,7 @@ Double-clicking **`PaRuX.exe`** within the extracted marked Corporate folder als
 4. Compare cold launch, warm launch, time-to-first-token, tokens/s, peak RSS/VRAM, disk footprint and running child processes against the MSI **on the same hardware/model**, and check Gaming hard-off after exiting text generation.
 5. Run xUnit (`PortableLocalAiRootPolicyTests`, `Corporate*` and baseline tests), release build, full FlaUI, integrity/security gates, and sign/publish only with the owner's local Windows release workflow. **Do not equate ZIP smoke with actual inference or a signed release.**
 
-Corporate Lite is not self-updating: replace the application files with a newer verified release and keep `PaRuXData`. The MSI's privileged update helper and its manifest-signature trust boundary are not copied into Corporate Lite.
+Corporate Lite is not self-updating. An app-only replacement does not update the seed payload under `PaRuXData`; no full-data transplant or named-account relocation is established. The MSI's privileged update helper and its manifest-signature trust boundary are not copied into Corporate Lite.
 
 ## Local release-candidate verification (no network, no upload)
 

@@ -19,6 +19,8 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSourceCommit,
     [string]$ResultsDir = "",
     [switch]$InspectArchiveOnly,
+    # Optional ordinary staged test root. Never use a live customer workspace.
+    [string]$StagedPayloadRoot,
     [int]$DocCount = 300,
     [ValidateRange(1, 2147483)][int]$StartTimeoutSeconds = 180,
     [int]$IndexTimeoutSeconds = 900,
@@ -524,10 +526,72 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
     }
 }
 
+# Inspect only the exact manifest-listed seed payload. This is not a
+# directory inventory or an ownership classifier for any other local files.
+function Measure-CorporateStagedPayload([string]$Root, $Manifest, [bool]$Windows) {
+    $runtimePrefixes = @($Manifest.files | Where-Object {
+        $_.path -cmatch '^PaRuXData/LocalAI/runtime/llama\.cpp-[^/]+-(?:cpu|vulkan)/llama-server\.exe$'
+    } | ForEach-Object { $_.path.Substring(0, $_.path.LastIndexOf('/') + 1) })
+    $payload = @($Manifest.files | Where-Object {
+        $path = $_.path
+        $path -cmatch '^PaRuXData/(?:ai-runtimes/(?:embeddings(?:-e5)?|reranker|rerank-mmarco)/.+|models/(?:\.corporate-default-model|[^/]+\.[gG][gG][uU][fF]))$' -or
+            ($runtimePrefixes.Count -eq 2 -and ($path.StartsWith($runtimePrefixes[0], [StringComparison]::Ordinal) -or
+                $path.StartsWith($runtimePrefixes[1], [StringComparison]::Ordinal)))
+    })
+    $evidence = [ordered]@{ status = 'UNCONFIRMED'; matched = 0; mismatch = 0; unavailable = 0 }
+    if ($runtimePrefixes.Count -ne 2 -or $payload.Count -eq 0 -or $Root -match '(?:^|[\\/])\.{1,2}(?:[\\/]|$)' -or (!$Windows -and $Root.Contains([char]92))) {
+        return $evidence
+    }
+    try { $rootItem = Get-PaRuXPlainCorporatePath $Root $true $Windows }
+    catch { return $evidence }
+    $buffer = [byte[]]::new(65536)
+    foreach ($item in $payload) {
+        $held = $null
+        try {
+            $name = Join-Path $rootItem.FullName $item.path
+            $before = Get-PaRuXPlainCorporatePath $name $false $Windows
+            if ($before.Length -ne $item.size) {
+                $evidence.mismatch++
+                continue
+            }
+            $length = $before.Length
+            $modified = $before.LastWriteTimeUtc
+            $created = $before.CreationTimeUtc
+            $held = [IO.File]::Open($before.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            # Hash at most the verified archive row length; detect growth without following it.
+            if ($held.Length -ne $length) { throw 'Staged length changed.' }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try {
+                for ([long]$left = $length; $left -gt 0; $left -= $read) {
+                    $read = $held.Read($buffer, 0, [int][Math]::Min($buffer.Length, $left))
+                    if ($read -le 0) { throw 'Staged member ended early.' }
+                    $null = $sha.TransformBlock($buffer, 0, $read, $buffer, 0)
+                }
+                if ($held.ReadByte() -ne -1) { throw 'Staged member grew.' }
+                $null = $sha.TransformFinalBlock($buffer, 0, 0)
+                $hash = [BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant()
+            } finally { $sha.Dispose() }
+            $after = Get-PaRuXPlainCorporatePath $name $false $Windows
+            if ($after.FullName -cne $before.FullName -or $after.Length -ne $length -or $held.Length -ne $length -or
+                $after.LastWriteTimeUtc -ne $modified -or $after.CreationTimeUtc -ne $created) {
+                throw 'Staged observation changed.'
+            }
+            if ($hash -ceq $item.sha256) { $evidence.matched++ } else { $evidence.mismatch++ }
+        } catch { $evidence.unavailable++ }
+        finally { if ($null -ne $held) { $held.Dispose() } }
+    }
+    $evidence.status = if ($evidence.mismatch -gt 0) { 'MISMATCH' } elseif ($evidence.unavailable -eq 0) { 'MATCH' } else { 'UNCONFIRMED' }
+    return $evidence
+}
+
+if ($PSBoundParameters.ContainsKey('StagedPayloadRoot') -and !$InspectArchiveOnly) {
+    throw 'Staged payload inspection requires the read-only archive mode.'
+}
+
 if ($InspectArchiveOnly) {
     # Reject mixed execution modes before touching the supplied archive. No
     # fallback discovery, report directory, extraction or runtime is allowed.
-    $allowed = @('InspectArchiveOnly', 'ZipPath', 'ExpectedZipSha256', 'ExpectedSourceCommit')
+    $allowed = @('InspectArchiveOnly', 'ZipPath', 'ExpectedZipSha256', 'ExpectedSourceCommit', 'StagedPayloadRoot')
     $report = [ordered]@{
         schemaVersion = 1; scope = 'Corporate archive inspection only'
         archiveValidation = 'BLOCKED'; reason = $null
@@ -539,6 +603,11 @@ if ($InspectArchiveOnly) {
         $report.reason = 'explicit_archive_hash_and_source_required_without_runtime_options'
         $report | ConvertTo-Json -Compress
         exit 1
+    }
+    $reviewStaged = $PSBoundParameters.ContainsKey('StagedPayloadRoot')
+    if ($reviewStaged) {
+        $report.stagedPayload = [ordered]@{ status = 'UNCONFIRMED'; matched = 0; mismatch = 0; unavailable = 0 }
+        $report.upgradeLifecycle = 'NOT RUN'
     }
     $held = $null
     try {
@@ -558,7 +627,7 @@ if ($InspectArchiveOnly) {
         $report.archiveValidation = 'FAIL'
         if ($held.Length -ne $length) { throw 'Archive changed before verification.' }
         $identity = @{}
-        $null = Read-CorporateBoundManifest $held $ExpectedZipSha256 $ExpectedSourceCommit $identity -RequireOfflineStartup
+        $manifest = Read-CorporateBoundManifest $held $ExpectedZipSha256 $ExpectedSourceCommit $identity -RequireOfflineStartup
         $observed = Get-PaRuXPlainCorporatePath $ZipPath $false $windows
         if ($observed.FullName -cne $file.FullName -or $observed.Length -ne $length -or $held.Length -ne $length -or
             $observed.LastWriteTimeUtc -ne $modified -or $observed.CreationTimeUtc -ne $created) {
@@ -568,12 +637,13 @@ if ($InspectArchiveOnly) {
         $report.expectedSourceCommit = $ExpectedSourceCommit
         $report.sizeBytes = $length
         $report.sha256 = $identity.sha256
+        if ($reviewStaged) { $report.stagedPayload = Measure-CorporateStagedPayload $StagedPayloadRoot $manifest $windows }
     } catch {
         # No machine name, path, archive member or exception text in stdout.
         $report.reason = if ($report.archiveValidation -ceq 'BLOCKED') { 'materialized_local_archive_unavailable' } else { 'archive_verification_failed' }
     } finally { if ($null -ne $held) { $held.Dispose() } }
     $report | ConvertTo-Json -Compress
-    if ($report.archiveValidation -cne 'PASS') { exit 1 }
+    if ($report.archiveValidation -cne 'PASS' -or ($reviewStaged -and $report.stagedPayload.status -cne 'MATCH')) { exit 1 }
     return
 }
 

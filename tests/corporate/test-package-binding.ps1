@@ -512,6 +512,63 @@ try {
             Assert-Inspection 1 'BLOCKED' 'symbolic alias' @('-ZipPath', $link, '-ExpectedZipSha256', $digest, '-ExpectedSourceCommit', $source)
         } finally { [IO.File]::Delete($link) }
     }
+    $stage = Join-Path $inspectionRoot.FullName 'private stage fixture'
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    $heldZip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        $packagePrefix = 'PaRuX-Corporate-Lite/'
+        foreach ($entry in $heldZip.Entries) {
+            $relative = $entry.FullName.Substring($packagePrefix.Length)
+            $target = Join-Path $stage $relative
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
+        }
+    } finally { $heldZip.Dispose() }
+    $ownerModel = Join-Path $stage 'PaRuXData/models/ordinary-owner-file.gguf'
+    $ownerSettings = Join-Path $stage 'PaRuXData/settings.json'
+    [IO.File]::WriteAllText($ownerModel, 'unlisted synthetic owner file')
+    [IO.File]::WriteAllText($ownerSettings, 'changed synthetic owner settings')
+    function Assert-Staged([string]$Root, [string]$Expected, [int]$Exit, [string]$Hash = $digest) {
+        $raw = (& $shell -NoProfile -File $runner -InspectArchiveOnly -ZipPath $package -ExpectedZipSha256 $Hash -ExpectedSourceCommit $source -StagedPayloadRoot $Root 2>&1) -join "`n"
+        if ($LASTEXITCODE -ne $Exit) { throw "Staged payload inspection returned unexpected exit: $Expected." }
+        $result = ConvertFrom-Json -InputObject $raw
+        if ($result.stagedPayload.status -cne $Expected -or $result.upgradeLifecycle -cne 'NOT RUN' -or
+            $result.nativeAcceptance -cne 'NOT RUN' -or $result.releaseReadiness -cne 'NOT EVALUATED' -or
+            $result.archiveValidation -cne $(if ($Hash -ceq $digest) { 'PASS' } else { 'FAIL' }) -or
+            $raw -match 'private stage fixture|ordinary-owner-file|[\\/]LocalAI|synthetic.gguf|owner settings') {
+            throw "Unexpected or non-redacted staged payload result: $Expected."
+        }
+        if ($Expected -ceq 'MATCH' -and ($result.stagedPayload.matched -lt 9 -or
+            $result.stagedPayload.unavailable -ne 0 -or $result.stagedPayload.mismatch -ne 0)) { throw 'Matching payload counts are wrong.' }
+        if ($Expected -ceq 'MISMATCH' -and $result.stagedPayload.mismatch -ne 1) { throw 'Wrong mismatching member count.' }
+        $script:checked++
+        return $result.stagedPayload
+    }
+    # On a positive control even access to these unrelated files is unavailable.
+    $ownerLocks = @([IO.File]::Open($ownerModel, 'Open', 'ReadWrite', 'None'),
+        [IO.File]::Open($ownerSettings, 'Open', 'ReadWrite', 'None'))
+    try { $null = Assert-Staged $stage 'MATCH' 0 }
+    finally { foreach ($lock in $ownerLocks) { $lock.Dispose() } }
+    $runtime = Join-Path $stage $cpu
+    $starter = Join-Path $stage $gguf
+    foreach ($path in @($runtime, $starter)) {
+        $original = [IO.File]::ReadAllBytes($path)
+        $replaced = [byte[]]$original.Clone()
+        $replaced[-1] = $replaced[-1] -bxor 1
+        [IO.File]::WriteAllBytes($path, $replaced)
+        $null = Assert-Staged $stage 'MISMATCH' 1
+        if ([IO.File]::ReadAllBytes($path)[-1] -ne $replaced[-1]) { throw 'Inspection rewrote a staged file.' }
+        [IO.File]::WriteAllBytes($path, $original)
+    }
+    # Old-only runtime folder no longer satisfies candidate's exact startup inventory.
+    $oldRuntime = (Split-Path (Split-Path $runtime)) + '/llama.cpp-b1-cpu'
+    Move-Item -LiteralPath (Split-Path $runtime) -Destination $oldRuntime
+    if ((Assert-Staged $stage 'UNCONFIRMED' 1).unavailable -lt 1) { throw 'Expected missing pinned files.' }
+    $null = Assert-Staged ($stage + '/./') 'UNCONFIRMED' 1
+    if ((Assert-Staged $stage 'UNCONFIRMED' 1 ('f' * 64)).matched -ne 0) { throw 'Local payload was examined before archive validation.' }
+    if ([IO.File]::ReadAllText($ownerModel) -cne 'unlisted synthetic owner file' -or
+        [IO.File]::ReadAllText($ownerSettings) -cne 'changed synthetic owner settings') { throw 'Inspection changed synthetic owner state.' }
+    [IO.Directory]::Delete($stage, $true)
     if (@(Get-ChildItem -LiteralPath $inspectionRoot.FullName -Force).Count -ne 5 -or (Test-Path -LiteralPath $noResults)) {
         throw 'Archive inspection wrote an unexpected file or directory.'
     }

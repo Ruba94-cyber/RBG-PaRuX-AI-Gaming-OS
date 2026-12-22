@@ -27,7 +27,7 @@ PaRuX-Corporate-Lite\
 ```
 
 The build verifies this and fails if anything else is at the root. `PaRuX.exe --exit` goes through the launcher to the running
-application. Killing the launcher also stops the application. You can move the extracted folder to another path or drive.
+application. Killing the launcher also stops the application. The launcher and managed portable Chat model pins support a carried folder layout; this is not a full upgrade or data-migration guarantee. Corporate named accounts are a separate machine-local safeguard bound to the Windows owner and installed package location: moving the folder or copying the private account files must not reconnect those accounts.
 
 ## Download in parts (large Corporate Lite package)
 
@@ -68,8 +68,15 @@ This is a transport workaround for the host's size limit, not a different produc
 
 ## Not included
 
-Windows drivers, game stores, games, and optional image/video/training engines. Corporate Lite has no in-app updater: IT replaces the
-application files (`PaRuX.exe`, `app\`, `docs\`, `launchers\`) and keeps `PaRuXData`.
+Windows drivers, game stores, games, and optional image/video/training engines. Corporate Lite has no in-app updater or validated full-data transplant. Keep the existing installation and its data intact while IT verifies the new archive in a separate staging folder. An app-only file replacement leaves the old bundled payload; replacing all of `PaRuXData` with the new archive can overwrite owner files, while transplanting all old data may discard the new seed payload. Do not copy or migrate the machine-local named-account data into a new location.
+
+For release testing, reviewers can use the existing Corporate archive inspection with `-StagedPayloadRoot` on a separate synthetic/staged folder only, alongside the exact archive SHA-256 and source commit. It compares only manifest-listed bundled seed runtime, retrieval and model bytes under `PaRuXData`, not local settings, the vault, or other workspace data. It does not choose the runtime, alter files, prove ownership of other files, or establish that a real upgrade worked.
+
+```powershell
+pwsh -NoProfile -File tests/corporate/measure-corporate-lite.ps1 -InspectArchiveOnly `
+  -ZipPath $candidateZip -ExpectedZipSha256 $reviewedSha -ExpectedSourceCommit $reviewedCommit `
+  -StagedPayloadRoot $isolatedStage
+```
 
 ## Limits
 
