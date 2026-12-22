@@ -1,3 +1,9 @@
+## 2026-12-22 — Do not count uncertain Playnite observations toward return
+
+Source-linked Playnite watcher and tracker: 147/147 focused controls passed versus 144/147 on exact prior source, including a plausible successor that disappears, one that resolves to the current session, and a fresh complete exit window with no early restore. Playnite, real game processes, Windows, TV and controller remain NOT RUN.
+
+Integration parent 26ce424e.
+
 ## 2026-12-22 — Keep scheduled workflow slots during Gaming
 
 Source-linked automation engine and real temporary SQLite: 8/8 focused controls passed versus 5/8 on the prior implementation with the inert constructor seam. Covers active Gaming, a late transition, a start-and-return pulse, Universal Stop, one next eligible dispatch and no immediate duplicate. Windows, actual games, and pause/resume of already admitted work remain NOT RUN.

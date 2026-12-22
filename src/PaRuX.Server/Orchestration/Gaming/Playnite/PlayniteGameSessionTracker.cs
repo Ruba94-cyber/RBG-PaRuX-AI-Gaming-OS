@@ -303,7 +303,10 @@ internal sealed class PlayniteGameSessionTracker
         }
         else
         {
-            if (anyGame) _endingSince = null;
+            // A plausible successor missing process details is not an empty
+            // observation. Do not spend exit grace on uncertainty or count
+            // it retroactively once the first genuinely empty sample arrives.
+            if (anyGame || restoreEvidenceIncomplete) _endingSince = null;
             else
             {
                 _endingSince ??= observationTime;

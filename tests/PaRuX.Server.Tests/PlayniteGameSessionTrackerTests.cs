@@ -377,6 +377,55 @@ public sealed class PlayniteGameSessionTrackerTests
         Assert.False(t.GameActive);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unreadable_successor_breaks_empty_grace_without_starting_or_ending_another_session(bool resolves)
+    {
+        var world = WithPlaynite().Add(200, 100, "first-game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.Start, Run(tracker, world, 10, 30).Event);
+        world.Remove(200);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 31).Event);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 35).Event);
+        world.Add(201, 100, "next-game.exe", 36);
+        world.UnreadablePid = 201;
+
+        for (int tick = 36; tick <= 49; tick++)
+        {
+            var uncertain = At(tracker, world, tick);
+            Assert.True(uncertain.RestoreEvidenceIncomplete);
+            Assert.Empty(uncertain.Game);
+            Assert.Null(uncertain.ControllerCandidate);
+            Assert.Equal(PlayniteTrackerEvent.None, uncertain.Event);
+            Assert.True(uncertain.GameActive);
+        }
+
+        world.UnreadablePid = null;
+        if (resolves)
+        {
+            for (int tick = 50; tick <= 62; tick++)
+            {
+                var sameSession = At(tracker, world, tick);
+                Assert.Equal(PlayniteTrackerEvent.None, sameSession.Event);
+                Assert.True(sameSession.GameActive);
+                Assert.Equal(201, Assert.Single(sameSession.Game).Pid);
+            }
+            world.Remove(201);
+        }
+        else world.Remove(201);
+
+        int firstClear = resolves ? 63 : 50;
+        for (int tick = firstClear; tick < firstClear + 8; tick++)
+        {
+            var clear = At(tracker, world, tick);
+            Assert.False(clear.RestoreEvidenceIncomplete);
+            Assert.Equal(PlayniteTrackerEvent.None, clear.Event);
+            Assert.True(clear.GameActive);
+        }
+        Assert.Equal(PlayniteTrackerEvent.End, At(tracker, world, firstClear + 8).Event);
+    }
+
     [Fact]
     public void Crash_with_error_reporter_still_ends_the_session()
     {

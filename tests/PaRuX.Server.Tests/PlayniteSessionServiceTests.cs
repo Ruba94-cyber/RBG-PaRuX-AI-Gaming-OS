@@ -1100,6 +1100,37 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal("idle", service.GetSession().State);
     }
 
+    [Fact]
+    public async Task Watcher_never_spends_restore_grace_on_a_plausible_unreadable_successor()
+    {
+        _world.Add(200, 100, "first-game.exe", 10);
+        await Run(10, 30);
+        long ownedVersion = Assert.IsType<long>(_target.ActiveSessionVersion);
+        _world.Remove(200);
+        await Run(31, 35);
+        _world.Add(201, 100, "possible-successor.exe", 36);
+        _world.UnreadablePid = 201;
+
+        await Run(36, 49);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(ownedVersion, _target.ActiveSessionVersion);
+        Assert.Equal(0, _target.ExitCalls);
+        Assert.Empty(_target.Registered);
+
+        _world.Remove(201);
+        _world.UnreadablePid = null;
+        await Run(50, 57);
+        Assert.True(_service.GameRunning);
+        Assert.Equal(0, _target.ExitCalls);
+        Assert.Equal(0, _target.OpenedAi);
+
+        await Run(58, 58);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Equal(1, _target.OpenedAi);
+        Assert.Equal("idle", _service.GetSession().State);
+    }
+
     [Theory]
     [InlineData("candidate")]
     [InlineData("unreadable")]
