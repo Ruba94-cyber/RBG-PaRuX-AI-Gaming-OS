@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep existing Character Studio actions reachable at narrow widths
+
+Source-linked actual C-sharp layout logic with inert WinUI measurement and arrange passed 13/13, including 5/5 comparable checks versus 3/5 exact prior. Modeled 560-pixel windows, wide inline, localized labels, collapsed busy and unchanged child identity/order were covered. Three sources parsed. Native popup, WinUI, DPI, FlaUI, trainer/model action and full suite were NOT RUN. BIC-06 stays PARTIAL.
+
+Integration parent e2bd2766.
+
 ## 2026-12-22 — Keep NoWinner clear without stale speed evidence
 
 Actual linked publication guards passed 24/24 versus 18/24 exact prior; exact service/endpoint branch callbacks with inert evidence passed 6/6 versus 2/6. Valid current measured NoWinner and negative without speed remain unchanged. No live model, Windows, RTX, socket, benchmark or full suite was run. BIC-16 stays P0 PARTIAL.

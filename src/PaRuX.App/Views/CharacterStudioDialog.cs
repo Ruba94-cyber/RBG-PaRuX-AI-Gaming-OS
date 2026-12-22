@@ -62,7 +62,7 @@ internal sealed class CharacterStudioDialog
     private readonly RadioButtons _preset = new() { Header = T("How much time do you want to spend?", "Quanto tempo vuoi dedicare?") };
     private readonly TextBlock _planText = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
     private readonly TextBlock _trainerText = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _trainerButtons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly CharacterStudioActionRow _trainerButtons = new();
     private readonly Button _start = new() { Content = T("Start training", "Avvia l'addestramento"), MinHeight = 44 };
     private readonly Button _cancel = new() { Content = T("Cancel", "Annulla"), Visibility = Visibility.Collapsed };
     private readonly Button _resume = new() { Content = T("Resume", "Riprendi"), Visibility = Visibility.Collapsed };
@@ -76,9 +76,9 @@ internal sealed class CharacterStudioDialog
 
     // step 4
     private readonly TextBlock _doneText = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly Image _portrait = new() { Width = 220, Height = 220, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Image _portrait = new() { MaxWidth = 220, Height = 220, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button _testPicture = new() { Content = T("Make a test picture", "Crea un'immagine di prova"), MinHeight = 40 };
-    private readonly Image _testImage = new() { Width = 320, Height = 320, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Image _testImage = new() { MaxWidth = 320, Height = 320, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBlock _testStatus = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
 
     private CharacterStudioDialog(XamlRoot root) { _root = root; }
@@ -121,9 +121,9 @@ internal sealed class CharacterStudioDialog
         _steps[0].Children.Add(_persona);
 
         _steps[1].Children.Add(_picturesInfo);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        row.Children.Add(_makePictures);
-        row.Children.Add(_addPhotos);
+        var row = new CharacterStudioActionRow();
+        row.AddAction(_makePictures);
+        row.AddAction(_addPhotos);
         row.Children.Add(_busy);
         _steps[1].Children.Add(row);
         _steps[1].Children.Add(Para(T("Click a picture's cross to remove it. Keep only clear pictures where the face is visible.",
@@ -148,8 +148,8 @@ internal sealed class CharacterStudioDialog
             "Lasciali vuoti se non sai cosa fanno; PaRuX sceglie valori adatti alla tua scheda grafica."), 0.7));
         foreach (NumberBox nb in new[] { _rank, _steps2, _lr, _res }) { nb.Value = double.NaN; adv.Children.Add(nb); }
         _steps[2].Children.Add(new Expander { Header = T("Advanced", "Avanzate"), Content = adv, HorizontalAlignment = HorizontalAlignment.Stretch });
-        var trainRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        trainRow.Children.Add(_start); trainRow.Children.Add(_cancel); trainRow.Children.Add(_resume);
+        var trainRow = new CharacterStudioActionRow();
+        trainRow.AddAction(_start); trainRow.AddAction(_cancel); trainRow.AddAction(_resume);
         _steps[2].Children.Add(trainRow);
         _steps[2].Children.Add(_progress);
         _steps[2].Children.Add(_progressText);
@@ -163,18 +163,19 @@ internal sealed class CharacterStudioDialog
         _steps[3].Children.Add(_testStatus);
         _steps[3].Children.Add(_testImage);
 
-        var content = new StackPanel { Spacing = 12, MinWidth = 640, MaxWidth = 760 };
+        var content = new StackPanel { Spacing = 12, MinWidth = 0, MaxWidth = 760 };
         content.Children.Add(_stepTitle);
         content.Children.Add(_error);
         foreach (StackPanel s in _steps) content.Children.Add(s);
-        var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        nav.Children.Add(_back); nav.Children.Add(_next);
+        var nav = new CharacterStudioActionRow { HorizontalAlignment = HorizontalAlignment.Right };
+        nav.AddAction(_back); nav.AddAction(_next);
         content.Children.Add(nav);
 
         _dialog = new ContentDialog
         {
             Title = T("Character Studio", "Studio personaggi"),
-            Content = new ScrollViewer { Content = content, MaxHeight = 640 },
+            Content = new ScrollViewer { Content = content, MaxHeight = 640, HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             CloseButtonText = T("Close", "Chiudi"),
             XamlRoot = _root
         };
@@ -473,7 +474,7 @@ internal sealed class CharacterStudioDialog
         });
         var skip = new Button { Content = T("Skip for now", "Salta per ora") };
         skip.Click += async (_, _) => await Run(async () => RenderTrainer(await CharacterStudioClient.Current.SkipTrainerAsync(_life.Token)));
-        _trainerButtons.Children.Add(install); _trainerButtons.Children.Add(locate); _trainerButtons.Children.Add(skip);
+        _trainerButtons.AddAction(install); _trainerButtons.AddAction(locate); _trainerButtons.AddAction(skip);
     }
 
     private async Task StartTrainingAsync(bool resume)
