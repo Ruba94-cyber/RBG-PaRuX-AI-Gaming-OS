@@ -51,7 +51,7 @@ public sealed class SpeechTranscriptionInputTests
         int admission = transcribe.IndexOf("_admission.Capture();", StringComparison.Ordinal);
         int decode = transcribe.IndexOf("SpeechTranscriptionInput.Decode(request.AudioBase64, ct);", StringComparison.Ordinal);
         int script = transcribe.IndexOf("PrepareScript(ct);", StringComparison.Ordinal);
-        int stage = transcribe.IndexOf("File.WriteAllBytesAsync(audioPath, audioBytes, ct)", StringComparison.Ordinal);
+        int stage = transcribe.IndexOf("SpeechTranscriptionInput.StageForLocalWorkerAsync(audioPath, audioBytes,", StringComparison.Ordinal);
         int worker = transcribe.IndexOf("GetWorker(\"transcribe\")", StringComparison.Ordinal);
         Assert.True(admission >= 0 && decode > admission && script > decode && stage > script && worker > stage);
         Assert.Equal(45L * 1024 * 1024, LocalTranscriptionUpload.MaximumBytes);

@@ -230,8 +230,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         if (string.IsNullOrWhiteSpace(extension) || extension.Length > 12) extension = ".wav";
 
         string audioPath = Path.Combine(Path.GetTempPath(), "parux-stt-" + Guid.NewGuid().ToString("N") + extension);
-        await File.WriteAllBytesAsync(audioPath, audioBytes, ct);
-        try
+        return await SpeechTranscriptionInput.StageForLocalWorkerAsync(audioPath, audioBytes, async () =>
         {
             JsonElement result;
             try
@@ -257,11 +256,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
             ct.ThrowIfCancellationRequested();
             _admission.Check(generation);
             return SpeechTranscriptionCompletion.Read(result);
-        }
-        finally
-        {
-            try { File.Delete(audioPath); } catch { }
-        }
+        }, ct).ConfigureAwait(false);
     }
 
     private async Task<SynthesizeResponse> SynthesizeCoreAsync(SynthesizeRequest request, CancellationToken ct)

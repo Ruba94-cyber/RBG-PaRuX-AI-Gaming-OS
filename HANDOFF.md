@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep local speech partial-stage cleanup on the exact held file
+
+Actual linked core, staging and synthetic disk/failure controls passed 43/43 versus 33/35 comparable exact prior. Both prior cancellation/failure cases left incomplete bytes; new controls covered collision, explicit cleanup failure, Gaming and valid/failing worker outcomes. Native Windows disposition, mic/audio, actual inference and full suite were NOT RUN. BIC-13 stays PARTIAL.
+
+Integration parent 6381bb42.
+
 ## 2026-12-22 — Assert the existing exact adapter timestamp contract before negative cases
 
 Actual linked hardware suite passed 150/150 versus 144/148 exact prior. The four former precondition failures were outdated null expectations on already documented DXGI-bound NVIDIA rows; no rejection was weakened, production behavior was not changed, and two new standalone timestamp negative controls passed. Native Windows, GPUs and full suite were NOT RUN. BIC-04 remains PARTIAL.
