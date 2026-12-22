@@ -34,6 +34,8 @@ public sealed class AutomationEngine
     private readonly TaskStore _tasks;
     private readonly ModelDownloadService _downloads;
     private readonly ComponentInventoryService _components;
+    private readonly Func<bool> _gamingActive;
+    private readonly Func<Func<bool>> _captureGamingRetirement;
 
     // In-process observations intentionally seed rather than replay historical state after a
     // restart. Durable automation definitions remain in SQLite; event edges do not.
@@ -50,8 +52,18 @@ public sealed class AutomationEngine
     // and a manual caller. Skip an overlapping tick rather than allowing duplicate edge detection.
     private readonly SemaphoreSlim _tickGate = new(1, 1);
 
-    public AutomationEngine(AutomationStore automations, TaskStore tasks, ModelDownloadService downloads, ComponentInventoryService components)
+    public AutomationEngine(AutomationStore automations, TaskStore tasks, ModelDownloadService downloads,
+        ComponentInventoryService components, LocalRuntimeService? runtime = null)
+        : this(automations, tasks, downloads, components,
+            () => GamingHardOffWatch.MarkerActive() || runtime?.GamingMode == true,
+            runtime is null ? static () => static () => false : runtime.CaptureGamingEpochRetirement)
+    { }
+
+    internal AutomationEngine(AutomationStore automations, TaskStore tasks, ModelDownloadService downloads,
+        ComponentInventoryService components, Func<bool> gamingActive, Func<Func<bool>> captureGamingRetirement)
     {
+        _gamingActive = gamingActive;
+        _captureGamingRetirement = captureGamingRetirement;
         _automations = automations;
         _tasks = tasks;
         _downloads = downloads;
@@ -86,8 +98,16 @@ public sealed class AutomationEngine
 
     private void RunScheduleTriggers(CancellationToken cancellationToken)
     {
+        // Preserve the elapsed due slot during Gaming; do not record a run
+        // or consume its interval just because the trigger was polled.
+        CancellationToken stop = PauseCancellationToken;
+        Func<bool> gamingRetired = _captureGamingRetirement();
+        bool CanFire() => !IsPaused && !stop.IsCancellationRequested && !_gamingActive() && !gamingRetired();
+        if (!CanFire()) return;
+
         foreach (AutomationDto automation in _automations.ListEnabledByTriggerType(AutomationTriggerType.Schedule))
         {
+            if (!CanFire()) return;
             ScheduleTriggerConfig? config;
             try { config = JsonSerializer.Deserialize<ScheduleTriggerConfig>(automation.TriggerConfigJson, JsonOptions); }
             catch (JsonException) { continue; }
@@ -96,7 +116,7 @@ public sealed class AutomationEngine
             DateTime baseline = automation.LastTriggeredUtc ?? automation.CreatedUtc;
             if (DateTime.UtcNow - baseline < TimeSpan.FromSeconds(config.IntervalSeconds)) continue;
 
-            Fire(automation, fileName: null, folderPath: null, cancellationToken);
+            Fire(automation, fileName: null, folderPath: null, cancellationToken, canCommit: CanFire);
         }
     }
 
@@ -492,13 +512,16 @@ public sealed class AutomationEngine
         string? componentId = null, string? componentHealth = null, string? componentPreviousHealth = null,
         string? taskId = null, string? taskGoal = null, string? taskStatus = null, string? taskRole = null,
         string? conditionSignal = null, string? conditionOperator = null, string? conditionExpected = null,
-        string? conditionObserved = null, string? conditionComponentId = null, bool manual = false)
+        string? conditionObserved = null, string? conditionComponentId = null, bool manual = false,
+        Func<bool>? canCommit = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (canCommit?.Invoke() == false) return;
         try
         {
             if (automation.ActionType != AutomationActionType.CreateAgentTask)
             {
+                if (canCommit?.Invoke() == false) return;
                 _automations.RecordRun(automation.Id, "failed: unknown action type " + automation.ActionType, null);
                 return;
             }
@@ -506,6 +529,7 @@ public sealed class AutomationEngine
             CreateAgentTaskActionConfig? actionConfig = JsonSerializer.Deserialize<CreateAgentTaskActionConfig>(automation.ActionConfigJson, JsonOptions);
             if (actionConfig == null || string.IsNullOrWhiteSpace(actionConfig.GoalTemplate))
             {
+                if (canCommit?.Invoke() == false) return;
                 _automations.RecordRun(automation.Id, "failed: invalid action config", null);
                 return;
             }
@@ -513,6 +537,7 @@ public sealed class AutomationEngine
             (bool pass, string reason) = EvaluateGuards(automation, actionConfig.Guards, fileName);
             if (!pass)
             {
+                if (canCommit?.Invoke() == false) return;
                 _automations.RecordRun(automation.Id, "skipped: condition not met (" + reason + ")" + (manual ? " [manual run]" : string.Empty), null);
                 return;
             }
@@ -538,6 +563,9 @@ public sealed class AutomationEngine
                 .Replace("{conditionObserved}", conditionObserved ?? string.Empty)
                 .Replace("{conditionComponentId}", conditionComponentId ?? string.Empty);
 
+            // This is the last synchronous admission check, not a claim
+            // that an already-admitted task is cancelled by this timer.
+            if (canCommit?.Invoke() == false) return;
             AgentTaskDto task = _tasks.Create(new CreateAgentTaskRequest
             {
                 Goal = goal, Role = actionConfig.Role, CreatedByAutomationId = automation.Id

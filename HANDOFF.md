@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep scheduled workflow slots during Gaming
+
+Source-linked automation engine and real temporary SQLite: 8/8 focused controls passed versus 5/8 on the prior implementation with the inert constructor seam. Covers active Gaming, a late transition, a start-and-return pulse, Universal Stop, one next eligible dispatch and no immediate duplicate. Windows, actual games, and pause/resume of already admitted work remain NOT RUN.
+
+Integration parent 2c0f1fe7.
+
 ## 2026-12-22 — Bound complete-source SQLite prune without changing its transactional authority
 
 Actual linked SQLite tests passed 10/10 versus 7/10 exact prior. Source, retained documents/chunks/provider vectors, minimum/maximum rowid, retained-only page progression and rollback after partial deletion all matched. EXPLAIN reused the existing source index without an extra sort. Native Windows, 8 GB profile, measured memory and full suite were NOT RUN. BIC-08 stays PARTIAL.
