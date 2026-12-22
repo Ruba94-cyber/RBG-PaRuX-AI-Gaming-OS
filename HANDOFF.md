@@ -1,3 +1,9 @@
+## 2026-12-22 — Batch exact semantic manifest writes without moving transaction boundaries
+
+Actual linked typed C-sharp/SQLite tests passed 36/36 versus 35/36 exact prior. Synthetic full 335-row and incremental 130-row projections used 3 and 2 actual UPSERT statements versus 335 and 130, with no-op zero. Exact hashes, times, IDs, manual links and pending retry remained unchanged; late cancellation rolled back all manifest rows. Native editor, LSP, 50000-file run and full suite were NOT RUN. BIC-10 stays PARTIAL.
+
+Integration parent ce638d32.
+
 ## 2026-12-22 — Bind the dedicated-memory sample to the fresh exact inventory
 
 Actual linked sampler/binding/Core new attach, replacement, detach and mismatch tests passed 6/6 versus 0/6 exact prior. Focused broader run was 144/148 versus 138/148; the same four inherited NVIDIA control assertions failed on both. A separate disposable negative-case replay after correcting the preliminary assertion passed 148/148 versus 142/148. Existing tests were not changed solely for green. Five sources parsed. Native AMD/Intel/eGPU, DXGI/PDH/Windows and full suite were NOT RUN. BIC-04 stays PARTIAL.

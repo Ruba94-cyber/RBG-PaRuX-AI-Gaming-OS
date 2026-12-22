@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Globalization;
+using System.Text;
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
@@ -296,6 +298,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
         : IOException("The semantic repository changed during sync. Start a new sync.");
 
     internal Action? BeforePublishForTests { get; init; }
+    internal Action<int>? ManifestUpsertRowsForTests { get; set; }
 
     public SemanticRepositoryRegistrationDto Register(RegisterSemanticRepositoryRequest request)
     {
@@ -851,25 +854,50 @@ ON CONFLICT(alias) DO UPDATE SET
                 }
             }
 
+            // Keep the original iteration order and transaction. A full-size
+            // statement uses one shared alias and four parameters per row (513
+            // total), below even SQLite's older 999-parameter default.
+            const int manifestBatchSize = 128;
             IEnumerable<string> pathsToWrite = full ? current.Keys : upserts;
+            var rows = new List<(string Path, FileFingerprint Fingerprint)>(manifestBatchSize);
             foreach (string relative in pathsToWrite)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!current.TryGetValue(relative, out FileFingerprint? fingerprint)) continue;
+                rows.Add((relative, fingerprint));
+                if (rows.Count == manifestBatchSize) FlushManifestRows();
+            }
+            if (rows.Count != 0) FlushManifestRows();
+
+            void FlushManifestRows()
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 using SqliteCommand insert = connection.CreateCommand();
                 insert.Transaction = transaction;
-                insert.CommandText = @"INSERT INTO semantic_files(alias,relative_path,length_bytes,last_write_ticks,sha256)
-VALUES($alias,$path,$length,$ticks,$sha)
-ON CONFLICT(alias,relative_path) DO UPDATE SET
+                var sql = new StringBuilder("INSERT INTO semantic_files(alias,relative_path,length_bytes,last_write_ticks,sha256) VALUES");
+                insert.Parameters.AddWithValue("$alias", alias);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (i != 0) sql.Append(',');
+                    string n = i.ToString(CultureInfo.InvariantCulture);
+                    sql.Append("($alias,$path").Append(n).Append(",$length").Append(n)
+                        .Append(",$ticks").Append(n).Append(",$sha").Append(n).Append(')');
+                    var (relative, fingerprint) = rows[i];
+                    insert.Parameters.AddWithValue("$path" + n, relative);
+                    insert.Parameters.AddWithValue("$length" + n, fingerprint.LengthBytes);
+                    insert.Parameters.AddWithValue("$ticks" + n, fingerprint.LastWriteTicks);
+                    insert.Parameters.AddWithValue("$sha" + n, fingerprint.Sha256);
+                }
+                sql.Append(@" ON CONFLICT(alias,relative_path) DO UPDATE SET
  length_bytes=excluded.length_bytes,
  last_write_ticks=excluded.last_write_ticks,
- sha256=excluded.sha256;";
-                insert.Parameters.AddWithValue("$alias", alias);
-                insert.Parameters.AddWithValue("$path", relative);
-                insert.Parameters.AddWithValue("$length", fingerprint.LengthBytes);
-                insert.Parameters.AddWithValue("$ticks", fingerprint.LastWriteTicks);
-                insert.Parameters.AddWithValue("$sha", fingerprint.Sha256);
+ sha256=excluded.sha256;");
+                insert.CommandText = sql.ToString();
+                cancellationToken.ThrowIfCancellationRequested();
                 insert.ExecuteNonQuery();
+                ManifestUpsertRowsForTests?.Invoke(rows.Count);
+                rows.Clear();
             }
 
             using (SqliteCommand clearPending = connection.CreateCommand())
