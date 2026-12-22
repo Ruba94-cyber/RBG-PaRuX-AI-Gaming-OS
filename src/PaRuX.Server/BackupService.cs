@@ -855,7 +855,7 @@ public sealed class BackupService
             if (manifest.Contents.ConversationsIncluded)
             {
                 conversationsPath = Path.Combine(workDir, "conversations.db");
-                ExtractEntryOrThrow(archive, "conversations.db", conversationsPath);
+                await ExtractEntryOrThrowAsync(archive, "conversations.db", conversationsPath, ct).ConfigureAwait(false);
                 if (takeSnapshot) // Untrusted portable import, not our automatic local rollback.
                     manifest.Contents.ConversationCount = ConversationBackupPrivacy.PreparePortableImport(conversationsPath, ct);
                 ValidateSqliteFileOrThrow(conversationsPath, "conversations.db");
@@ -863,7 +863,7 @@ public sealed class BackupService
             if (manifest.Contents.MemoryIncluded)
             {
                 memoryPath = Path.Combine(workDir, "memory.db");
-                ExtractEntryOrThrow(archive, "memory.db", memoryPath);
+                await ExtractEntryOrThrowAsync(archive, "memory.db", memoryPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(memoryPath, "memory.db");
             }
             if (manifest.Contents.RagSourcesIncluded)
@@ -893,61 +893,61 @@ public sealed class BackupService
             if (manifest.Contents.TasksIncluded)
             {
                 tasksPath = Path.Combine(workDir, "orchestrator.db");
-                ExtractEntryOrThrow(archive, "orchestrator.db", tasksPath);
+                await ExtractEntryOrThrowAsync(archive, "orchestrator.db", tasksPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(tasksPath, "orchestrator.db");
             }
             if (manifest.Contents.ContextGraphIncluded)
             {
                 contextGraphPath = Path.Combine(workDir, "context-graph.db");
-                ExtractEntryOrThrow(archive, "context-graph.db", contextGraphPath);
+                await ExtractEntryOrThrowAsync(archive, "context-graph.db", contextGraphPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(contextGraphPath, "context-graph.db");
             }
             if (manifest.Contents.ArtifactsIncluded)
             {
                 artifactsPath = Path.Combine(workDir, "artifacts.db");
-                ExtractEntryOrThrow(archive, "artifacts.db", artifactsPath);
+                await ExtractEntryOrThrowAsync(archive, "artifacts.db", artifactsPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(artifactsPath, "artifacts.db");
             }
             if (manifest.Contents.AutomationsIncluded)
             {
                 automationsPath = Path.Combine(workDir, "automations.db");
-                ExtractEntryOrThrow(archive, "automations.db", automationsPath);
+                await ExtractEntryOrThrowAsync(archive, "automations.db", automationsPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(automationsPath, "automations.db");
             }
             if (manifest.Contents.AutopilotRunsIncluded)
             {
                 autopilotPath = Path.Combine(workDir, "autopilot.db");
-                ExtractEntryOrThrow(archive, "autopilot.db", autopilotPath);
+                await ExtractEntryOrThrowAsync(archive, "autopilot.db", autopilotPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(autopilotPath, "autopilot.db");
             }
             if (manifest.Contents.EvalIncluded)
             {
                 evalPath = Path.Combine(workDir, "eval.db");
-                ExtractEntryOrThrow(archive, "eval.db", evalPath);
+                await ExtractEntryOrThrowAsync(archive, "eval.db", evalPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(evalPath, "eval.db");
             }
             if (manifest.Contents.AdaptersIncluded)
             {
                 adaptersPath = Path.Combine(workDir, "adapters.db");
-                ExtractEntryOrThrow(archive, "adapters.db", adaptersPath);
+                await ExtractEntryOrThrowAsync(archive, "adapters.db", adaptersPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(adaptersPath, "adapters.db");
             }
             if (manifest.Contents.AutoLabIncluded)
             {
                 autoLabPath = Path.Combine(workDir, "autolab.db");
-                ExtractEntryOrThrow(archive, "autolab.db", autoLabPath);
+                await ExtractEntryOrThrowAsync(archive, "autolab.db", autoLabPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(autoLabPath, "autolab.db");
             }
             if (manifest.Contents.WorkflowsIncluded)
             {
                 workflowsPath = Path.Combine(workDir, "workflows.db");
-                ExtractEntryOrThrow(archive, "workflows.db", workflowsPath);
+                await ExtractEntryOrThrowAsync(archive, "workflows.db", workflowsPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(workflowsPath, "workflows.db");
             }
             if (manifest.Contents.CapabilityProfilesIncluded)
             {
                 capabilityProfilesPath = Path.Combine(workDir, "capability-profiles.db");
-                ExtractEntryOrThrow(archive, "capability-profiles.db", capabilityProfilesPath);
+                await ExtractEntryOrThrowAsync(archive, "capability-profiles.db", capabilityProfilesPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(capabilityProfilesPath, "capability-profiles.db");
             }
             // The internal rollback restores only its own touched files from the in-memory
@@ -966,7 +966,7 @@ public sealed class BackupService
             if (manifest.Contents.ModelBenchmarksIncluded)
             {
                 modelBenchmarksPath = Path.Combine(workDir, "model-benchmarks.db");
-                ExtractEntryOrThrow(archive, "model-benchmarks.db", modelBenchmarksPath);
+                await ExtractEntryOrThrowAsync(archive, "model-benchmarks.db", modelBenchmarksPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(modelBenchmarksPath, "model-benchmarks.db");
             }
             if (manifest.Contents.PersonasIncluded)
@@ -989,7 +989,7 @@ public sealed class BackupService
             if (manifest.Contents.SkillsIncluded)
             {
                 skillsPath = Path.Combine(workDir, "skills.db");
-                ExtractEntryOrThrow(archive, "skills.db", skillsPath);
+                await ExtractEntryOrThrowAsync(archive, "skills.db", skillsPath, ct).ConfigureAwait(false);
                 ValidateSqliteFileOrThrow(skillsPath, "skills.db");
             }
             if (manifest.Contents.CustomWorkflowsIncluded)
@@ -1261,13 +1261,44 @@ public sealed class BackupService
                 $"{entry.FullName} in this backup declares {entry.Length} uncompressed bytes, over the {maxBytes}-byte limit; refusing to extract it.");
     }
 
-    internal static void ExtractEntryOrThrow(ZipArchive archive, string entryName, string destinationPath,
-        long maxBytes = BackupImportGuardMiddleware.MaximumSingleEntryBytes)
+    internal static async Task ExtractEntryOrThrowAsync(ZipArchive archive, string entryName, string destinationPath,
+        CancellationToken ct, long maxBytes = BackupImportGuardMiddleware.MaximumSingleEntryBytes)
     {
+        ct.ThrowIfCancellationRequested();
         ZipArchiveEntry entry = archive.GetEntry(entryName)
             ?? throw new InvalidDataException($"The backup manifest lists {entryName} but it is missing from the archive.");
         EnsureEntryWithinCap(entry, maxBytes);
-        try { entry.ExtractToFile(destinationPath, overwrite: true); }
+        try
+        {
+            long expected = entry.Length, copied = 0;
+            byte[] buffer = new byte[64 * 1024];
+            // All callers extract to the current private restore directory.
+            // A cancellation leaves it to that attempt's existing cleanup;
+            // it cannot write a live store or publish a safety snapshot.
+            await using (Stream input = entry.Open())
+            await using (var stage = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int read = await input.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (read == 0) break;
+                    if (read > expected - copied)
+                        throw new InvalidDataException("The staged store exceeds its declared length.");
+                    await stage.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    copied += read;
+                }
+
+                if (copied != expected)
+                    throw new InvalidDataException("The staged store is shorter than its declared length.");
+            }
+
+            ct.ThrowIfCancellationRequested();
+            File.SetLastWriteTime(destinationPath, entry.LastWriteTime.DateTime);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { throw new InvalidDataException($"Could not extract {entryName} from this backup: {ex.Message}"); }
     }
 

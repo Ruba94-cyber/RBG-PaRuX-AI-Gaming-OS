@@ -886,7 +886,7 @@ public sealed class BackupResilienceTests : IDisposable
     }
 
     [Fact]
-    public void An_entry_declaring_more_uncompressed_bytes_than_the_cap_is_refused_before_extraction()
+    public async Task An_entry_declaring_more_uncompressed_bytes_than_the_cap_is_refused_before_extraction()
     {
         string zipPath = Path.Combine(_root, "cap.zip");
         using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
@@ -898,12 +898,12 @@ public sealed class BackupResilienceTests : IDisposable
         using ZipArchive read = ZipFile.OpenRead(zipPath);
         string dest = Path.Combine(_root, "out.db");
 
-        InvalidDataException error = Assert.Throws<InvalidDataException>(
-            () => BackupService.ExtractEntryOrThrow(read, "big.db", dest, maxBytes: 1024));
+        InvalidDataException error = await Assert.ThrowsAsync<InvalidDataException>(
+            () => BackupService.ExtractEntryOrThrowAsync(read, "big.db", dest, default, maxBytes: 1024));
         Assert.Contains("refusing to extract", error.Message);
         Assert.False(File.Exists(dest));
 
-        BackupService.ExtractEntryOrThrow(read, "big.db", dest, maxBytes: 4096); // exactly at the cap is allowed
+        await BackupService.ExtractEntryOrThrowAsync(read, "big.db", dest, default, maxBytes: 4096); // exactly at the cap is allowed
         Assert.True(File.Exists(dest));
     }
 

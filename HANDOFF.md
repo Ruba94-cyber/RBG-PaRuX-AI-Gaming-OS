@@ -1,3 +1,9 @@
+## 2026-12-22 — Stop portable restore staging at the next bounded cancellation boundary
+
+Actual linked ZIP and SQLite fixture passed 5/5 versus 2/5 exact former extractor. Stored and deflated interruption stopped at the existing stage without opening the second store; a clean rerun retained exact bytes and SQLite quick_check. All 14 staged paths were checked before the unchanged commit/rollback boundary. Native Windows, live backup, packaging and full workflow suite were NOT RUN. BIC-15 stays PARTIAL.
+
+Integration parent d5941f05.
+
 ## 2026-12-22 — Keep local speech partial-stage cleanup on the exact held file
 
 Actual linked core, staging and synthetic disk/failure controls passed 43/43 versus 33/35 comparable exact prior. Both prior cancellation/failure cases left incomplete bytes; new controls covered collision, explicit cleanup failure, Gaming and valid/failing worker outcomes. Native Windows disposition, mic/audio, actual inference and full suite were NOT RUN. BIC-13 stays PARTIAL.
