@@ -7657,7 +7657,8 @@ namespace PaRuX.Views
                         bool OwnsReviewedCore() => IsReviewCurrent()
                             && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewPeer;
                         var checkedReview = await review.CheckAsync(
-                            async id => await AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token),
+                            async id => await AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token,
+                                includePending: review.IndependentReviewPending),
                             (id, run, receipt) => Task.Run(() =>
                                 WindowsComputerUseReceiptKey.TryVerifyActionDispatches(id, run, receipt), deadline.Token),
                             OwnsReviewedCore,
@@ -7691,7 +7692,10 @@ namespace PaRuX.Views
                             evidenceLine.Text = checkedLine + (review.RequiresActionSignatures
                                 ? T(" · Local summary and action signatures verified (not effect proof)",
                                     " · Firme locali del riepilogo e delle azioni verificate (non prova degli effetti)")
-                                : T(" · Local summary signature only", " · Verificata solo la firma del riepilogo locale"));
+                                : T(" · Local summary signature only", " · Verificata solo la firma del riepilogo locale"))
+                                + (review.IndependentReviewPending
+                                    ? T(" · Independent goal review pending", " · Verifica indipendente dell’obiettivo in attesa")
+                                    : string.Empty);
                         verifyActions.IsEnabled = checkedReview.State != CommandCenterDispatchReviewState.Changed;
                     };
                     stack.Children.Add(verifyActions);

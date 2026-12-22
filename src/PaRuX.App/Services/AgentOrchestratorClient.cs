@@ -72,16 +72,21 @@ namespace PaRuX.Services
         }
 
         internal static async Task<CommandCenterTaskReceipt> ReadReviewedComputerUseTaskAsync(
-            WorkflowQueueIdentity peer, string id, CancellationToken ct)
+            WorkflowQueueIdentity peer, string id, CancellationToken ct, bool includePending = false)
         {
             ct.ThrowIfCancellationRequested();
             if (!Guid.TryParseExact(id, "N", out Guid task) || task == Guid.Empty || task.ToString("N") != id
                 || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw CommandCenterTaskReceipt.Unavailable();
+            string route = "/api/v1/orchestrator/tasks/" + id + "/receipt-observation";
+            if (includePending)
+                route += "?" + ComputerUseReceiptObservation.PendingReviewQuery + "=" + ComputerUseReceiptObservation.PendingReviewValue;
             var response = await MediaCheckpointsClient.SendReviewedAsync<CommandCenterTaskReceipt>(peer,
-                "/api/v1/orchestrator/tasks/" + id + "/receipt-observation", null, ct, method: HttpMethod.Get,
+                route, null, ct, method: HttpMethod.Get,
                 maximumResponseBytes: CommandCenterTaskReceipt.MaximumResponseBytes, timeout: TimeSpan.FromSeconds(8),
-                readResponse: (reply, token) => CommandCenterTaskReceipt.ReadAsync(reply, id, token)).ConfigureAwait(false);
+                readResponse: (reply, token) => includePending
+                    ? CommandCenterTaskReceipt.ReadAsync(reply, id, token, includePending: true)
+                    : CommandCenterTaskReceipt.ReadAsync(reply, id, token)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
                 throw CommandCenterTaskReceipt.Unavailable();

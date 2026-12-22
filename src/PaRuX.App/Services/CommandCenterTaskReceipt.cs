@@ -18,7 +18,7 @@ internal sealed record CommandCenterTaskReceipt(
     public override string ToString() => "Private Command Center receipt scope";
 
     internal static async Task<CommandCenterTaskReceipt> ReadAsync(HttpResponseMessage response, string expectedTask,
-        CancellationToken ct)
+        CancellationToken ct, bool includePending = false)
     {
         if (response.Headers.CacheControl?.NoStore != true || response.Headers.NonValidated.Contains("Content-Range")
             || response.Content.Headers.NonValidated.Contains("Content-Encoding")) throw Unavailable();
@@ -54,12 +54,13 @@ internal sealed record CommandCenterTaskReceipt(
         string? role = ReadString(values[1], 64);
         string? status = ReadString(values[2], 32);
         string? verdict = ReadString(values[3], 32);
+        // Keep malformed verdict fields distinct from an explicitly empty one.
+        if (verdict is null && values[3].ValueKind != JsonValueKind.Null) throw Unavailable();
         string? run = ReadString(values[4], 36);
         string? fingerprint = ReadString(values[5], 64);
         const int Complete = (1 << 6) - 1;
         if (seen != Complete || !Guid.TryParseExact(id, "N", out var task) || task == Guid.Empty || task.ToString("N") != id
-            || id != expectedTask || role != "computer-use" || !ComputerUseReceiptObservation.IsTerminalStatus(status)
-            || !ComputerUseReceiptObservation.IsVerificationStatus(verdict)
+            || id != expectedTask || role != "computer-use" || !ComputerUseReceiptObservation.IsReviewableStatus(status, verdict, includePending)
             || !Guid.TryParseExact(run, "D", out var attempt) || attempt == Guid.Empty || attempt.ToString("D") != run
             || !ComputerUseReceiptObservation.IsFingerprint(fingerprint)) throw Unavailable();
         return new(id!, role, status!, verdict, attempt, fingerprint!);

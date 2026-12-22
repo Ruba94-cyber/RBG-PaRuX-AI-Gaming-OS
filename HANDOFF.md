@@ -1,3 +1,9 @@
+## 2026-12-22 — Allow exact read-only receipt checks during pending independent review
+
+Actual linked SQLite, TestServer owner route and App parser/state/wiring checks passed 78/78 versus 71/78 exact prior. Replaced attempts and changed receipt, Core or verdict retire the check. The verifier delegate was inert; no signing, key access, Computer Use action, native Windows, CNG, WinUI or whole suite ran. UAI-07 remains PARTIAL.
+
+Integration parent 41b5c25d.
+
 ## 2026-12-21 — Preserve existing phone stand through holes during exact width edits
 
 Two actual synthetic binary STL geometry and linked same-Chat cases passed versus 0/2 exact prior, plus 14/14 related inherited controls. On one raised stand, both exact 5 mm openings retained original positions, independent probes checked closed triangles and bed contact, and the inverse returned byte-identical prior STL. Four sources parsed. Native WinUI, natural-language inference, installed-app file publication, slicer, printer and physical fit were NOT RUN.

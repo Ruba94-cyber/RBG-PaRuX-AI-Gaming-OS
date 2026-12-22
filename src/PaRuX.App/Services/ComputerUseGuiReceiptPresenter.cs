@@ -23,6 +23,7 @@ namespace PaRuX.Services
         private readonly Guid _runId;
         private readonly string _receipt;
         internal bool RequiresActionSignatures { get; }
+        internal bool IndependentReviewPending => ComputerUseReceiptObservation.IsIndependentReviewPending(_status, _verificationStatus);
         private readonly string _resultFingerprint;
         private CommandCenterDispatchReview(AgentTaskDto displayed, Guid runId, string receipt, string resultFingerprint, bool requiresActions)
         {
@@ -40,12 +41,11 @@ namespace PaRuX.Services
         internal static CommandCenterDispatchReview? Capture(AgentTaskDto displayed)
         {
             if (displayed.Role != "computer-use"
-                || displayed.Status is not (AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
+                || !ComputerUseReceiptObservation.IsReviewableStatus(displayed.Status, displayed.VerificationStatus, includePending: true)
                 || !Guid.TryParseExact(displayed.Id, "N", out Guid task) || task == Guid.Empty || displayed.Id != task.ToString("N")
                 || displayed.ComputerUseRunId is not Guid run || run == Guid.Empty
                 || displayed.ResultJson is not { } receipt
                 || ComputerUseReceiptObservation.Fingerprint(receipt) is not { } fingerprint
-                || !ComputerUseReceiptObservation.IsVerificationStatus(displayed.VerificationStatus)
                 || ComputerUseGuiReceiptPresenter.BuildTaskLine(displayed) is null)
                 return null;
             try
@@ -65,11 +65,17 @@ namespace PaRuX.Services
                     || System.Linq.Enumerable.Count(signature.EnumerateObject()) != 4)
                     return null;
 
+                JsonElement summary = root.GetProperty("guiRunReceipt");
+                // The worker enters Verifying only after staging a complete ready
+                // summary. Other active states and non-ready history stay closed.
+                if (displayed.Status == AgentTaskStatus.Verifying
+                    && (!summary.TryGetProperty("readyForIndependentVerifier", out var ready)
+                        || ready.ValueKind != JsonValueKind.True))
+                    return null;
                 if (!root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
                     || actions.ValueKind == JsonValueKind.Null)
                     return new(displayed, run, receipt, fingerprint, requiresActions: false);
 
-                JsonElement summary = root.GetProperty("guiRunReceipt");
                 if (actions.ValueKind != JsonValueKind.Array
                     || actions.GetArrayLength() is <= 0 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
                     || actions.GetArrayLength() != summary.GetProperty("actionsAttempted").GetInt32()

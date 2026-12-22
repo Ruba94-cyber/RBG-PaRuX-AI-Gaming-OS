@@ -11,7 +11,7 @@ internal sealed record ReviewedComputerUseReceiptIdentity(
 
 public sealed partial class TaskStore
 {
-    internal ReviewedComputerUseReceiptIdentity? ObserveComputerUseReceipt(string id)
+    internal ReviewedComputerUseReceiptIdentity? ObserveComputerUseReceipt(string id, bool includePending = false)
     {
         if (!Guid.TryParseExact(id, "N", out var task) || task == Guid.Empty || task.ToString("N") != id) return null;
         lock (Gate)
@@ -22,12 +22,17 @@ public sealed partial class TaskStore
             command.CommandText = """
                 SELECT status, verification_status, computer_use_run_id, result_json
                 FROM agent_tasks WHERE id = $id AND role COLLATE BINARY = 'computer-use'
-                    AND status IN ('completed','failed','cancelled')
-                    AND (verification_status IS NULL OR verification_status IN ('pass','fail','error','inconclusive','unverified'))
+                    AND (
+                        (status IN ('completed','failed','cancelled')
+                            AND (verification_status IS NULL OR verification_status IN ('pass','fail','error','inconclusive','unverified')))
+                        OR ($pending = 1 AND status = 'verifying'
+                            AND (verification_status IS NULL OR verification_status = 'unverified'))
+                    )
                     AND typeof(computer_use_run_id) = 'text' AND length(computer_use_run_id) = 32
                     AND typeof(result_json) = 'text' AND length(CAST(result_json AS BLOB)) BETWEEN 1 AND $maximum;
                 """;
             command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$pending", includePending ? 1 : 0);
             command.Parameters.AddWithValue("$maximum", ComputerUseReceiptObservation.MaximumResultBytes);
             using SqliteDataReader row = command.ExecuteReader();
             if (!row.Read() || !Guid.TryParseExact(row.GetString(2), "N", out var run) || run == Guid.Empty
@@ -45,7 +50,14 @@ internal static class ReviewedComputerUseReceiptEndpoints
             (string id, TaskStore tasks, HttpContext http) =>
             {
                 http.Response.Headers.CacheControl = "no-store";
-                return tasks.ObserveComputerUseReceipt(id) is { } current
+                bool includePending = false;
+                if (http.Request.Query.TryGetValue(ComputerUseReceiptObservation.PendingReviewQuery, out var requested))
+                {
+                    if (requested.Count != 1 || requested[0] != ComputerUseReceiptObservation.PendingReviewValue)
+                        return Results.BadRequest();
+                    includePending = true;
+                }
+                return tasks.ObserveComputerUseReceipt(id, includePending) is { } current
                     ? Results.Ok(current) : Results.NotFound();
             }).RequireDesktopOwner();
 }

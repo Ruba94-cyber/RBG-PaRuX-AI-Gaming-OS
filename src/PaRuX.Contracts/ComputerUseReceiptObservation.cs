@@ -27,11 +27,21 @@ internal static class ComputerUseReceiptObservation
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
+    internal const string PendingReviewQuery = "receiptReview";
+    internal const string PendingReviewValue = "verifying";
+
     internal static bool IsFingerprint(string? value) => value is { Length: 64 }
         && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     internal static bool IsTerminalStatus(string? status) =>
         status is AgentTaskStatus.Completed or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled;
+
+    internal static bool IsIndependentReviewPending(string? status, string? verificationStatus) =>
+        status == AgentTaskStatus.Verifying && verificationStatus is null or "unverified";
+
+    internal static bool IsReviewableStatus(string? status, string? verificationStatus, bool includePending = false) =>
+        IsTerminalStatus(status) && IsVerificationStatus(verificationStatus)
+        || includePending && IsIndependentReviewPending(status, verificationStatus);
 
     internal static bool IsVerificationStatus(string? status) =>
         status is null or "pass" or "fail" or "error" or "inconclusive" or "unverified";

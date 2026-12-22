@@ -292,7 +292,9 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.True(start >= 0 && start < end);
         string action = view[start..end];
         Assert.Contains("TryReadReviewedCoreIdentity() is not { } reviewPeer", action);
-        Assert.Contains("AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token)", action);
+        Assert.Contains("AgentOrchestratorClient.ReadReviewedComputerUseTaskAsync(reviewPeer, id, deadline.Token,", action);
+        Assert.Contains("includePending: review.IndependentReviewPending", action);
+        Assert.Contains("Independent goal review pending", action);
         Assert.Contains("OwnsReviewedCore,", action);
         Assert.Contains("WindowsComputerUseReceiptKey.TryVerifyAcceptedEnvelope", action);
         Assert.Contains("expectedActionCount: null", action);
