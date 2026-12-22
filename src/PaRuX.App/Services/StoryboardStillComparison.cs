@@ -16,12 +16,12 @@ internal static class StoryboardStillComparison
 {
     internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false, bool PreviewOnly = false,
         bool PreviewReference = false, bool PreviousRevision = false, int? ReferenceSlot = null, int? AdoptInto = null,
-        string? AdoptTargets = null);
+        string? AdoptTargets = null, bool PreviewAdoptedStart = false);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
         string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png",
         string? RenderRowId = null, string? RequestRowId = null);
     internal sealed record Pair(string ChatId, string Scope, string? Activation, string PinId, int? PinIndex,
-        string PinDigest, Source First, Source? Second);
+        string PinDigest, Source First, Source? Second, AdoptedStoryboardStartPreview? AdoptedStart = null);
 
     private static readonly Regex Command = new(
         @"\A(?:compare storyboard stills (?<first>[0-9]{1,2}) and (?<second>[0-9]{1,2})|confronta le immagini delle scene (?<first>[0-9]{1,2}) e (?<second>[0-9]{1,2}) dello storyboard)[.!]?\z",
@@ -38,6 +38,10 @@ internal static class StoryboardStillComparison
     internal sealed record SelectedPinSource(string Id, string Name, string Path, string MediaType, long Size, string? JobId);
     internal sealed record AdoptionBatch(string Ordinals, SelectedPinSource Pin, IReadOnlyList<SceneStillAdoption> Choices);
     private const int MaximumAdoptionHistory = 4096;
+
+    private static readonly Regex AdoptedStartPreviewCommand = new(
+        @"\A(?:preview adopted video start image for storyboard scene (?<scene>[0-9]{1,2})|mostra l['’]anteprima dell['’]immagine adottata per il video della scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex PreviewCommand = new(
         @"\A(?:preview storyboard still (?<scene>[0-9]{1,2})|mostra l['’]anteprima dell['’]immagine della scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
@@ -116,6 +120,16 @@ internal static class StoryboardStillComparison
                 && slot <= MaximumReferenceSetCount ? slot : 0, PreviewOnly: true, PreviewReference: true);
         }
 
+        if (StartsCommand(text, "preview adopted video start image for storyboard scene")
+            || StartsCommand(text, "mostra l’anteprima dell’immagine adottata per il video della scena")
+            || StartsCommand(text, "mostra l'anteprima dell'immagine adottata per il video della scena"))
+        {
+            Match preview = text.Length <= 150 && input is not null && !input.Any(char.IsControl)
+                ? AdoptedStartPreviewCommand.Match(text) : Match.Empty;
+            return preview.Success && Number(preview.Groups["scene"].Value, out int scene)
+                ? new(0, scene, PreviewOnly: true, PreviewAdoptedStart: true)
+                : new(0, 0, PreviewOnly: true, PreviewAdoptedStart: true);
+        }
         if (StartsCommand(text, "preview storyboard still")
             || ((StartsCommand(text, "mostra l’anteprima dell’immagine della scena")
                 || StartsCommand(text, "mostra l'anteprima dell'immagine della scena"))
@@ -189,6 +203,8 @@ internal static class StoryboardStillComparison
 
     internal static Pair? Capture(Conversation owner, Selection selection, long limit)
     {
+        if (selection.PreviewAdoptedStart)
+            return CaptureAdoptedStart(owner, selection, limit);
         if ((selection.AdoptInto is not null && CaptureAdoption(owner, selection, limit) is null)
             || (selection.AdoptTargets is not null && CaptureAdoptionBatch(owner, selection, limit) is null))
             return null;
@@ -236,6 +252,29 @@ internal static class StoryboardStillComparison
                     job, still.SizeBytes, digest!) : null;
         }
     }
+
+    private static Pair? CaptureAdoptedStart(Conversation owner, Selection selection, long limit)
+    {
+        if (selection is not { First: 0, PreviewOnly: true, PreviewReference: false, WithPinnedReference: false,
+                PreviousRevision: false, ReferenceSlot: null, AdoptInto: null, AdoptTargets: null }
+            || ReadStoryboard(owner) is not { ScopeId: { } scope } board
+            || CurrentComicPin(owner) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest,
+                SwitchedToUncensored: false } pin
+            || NumberedScene(board, selection.Second) is not { } target
+            || CaptureAdoptedStoryboardStartPreview(owner, board, target, limit, out var image) is not { } adopted
+            || image is not { MediaType: "image/png", MediaJobId: { } job, SizeBytes: > 0 and <= MaximumBytes })
+            return null;
+        var source = new Source(selection.Second, target.Title, target.RevisionId, image.Id, image.FileName,
+            image.LocalPath, job, image.SizeBytes, adopted.Anchor.Sha256, RenderRowId: adopted.ReplyId, RequestRowId: adopted.RequestId);
+        return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest,
+            source, null, adopted);
+    }
+
+    internal static bool MatchesSavedAdoptedStart(Conversation owner, Conversation? saved,
+        Selection selection, long limit, Pair expected) =>
+        selection.PreviewAdoptedStart && expected.AdoptedStart is not null
+        && saved is not null && saved.Id == owner.Id
+        && expected == Capture(owner, selection, limit) && expected == Capture(saved, selection, limit);
 
     private static Pair? CaptureNumberedPair(Conversation owner, Selection selection, long limit)
     {
@@ -361,7 +400,7 @@ internal static class StoryboardStillComparison
     // a pinned reference. The exact scoped still remains the official input.
     internal static ChatAttachment? MatchEditableStill(Conversation owner, Selection selection, long limit, Pair expected)
     {
-        if (owner.IsIncognito || !selection.PreviewOnly || selection.PreviewReference || selection.WithPinnedReference
+        if (owner.IsIncognito || !selection.PreviewOnly || selection.PreviewReference || selection.PreviewAdoptedStart || selection.WithPinnedReference
             || expected.Second is not null || expected.First.IsReference || expected != Capture(owner, selection, limit)
             || owner.Messages.Count(message => string.Equals(message.MessageId, expected.PinId, StringComparison.OrdinalIgnoreCase)) != 1
             || !ReferenceEquals(CurrentComicPin(owner), owner.Messages.LastOrDefault(message => message.CharacterReferenceAction is Pin or Clear))
@@ -395,6 +434,43 @@ internal static class StoryboardStillComparison
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         return await ReadVerifiedStreamAsync(selected, file, ct).ConfigureAwait(false);
+    }
+
+    internal sealed class HeldAdoptedStart(FileStream stream, byte[] bytes) : IDisposable
+    {
+        internal byte[] Bytes { get; } = bytes;
+        public void Dispose() => stream.Dispose();
+    }
+
+    internal static async Task<HeldAdoptedStart?> ReadVerifiedAdoptedStartAsync(Pair reviewed,
+        string generatedImagesRoot, Func<bool> ownsView, CancellationToken ct, Func<string, FileStream>? open = null)
+    {
+        if (!Current() || reviewed is not { AdoptedStart: { } adoption, Second: null,
+                First: { MediaType: "image/png", IsReference: false } source }
+            || source.Revision != adoption.Target.RevisionId || source.Id != adoption.Anchor.AttachmentId
+            || source.JobId != adoption.Anchor.MediaJobId || source.RenderRowId != adoption.ReplyId
+            || source.RequestRowId != adoption.RequestId || source.Sha256 != adoption.Anchor.Sha256
+            || Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source.Path))) != adoption.Anchor.PathSha256
+            || !Managed()) return null;
+
+        FileStream? stream = null;
+        try
+        {
+            if (!Current()) return null;
+            stream = (open ?? StoryNarrationWav.OpenOrdinaryWindowsStageRead)(source.Path);
+            if (!Current() || await ReadVerifiedStreamAsync(source, stream, ct) is not { } bytes
+                || !PaRuX.Server.LocalPngEnvelope.IsCompleteWithValidChecksums(bytes, MaximumBytes, ct)
+                || !Current() || !Managed()) return null;
+            var held = new HeldAdoptedStart(stream, bytes);
+            stream = null;
+            return held;
+        }
+        finally { stream?.Dispose(); }
+
+        bool Current() => !ct.IsCancellationRequested && ownsView();
+        bool Managed() => AllowsExtension(source, Path.GetExtension(source.Path))
+            && CharacterReferenceFileReview.IsOrdinaryManagedReference(new ChatAttachment { LocalPath = source.Path },
+                generatedImagesRoot, generatedImagesRoot);
     }
 
     internal sealed class HeldVersionPair(FileStream previous, FileStream current, byte[] priorBytes, byte[] currentBytes)

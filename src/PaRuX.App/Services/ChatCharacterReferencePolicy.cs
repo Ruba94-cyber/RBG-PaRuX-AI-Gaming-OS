@@ -2134,6 +2134,45 @@ internal static class ChatCharacterReferencePolicy
         return new(still, digest, true);
     }
 
+    internal sealed record AdoptedStoryboardStartPreview(string MarkerId, Scene Source, Scene Target,
+        StoryStillReuseReceipt Anchor, string RequestId, string ReplyId);
+
+    // This is the linked video-start input, not a render in the target scene.
+    // Refuse rather than substituting a direct target image or a former source.
+    internal static AdoptedStoryboardStartPreview? CaptureAdoptedStoryboardStartPreview(Conversation chat,
+        Storyboard board, Scene target, long limit, out ChatAttachment? selected)
+    {
+        selected = null;
+        if (chat.IsIncognito || chat.ParentConversationId is not null || chat.ParentMessageId is not null
+            || chat.Messages.Count > MaximumRecoveryHistory || HasActiveStoryJobs(chat)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(chat.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || chat.Messages.Any(row => row.CharacterStorySceneId == target.RevisionId
+                && row.CharacterReferenceAction is Edit or Render)
+            || ResolveAdoptedStoryboardStill(chat, board, target, limit) is not { Still: { } image, Digest: { } digest }
+            || MakeStillReuseReceipt(image, digest) is not { } exact)
+            return null;
+
+        var markers = chat.Messages.Where(row => row.CharacterReferenceAction == StorySceneStillAdoption
+            && row.CharacterStorySceneId == target.RevisionId).Take(2).ToArray();
+        if (markers is not [{ MessageId: { } markerId, CharacterStoryStillParentRevisionId: { } sourceRevision }]
+            || board.Scenes.SingleOrDefault(scene => scene.RevisionId == sourceRevision) is not { } source
+            || ChooseVideoStill(chat, limit, source.RevisionId, board.ScopeId, out var reply).Still is not { } declared
+            || !SameStoryboardImage(declared, image) || reply is not { SwitchedToUncensored: false, TextInterruption: null, MessageId: { } replyId })
+            return null;
+
+        int position = chat.Messages.IndexOf(reply);
+        if (position < 1 || chat.Messages[position - 1] is not { MessageId: { } requestId,
+                SwitchedToUncensored: false, TextInterruption: null, IsError: false, IsStreaming: false }
+            || !LocalStoryboardRenderArchive.IsCanonicalId(requestId) || !LocalStoryboardRenderArchive.IsCanonicalId(replyId)
+            || !Unique(requestId) || !Unique(replyId) || !Unique(markerId))
+            return null;
+
+        selected = image;
+        return new(markerId, source, target, exact, requestId, replyId);
+
+        bool Unique(string id) => chat.Messages.Count(row => string.Equals(row.MessageId, id, StringComparison.OrdinalIgnoreCase)) == 1;
+    }
+
     private static StillSelection ResolveLiveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit)
     {
         if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId))

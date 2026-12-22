@@ -37,6 +37,9 @@ public sealed partial class ChatView
                 : selection.AdoptInto is not null
                 ? T("Choose a scene with a directly generated saved image and a different unused scene in this saved storyboard.",
                     "Scegli una scena con un’immagine generata e salvata direttamente e un’altra scena ancora inutilizzata nello storyboard salvato.")
+                : selection.PreviewAdoptedStart
+                ? T("This scene has no confirmed saved adopted video start image to preview.",
+                    "Questa scena non ha un’immagine adottata e verificata da mostrare come inizio del video.")
                 : selection.PreviewReference
                 ? T("That numbered reference is unavailable in this chat.", "Quel riferimento numerato non è disponibile in questa chat.")
                 : selection.PreviousRevision
@@ -61,12 +64,15 @@ public sealed partial class ChatView
         HistoryStore.NamedStoryboardRowIdentity? savedIdentity = null;
         async Task<bool> MatchesSavedReferenceAsync()
         {
-            if (!selection.PreviewReference && !selection.PreviousRevision && selection.ReferenceSlot is null) return true;
+            if (!selection.PreviewReference && !selection.PreviousRevision && !selection.PreviewAdoptedStart
+                && selection.ReferenceSlot is null) return true;
             if (!Current()) return false;
             var checkpoint = await Task.Run(() => HistoryStore.CaptureNamedStoryboardCheckpoint(accepted.ChatId, readOnly: true));
             if (!Current() || checkpoint is null || (savedIdentity is not null && savedIdentity != checkpoint.Identity)
                 || !(selection.PreviousRevision
                     ? StoryboardStillComparison.MatchesSavedVersionComparison(owner, checkpoint.Conversation, selection, limit, accepted)
+                    : selection.PreviewAdoptedStart
+                        ? StoryboardStillComparison.MatchesSavedAdoptedStart(owner, checkpoint.Conversation, selection, limit, accepted)
                     : selection.ReferenceSlot is not null
                         ? StoryboardStillComparison.MatchesSavedNumberedComparison(owner, checkpoint.Conversation, selection, limit, accepted)
                         : StoryboardStillComparison.MatchesSavedReferencePreview(owner, checkpoint.Conversation, selection, limit, accepted)))
@@ -129,7 +135,8 @@ public sealed partial class ChatView
         void StoryChanged(ChatMessage change)
         {
             if (change.CharacterReferenceAction is null) return;
-            if ((selection.PreviewReference || selection.PreviousRevision || selection.ReferenceSlot is not null || adoption is not null)
+            if ((selection.PreviewReference || selection.PreviousRevision || selection.PreviewAdoptedStart
+                || selection.ReferenceSlot is not null || adoption is not null)
                 && change.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear)
             {
                 visit.Retire();
@@ -157,7 +164,10 @@ public sealed partial class ChatView
             if (!Current()) return;
             if (!await MatchesSavedReferenceAsync())
             {
-                if (Current()) ShowTransientStatus(selection.PreviousRevision
+                if (Current()) ShowTransientStatus(selection.PreviewAdoptedStart
+                    ? T("The exact saved link for this video start could not be confirmed.",
+                        "Non è stato possibile confermare il collegamento salvato a questa immagine di inizio.")
+                    : selection.PreviousRevision
                     ? T("The exact saved scene revisions could not be confirmed.", "Non è stato possibile confermare le revisioni salvate della scena.")
                     : T("The saved reference could not be confirmed.", "Non è stato possibile confermare il riferimento salvato."));
                 return;
@@ -172,7 +182,11 @@ public sealed partial class ChatView
             using var heldVersions = selection.PreviousRevision
                 ? await StoryboardStillComparison.ReadVerifiedVersionsAsync(accepted, AppPaths.GeneratedImagesDir, Current, token)
                 : null;
+            using var heldAdoptedStart = selection.PreviewAdoptedStart
+                ? await StoryboardStillComparison.ReadVerifiedAdoptedStartAsync(accepted, AppPaths.GeneratedImagesDir, Current, token)
+                : null;
             var first = selection.PreviousRevision ? heldVersions?.Previous
+                : selection.PreviewAdoptedStart ? heldAdoptedStart?.Bytes
                 : await StoryboardStillComparison.ReadVerifiedAsync(accepted.First, AppPaths.AttachmentsDir,
                     AppPaths.GeneratedImagesDir, token);
             if (!Current()) return;
@@ -220,6 +234,9 @@ public sealed partial class ChatView
                     : selection.PreviousRevision
                     ? T("These are the two saved images for this scene, before and after its latest visual edit. Neither image was changed.",
                         "Queste sono le due immagini salvate della scena, prima e dopo l’ultima modifica visiva. Nessuna immagine è stata modificata.")
+                    : selection.PreviewAdoptedStart
+                    ? T($"This is the saved image linked as the video start for scene {selection.Second}: {accepted.First.Title}. It is not a new still or video.",
+                        $"Questa è l’immagine salvata come inizio del video della scena {selection.Second}: {accepted.First.Title}. Non è stata generata una nuova immagine né un video.")
                     : selection.PreviewOnly
                     ? T("Viewing the exact recorded image for this scene. No image was generated or changed.",
                         "Stai visualizzando l’immagine registrata per questa scena. Nessuna immagine è stata generata o modificata.")
@@ -247,7 +264,7 @@ public sealed partial class ChatView
                 }
             }
             body.Children.Add(images);
-            HistoryStore.NamedStoryboardCheckpoint? editCheckpoint = selection.PreviewOnly && !selection.PreviewReference && adoption is null
+            HistoryStore.NamedStoryboardCheckpoint? editCheckpoint = selection.PreviewOnly && !selection.PreviewReference && !selection.PreviewAdoptedStart && adoption is null
                 ? await ReadEditCheckpointAsync() : null;
             if (!Current()) return;
             dialog = new ContentDialog
@@ -257,6 +274,8 @@ public sealed partial class ChatView
                     ? T("Preview pinned reference", "Anteprima riferimento fissato")
                     : selection.PreviousRevision
                     ? T("Compare this scene’s saved images", "Confronta le immagini salvate della scena")
+                    : selection.PreviewAdoptedStart
+                    ? T("Preview adopted video start image", "Anteprima immagine adottata per il video")
                     : selection.PreviewOnly
                     ? T("Preview storyboard still", "Anteprima immagine dello storyboard")
                     : accepted.First.IsReference
@@ -270,7 +289,8 @@ public sealed partial class ChatView
                     : editCheckpoint is not null ? T("Edit image copy…", "Modifica copia dell’immagine…") : string.Empty
             };
             AutomationProperties.SetAutomationId(dialog, adoption is not null ? "Chat_StoryboardStillAdoption" : selection.PreviewReference ? "Chat_PinnedReferencePreview" : selection.PreviousRevision
-                ? "Chat_StoryboardStillVersions" : selection.PreviewOnly ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
+                ? "Chat_StoryboardStillVersions" : selection.PreviewAdoptedStart ? "Chat_AdoptedStoryboardVideoStartPreview"
+                : selection.PreviewOnly ? "Chat_StoryboardStillPreview" : "Chat_StoryboardStillComparison");
             if (!Current() || !await MatchesSavedReferenceAsync() || !Current()) return;
             var action = await dialog.ShowAsync();
             // The read-only dialog is closed before opening the existing
@@ -307,7 +327,8 @@ public sealed partial class ChatView
                     (png, width, height, ct) => session.SaveReviewedStoryboardStillCopyAsync(owner, source, exact,
                         selection, accepted, limit, png, width, height, OwnsUnchangedDraft, ct)));
             }
-            if ((selection.PreviewReference || selection.PreviousRevision || selection.ReferenceSlot is not null)
+            if ((selection.PreviewReference || selection.PreviousRevision || selection.PreviewAdoptedStart
+                || selection.ReferenceSlot is not null)
                 && (!OwnsUnchangedDraft() || !await MatchesSavedReferenceAsync())) return;
             if (OwnsUnchangedDraft())
             {

@@ -4263,6 +4263,16 @@ namespace PaRuX.Views
                     "Verifica e riusa esplicitamente un’immagine salvata della scena. Non avvia generazioni."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(text) is { PreviewAdoptedStart: true } adoptedPreview)
+            {
+                bool local = adoptedPreview.Second > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Preview saved video start · local", "Anteprima inizio video salvato · locale")
+                    : T("Video start preview unavailable", "Anteprima inizio video non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, T("Only displays the exact saved image linked to the scene. Nothing is generated.",
+                    "Mostra soltanto l’immagine salvata e collegata alla scena. Non genera nulla."));
+                return;
+            }
             if (StoryboardStillComparison.Parse(text) is { PreviewReference: true } referencePreview)
             {
                 bool local = referencePreview.Second > 0 && !ChatSession.Current.Conversation.IsIncognito

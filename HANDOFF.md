@@ -1,3 +1,9 @@
+## 2026-12-22 — Preview the exact adopted video starting image from normal Chat
+
+171/171 source-linked app policy/composer, existing adoption and bounded real PNG controls passed; 148/148 inherited checks passed on exact prior. Covered changed source/destination and adoption pin, retired or crossed conversation/fork/private scope, changed/corrupt PNG, local held custody and no fallback. Six touched files parsed; no media generation, upload, native decoder, WinUI, or rendered character consistency was tested.
+
+Integration parent 0619d8d2.
+
 ## 2026-12-22 — Corroborate the exact stack across the three DPI captures
 
 144/144 portable parser checks and 25/25 inert wrapper checks passed, compared with 122 and 24 inherited checks, respectively. Mixed builds, stale cutoff, wrong TRX or Desktop inventory, missing or linked receipt and unsupported attestation fail the strict review. Already measured artifact hashes are recorded; no new native actions or claims. Real Windows interaction, physical DPI capture and owner-only acceptance remain NOT RUN.
