@@ -25,12 +25,15 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.HttpException
 import retrofit2.Response
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.util.UUID
 import kotlin.coroutines.Continuation
@@ -373,6 +376,81 @@ class ResearchScheduleControllerTest {
                 assertEquals(1, reads)
             } finally { scope.cancel() }
         }
+    }
+
+    @Test fun manualStopReadRetainsExactAcknowledgementThroughUnavailableCoreAndTransport() = runBlocking {
+        exerciseManualStopReadFailures(listOf(503, null))
+    }
+
+    @Test fun manualStopReadRevokesTheReviewOnAuthenticatedAccessFailure() = runBlocking {
+        for (access in listOf(401, 403, 404)) exerciseManualStopReadFailures(listOf(access), revoked = true)
+    }
+
+    private suspend fun exerciseManualStopReadFailures(failures: List<Int?>, revoked: Boolean = false) {
+        val ctx = kotlin.coroutines.coroutineContext
+        val scope = SupervisorJob(ctx[Job])
+        try {
+            val runId = "461ca52d-4516-4dc5-8cea-4a838ee1f209"
+            val original = running()
+            val active = original.copy(overview = original.overview.copy(schedule =
+                original.overview.schedule.copy(activeRunId = runId)))
+            val settled = active.copy(overview = active.overview.copy(schedule = active.overview.schedule.copy(
+                running = false, activeRunId = null, stopRequested = false,
+                lastSettledRunId = runId, lastOutcome = "interrupted"
+            )))
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto(runId, "requested")
+            }, read = { args ->
+                val n = reads++
+                if (n == 0) active
+                else if (n <= failures.size) {
+                    val status = failures[n - 1]
+                    if (status != null)
+                        throw HttpException(Response.error<MobileResearchDetailsDto>(status, "".toResponseBody()))
+                    // Match Retrofit's suspend contract, not Java Proxy's checked-exception wrapper.
+                    @Suppress("UNCHECKED_CAST")
+                    val continuation = args.last() as Continuation<MobileResearchDetailsDto>
+                    continuation.resumeWith(Result.failure(IOException("Synthetic link unavailable")))
+                    COROUTINE_SUSPENDED
+                } else settled
+            }) { error("Stop readback must not change scheduling") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
+                { it.toString() }, CoroutineScope(ctx + scope)) { true }
+            await { state.state.value.loaded }
+            state.openFixture("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active, state.state.value.reviewNonce)
+            await { state.state.value.details?.overview?.schedule?.stopRequested == true && !state.state.value.busy }
+            val pending = state.state.value.details!!
+            val nonce = state.state.value.reviewNonce
+            for (ignored in failures) {
+                val beforeRead = reads
+                state.checkRun(pending, nonce)
+                await { reads == beforeRead + 1 && !state.state.value.busy }
+                if (revoked) {
+                    assertNull(state.state.value.details)
+                    assertTrue(state.state.value.entries.isEmpty())
+                    assertEquals(R.string.research_schedule_access.toString(), state.state.value.message)
+                } else {
+                    assertTrue(state.state.value.details === pending)
+                    assertTrue(state.state.value.reviewNonce === nonce)
+                    assertTrue(state.state.value.entries.single().schedule.stopRequested)
+                    assertEquals(R.string.research_schedule_stop_unconfirmed.toString(), state.state.value.message)
+                }
+                state.stopActiveRun(pending, nonce)
+                assertEquals(1, stops)
+            }
+            if (!revoked) {
+                state.checkRun(pending, nonce)
+                await { state.state.value.details === settled }
+                assertEquals(R.string.research_schedule_stop_confirmed.toString(), state.state.value.message)
+            }
+            assertEquals(1, stops)
+            assertEquals(1 + failures.size + if (revoked) 0 else 1, reads)
+        } finally { scope.cancel() }
     }
 
     @Test fun contradictoryExactTerminalCannotConfirmStopAndManualReadNeverResendsIt() = runBlocking {

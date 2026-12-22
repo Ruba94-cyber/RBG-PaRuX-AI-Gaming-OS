@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
+import java.io.IOException
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -135,7 +136,18 @@ internal class ResearchScheduleController(
                 check(detail.overview.schedule.approval.revision == revision)
                 _state.value.withScheduleDetail(revision, detail, null)
             } else {
-                val detail = withTimeoutOrNull(4_000) { client.api.getResearchSchedule(revision) }
+                val detail = try {
+                    withTimeoutOrNull(4_000) { client.api.getResearchSchedule(revision) }
+                } catch (e: HttpException) {
+                    when (e.code()) {
+                        401, 403, 404 -> return@start _state.value.withoutScheduleAccess()
+                        // The acknowledged Stop still belongs to this exact reviewed run.
+                        503 -> null
+                        else -> throw e
+                    }
+                } catch (_: IOException) {
+                    null
+                }
                 val state = _state.value
                 when (detail?.let { reviewed.classifyStopReadback(it, revision, pendingStop) }) {
                     StopReadback.SETTLED -> state.withScheduleDetail(revision, requireNotNull(detail), R.string.research_schedule_stop_confirmed)

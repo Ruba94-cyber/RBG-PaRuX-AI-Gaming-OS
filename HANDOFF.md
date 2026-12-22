@@ -1,3 +1,9 @@
+## 2026-12-22 — Keep an acknowledged phone Stop through transient manual reconciliation failures
+
+49/49 linked Kotlin/JUnit and compiled Compose/Retrofit DTO controls passed versus 47/49 exact prior. After one inert 202 receipt HTTP 503 and IOException preserve the original reviewed pending state and no duplicate Stop; a later independently exact interrupted response settles it. 401/403/404 remain access loss. No live request, phone, Core or Windows test was run.
+
+Integration parent 3338676a.
+
 ## 2026-12-22 — Preserve exact Chat history when saving a copy of an existing video attachment
 
 84/84 focused linked controls passed, including 14 actual SQLite video scenarios, two attachment/picker source guard checks and 68 image regressions. Independent exact prior shared-publisher controls reproduced displacement and deleted-row recreation. The reviewed final patch preserves the separate legacy picker adapter and cleanup; attached unconfirmed WinRT output is not removed by path, and attachment frames use their held stage. No Windows encoder, native caret/UI, real user file or network was exercised.
