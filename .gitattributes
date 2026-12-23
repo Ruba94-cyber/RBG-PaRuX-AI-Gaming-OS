@@ -1,0 +1,5 @@
+# The repository stores LF. Check out LF too, whatever core.autocrlf says: the source-contract tests and the
+# saved-diff tests compare multi-line text, and mixed endings between checked-out files make them fail.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
