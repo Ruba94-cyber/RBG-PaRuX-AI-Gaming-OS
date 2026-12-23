@@ -3,7 +3,8 @@
 Saved-chat write guard, code and LaTeX rendering, simpler first run, provider compatibility routes, Italian texts, Light theme and
 layout fixes, and repair of the server suite. Complete throttled Release x64 suite: 44,120 results, 43,979 passed, zero failed, 141 skipped (NOT RUN). Real local
 Chat and a document-grounded answer passed through the desktop UI on Vulkan. NVIDIA media, live third-party clients and
-release gates: NOT RUN.
+release gates: NOT RUN. After that suite a small UI follow-up (image setup message, one accessible name, UI test fixtures) was
+checked with the 89 server test classes that read the changed files (2,180 passed) and the affected UI classes.
 
 Integration parent b9862e82.
 

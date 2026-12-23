@@ -14,6 +14,11 @@ namespace PaRuX.UITests.Tests;
 [Collection(UiTestCollection.Name)]
 public sealed class Batch3SettingsAndCreateUiTests
 {
+    private const string MissingPublisherHashText =
+        "The exact local Diffusers pipeline is unavailable. Some model files have no publisher SHA-256, so PaRuX will not download them.";
+    private const string InternetOffText =
+        "Turn on Internet in PaRuX to prepare the Diffusers runtime. No model files will be downloaded.";
+
     private static readonly string[] DiffusersStatusTexts =
     {
         "Diffusers engine ready (offline, local only).",
@@ -21,6 +26,10 @@ public sealed class Batch3SettingsAndCreateUiTests
         "The Diffusers runtime is installed, but the pinned model snapshot has not been downloaded yet. Press Install again to finish it.",
         "The Diffusers engine cannot run on this PC: PaRuX-managed PyTorch cannot use a CUDA GPU here. It needs a supported NVIDIA GPU; nothing was generated.",
         "The Diffusers engine install is incomplete or failed. Press Install to run it again.",
+        MissingPublisherHashText,
+        "Local model files were found. Setup verifies them and prepares the managed runtime without downloading the model.",
+        "The local Diffusers files did not match the expected version. Restore the exact files before retrying setup.",
+        InternetOffText,
         "The Diffusers engine is not ready."
     };
 
@@ -44,9 +53,11 @@ public sealed class Batch3SettingsAndCreateUiTests
             }, "the Diffusers card to report the engine state from the Core", TimeSpan.FromSeconds(60));
 
             Assert.Contains(text, DiffusersStatusTexts);
-            // Install is offered for every state a reinstall can change: not when ready and not for the CUDA hardware refusal.
+            // Install is offered for every state a reinstall can change: not when ready, without Internet, for the CUDA hardware
+            // refusal or when the publisher gives no digest to check a download against.
             bool installApplies = !text.StartsWith("Diffusers engine ready", StringComparison.Ordinal)
-                && !text.Contains("cannot run on this PC", StringComparison.Ordinal);
+                && !text.Contains("cannot run on this PC", StringComparison.Ordinal)
+                && text != MissingPublisherHashText && text != InternetOffText;
             if (installApplies)
             {
                 AutomationElement install = UiWait.ById(app.MainWindow, "Settings_Diffusers_Install", ControlType.Button);

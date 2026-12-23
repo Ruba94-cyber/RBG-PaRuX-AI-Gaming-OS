@@ -9,6 +9,7 @@ Source only: no installer has been built from these changes.
 - The Italian interface now covers Create, Model Hub, Projects, routing and Settings texts that still appeared in English.
 - The Light theme is readable everywhere when Windows itself is dark, dialogs included. Pages keep one left edge from tab to tab.
 - Search in documents finds a word that ends a sentence. Printable meshes are simplified faster with identical output.
+- Create says that image setup is missing instead of asking to wait for a check that has already ended.
 - An engine install is reported as completed only after its state is saved, and saving retries while the file is being read.
 - The throttled test runner works in Release builds.
 

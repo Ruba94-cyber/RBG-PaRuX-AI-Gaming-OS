@@ -59,7 +59,8 @@ public sealed class NavigationLayoutReachabilityTests
         "Navigation_Create_Item" => "Workspace_Create_Page",
         "Navigation_Projects_Item" => "Workspace_Projects_Page",
         "Navigation_GameLibrary_Item" => "Workspace_GamesTools_Page",
-        "Navigation_ModelHub_Item" => "ModelHub_Tabs",
+        // A SelectorBar has no automation peer of its own, so its first tab is the observable landmark.
+        "Navigation_ModelHub_Item" => "ModelHub_Tab_Start",
         "Navigation_ModelRouting_Item" => "Workspace_ModelRouting_Page",
         "Navigation_Lifecycle_Item" => "Workspace_Lifecycle_Page",
         "Navigation_Workflows_Item" => "Workspace_Workflows_Page",
@@ -165,10 +166,14 @@ public sealed class NavigationLayoutReachabilityTests
 
     private static void SetNavigationPane(UiTestApplication app, bool open)
     {
+        // Focusing the page closes an overlay pane with an animation: the toggle already says "Open" while the pane is still
+        // drawn. Toggling in between would open it again, so decide only once both agree.
+        app.MainWindow.SetForeground();
+        UiWait.ForStable(() => UiWait.ById(app.MainWindow, "TogglePaneButton", ControlType.Button).Name
+            .StartsWith("Close", StringComparison.Ordinal) == IsPaneOpen(app), "navigation pane finished opening or closing");
         if (IsPaneOpen(app) != open)
         {
             AutomationElement toggle = UiWait.ById(app.MainWindow, "TogglePaneButton", ControlType.Button);
-            app.MainWindow.SetForeground();
             toggle.Patterns.Invoke.Pattern.Invoke();
         }
         UiWait.For(() => IsPaneOpen(app) == open, open

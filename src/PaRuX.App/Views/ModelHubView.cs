@@ -5578,8 +5578,23 @@ namespace PaRuX.Views
                 StartedUtc = finishedUtc.AddMinutes(-2),
                 CompletedUtc = finishedUtc
             };
+            BindSyntheticReviewedInventory(candidateKey);
             _status.Text = "UI fixture: historical eligibility is shown only as the last recorded result; no model was run.";
             RenderCandidates();
+        }
+
+        // A comparison needs a verified file read from one identified Core (509958dae). The peer below is synthetic and can
+        // never match a running Core, so the button can be shown enabled but no comparison can be sent.
+        private void BindSyntheticReviewedInventory(string candidateKey)
+        {
+            ModelDiscoveryCandidate? candidate = _discoveryCatalog?.Candidates.FirstOrDefault(item => item.Key == candidateKey);
+            if (candidate is null || _managedModels.FirstOrDefault() is not { Provenance: { } provenance } managed) return;
+            candidate.DeclaredSha256 = provenance.ExpectedSha256;
+            managed.FilePath = Path.Combine(Path.GetTempPath(), "parux-ui-test-not-a-file", managed.FileName);
+            managed.LastWriteTimeUtc = DateTime.UtcNow;
+            provenance.FileLastWriteUtc = managed.LastWriteTimeUtc;
+            _discoverReviewedInventory = (_managedModels,
+                new WorkflowQueueIdentity(new Uri("http://127.0.0.1:9/"), "ui-test-only", 0, 0, 0, string.Empty, string.Empty));
         }
 
         private void SimulateCandidateFitAllowlistedLicenseFixture()
@@ -5683,7 +5698,7 @@ namespace PaRuX.Views
             {
                 Key = key, Provider = "huggingface", ProviderAdapterVersion = 1,
                 RepoId = repoId, Revision = revision, RepoFilePath = repoFilePath, PinnedUrl = pinnedUrl,
-                DeclaredLicense = "custom-research-only", DeclaredSizeBytes = 1_234_567,
+                DeclaredLicense = "custom-research-only", DeclaredSizeBytes = 1_234_567, DeclaredSha256 = new string('e', 64),
                 Lifecycle = "Candidate", Disposition = "active", IntegrityStatus = "unverified",
                 FirstSeenUtc = now, LastSeenUtc = now, NoticePending = true
             };

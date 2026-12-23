@@ -45,8 +45,9 @@ public sealed class RealDevicesAndGamesUiTests
     {
         UiWait.ById(app.MainWindow, "GameDevices_Raw_Detect_Button", ControlType.Button).AsButton().Invoke();
         var status = UiWait.ById(app.MainWindow, "GameDevices_Raw_Status_Text", ControlType.Text);
-        UiWait.For(() => Text(status).Length > 0, "controller detection answers", TimeSpan.FromSeconds(30));
-        return !Text(status).StartsWith("No compatible", StringComparison.Ordinal);
+        UiWait.For(() => Text(status).Length > 0 && !Text(status).StartsWith("Checking", StringComparison.Ordinal),
+            "controller detection answers", TimeSpan.FromSeconds(30));
+        return UiWait.ById(app.MainWindow, "GameDevices_RawController_ComboBox", ControlType.ComboBox).AsComboBox().Items.Length > 0;
     }
 
     [Fact, Trait("Category", "RealHardware"), Trait("Category", "FlaUI")]

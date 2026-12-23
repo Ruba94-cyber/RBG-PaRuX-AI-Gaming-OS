@@ -66,11 +66,19 @@ public sealed class CreateWorkspaceModesCoverageTests
     public void Create_image_mode_validates_required_prompt_before_generation() => Run(
         nameof(Create_image_mode_validates_required_prompt_before_generation), (app, page) =>
         {
+            string settled = page.WaitForSettledSetupStatus();
             page.ClickButtonByName("Generate image");
 
             UiWait.For(() => page.GetStatusText() == "Generation failed: An image prompt is required.",
                 "status reports image prompt validation failure");
             Assert.Equal("Generation failed: An image prompt is required.", page.GetStatusText());
+
+            // Without a working engine the answer names the missing setup; asking to wait would never end.
+            if (settled != CreateWorkspaceModesPage.NeedsSetupStatus) return;
+            page.EnterText("Describe the image to create", "A red bicycle");
+            page.ClickButtonByName("Generate image");
+            UiWait.For(() => page.GetStatusText() == "Image generation is not ready on this PC. The setup card in the Image section says what is missing.",
+                "status explains that image setup is missing");
         });
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "Create"), Trait("Category", "FlaUI")]
@@ -101,9 +109,14 @@ public sealed class CreateWorkspaceModesCoverageTests
 
             page.ClickById("Create_Edit_Run_Button", ControlType.Button);
 
-            UiWait.For(() => page.GetStatusText() == "Generation failed: Choose a source image first.",
+            UiWait.For(() => page.GetStatusText() == "Generation failed: Describe the image edit first.",
+                "status reports missing edit description");
+            page.EnterText("Describe the edit", "Make the sky orange");
+            page.ClickById("Create_Edit_Run_Button", ControlType.Button);
+
+            UiWait.For(() => page.GetStatusText() == "Choose and review a supported source image and valid edit settings before continuing.",
                 "status reports missing source image failure");
-            Assert.Equal("Generation failed: Choose a source image first.", page.GetStatusText());
+            Assert.Equal("Choose and review a supported source image and valid edit settings before continuing.", page.GetStatusText());
         });
 
     [Fact, Trait("Category", "Regression"), Trait("Category", "Create"), Trait("Category", "FlaUI")]
@@ -111,9 +124,10 @@ public sealed class CreateWorkspaceModesCoverageTests
         nameof(Create_threed_mode_displays_engine_guidance_and_validates_source_image), (app, page) =>
         {
             page.SelectMode("3D");
-            var engineGuidance = page.FindTextElement("Uses the managed local 3D engine.");
+            var engineGuidance = page.FindTextElement("Creates a textured depth relief from one image, not a closed object.");
             Assert.NotNull(engineGuidance);
-            Assert.Contains("Text → 3D runs a two-stage local pipeline (reference image → 3D GLB mesh) and respects Gaming hard-off and model consent.", engineGuidance.Name, StringComparison.Ordinal);
+            // b55332663: the page says plainly what the engine makes and where a printable solid comes from.
+            Assert.Contains("Text → 3D first generates a local reference image. Use Printable Models for a closed STL.", engineGuidance.Name, StringComparison.Ordinal);
 
             page.ClickButtonByName("Generate 3D model");
 

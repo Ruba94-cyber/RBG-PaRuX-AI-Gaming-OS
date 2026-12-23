@@ -986,8 +986,16 @@ namespace PaRuX.Views
                             "Inserisci un seed immagine intero da 1 a 9223372036854775807, oppure lascia il campo vuoto."));
                         return;
                     }
+                    string prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     if (_modelRefresh.ReadImagePreference() is not { } imagePreference)
                     {
+                        // Without a working engine there is no model to confirm, so "wait" would never end.
+                        if (_imageSetupReady == false)
+                        {
+                            FinishOperation(null, T("Image generation is not ready on this PC. The setup card in the Image section says what is missing.",
+                                "La generazione di immagini non è pronta su questo PC. La scheda di configurazione nella sezione Immagine indica cosa manca."));
+                            return;
+                        }
                         FinishOperation(null, T("The current image model and content preference are not verified. Wait for Create to finish checking them.",
                             "Il modello immagine e la preferenza contenuti correnti non sono verificati. Attendi che Crea finisca il controllo."));
                         return;
@@ -998,7 +1006,6 @@ namespace PaRuX.Views
                             "In Cosa evitare inserisci un testo valido di massimo 2000 caratteri, senza caratteri di controllo non supportati."));
                         return;
                     }
-                    string prompt = RequireText(_imagePrompt.Text, T("An image prompt is required.", "Serve una descrizione dell'immagine."));
                     ApplyLoraStack(request);
                     long imageRevision = Interlocked.Read(ref _imageDraftRevision);
                     var draft = new CreateImageDraft(_createModeVisit, imageRevision, imagePreference,
@@ -1151,7 +1158,7 @@ namespace PaRuX.Views
                 {
                     long visit = _editVisit, revision = Interlocked.Read(ref _reviewedEditDraftRevision);
                     if (!OwnsEditVisit(visit) || SelectedEditType() != type) return;
-                    string prompt = RequireText(_editPrompt.Text, "Describe the image edit first.");
+                    string prompt = RequireText(_editPrompt.Text, T("Describe the image edit first.", "Descrivi prima la modifica dell'immagine."));
                     var reviewed = CreateReviewedEditInput.Capture(visit, revision, type, _inpaintReviewedSource,
                         _editSelection, _editSourcePath, prompt, _editStrength.Value);
                     if (reviewed is null)
@@ -1191,7 +1198,7 @@ namespace PaRuX.Views
                 }
                 else if (type == "inpaint")
                 {
-                    string source = _editSourcePath ?? throw new InvalidOperationException("Choose a source image first.");
+                    string source = _editSourcePath ?? throw new InvalidOperationException(T("Choose a source image first.", "Scegli prima un'immagine di origine."));
                     var snapshot = _inpaintReviewedSource;
                     if (snapshot is null || !OwnsInpaintSnapshot(snapshot, _editVisit))
                         throw new InvalidOperationException(T("Load and review the current source image before masking it.",
@@ -1199,7 +1206,7 @@ namespace PaRuX.Views
                     long visit = _editVisit;
                     continueInpaint = () => OwnsInpaintSnapshot(snapshot, visit);
                     ApplyInpaintRequest(request);
-                    request.Prompt = RequireText(_editPrompt.Text, "Describe what should appear in the painted area.");
+                    request.Prompt = RequireText(_editPrompt.Text, T("Describe what should appear in the painted area.", "Descrivi cosa deve comparire nell'area dipinta."));
                     ticket = BeginOperation(T("Verifying the masked source…", "Verifica dell’immagine mascherata…"));
                     if (ticket is null) return;
                     byte[] input = await VideoStartImageUpload.ReadPickedFileAsync(source, ticket.Token);

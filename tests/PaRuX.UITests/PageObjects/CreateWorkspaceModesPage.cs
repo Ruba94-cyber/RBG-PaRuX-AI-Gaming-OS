@@ -209,6 +209,16 @@ internal sealed class CreateWorkspaceModesPage
         element.Click(moveMouse: false);
     }
 
+    /// <summary>Types into the visible text box with this name (its placeholder when it has no other name).</summary>
+    internal void EnterText(string name, string text) =>
+        UiWait.For(() =>
+        {
+            AutomationElement? box = _window.FindFirstDescendant(cf => cf.ByName(name).And(cf.ByControlType(ControlType.Edit)));
+            if (box?.Patterns.Value.PatternOrDefault is not { } value) return false;
+            value.SetValue(text);
+            return value.Value.ValueOrDefault == text;
+        }, "text box '" + name + "' accepts text");
+
     internal AutomationElement FindTextElement(string text)
     {
         AutomationElement? element = null;

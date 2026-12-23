@@ -846,7 +846,8 @@
                         <TextBlock Text="Choose a paired device. Only a LAN Operator can use the permission. It allows one reviewed GGUF download, lasts up to 10 minutes, and does not change pairing or device roles."
                                    loc:Loc.ItText="Scegli un dispositivo associato. Solo un Operatore su rete locale può usare il permesso. Consente un solo download di un GGUF verificato, dura al massimo 10 minuti e non cambia l&#x27;associazione o i ruoli."
                                    TextWrapping="Wrap" Style="{StaticResource PaRuXCaptionTextStyle}" />
-                        <ComboBox x:Name="PairedModelDevicePicker"
+                        <ComboBox x:Name="PairedModelDevicePicker" AutomationProperties.AutomationId="Settings_PairedModelDevice_ComboBox"
+                                  AutomationProperties.Name="Paired device" loc:Loc.ItName="Dispositivo associato"
                                   PlaceholderText="Select a paired device" loc:Loc.ItPlaceholder="Seleziona un dispositivo associato"
                                   SelectionChanged="PairedModelDevice_SelectionChanged" />
                         <StackPanel Spacing="{StaticResource PaRuXSpaceS}">

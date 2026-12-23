@@ -21,7 +21,9 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
   (Release x64, small batches) finished with 44,120 results, 43,979 passed, zero failed, 141 skipped (NOT RUN). A real Chat and a
   document-grounded answer passed through the desktop UI with a local Qwen3.5-4B on Vulkan (AMD Radeon 780M). All workspaces
   were captured in Italian in Light and Dark and the visible defects fixed. NOT RUN: NVIDIA media engines, real third-party
-  clients of the new provider routes, a theme switch with a page open, the full FlaUI suite, and every release gate.
+  clients of the new provider routes, a theme switch with a page open, and every release gate. The full FlaUI suite ran in
+  groups on the Debug app: every failure was fixed and its class rerun, except the driverless-pad test, which needs the
+  native shim that this local layout does not contain (NOT RUN).
 - **Latest valid managed diagnostic (not a Windows gate):** exact `834c899`, six instrumented type patterns,
   in a verified loopback-only Linux namespace with a real directory-denial probe: 3,401 passed, zero failed,
   29 skipped (NOT RUN). Coverlet method details match 4,476 / 5,211 branches (85.89%). The 90% gate is still
