@@ -3501,6 +3501,30 @@ namespace PaRuX.Views
 
                     var revoke = new Button { Content = T("Revoke", "Revoca"), VerticalAlignment = VerticalAlignment.Center };
                     string id = key.Id;
+
+                    var images = new CheckBox
+                    {
+                        Content = T("Allow image generation", "Consenti generazione immagini"),
+                        IsChecked = key.AllowImageGeneration
+                    };
+                    images.Click += async (_, _) =>
+                    {
+                        images.IsEnabled = false;
+                        try
+                        {
+                            await RemoteAccessClient.Current.SetApiKeyImageGenerationAsync(
+                                id, images.IsChecked == true, CancellationToken.None);
+                            await RefreshApiKeysAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Write("Change API key image permission failed: " + ex);
+                            ApiKeyStatusText.Text = T("Couldn't change that key: ", "Impossibile modificare quella chiave: ") + ex.Message;
+                            images.IsChecked = !(images.IsChecked == true);
+                            images.IsEnabled = true;
+                        }
+                    };
+                    text.Children.Add(images);
                     revoke.Click += async (_, _) =>
                     {
                         revoke.IsEnabled = false;

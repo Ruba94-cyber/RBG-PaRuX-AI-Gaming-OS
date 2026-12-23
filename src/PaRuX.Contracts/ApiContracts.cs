@@ -146,6 +146,9 @@ public sealed class ApiKeyInfo
 
     /// <summary>Null until the key is first used, so a user revoking keys can see which are dead.</summary>
     public DateTime? LastUsedUtc { get; set; }
+
+    /// <summary>Whether the owner let this key call /v1/images/generations. Off by default.</summary>
+    public bool AllowImageGeneration { get; set; }
 }
 
 /// <summary>The one and only time the plaintext key exists outside the caller's program.</summary>
@@ -162,6 +165,11 @@ public sealed class ApiKeyCreated
 public sealed class ApiKeyCreateRequest
 {
     public string Name { get; set; } = string.Empty;
+}
+
+public sealed class ApiKeyImageGenerationRequest
+{
+    public bool Enabled { get; set; }
 }
 
 /// <summary>The passphrase a browser presents to open a PaRuX session through a reverse proxy.</summary>
