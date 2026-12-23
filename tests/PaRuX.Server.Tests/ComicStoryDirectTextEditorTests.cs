@@ -124,7 +124,7 @@ public sealed class ComicStoryDirectTextEditorTests
         Assert.Contains("CharacterStoryPromptEditId = parentId", transaction);
         Assert.Contains("owner.Messages.Add(request)", transaction);
         Assert.Contains("owner.Messages.Add(revision)", transaction);
-        Assert.Contains("if (PreparedReviewCurrent())", transaction);
+        Assert.Contains("if (PreparedReviewCurrent() && (!duplicatePanel || OwnsDuplicateVisit()))", transaction);
         Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", transaction);
         Assert.Contains("if (!saved)", transaction);
         Assert.Contains("owner.Messages.Remove(revision)", transaction);

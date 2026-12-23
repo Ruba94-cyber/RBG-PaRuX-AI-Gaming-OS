@@ -127,7 +127,9 @@ public sealed class ComicDraftRouteReviewTests
         string saved = Source("Services", "ChatSession.ComicDiscussionMode.cs");
         Assert.Contains("HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", saved);
         string history = Source("Services", "HistoryStore.cs");
-        Assert.Contains("Mode = SqliteOpenMode.ReadOnly", history);
+        Assert.Contains("using var connection = readOnly ? OpenHistoryInspection() : Open();", history);
+        Assert.Contains("OpenHistoryInspection() => OpenExistingHistory(SqliteOpenMode.ReadOnly);", history);
+        Assert.Contains("DataSource = AppPaths.DatabaseFile, Mode = mode", history);
         Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)", saved);
         Assert.Contains("ComicDraftRouteReview.FromSaved(checkpoint.Conversation, saved)", saved);
         string view = Source("Views", "ChatView.ComicBrief.cs");

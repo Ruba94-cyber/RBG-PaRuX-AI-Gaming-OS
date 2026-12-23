@@ -209,7 +209,10 @@ public sealed class ComicPanelRewriteTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
-        Assert.Contains("draft!.Panels.SequenceEqual(reviewedPanelText)", source);
+        Assert.Contains("ComicStoryDraft? requestDraft = ComicStoryChat.CaptureRequestDraft(draft);", source);
+        Assert.Contains("ComicStoryChat.MatchesRequestDraft(draft, requestDraft)", source);
+        string policy = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ComicStoryChat.cs"));
+        Assert.Contains("current.Panels.SequenceEqual(snapshot.Panels)", policy);
         Assert.Contains("ReferenceEquals(previous, LatestComicDraft(owner))", source);
         Assert.Contains("exact.PanelRevision != input.PanelRevision", source);
         Assert.Contains("result.ApplyExactPanelRevision(request)", source);
