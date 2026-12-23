@@ -17,11 +17,11 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 - **Published:** `v5.0.0` (2026-12-08), tag on `24aaa1fe`: signed MSI, signed update manifest, signed APK, Windows SBOM.
   Every gate passed on that exact commit (numbers in HANDOFF.md); the release notes list every owner-only check as NOT
   RUN. Corporate Lite (3.5 GB ZIP) passed acceptance but is not a GitHub asset (over the 2 GB limit).
-- **Local check after `b9862e827` (wip/history, not a release gate):** the App and Server test projects did not compile; the
-  compile errors are fixed and both the App (Debug x64) and the UI test project build. Targeted Server set: 7,377 tests, 7,237
-  passed, 127 failed, 13 skipped. The failures are outside the saved-chat and first-run changes (124 also fail on the unchanged
-  sources with only the compile fixes; the other 3 are in GLB and saved-symbol tests whose sources this work did not change in
-  behaviour) and remain open. Full suite and all FlaUI/UI tests: **NOT RUN**.
+- **Local-AI completeness batch (2026-12-23, source on `main`, not a release):** the complete throttled Windows server suite
+  (Release x64, small batches) finished with 44,120 results, 43,979 passed, zero failed, 141 skipped (NOT RUN). A real Chat and a
+  document-grounded answer passed through the desktop UI with a local Qwen3.5-4B on Vulkan (AMD Radeon 780M). All workspaces
+  were captured in Italian in Light and Dark and the visible defects fixed. NOT RUN: NVIDIA media engines, real third-party
+  clients of the new provider routes, a theme switch with a page open, the full FlaUI suite, and every release gate.
 - **Latest valid managed diagnostic (not a Windows gate):** exact `834c899`, six instrumented type patterns,
   in a verified loopback-only Linux namespace with a real directory-denial probe: 3,401 passed, zero failed,
   29 skipped (NOT RUN). Coverlet method details match 4,476 / 5,211 branches (85.89%). The 90% gate is still

@@ -1,3 +1,12 @@
+## 2026-12-23 — Local-AI completeness batch
+
+Saved-chat write guard, code and LaTeX rendering, simpler first run, provider compatibility routes, Italian texts, Light theme and
+layout fixes, and repair of the server suite. Complete throttled Release x64 suite: 44,120 results, 43,979 passed, zero failed, 141 skipped (NOT RUN). Real local
+Chat and a document-grounded answer passed through the desktop UI on Vulkan. NVIDIA media, live third-party clients and
+release gates: NOT RUN.
+
+Integration parent b9862e82.
+
 ## 2026-12-22 — Refuse positively audio-only Create Video results
 
 Create Video opts into the exact held-stage MP4 track inspection before final publication. A nonfragmented MP4 with supported handlers all declaring audio cannot be saved as a video. Silent and narrated video, unknown track layouts and existing other callers keep their previous behavior. The exact managed parser and fake transport covered rejection without final output, compatible controls and separate existing narrated semantics. Three small locally encoded AAC/AVC fixtures were verified and passed through that same parser. Focused replay: 37/37 versus 34/37 prior. No native Windows file rename, interactive UI, GPU renderer or provider service was exercised.

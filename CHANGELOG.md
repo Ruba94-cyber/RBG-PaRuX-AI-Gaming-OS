@@ -1,6 +1,16 @@
 ## Unreleased development
 
-Nothing yet after 5.0.0.
+Source only: no installer has been built from these changes.
+
+- Chat highlights code blocks and renders common LaTeX formulas.
+- An older window can no longer overwrite or bring back a saved chat. Work it could not save goes to a visible recovered copy.
+- First run, chat starters, "answer from my documents" and image creation take fewer steps and use plainer words.
+- New provider routes for other apps: rerank, transcription, speech and image generation (an owner grant per key, off by default), plus guarded Ollama model delete and pull status.
+- The Italian interface now covers Create, Model Hub, Projects, routing and Settings texts that still appeared in English.
+- The Light theme is readable everywhere when Windows itself is dark, dialogs included. Pages keep one left edge from tab to tab.
+- Search in documents finds a word that ends a sentence. Printable meshes are simplified faster with identical output.
+- An engine install is reported as completed only after its state is saved, and saving retries while the file is being read.
+- The throttled test runner works in Release builds.
 
 ## 5.0.0 (release, 2026-12-08)
 
