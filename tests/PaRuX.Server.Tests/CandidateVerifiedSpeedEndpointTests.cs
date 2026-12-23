@@ -93,7 +93,7 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
         using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("measured", payload.RootElement.GetProperty("status").GetString());
         JsonElement observation = payload.RootElement.GetProperty("observation");
-        Assert.Equal(new[] { "candidateKey", "decodeTokensPerSecond", "managedFileName", "recordedUtc", "reviewedPublisherPin", "workloadId", "workloadVersion" },
+        Assert.Equal(new[] { "candidateKey", "decodeTokensPerSecond", "managedFileName", "recordedUtc", "reviewedPublisherPin", "verifiedUtc", "workloadId", "workloadVersion" }, // f86f5d2f5 added this Core's verification time
             observation.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal(_key, observation.GetProperty("candidateKey").GetString());
         Assert.Equal(FileName, observation.GetProperty("managedFileName").GetString());
@@ -224,6 +224,12 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
     public async Task Cancelling_the_http_request_cancels_the_runtime_probe()
     {
         using HttpClient desktop = Desktop();
+        // Pay the cold host start outside the timed waits; this unknown candidate never reaches the runtime.
+        using (HttpResponseMessage warmup = await desktop.PostAsJsonAsync(Route, new
+        {
+            candidateKey = new string('c', 64), managedFileName = FileName,
+            reviewedPublisherSha256 = _digest, reviewedPublisherSizeBytes = _size
+        })) warmup.EnsureSuccessStatusCode();
         var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _runtime.Wait = wait.Task;
         using var requestCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -246,8 +252,16 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
     public async Task Missing_evidence_returns_unavailable_without_echoing_file_identity()
     {
         using HttpClient desktop = Desktop();
-        using HttpResponseMessage response = await desktop.PostAsJsonAsync(Route,
+        // 06774daec: a read without the publisher pin the owner reviewed is refused outright.
+        using HttpResponseMessage unpinned = await desktop.PostAsJsonAsync(Route,
             new { candidateKey = new string('c', 64), managedFileName = FileName });
+        Assert.Equal(HttpStatusCode.BadRequest, unpinned.StatusCode);
+        Assert.DoesNotContain(FileName, await unpinned.Content.ReadAsStringAsync());
+        using HttpResponseMessage response = await desktop.PostAsJsonAsync(Route, new
+        {
+            candidateKey = new string('c', 64), managedFileName = FileName,
+            reviewedPublisherSha256 = _digest, reviewedPublisherSizeBytes = _size
+        });
         response.EnsureSuccessStatusCode();
         using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("unavailable", payload.RootElement.GetProperty("status").GetString());
@@ -303,7 +317,11 @@ public sealed class CandidateVerifiedSpeedEndpointTests : IClassFixture<ApiSecur
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Cancelled;
 
-        public async Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken ct)
+        public Task<TextQualityRuntimeResolution> ResolveForModelAsync(string modelPath, CancellationToken ct) =>
+            throw new InvalidOperationException("The speed read must use its adapter-continuity planner.");
+
+        // d361b8aa6: an explicit speed read has its own planner that keeps the exact adapter stable.
+        public async Task<TextQualityRuntimeResolution> ResolveForVerifiedSpeedReadAsync(string modelPath, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls);
             Entered.TrySetResult();
