@@ -365,7 +365,7 @@ namespace PaRuX.Views
                 Spacing = 18,
                 Margin = new Thickness(24),
                 MaxWidth = 1180,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             var body = new StackPanel { Spacing = 18 };
             scroll.Content = outer;

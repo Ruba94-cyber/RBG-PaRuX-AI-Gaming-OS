@@ -87,7 +87,7 @@ namespace PaRuX.Views
                 Spacing = 16,
                 Margin = new Thickness(24),
                 MaxWidth = 1100,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             scroll.Content = body;
 
