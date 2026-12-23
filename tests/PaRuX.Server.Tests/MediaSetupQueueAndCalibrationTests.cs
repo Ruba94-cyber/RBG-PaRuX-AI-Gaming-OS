@@ -719,10 +719,24 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
                 "Prerequisite", MediaSetupStepState.Pending, 100, "Acquire prerequisite"));
         steps.Add(new(MediaSetupPlanner.GuidedCheckpointStepId(type), "Model", MediaSetupStepState.Pending,
             100, "Download", FileName: "test.safetensors", Sha256: new string('a', 64), IsDiscovered: true));
+        // A discovered music offer exists only for the exact reviewed publisher file.
+        if (includeNextStep && type == "music") steps[^1] = ReviewedMusicStep();
         if (includeNextStep)
             steps.Add(new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions",
                 MediaSetupStepState.Pending, 100, "Download companions"));
         return new MediaSetupPlan(steps);
+    }
+
+    private static MediaSetupStep ReviewedMusicStep()
+    {
+        string revision = new('b', 40);
+        const string path = "checkpoints/" + MusicWorkflow.CheckpointFileName;
+        return new(MediaSetupPlanner.MusicStepId, "Model", MediaSetupStepState.Pending,
+            MusicWorkflow.CheckpointBytes, "Download", FileName: MusicWorkflow.CheckpointFileName, RepoId: MusicDiscoveryOffer.PublisherRepository,
+            DownloadUrl: ModelDiscoveryIdentity.PinnedUrl(MusicDiscoveryOffer.PublisherRepository, revision, path),
+            Revision: revision, Sha256: MusicWorkflow.CheckpointSha256,
+            License: MusicWorkflow.License, IsDiscovered: true, FamilyId: MusicDiscoveryOffer.Family)
+        { PublisherFilePath = path };
     }
 
     private static async Task WaitForSetupDrainAsync(MediaSetupService service)

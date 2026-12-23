@@ -71,7 +71,7 @@ public sealed class MusicWorkflowTests
             if (correctDigest)
                 Assert.Equal(stamp, await MusicService.VerifyInstalledCheckpointAsync(path, expected.Length, sha, stamp, CancellationToken.None));
             else
-                Assert.Contains("pinned SHA-256", (await Assert.ThrowsAsync<IOException>(() =>
+                Assert.Contains("did not match the reviewed local file and its pinned digest", (await Assert.ThrowsAsync<IOException>(() =>
                     MusicService.VerifyInstalledCheckpointAsync(path, expected.Length, sha, stamp, CancellationToken.None))).Message);
             Assert.Equal(installed, await File.ReadAllBytesAsync(path));
             Assert.Single(Directory.GetFiles(temp.FullName));
@@ -92,7 +92,8 @@ public sealed class MusicWorkflowTests
             string? stamp = MusicService.ReadCheckpointVerificationStamp(path, bytes.Length);
             Assert.NotNull(stamp);
             File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(-5));
-            Assert.Contains("changed before verification", (await Assert.ThrowsAsync<IOException>(() =>
+            // Windows verifies through one held handle, so a changed file and a wrong digest share the refusal.
+            Assert.Contains("did not match the reviewed local file and its pinned digest", (await Assert.ThrowsAsync<IOException>(() =>
                 MusicService.VerifyInstalledCheckpointAsync(path, bytes.Length, sha, stamp, CancellationToken.None))).Message);
             string? current = MusicService.ReadCheckpointVerificationStamp(path, bytes.Length);
             Assert.NotNull(current);
