@@ -107,17 +107,21 @@ public static class CodingModelSelector
 
         if (normalizedMode == CodingModelSelectionMode.Assigned)
         {
+            decision.ReasonNote = UiNote.Of("coding_off");
             decision.Reason = "Automatic coding-model selection is off; the coding role's assigned model is used.";
             return decision;
         }
         if (ranked.Count < 2)
         {
+            decision.ReasonNote = UiNote.Of("coding_evidence", ranked.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                MinimumAttempts.ToString(System.Globalization.CultureInfo.InvariantCulture));
             decision.Reason = "Not enough measured coding outcomes on this hardware: " + ranked.Count
                 + " candidate(s) have at least " + MinimumAttempts + " attempts and fit; at least 2 are needed to compare. The assigned coding model is used.";
             return decision;
         }
         if (winner == null)
         {
+            decision.ReasonNote = UiNote.Of("coding_quality_floor");
             decision.Reason = "No measured candidate reached the verified-task quality floor; the assigned coding model is used.";
             return decision;
         }
@@ -125,6 +129,9 @@ public static class CodingModelSelector
         decision.EffectiveSource = CodingModelSelectionMode.Auto;
         decision.SelectedFilePath = winner.FilePath;
         decision.SelectedFileName = winner.FileName;
+        decision.ReasonNote = UiNote.Of("coding_winner", winner.FileName,
+            winner.Verified.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            winner.Attempts.ToString(System.Globalization.CultureInfo.InvariantCulture));
         decision.Reason = "Measured winner on this hardware: " + winner.FileName
             + string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 " (utility {0:0.000} = {1:0.00}×quality {2:0.000} + {3:0.00}×reliability {4:0.000} + {5:0.00}×speed {6:0.000}; {7}/{8} verified).",

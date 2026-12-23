@@ -1138,6 +1138,9 @@ public sealed class GamingStatusDto
     public long? SuspendedVramMib { get; set; }
     public long SystemTotalVramMib { get; set; }
     public long SystemFreeVramMib { get; set; }
+    /// <summary>Code for <c>Message</c> when it is a fixed state sentence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? MessageNote { get; set; }
     public List<string> SuspendedAiWorkloads { get; set; } = new();
     public bool CanQuickResume { get; set; }
     public string? Message { get; set; }

@@ -29,6 +29,8 @@ public sealed class MediaSetupStatus
     public DateTime? CompanionsVerifiedUtc { get; set; }
     public string? CurrentStepId { get; set; }
     public string Message { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? MessageNote { get; set; }
     public string? Error { get; set; }
     public long BytesDownloaded { get; set; }
     public long TotalBytes { get; set; }
@@ -67,6 +69,8 @@ public sealed class MediaSetupStepDto
     public string State { get; set; } = string.Empty;   // done | pending | blocked
     public long SizeBytes { get; set; }
     public string Detail { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? DetailNote { get; set; }
     /// <summary>Publisher's licence for what this step downloads (SPDX-style), shown before anything downloads.</summary>
     public string License { get; set; } = string.Empty;
 }

@@ -1,3 +1,5 @@
+using PaRuX.Contracts;
+
 namespace PaRuX.Server;
 
 /// <summary>One catalogue variant evaluated on this PC.</summary>
@@ -19,7 +21,10 @@ internal sealed record MediaSelection(
     MediaEvaluatedVariant? Recommended,
     MediaEvaluatedVariant? Automatic,
     IReadOnlyList<string> Trace,
-    string Explanation);
+    string Explanation)
+{
+    internal UiNote? ExplanationNote { get; init; }
+}
 
 /// <summary>
 /// Chooses the best media model per capability for this PC. Order: fit rank (Fits or a light offload of at most 2 GB, then a
@@ -141,7 +146,13 @@ internal static class MediaSelectionEngine
               + (automatic.Variant.IsDiscovered ? "publisher discovery, no quality tier claimed"
                    : $"declared tier {automatic.Variant.Tier} of 5")
               + (automatic.LastJobSeconds is { } s ? $", last measured job {s:0.#} s." : ", no comparable local job timing.");
-        return new MediaSelection(capability, lane, all, recommended, automatic, trace, explanation);
+        UiNote explanationNote = automatic is null
+            ? UiNote.Of("auto_default", capability)
+            : UiNote.Of("auto_uses", automatic.Variant.Title, capability).Then(UiNote.Of("auto_fit_" + automatic.Fit.Class))
+                .Then(automatic.Variant.IsDiscovered ? UiNote.Of("auto_discovered")
+                    : UiNote.Of("auto_tier", automatic.Variant.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                .Then(automatic.LastJobSeconds is { } seconds ? UiNote.Of("auto_last_job", seconds.ToString("0.#")) : UiNote.Of("auto_no_timing"));
+        return new MediaSelection(capability, lane, all, recommended, automatic, trace, explanation) { ExplanationNote = explanationNote };
     }
 
     internal static string FitSentence(MediaEvaluatedVariant v) => v.Fit.Class switch
@@ -151,6 +162,21 @@ internal static class MediaSelectionEngine
         MediaFitClass.Unknown => "fit unknown on this PC,",
         _ => "too large for this PC,"
     };
+
+    /// <summary>Codes for the sentences of <see cref="ReasonFor"/>, in the same order; null when the fit carries none.</summary>
+    internal static UiNote? ReasonNoteFor(MediaEvaluatedVariant v, bool isRecommended, bool unsupportedGguf)
+    {
+        if (v.Fit.Note is not { } fit) return null;
+        UiNote run = unsupportedGguf ? UiNote.Of("gguf_unsupported")
+            : !v.Family.IsSupported ? UiNote.Of("family_unsupported", v.Family.Id, v.Family.Reason ?? string.Empty)
+            : v.Variant.IsDiscovered ? UiNote.Of("run_discovered")
+            : UiNote.Of(v.Family.AutoSelect ? "run_ready" : "run_explicit");
+        UiNote claim = v.Variant.Discovery is { } d
+            ? UiNote.Of("found_on_hf", MediaDiscoveryCatalogue.N(d.Downloads), MediaDiscoveryCatalogue.N(d.Likes))
+            : UiNote.Of("declared_tier", v.Variant.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        UiNote body = fit.Then(claim).Then(run);
+        return isRecommended ? UiNote.Of("best_fit").Then(body) : body;
+    }
 
     /// <summary>The card reason uses the same GGUF dependency decision as its support and download fields.</summary>
     internal static string ReasonFor(MediaEvaluatedVariant v, bool isRecommended, bool unsupportedGguf)

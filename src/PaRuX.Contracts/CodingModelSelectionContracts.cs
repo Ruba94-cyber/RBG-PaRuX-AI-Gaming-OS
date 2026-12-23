@@ -38,6 +38,9 @@ public sealed class CodingModelSelectionDto
     public string? SelectedFilePath { get; set; }
     public string? SelectedFileName { get; set; }
     public required string Reason { get; set; }
+    /// <summary>Code for <see cref="Reason"/> so the app can show it in the UI language.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? ReasonNote { get; set; }
     public required string HardwareFingerprint { get; set; }
     public double QualityWeight { get; set; }
     public double ReliabilityWeight { get; set; }

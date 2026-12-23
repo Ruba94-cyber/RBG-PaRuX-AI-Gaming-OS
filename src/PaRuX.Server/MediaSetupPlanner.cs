@@ -10,6 +10,7 @@ internal sealed record MediaSetupStep(
     string? FileName = null, string? RepoId = null, string? DownloadUrl = null, string? Revision = null, string License = "",
     string? Sha256 = null, bool IsDiscovered = false, string? FamilyId = null, string? RegistryFamilyId = null)
 {
+    internal UiNote? DetailNote { get; init; }
     internal string? PublisherFilePath { get; init; }
     internal GuidedMediaDiscoveryPin? DiscoveryPin { get; init; }
 }
@@ -89,10 +90,10 @@ internal static class MediaSetupPlanner
     {
         sttInstalled && ttsInstalled
             ? new MediaSetupStep(SpeechStepId, "Speech runtime packages (Kokoro + Parakeet)", MediaSetupStepState.Done, 0,
-                SpeechPackagesReady, License: SpeechLicense)
+                SpeechPackagesReady, License: SpeechLicense) { DetailNote = UiNote.Of("speech_packages_ready") }
             : new MediaSetupStep(SpeechStepId, "Speech runtime packages (Kokoro + Parakeet)", MediaSetupStepState.Pending, SpeechApproxBytes,
                 "Installs a private Python speech runtime only. Inference uses local model files and does not download missing assets.",
-                License: SpeechLicense)
+                License: SpeechLicense) { DetailNote = UiNote.Of("speech_packages_install") }
     });
 
     internal const string MusicStepId = "music-model";
@@ -104,7 +105,8 @@ internal static class MediaSetupPlanner
         var verify = new MediaSetupStep(MusicVerificationStepId, "Local ACE-Step checkpoint inventory",
             stamp == null ? MediaSetupStepState.Blocked : MediaSetupStepState.Done, 0,
             stamp == null ? "The local music checkpoint could not be inspected safely. It was left unchanged."
-                : "Use Verify files to read the installed checkpoint against its pinned SHA-256 without downloading anything.");
+                : "Use Verify files to read the installed checkpoint against its pinned SHA-256 without downloading anything.")
+        { DetailNote = UiNote.Of(stamp == null ? "music_inventory_failed" : "music_inventory_verify") };
         return plan with { Steps = plan.Steps.Append(verify).ToArray(), CompanionInventoryStamp = stamp };
     }
 
@@ -112,22 +114,22 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan PlanMusic(bool comfyInstalled, MusicCheckpointInventory checkpoint) => new(new[]
     {
         comfyInstalled
-            ? new MediaSetupStep(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense)
+            ? new MediaSetupStep(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense) { DetailNote = UiNote.Of("installed") }
             : new MediaSetupStep(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Pending, ComfyApproxBytes,
-                "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense),
+                "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense) { DetailNote = UiNote.Of("comfy_install") },
         checkpoint switch
         {
             MusicCheckpointInventory.ExpectedSize => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)",
                 MediaSetupStepState.Done, 0, "Local file present at the expected size; inventory does not recheck its SHA-256.",
-                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License),
+                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License) { DetailNote = UiNote.Of("music_file_present") },
             MusicCheckpointInventory.Missing => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)",
                 MediaSetupStepState.Pending, MusicWorkflow.CheckpointBytes,
                 "One checksum-verified all-in-one checkpoint that writes full songs with vocals and instruments on this PC.",
                 MusicWorkflow.CheckpointFileName, MusicWorkflow.Repository, null, MusicWorkflow.Revision, MusicWorkflow.License,
-                MusicWorkflow.CheckpointSha256),
+                MusicWorkflow.CheckpointSha256) { DetailNote = UiNote.Of("music_checkpoint") },
             _ => new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked, 0,
                 "The existing music checkpoint is not a local file of the expected size. It was left unchanged.",
-                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License)
+                MusicWorkflow.CheckpointFileName, License: MusicWorkflow.License) { DetailNote = UiNote.Of("music_checkpoint_bad") }
         }
     });
 
@@ -160,7 +162,11 @@ internal static class MediaSetupPlanner
                     + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : installedOfferHardware is null ? string.Empty : InstalledComfyOfferEstimate),
                 chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
                 chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family)
-            { PublisherFilePath = chosen.Path };
+            {
+                PublisherFilePath = chosen.Path,
+                DetailNote = UiNote.Of("music_listing").Then(fit.Note).Then(cudaBootstrap ? CudaBootstrapNote(hardware)
+                    : installedOfferHardware is null ? null : UiNote.Of("installed_estimate"))
+            };
         }
         else
         {
@@ -168,8 +174,11 @@ internal static class MediaSetupPlanner
                 ? InstalledComfyOfferUnverified : fit is not null ? fit.Reason + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty) : !usable
                 ? "No current music listing is available. Refresh the catalogue when Internet access is permitted."
                 : "No currently listed checkpoint matches the supported music workflow.";
+            UiNote? reasonNote = current && installedOfferHardware is { VramBytes: null } ? UiNote.Of("offer_unverified")
+                : fit is not null ? cudaBootstrap ? fit.Note?.Then(CudaBootstrapNote(hardware)) : fit.Note
+                : UiNote.Of(!usable ? "music_no_listing" : "music_no_match");
             step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked,
-                0, reason, License: MusicWorkflow.License);
+                0, reason, License: MusicWorkflow.License) { DetailNote = reasonNote };
         }
         bool historical = listed && !current;
         return new MediaSetupPlan(new[] { engine, step },
@@ -201,18 +210,18 @@ internal static class MediaSetupPlanner
             {
                 new MediaSetupStep(ThreedStepId, runtimeTitle, MediaSetupStepState.Pending, ThreedApproxBytes,
                     "Installs a private Python environment with PyTorch and mesh tools only. A verified local depth model is required separately.",
-                    License: ThreedLicense)
+                    License: ThreedLicense) { DetailNote = UiNote.Of("threed_install") }
             });
 
         return new MediaSetupPlan(new[]
         {
             new MediaSetupStep(ThreedStepId, runtimeTitle, MediaSetupStepState.Done, 0,
-                "Runtime packages detected.", License: ThreedLicense),
+                "Runtime packages detected.", License: ThreedLicense) { DetailNote = UiNote.Of("runtime_detected") },
             depthInventoryStamp is not null
                 ? new MediaSetupStep(ThreedDepthStepId, "Local depth model", MediaSetupStepState.Done, 0,
-                    "Local model inputs are present. Verify their checksums without downloading anything.")
+                    "Local model inputs are present. Verify their checksums without downloading anything.") { DetailNote = UiNote.Of("depth_present") }
                 : new MediaSetupStep(ThreedDepthStepId, "Local depth model", MediaSetupStepState.Blocked, 0,
-                    ThreedService.DepthCacheUnavailableMessage)
+                    ThreedService.DepthCacheUnavailableMessage) { DetailNote = UiNote.Of("depth_unavailable") }
         }) { CompanionInventoryStamp = depthInventoryStamp };
     }
 
@@ -224,19 +233,19 @@ internal static class MediaSetupPlanner
     internal static MediaSetupPlan PlanCutout(bool runtimeInstalled, bool modelInstalled, bool modelConflict = false) => new(new[]
     {
         runtimeInstalled
-            ? new MediaSetupStep(CutoutRuntimeStepId, "Background removal engine", MediaSetupStepState.Done, 0, "Installed.", License: CutoutModel.RuntimeLicense)
+            ? new MediaSetupStep(CutoutRuntimeStepId, "Background removal engine", MediaSetupStepState.Done, 0, "Installed.", License: CutoutModel.RuntimeLicense) { DetailNote = UiNote.Of("installed") }
             : new MediaSetupStep(CutoutRuntimeStepId, "Background removal engine", MediaSetupStepState.Pending, CutoutRuntimeApproxBytes,
                 "PaRuX installs a private Python environment with onnxruntime (CPU), Pillow and NumPy. Nothing is sent anywhere.",
-                License: CutoutModel.RuntimeLicense),
+                License: CutoutModel.RuntimeLicense) { DetailNote = UiNote.Of("cutout_engine_install") },
         modelConflict
             ? new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Blocked,
-                0, PinnedFileDownloader.OccupiedDestinationMessage, License: CutoutModel.License)
+                0, PinnedFileDownloader.OccupiedDestinationMessage, License: CutoutModel.License) { DetailNote = UiNote.Of("cutout_occupied") }
             : modelInstalled
             ? new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Done, 0, "Installed and verified.",
-                CutoutModel.FileName, License: CutoutModel.License)
+                CutoutModel.FileName, License: CutoutModel.License) { DetailNote = UiNote.Of("installed_verified") }
             : new MediaSetupStep(CutoutModelStepId, "Background removal model (" + CutoutModel.Title + ")", MediaSetupStepState.Pending, CutoutModel.Bytes,
                 "One checksum-verified model that cuts the subject out of a picture on this PC; a download is kept only if its SHA-256 matches.",
-                CutoutModel.FileName, CutoutModel.Repository, CutoutModel.DownloadUri.AbsoluteUri, CutoutModel.Revision, CutoutModel.License, CutoutModel.Sha256)
+                CutoutModel.FileName, CutoutModel.Repository, CutoutModel.DownloadUri.AbsoluteUri, CutoutModel.Revision, CutoutModel.License, CutoutModel.Sha256) { DetailNote = UiNote.Of("cutout_model") }
     });
 
     internal const long CutoutGuidedRamFloor = 8L * 1024 * 1024 * 1024;
@@ -257,7 +266,7 @@ internal static class MediaSetupPlanner
             step = new MediaSetupStep(CutoutModelStepId, title, MediaSetupStepState.Pending,
                 chosen.SizeBytes, "Current publisher listing matches the reviewed CPU ONNX model. The conservative 8 GiB total RAM floor is met; live memory use is unmeasured.",
                 chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
-                chosen.Revision, chosen.License, chosen.Sha256, true, CutoutDiscoveryOffer.Family);
+                chosen.Revision, chosen.License, chosen.Sha256, true, CutoutDiscoveryOffer.Family) { DetailNote = UiNote.Of("cutout_listing") };
         }
         else
         {
@@ -265,7 +274,8 @@ internal static class MediaSetupPlanner
                 : !current ? "No currently listed checkpoint matches the supported CPU background-removal graph."
                 : "This guided CPU setup requires at least 8 GiB of detected system RAM. GPU memory is not used.";
             step = new MediaSetupStep(CutoutModelStepId, title, MediaSetupStepState.Blocked,
-                0, reason, License: CutoutModel.License);
+                0, reason, License: CutoutModel.License)
+            { DetailNote = UiNote.Of(!usable ? "cutout_no_listing" : !current ? "cutout_no_match" : "cutout_needs_ram") };
         }
         bool historical = listed && !current;
         return new MediaSetupPlan(new[] { seed.Steps[0], step },
@@ -289,22 +299,23 @@ internal static class MediaSetupPlanner
             out MediaCatalogueVariant? historicalCheckpoint);
         if (cudaBootstrap && (checkpoint.State == MediaSetupStepState.Pending
             || checkpoint.State == MediaSetupStepState.Blocked && allowDiscovered && discoveryLastSuccessUtc is not null))
-            checkpoint = checkpoint with { Detail = checkpoint.Detail + CudaBootstrapFitNote(hw) };
+            checkpoint = checkpoint with { Detail = checkpoint.Detail + CudaBootstrapFitNote(hw),
+                DetailNote = checkpoint.DetailNote?.Then(CudaBootstrapNote(hw)) };
         var steps = new List<MediaSetupStep>
         {
             facts.ComfyInstalled
-                ? new(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense)
+                ? new(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Done, 0, "Installed.", License: ComfyLicense) { DetailNote = UiNote.Of("installed") }
                 : new(ComfyStepId, "Image engine (ComfyUI)", MediaSetupStepState.Pending, ComfyApproxBytes,
-                    "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense),
+                    "PaRuX installs the official portable ComfyUI build with CUDA PyTorch.", License: ComfyLicense) { DetailNote = UiNote.Of("comfy_install") },
             facts.AssistantModelBlocked
                 ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Blocked, 0,
-                    LocalAiPaths.UnusableMediaAssistant, License: AssistantLicense)
+                    LocalAiPaths.UnusableMediaAssistant, License: AssistantLicense) { DetailNote = UiNote.Of("assistant_unreadable") }
                 : facts.AssistantModelPresent
                 ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Done, 0,
-                    "Installed (local GGUF header checked).", License: AssistantLicense)
+                    "Installed (local GGUF header checked).", License: AssistantLicense) { DetailNote = UiNote.Of("assistant_installed") }
                 : new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Pending, AssistantApproxBytes,
                     "A small local text model (Qwen3.5-4B Q4_K_M) that prepares prompts for the image engine.",
-                    LocalAiPaths.StandardAssistantFileName, "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
+                    LocalAiPaths.StandardAssistantFileName, "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense) { DetailNote = UiNote.Of("assistant_model") },
             checkpoint
         };
         if (requireCurrentDiscovery && !facts.ComfyInstalled)
@@ -326,8 +337,16 @@ internal static class MediaSetupPlanner
         string detail = cudaHardware.VramBytes is null
             ? "Cannot confirm NVIDIA dedicated memory for this guided CUDA engine installation. Check the detected adapters or locate a compatible installed runtime."
             : "This guided CUDA engine installation requires at least 2 GiB of detected NVIDIA dedicated memory. Other adapters and shared memory do not meet that requirement.";
-        return engine with { State = MediaSetupStepState.Blocked, SizeBytes = 0, Detail = detail };
+        return engine with { State = MediaSetupStepState.Blocked, SizeBytes = 0, Detail = detail,
+            DetailNote = UiNote.Of(cudaHardware.VramBytes is null ? "cuda_unconfirmed" : "cuda_needs_2gib") };
     }
+
+    private static UiNote CudaBootstrapNote(MediaHardware hardware) => UiNote.Of(hardware.VramBytes switch
+    {
+        null => "cuda_fit_unconfirmed",
+        0 => "cuda_fit_none",
+        _ => "cuda_fit_estimate"
+    });
 
     private static string CudaBootstrapFitNote(MediaHardware hardware) => hardware.VramBytes switch
     {
@@ -342,21 +361,21 @@ internal static class MediaSetupPlanner
         const string title = "Text encoder and VAE";
         string companionsId = CompanionsStepIdFor(type);
         if (checkpoint.State == MediaSetupStepState.Blocked)
-            return new(companionsId, title, MediaSetupStepState.Blocked, 0, "Needs a supported model first.", License: CompanionLicense);
+            return new(companionsId, title, MediaSetupStepState.Blocked, 0, "Needs a supported model first.", License: CompanionLicense) { DetailNote = UiNote.Of("needs_model") };
         bool matched = checkpoint.State == MediaSetupStepState.Done
             && MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, checkpoint.FileName);
         if (checkpoint.State == MediaSetupStepState.Done && !matched && facts.CompanionCheckpointName is not null)
             return new(companionsId, title, MediaSetupStepState.Blocked, 0,
                 "The active checkpoint differs from the Standard setup checkpoint. Select the setup checkpoint, then review its companion files.",
-                License: CompanionLicense);
+                License: CompanionLicense) { DetailNote = UiNote.Of("checkpoint_differs") };
         if (matched && facts.CompanionBlockReason is { } blocked)
             return new(companionsId, title, MediaSetupStepState.Blocked, 0, blocked, License: CompanionLicense);
         if (matched && facts.MissingCompanionBytes == 0)
-            return new(companionsId, title, MediaSetupStepState.Done, 0, "Installed.", License: CompanionLicense);
+            return new(companionsId, title, MediaSetupStepState.Done, 0, "Installed.", License: CompanionLicense) { DetailNote = UiNote.Of("installed") };
         long bytes = matched && facts.MissingCompanionBytes is > 0 and var known
             ? known : EstimateCompanionBytes(catalogue, checkpoint, type);
         return new(companionsId, title, MediaSetupStepState.Pending, bytes,
-            "The text encoder and VAE this model needs; downloaded from their pinned, checksum-verified sources.", License: CompanionLicense);
+            "The text encoder and VAE this model needs; downloaded from their pinned, checksum-verified sources.", License: CompanionLicense) { DetailNote = UiNote.Of("companions_needed") };
     }
 
     private static long EstimateCompanionBytes(MediaCatalogue catalogue, MediaSetupStep checkpoint, string type)
@@ -395,8 +414,9 @@ internal static class MediaSetupPlanner
             .FirstOrDefault();
         if (installed is not null)
             return new(checkpointId, title, MediaSetupStepState.Done, 0, installed.Variant.Title + " is installed.", installed.Variant.FileName,
-                License: installed.Variant.License)
+                License: installed.Variant.License) 
             {
+                DetailNote = UiNote.Of("variant_installed", installed.Variant.Title),
                 DiscoveryPin = requireCurrentDiscovery && installed.Variant.IsDiscovered ? DiscoveryPin(installed) : null
             };
 
@@ -445,7 +465,8 @@ internal static class MediaSetupPlanner
                 && v.Variant.Lane == "standard" && v.AutomaticCandidate && !FitsGuidedSetup(v)))
                 reason = "The installed Standard checkpoint has unconfirmed fit or needs more than light offload. "
                     + "Review a smaller checkpoint in Model Hub. " + reason;
-            return new(checkpointId, title, MediaSetupStepState.Blocked, 0, reason);
+            return new(checkpointId, title, MediaSetupStepState.Blocked, 0, reason)
+            { DetailNote = StandardRefusalNote(reason, type, selection) };
         }
 
         var chosen = pick.Variant;
@@ -457,6 +478,10 @@ internal static class MediaSetupPlanner
             chosen.FileName, chosen.Repository, download,
             chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily)
         {
+            DetailNote = pick.Fit.Note is { } fitNote
+                ? UiNote.Of("chosen_model", chosen.Title).Then(fitNote)
+                    .Then(installedOfferHardware is null ? null : UiNote.Of("installed_estimate"))
+                : null,
             DiscoveryPin = requireCurrentDiscovery && chosen.IsDiscovered ? DiscoveryPin(pick) : null
         };
     }
@@ -474,6 +499,35 @@ internal static class MediaSetupPlanner
         IsGuidedDiscoveryOffer(value)
         && string.Equals(facts.CompanionCheckpointName, value.Variant.FileName, StringComparison.Ordinal)
         && string.Equals(facts.SupportedCompanionCheckpointFamily, value.Family.RegistryFamily, StringComparison.Ordinal);
+
+    /// <summary>Code for a refusal sentence built above. A refusal prefixed with an installed checkpoint keeps English.</summary>
+    private static UiNote? StandardRefusalNote(string reason, string type, MediaSelection selection)
+    {
+        if (reason.StartsWith("No Standard ", StringComparison.Ordinal))
+            return UiNote.Of("no_standard_model", type).Then(selection.ExplanationNote);
+        string? code = reason switch
+        {
+            InstalledComfyOfferUnverified => "offer_unverified",
+            NoCurrentDiscovery => "no_current_discovery",
+            NoDiscoveredFileFits => "no_discovered_fit",
+            ListingsTooLarge => "listings_too_large",
+            ListingsNeedOffload => "listings_need_offload",
+            ListingsUnknownFit => "listings_unknown_fit",
+            _ => null
+        };
+        return code is null ? null : UiNote.Of(code);
+    }
+
+    private const string NoCurrentDiscovery =
+        "No current discovery can be used. Refresh the catalogue when Internet access is permitted, or review models manually in Model Hub.";
+    private const string NoDiscoveredFileFits =
+        "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
+    private const string ListingsTooLarge =
+        "The reviewed Standard listings exceed this PC's estimated memory budget for this workflow. Review a smaller file in Model Hub.";
+    private const string ListingsNeedOffload =
+        "The reviewed Standard listings need more than the light offload allowed by Simple setup. Review a smaller file in Model Hub.";
+    private const string ListingsUnknownFit =
+        "Simple setup could not confirm the detected memory is sufficient for the current reviewed Standard listings. Check the detected GPU and RAM in Model Hub.";
 
     private static string? CurrentStandardFitRefusal(IEnumerable<MediaEvaluatedVariant> ranked, DateTime? batchObservedUtc)
     {
