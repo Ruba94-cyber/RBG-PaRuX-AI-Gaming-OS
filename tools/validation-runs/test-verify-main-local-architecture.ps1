@@ -15,19 +15,34 @@ foreach ($runner in $invocations) {
     $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($runner.Path, [ref]$null, [ref]$errors)
     if ($errors.Count) { throw "Runner parse errors: $errors" }
+    # Only code that always runs counts: a guard or boundary inside a function or an optional branch proves nothing here.
+    $always = {
+        param($node)
+        for ($up = $node.Parent; $up; $up = $up.Parent) {
+            if ($up -is [System.Management.Automation.Language.FunctionDefinitionAst] -or
+                $up -is [System.Management.Automation.Language.IfStatementAst]) { return $false }
+        }
+        return $true
+    }
     $commands = @($ast.FindAll({
         param($node)
         $node -is [System.Management.Automation.Language.CommandAst] -and
             $node.GetCommandName() -ceq 'Assert-PaRuXNativeWindowsAmd64'
-    }, $true))
-    $boundary = $ast.Find({
+    }, $true) | Where-Object { & $always $_ })
+    $boundary = $ast.FindAll({
         param($node)
         $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
             $node.Left.Extent.Text -ceq $runner.Before
-    }, $true)
+    }, $true) | Where-Object { & $always $_ } | Select-Object -First 1
     if ($commands.Count -ne 1 -or -not $boundary -or $commands[0].Extent.StartOffset -ge $boundary.Extent.StartOffset) {
         throw 'A native runner does not check the shared architecture guard before its native work.'
     }
+}
+
+# The read-only MSI pair inspection returns before the lifecycle guard, so its native reader needs its own.
+if ([IO.File]::ReadAllText($invocations[4].Path) -cnotmatch
+    'Assert-PaRuXNativeWindowsAmd64\s+\$reader = \{ Read-MsiMetadataOnly') {
+    throw 'The MSI pair inspection does not check the shared architecture guard before its native reader.'
 }
 
 $throttled = [IO.File]::ReadAllText($invocations[1].Path)
