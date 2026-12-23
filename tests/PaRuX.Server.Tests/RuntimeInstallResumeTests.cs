@@ -43,6 +43,36 @@ public sealed class RuntimeInstallResumeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_job_save_waits_out_a_brief_reader_and_still_reports_a_permanent_refusal()
+    {
+        string folder = Directory.CreateTempSubdirectory("parux-job-save-").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "jobs.json");
+            File.WriteAllText(path, "[]");
+            var job = new RuntimeInstallStatus { Id = "held", Backend = Backend, Tag = "b1", Stage = "completed" };
+
+            // The same share mode as File.ReadAllText: it forbids replacing the file while it is open.
+            var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Task release = Task.Run(async () => { await Task.Delay(50); reader.Dispose(); });
+            RuntimeInstallJobStore.Save(path, [job]);
+            await release;
+            Assert.Equal("held", Assert.Single(RuntimeInstallJobStore.Load(path)).Id);
+
+            // A refusal that does not go away must still surface after the bounded attempts.
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            try
+            {
+                Exception refused = Record.Exception(() => RuntimeInstallJobStore.Save(path, []))!;
+                Assert.True(refused is IOException or UnauthorizedAccessException, refused?.ToString());
+                Assert.Single(RuntimeInstallJobStore.Load(path));
+            }
+            finally { File.SetAttributes(path, FileAttributes.Normal); }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public async Task Resuming_an_interrupted_job_continues_over_real_http_206_and_verifies_the_archive()
     {
         string id = Guid.NewGuid().ToString("N");

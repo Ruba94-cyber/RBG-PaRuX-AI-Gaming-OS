@@ -41,7 +41,20 @@ internal static class RuntimeInstallJobStore
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
         string temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(jobs));
-        File.Move(temporary, path, overwrite: true);
+        // Windows refuses to replace a file that another handle is reading (a scanner, a backup, a status read).
+        // That lasts milliseconds, and giving up would leave a stale stage on disk, so wait it out.
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(temporary, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 10 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     /// <summary>Marks a job that had not reached a final stage as interrupted. Returns true when the job changed.</summary>
