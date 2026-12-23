@@ -252,7 +252,7 @@ namespace PaRuX.Views
                 Spacing = 16,
                 Margin = new Thickness(24),
                 MaxWidth = 1080,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             scroll.Content = body;
 
@@ -266,16 +266,22 @@ namespace PaRuX.Views
 
             body.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Create));
             var statusBlock = new StackPanel { Spacing = 8 };
-            var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_cancelActiveJobButton, "Create_Cancel_Active_Job_Button");
             _cancelActiveJobButton.Click += (_, _) => CancelActive();
-            top.Children.Add(_cancelActiveJobButton);
-            statusBlock.Children.Add(top);
+            statusBlock.Children.Add(_cancelActiveJobButton);
             statusBlock.Children.Add(_progress);
             statusBlock.Children.Add(_status);
             statusBlock.Children.Add(new ModelTuningStatusControl(ModelTuningStatusControl.Mode.Line, "media"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_status, "Create_Operation_Status_Text");
             statusBlock.Children.Add(_lastOutput);
+            // Nothing to say yet must take no room. The status line stays in the automation tree (screen readers and UI
+            // tests look it up), so it is folded to nothing instead of collapsed; -8 takes back the stack spacing.
+            WhenTextChanges(_status, empty =>
+            {
+                _status.MaxHeight = empty ? 0 : double.PositiveInfinity;
+                _status.Margin = new Thickness(0, 0, 0, empty ? -statusBlock.Spacing : 0);
+            });
+            WhenTextChanges(_lastOutput, empty => _lastOutput.Visibility = empty ? Visibility.Collapsed : Visibility.Visible);
             statusBlock.Children.Add(BuildResultStrip());
 
             var provenanceRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -322,6 +328,12 @@ namespace PaRuX.Views
                 ("Gallery", gallery, gallery.SearchInput, T("Go to gallery search", "Vai alla ricerca nella galleria"))
             }));
             return scroll;
+        }
+
+        private static void WhenTextChanges(TextBlock block, Action<bool> apply)
+        {
+            block.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => apply(string.IsNullOrEmpty(block.Text)));
+            apply(string.IsNullOrEmpty(block.Text));
         }
 
         /// <summary>One-click example prompts, so a first-time user sees what to type. Clicking only fills the box.</summary>

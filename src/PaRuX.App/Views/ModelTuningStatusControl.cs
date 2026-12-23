@@ -44,6 +44,8 @@ namespace PaRuX.Views
             _mode = mode;
             _kind = kind;
             AutomationProperties.SetAutomationId(this, mode == Mode.Hub ? "ModelTuning_Hub_Status" : "ModelTuning_Line_Status");
+            // With nothing to report the whole control is collapsed, so its host adds no spacing for it.
+            Visibility = Visibility.Collapsed;
             if (mode == Mode.Hub)
             {
                 _bar = new InfoBar { IsOpen = false, IsClosable = true, Visibility = Visibility.Collapsed };
@@ -59,7 +61,11 @@ namespace PaRuX.Views
                 _barCancel = new Button { Content = UiText.Pick("Cancel", "Annulla") };
                 AutomationProperties.SetAutomationId(_barCancel, "ModelTuning_Hub_Cancel");
                 _bar.ActionButton = _barCancel;
-                _bar.Closed += (_, _) => _dismissedKey = _bar.Title + "|" + _bar.Message;
+                _bar.Closed += (_, _) =>
+                {
+                    _dismissedKey = _bar.Title + "|" + _bar.Message;
+                    if (!_bar.IsOpen) Visibility = Visibility.Collapsed;
+                };
                 _barCancel.Click += async (_, _) => await CancelAsync();
                 Content = _bar;
             }
@@ -126,7 +132,7 @@ namespace PaRuX.Views
                 if (!vm.Visible || (_dismissedKey == key && !vm.CanCancel))
                 {
                     _bar.IsOpen = false;
-                    _bar.Visibility = Visibility.Collapsed;
+                    _bar.Visibility = Visibility = Visibility.Collapsed;
                     return;
                 }
                 _bar.Title = vm.Title;
@@ -140,12 +146,12 @@ namespace PaRuX.Views
                 _barTuneNow.Visibility = vm.CanRunNow ? Visibility.Visible : Visibility.Collapsed;
                 _barTuneNow.IsEnabled = vm.CanRunNow;
                 _barCancel.Visibility = vm.CanCancel ? Visibility.Visible : Visibility.Collapsed;
-                _bar.Visibility = Visibility.Visible;
+                _bar.Visibility = Visibility = Visibility.Visible;
                 _bar.IsOpen = true;
                 return;
             }
             if (_line is null || _lineText is null || _ring is null || _lineCancel is null || _lineTuneNow is null) return;
-            if (!vm.Visible) { _ring.IsActive = false; _line.Visibility = Visibility.Collapsed; return; }
+            if (!vm.Visible) { _ring.IsActive = false; _line.Visibility = Visibility = Visibility.Collapsed; return; }
             _lineText.Text = vm.Title + ". " + vm.Detail;
             ToolTipService.SetToolTip(_lineText, vm.Title + ". " + vm.Detail);
             _ring.IsActive = vm.Busy;
@@ -153,7 +159,7 @@ namespace PaRuX.Views
             _lineTuneNow.Visibility = vm.CanRunNow ? Visibility.Visible : Visibility.Collapsed;
             _lineTuneNow.IsEnabled = vm.CanRunNow;
             _lineCancel.Visibility = vm.CanCancel ? Visibility.Visible : Visibility.Collapsed;
-            _line.Visibility = Visibility.Visible;
+            _line.Visibility = Visibility = Visibility.Visible;
         }
 
         private async Task TuneNowAsync(Button trigger)
@@ -229,7 +235,7 @@ namespace PaRuX.Views
                 _bar.Title = title;
                 _bar.Message = message;
                 _bar.Severity = InfoBarSeverity.Warning;
-                _bar.Visibility = Visibility.Visible;
+                _bar.Visibility = Visibility = Visibility.Visible;
                 _bar.IsOpen = true;
                 return;
             }
@@ -237,7 +243,7 @@ namespace PaRuX.Views
             {
                 _lineText.Text = title + ". " + message;
                 ToolTipService.SetToolTip(_lineText, _lineText.Text);
-                _line.Visibility = Visibility.Visible;
+                _line.Visibility = Visibility = Visibility.Visible;
             }
         }
 
