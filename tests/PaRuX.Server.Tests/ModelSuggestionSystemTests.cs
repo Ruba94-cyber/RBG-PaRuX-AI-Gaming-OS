@@ -217,7 +217,7 @@ public sealed class ModelSuggestionSystemTests : IDisposable
     // ---- 4. Compatibility vs Measured Speed/Quality Separation ----
 
     [Fact]
-    public void Unmeasured_candidates_never_claim_speed_or_quality_while_measured_ones_do()
+    public void Unmeasured_candidates_never_claim_speed_or_quality_and_path_only_history_is_not_a_measurement()
     {
         var local = new[]
         {
@@ -237,12 +237,9 @@ public sealed class ModelSuggestionSystemTests : IDisposable
             LocalModels = local
         });
 
-        FirstModelCandidate measured = advice.Candidates.Single(c => c.Model.Id == "local:Qwen3-4B-Q4_K_M");
-        Assert.True(measured.HasComparableBenchmark);
-        Assert.Equal(185.4, measured.MeasuredTokensPerSecond);
-        Assert.False(measured.HasComparableQualityEvidence);
-
-        foreach (FirstModelCandidate unmeasured in advice.Candidates.Where(c => c.Model.Id != "local:Qwen3-4B-Q4_K_M"))
+        // A saved speed keyed by file path cannot attest the current bytes, build or accelerator.
+        Assert.Single(advice.Candidates, c => c.Model.Id == "local:Qwen3-4B-Q4_K_M");
+        foreach (FirstModelCandidate unmeasured in advice.Candidates)
         {
             Assert.False(unmeasured.HasComparableBenchmark);
             Assert.Null(unmeasured.MeasuredTokensPerSecond);
@@ -337,7 +334,7 @@ public sealed class ModelSuggestionSystemTests : IDisposable
 
         var cat = service.GetCatalog();
         Assert.Contains(cat.Candidates, c => c.RepoId == "org/broad-model" && c.Disposition == "active");
-        Assert.Contains(cat.Candidates, c => c.RepoId == "org/large-repo" && c.DeclaredLicense == "apache-2.0, mit");
+        Assert.Contains(cat.Candidates, c => c.RepoId == "org/LARGE-REPO" && c.DeclaredLicense == "apache-2.0, mit"); // publisher spelling
         Assert.DoesNotContain(cat.Candidates, c => c.RepoFilePath.Contains("mmproj", StringComparison.OrdinalIgnoreCase));
     }
 

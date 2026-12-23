@@ -85,9 +85,16 @@ public sealed class SecurityMediumM123Tests : IDisposable
     public void Onboarding_consumes_the_core_decision_and_never_probes_the_file_system_itself()
     {
         string ui = Read("src", "PaRuX.App", "Views", "OnboardingView.FirstModel.cs");
-        Assert.Contains("BundledPortableStarterModel", ui, StringComparison.Ordinal);
-        Assert.DoesNotContain("Qwen3-4B-Q4_K_M.gguf", ui, StringComparison.Ordinal);
-        Assert.DoesNotContain("HasGgufHeader", ui, StringComparison.Ordinal);
+        // The view asks the shared presenter, which reads only the Core's decision.
+        Assert.Contains("FirstModelRecommendationPresenter.HasPortableStarter(advice, CorporateMode.IsActive)", ui, StringComparison.Ordinal);
+        string presenter = Read("src", "PaRuX.App", "Services", "FirstModelRecommendationPresenter.cs");
+        Assert.Contains("!corporate && !string.IsNullOrWhiteSpace(advice?.BundledPortableStarterModel)", presenter, StringComparison.Ordinal);
+        foreach (string source in new[] { ui, presenter })
+        {
+            Assert.DoesNotContain("Qwen3-4B-Q4_K_M.gguf", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("HasGgufHeader", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("File.Exists", source, StringComparison.Ordinal);
+        }
         Assert.Contains("BundledPortableStarterModel", Read("src", "PaRuX.Contracts", "ApiContracts.cs"), StringComparison.Ordinal);
         Assert.Contains("GetBundledPortableStarterFileName", Read("src", "PaRuX.Server", "Program.cs"), StringComparison.Ordinal);
     }

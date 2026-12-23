@@ -66,7 +66,7 @@ public sealed class StarterRuntimePackageConsensusTests
         var advice = FirstModelAdvisor.Advise(new FirstModelAdvisorContext
         {
             DiscoveryFirst = true, OfflineMode = false, DiscoveryCatalog = new()
-            { LastSuccessUtc = seen, Candidates = [row] },
+            { LastSuccessUtc = seen, LastBroadSuccessUtc = seen, Candidates = [row] },
             Runtime = runtime, RuntimeStarterFileIdentity = onDisk.ReadIdentity, RuntimeStarterClock = static () => 10,
             Status = scenario == "unknown-status" ? null : new RuntimeManagerStatus
             {

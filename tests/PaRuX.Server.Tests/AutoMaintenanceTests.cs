@@ -173,6 +173,12 @@ public sealed class AutoMaintenanceTests : IDisposable
         lessRecent.PublisherDownloads = 9999;
         fewerDownloads.PublisherUpdatedUtc = lessRecent.PublisherUpdatedUtc;
         fewerDownloads.PublisherDownloads = 99;
+        // Trending counts only when the feed position is bound to the exact candidate revision.
+        foreach (var listed in new[] { old, trending, lessRecent, fewerDownloads, spill })
+        {
+            listed.Revision = listed.TrendingFeedRevision = new string('b', 40);
+            listed.TrendingFeedPosition = 1;
+        }
         f.Candidates.AddRange([old, gpu, trending, lessRecent, fewerDownloads, spill]);
         f.RefreshOverride = _ => Task.FromResult(new ModelDiscoveryRefreshResult { Outcome = "refreshed", ObservedUtc = _now });
 

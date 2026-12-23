@@ -483,7 +483,8 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         var service = CreateService(new HuggingFaceModelDiscoveryProvider(new HttpClient(handler)));
         ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
         Assert.Equal("failed", result.Outcome);
-        Assert.Equal("no_safe_gguf_candidate", result.ErrorCode);
+        // Unresolved repository details are reported as an unusable feed, not as a confirmed empty one.
+        Assert.Equal("invalid_feed", result.ErrorCode);
         Assert.Equal(_start.AddDays(-1), store.Load().LastSuccessUtc);
         Assert.Equal(previous.Key, Assert.Single(store.Load().Candidates).Key);
     }

@@ -26,7 +26,7 @@ public sealed class ModelSuggestionLaneTests
     private static ModelDiscoveryCandidate Cand(string key, string repo, long size, params string[] cohorts) => new()
     {
         Key = key, RepoId = repo, Revision = "r1", RepoFilePath = "m-Q4.gguf", DeclaredSizeBytes = size, DeclaredSha256 = new string('a', 64),
-        DeclaredLicense = "mit", DiscoveryCohorts = cohorts.ToList()
+        DeclaredLicense = "mit", PublicUngatedVerified = true, DiscoveryCohorts = cohorts.ToList()
     };
 
     [Fact]
