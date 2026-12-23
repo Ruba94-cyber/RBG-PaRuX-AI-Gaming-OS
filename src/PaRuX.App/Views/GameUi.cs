@@ -36,7 +36,9 @@ internal static class GameUi
         // anyway, so the resolved instance is remembered per theme + key and dropped when the high-contrast state changes.
         string cacheKey = theme + "|" + key;
         if (BrushCache.TryGetValue(cacheKey, out Brush? cached)) return cached;
-        if (TryFind(Application.Current.Resources, key, theme, 0, out object? value) && value is Brush brush)
+        ThemeUi.TryFind(Application.Current.Resources, key, theme, out object? value);
+        if (value is Windows.UI.Color color) value = new SolidColorBrush(color);
+        if (value is Brush brush)
         {
             BrushCache[cacheKey] = brush;
             return brush;
@@ -55,7 +57,7 @@ internal static class GameUi
     internal static readonly bool ForcedHighContrast =
         Environment.GetEnvironmentVariable("PARUX_GAMES_FORCE_HIGH_CONTRAST") == "1";
 
-    private static string ActiveTheme(FrameworkElement? owner)
+    internal static string ActiveTheme(FrameworkElement? owner)
     {
         bool highContrast = ForcedHighContrast;
         try
@@ -76,21 +78,14 @@ internal static class GameUi
 
     internal static bool IsHighContrast(FrameworkElement owner) => ActiveTheme(owner) == "HighContrast";
 
-    private static string ThemeName(FrameworkElement? owner) =>
-        (owner?.ActualTheme ?? (Application.Current.RequestedTheme == ApplicationTheme.Light ? ElementTheme.Light : ElementTheme.Dark))
-        == ElementTheme.Light ? "Light" : "Dark";
-
-    private static bool TryFind(ResourceDictionary dictionary, string key, string theme, int depth, out object? value)
+    // An element outside the tree does not know its theme yet: use the one chosen in Settings, then Windows.
+    private static string ThemeName(FrameworkElement? owner)
     {
-        value = null;
-        if (depth > 6) return false;
-        if (dictionary.ThemeDictionaries.TryGetValue(theme, out object? themed) && themed is ResourceDictionary themedDictionary
-            && TryFind(themedDictionary, key, theme, depth + 1, out value)) return true;
-        if (dictionary.TryGetValue(key, out value)) return true;
-        foreach (ResourceDictionary merged in dictionary.MergedDictionaries)
-            if (TryFind(merged, key, theme, depth + 1, out value)) return true;
-        value = null;
-        return false;
+        ElementTheme theme = owner is { IsLoaded: true } ? owner.ActualTheme : owner?.RequestedTheme ?? ElementTheme.Default;
+        if (theme == ElementTheme.Default) theme = App.CurrentElementTheme;
+        if (theme == ElementTheme.Default)
+            theme = Application.Current.RequestedTheme == ApplicationTheme.Light ? ElementTheme.Light : ElementTheme.Dark;
+        return theme == ElementTheme.Light ? "Light" : "Dark";
     }
 
     internal static Style? AccentButtonStyle =>

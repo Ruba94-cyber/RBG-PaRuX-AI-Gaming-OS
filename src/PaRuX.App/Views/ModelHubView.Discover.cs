@@ -572,12 +572,13 @@ namespace PaRuX.Views
                     if (heroRevision == _discoverHeroRevision) go.IsEnabled = true;
                 }
             };
-            _discoverHero.Children.Add(new Border
+            var heroCard = new Border
             {
                 Padding = new Thickness(16), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
                 Child = new StackPanel { Spacing = 8, Children = { heading, line, go } }
-            });
+            };
+            ThemeUi.Paint(heroCard, Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
+            _discoverHero.Children.Add(heroCard);
         }
 
         private void RenderDiscoverTiers()
@@ -668,9 +669,9 @@ namespace PaRuX.Views
                     Padding = new Thickness(10),
                     CornerRadius = new CornerRadius(8),
                     BorderThickness = new Thickness(1),
-                    BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
                     Child = stack
                 };
+                ThemeUi.Paint(card, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
                 row.Children.Add(card);
             }
             _discoverTiers.Children.Add(new ScrollViewer
@@ -788,9 +789,9 @@ namespace PaRuX.Views
             v.Root = new Border
             {
                 Padding = new Thickness(14), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-                Child = new DiscoverCardPanel(text, actions),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"]
+                Child = new DiscoverCardPanel(text, actions)
             };
+            ThemeUi.Paint(v.Root, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             AutomationProperties.SetAutomationId(v.Root, "ModelHub_Discover_Card_" + entry.Id);
             UpdateDiscoverCard(v);
             return v;

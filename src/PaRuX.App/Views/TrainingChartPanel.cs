@@ -75,22 +75,22 @@ namespace PaRuX.Views
             var line = new Polyline
             {
                 StrokeThickness = 1.5,
-                Stroke = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
                 StrokeLineJoin = PenLineJoin.Round
             };
             var points = new PointCollection();
             foreach ((double x, double y) in TrainingChartModel.ToPixels(series, PlotWidth, PlotHeight))
                 points.Add(new Windows.Foundation.Point(x, y));
             line.Points = points;
+            ThemeUi.Paint(line, Shape.StrokeProperty, "AccentFillColorDefaultBrush");
             plot.Children.Add(line);
 
             var frame = new Border
             {
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
                 Child = plot,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
+            ThemeUi.Paint(frame, Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
             // The graphic is decorative to assistive tech; the caption below carries the same facts.
             AutomationProperties.SetAccessibilityView(frame, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
 

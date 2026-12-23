@@ -39,8 +39,7 @@ internal sealed class PausedGameBanner : StackPanel
         Padding = new Thickness(16);
         CornerRadius = new CornerRadius(10);
         BorderThickness = new Thickness(1);
-        if (Application.Current.Resources.TryGetValue("SystemFillColorAttentionBackgroundBrush", out object? back) && back is Microsoft.UI.Xaml.Media.Brush b)
-            Background = b;
+        ThemeUi.Paint(this, BackgroundProperty, "SystemFillColorAttentionBackgroundBrush");
         var heading = new TextBlock
         {
             FontSize = 18,

@@ -662,9 +662,7 @@ public sealed partial class SettingsView
 
             // Reuse the existing theme's subtle surface; no custom brush keys or light/dark-specific inline colors are required.
             var card = new Border { Child = panel, CornerRadius = new CornerRadius(10) };
-            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? brush) &&
-                brush is Microsoft.UI.Xaml.Media.Brush surface)
-                card.Background = surface;
+            ThemeUi.Paint(card, Border.BackgroundProperty, "PaRuXSurfaceSubtleBrush");
             ConsoleDisplaysList.Children.Add(card);
         }
     }

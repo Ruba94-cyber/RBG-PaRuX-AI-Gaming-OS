@@ -87,10 +87,8 @@ namespace PaRuX.Views
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? bg) && bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
-                _activityBar.Background = bgBrush;
-            if (Application.Current.Resources.TryGetValue("PaRuXStrokeBrush", out object? border) && border is Microsoft.UI.Xaml.Media.Brush borderBrush)
-                _activityBar.BorderBrush = borderBrush;
+            ThemeUi.Paint(_activityBar, Border.BackgroundProperty, "PaRuXSurfaceSubtleBrush");
+            ThemeUi.Paint(_activityBar, Border.BorderBrushProperty, "PaRuXStrokeBrush");
 
             AutomationProperties.SetAutomationId(_status, "RuntimeManager_Status_Text");
             AutomationProperties.SetAutomationId(_progress, "RuntimeManager_Progress_Bar");

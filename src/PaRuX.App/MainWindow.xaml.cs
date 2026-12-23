@@ -526,10 +526,7 @@ namespace PaRuX
                 Margin = new Thickness(4, 0, 0, 0)
             };
 
-            if (Application.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out object? accentBrush) && accentBrush is Brush ab)
-            {
-                badgeBorder.Background = ab;
-            }
+            PaRuX.Views.ThemeUi.Paint(badgeBorder, Border.BackgroundProperty, "AccentFillColorDefaultBrush");
 
             var stack = new StackPanel
             {
@@ -545,10 +542,7 @@ namespace PaRuX
                 IsActive = true,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            if (Application.Current.Resources.TryGetValue("TextOnAccentFillColorPrimaryBrush", out object? onAccent) && onAccent is Brush oab)
-            {
-                ring.Foreground = oab;
-            }
+            PaRuX.Views.ThemeUi.Paint(ring, Control.ForegroundProperty, "TextOnAccentFillColorPrimaryBrush");
             stack.Children.Add(ring);
 
             var label = new TextBlock
@@ -558,10 +552,7 @@ namespace PaRuX
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            if (Application.Current.Resources.TryGetValue("TextOnAccentFillColorPrimaryBrush", out object? textBrush) && textBrush is Brush tb)
-            {
-                label.Foreground = tb;
-            }
+            PaRuX.Views.ThemeUi.Paint(label, TextBlock.ForegroundProperty, "TextOnAccentFillColorPrimaryBrush");
             stack.Children.Add(label);
 
             badgeBorder.Child = stack;
