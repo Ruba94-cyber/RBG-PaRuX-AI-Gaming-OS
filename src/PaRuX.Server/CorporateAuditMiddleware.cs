@@ -43,6 +43,9 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/knowledge/sources/{id}/cancel-run"] = "knowledge.index.cancel",
         ["POST /api/v1/knowledge/sources/{id}/pause-run"] = "knowledge.index.pause",
         ["POST /api/v1/knowledge/sources/{id}/resume-run"] = "knowledge.index.resume",
+        // The Desktop's reviewed start and pause/resume/stop controls, which replaced the routes above.
+        ["POST /api/v1/knowledge/sources/{id}/index-reviewed"] = "knowledge.index",
+        ["POST /api/v1/knowledge/sources/{id}/control-reviewed"] = "knowledge.index.control",
         ["DELETE /api/v1/knowledge/sources/{id}"] = "knowledge.source.delete",
         ["POST /api/v1/knowledge/delete-everything"] = "knowledge.delete_all",
         ["POST /api/v1/knowledge/web-sources"] = "knowledge.web.add",

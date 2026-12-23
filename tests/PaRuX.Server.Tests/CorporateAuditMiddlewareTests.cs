@@ -353,12 +353,20 @@ public sealed class CorporateAuditMiddlewareTests
     [Theory]
     [InlineData("GET", "/api/v1/models/library")]
     [InlineData("GET", "/api/v1/models/library/split-sets")]
-    [InlineData("POST", "/api/v1/models/downloads")]
+    [InlineData("GET", "/api/v1/models/downloads")]
     [InlineData("POST", "/api/v1/models/library/{fileName}/alias/preview")]
     public void Model_library_reads_and_unreviewed_routes_are_not_audited(string method, string route)
     {
         Assert.Null(CorporateAuditMiddleware.ActionFor(method, route));
     }
+
+    // f52055ff8 made transfer starts audited; the reviewed folder routes replaced audited Desktop controls.
+    [Theory]
+    [InlineData("/api/v1/models/downloads", "model.transfer.start.request")]
+    [InlineData("/api/v1/knowledge/sources/{id}/index-reviewed", "knowledge.index")]
+    [InlineData("/api/v1/knowledge/sources/{id}/control-reviewed", "knowledge.index.control")]
+    public void Owner_control_posts_stay_audited(string route, string action) =>
+        Assert.Equal(action, CorporateAuditMiddleware.ActionFor("POST", route));
 
     [Theory]
     [InlineData(true)]
