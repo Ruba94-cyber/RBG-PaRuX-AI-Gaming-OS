@@ -120,7 +120,9 @@ public sealed class PortableStandaloneSourceContractTests
         Assert.Contains("standardPortableMode", Read("src", "PaRuX.App", "Services",
             "OnboardingTextReadinessPolicy.cs"), StringComparison.Ordinal);
         Assert.Contains("HasBundledStandardPortableStarter", firstModel, StringComparison.Ordinal);
-        Assert.Contains("No model download is required", firstModel, StringComparison.Ordinal);
+        // 4b3085d24 reworded the sentence; both languages must still say that nothing needs downloading.
+        Assert.Contains("No model download is needed", firstModel, StringComparison.Ordinal);
+        Assert.Contains("Non serve scaricare un modello", firstModel, StringComparison.Ordinal);
         Assert.Contains("text-cpu", runtime, StringComparison.Ordinal);
         Assert.Contains("Bundled Portable CPU runtime", components, StringComparison.Ordinal);
     }

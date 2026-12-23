@@ -122,7 +122,7 @@ public sealed class CorporateDocumentHandoffTests
         Assert.True(guard >= 0 && guard < probe);
         int begin = opener.IndexOf("internal static string OpenReviewedCorporateOriginal(", StringComparison.Ordinal);
         int shell = opener.IndexOf("Process.Start(", begin, StringComparison.Ordinal);
-        int end = opener.IndexOf("private static async Task RunScriptAsync", shell, StringComparison.Ordinal);
+        int end = opener.IndexOf("private static async Task<int> RunScriptAsync", shell, StringComparison.Ordinal);
         Assert.Contains("ReviewCorporateOriginal(approved.Path) != approved", opener[begin..shell]);
         Assert.DoesNotContain("RunScriptAsync(", opener[begin..end]);
         Assert.DoesNotContain("msedge.exe", opener[begin..end]);

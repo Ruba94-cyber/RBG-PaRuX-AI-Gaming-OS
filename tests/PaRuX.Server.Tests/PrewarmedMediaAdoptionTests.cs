@@ -60,7 +60,7 @@ public sealed class PrewarmedMediaAdoptionTests
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("StartMediaAsync(ct, explicitOwnerStart: false)", source);
-        Assert.Contains("StartMediaAsync(ct, explicitOwnerStart: true)", source);
+        Assert.Contains("StartMediaAsync(ct, explicitOwnerStart: true, attestedReplacement)", source);
         Assert.Contains("if (explicitOwnerStart && launched.Success)", source);
         Assert.Contains("_prewarmedMediaAdoption.AllowsUnusedExpiry(expected) && TryStopExactPrewarmedMedia(expected)", source);
         int release = source.IndexOf("internal async Task<bool?> TryReleaseIdleMediaAssistantAsync", StringComparison.Ordinal);

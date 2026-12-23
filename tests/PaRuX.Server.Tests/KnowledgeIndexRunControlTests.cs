@@ -76,12 +76,14 @@ public sealed class KnowledgeIndexRunControlTests
     public void Folder_acknowledgement_is_fenced_to_the_same_current_row_and_does_not_claim_settlement()
     {
         string source = Source("src/PaRuX.App/Views/DocumentSearchView.cs");
-        int start = source.IndexOf("bool IsCurrent() => _shown && row.ActionRevision == revision", StringComparison.Ordinal);
-        int invoke = source.IndexOf("await KnowledgeClient.Current.CancelRunAsync", start, StringComparison.Ordinal);
-        int acknowledged = source.IndexOf("row.StopPendingRevision = revision;", invoke, StringComparison.Ordinal);
+        // f4cb6ca90: Stop, Pause and Resume share one reviewed request bound to the displayed Core and run.
+        int start = source.IndexOf("bool OwnsVisibleControl() =>", StringComparison.Ordinal);
+        int invoke = source.IndexOf("await KnowledgeClient.Current.ControlReviewedFolderAsync", start, StringComparison.Ordinal);
+        int acknowledged = source.IndexOf("row.StopPendingRevision = bound;", invoke, StringComparison.Ordinal);
+        Assert.True(start >= 0 && invoke > start && acknowledged > invoke);
         Assert.Contains("ReferenceEquals(row, current)", source[start..invoke]);
-        Assert.Contains("if (!IsCurrent()) return;", source[start..invoke]);
-        Assert.Contains("if (!IsCurrent()) return;", source[invoke..acknowledged]);
+        Assert.Contains("if (!OwnsVisibleControl() || row.RunControlPending is not null", source[start..invoke]);
+        Assert.Contains("if (!OwnsVisibleControl() || row.RunControlPending != pending) return;", source[invoke..acknowledged]);
         Assert.Contains("Stop requested. Waiting for the folder status", source);
         Assert.Contains("KnowledgeIndexRunControl.ShouldPoll(item.Status.State, item.Status.ControlRevision", source);
     }
@@ -122,14 +124,20 @@ public sealed class KnowledgeIndexRunControlTests
         string view = Source("src/PaRuX.App/Views/DocumentSearchView.cs");
         Assert.DoesNotContain("KnowledgeClient.Current.PauseAsync(id", view);
         Assert.DoesNotContain("KnowledgeClient.Current.ResumeAsync(id", view);
-        int begin = view.IndexOf("async Task SetPauseAsync", StringComparison.Ordinal);
-        int request = view.IndexOf("await KnowledgeClient.Current.SetRunPausedAsync", begin, StringComparison.Ordinal);
-        int pending = view.IndexOf("row.ResumePending = (revision", request, StringComparison.Ordinal);
-        Assert.Contains("visit == _folderVisit", view[begin..request]);
+        int begin = view.IndexOf("bool OwnsVisibleControl() =>", StringComparison.Ordinal);
+        int request = view.IndexOf("await KnowledgeClient.Current.ControlReviewedFolderAsync(exactCore, identity, review, bound,", begin, StringComparison.Ordinal);
+        int pending = view.IndexOf("row.ResumePending = (bound", request, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && request > begin && pending > request);
+        Assert.Contains("visit()", view[begin..request]);
         Assert.Contains("row.ActionEpoch == actionEpoch", view[begin..request]);
-        Assert.Contains("row.ActionRevision == revision", view[begin..request]);
+        Assert.Contains("row.ActionRevision == bound", view[begin..request]);
         Assert.Contains("ReferenceEquals(row, current)", view[begin..request]);
-        Assert.Contains("if (!IsCurrent()) return;", view[request..pending]);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == exactCore", view[begin..request]);
+        Assert.Contains("if (!OwnsVisibleControl() || row.RunControlPending != pending) return;", view[request..pending]);
+        string reviewedRoute = Source("src/PaRuX.Server/Knowledge/KnowledgeReviewedDocumentIndexEndpoints.cs");
+        Assert.Contains("DesktopOwnerRouteExtensions.RequireDesktopOwner(control);", reviewedRoute);
+        Assert.Contains("\"/control-reviewed\"", client);
+        Assert.Contains("TryGetReviewedControlJob(id, registration, reset, request.Revision)", server);
         Assert.Contains("ShouldPollForResume(item.Status.State, item.Status.ControlRevision", view);
     }
 
