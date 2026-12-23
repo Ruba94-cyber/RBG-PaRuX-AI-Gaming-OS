@@ -205,7 +205,22 @@ function Assert-Rejected([hashtable]$Result, [string]$Description, [string]$Expe
 
 try {
     New-Item -ItemType Directory -Path $shimRoot -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $shimRoot 'dotnet.cmd'), "@echo off`r`nexit /b 0`r`n", [Text.Encoding]::ASCII)
+    # The gate requires exactly one byte receipt from PaRuX.ReleaseVerifier. The stub skips only the RSA check:
+    # it reports the version, commit, hashes and size of the files it was really given.
+    $receiptShim = @'
+$options = @{}
+for ($i = 0; $i -lt $args.Count - 1; $i++) { if ($args[$i] -like '--*') { $options[$args[$i]] = $args[$i + 1] } }
+if (-not $options['--msi']) { exit 0 }
+function Get-Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+[ordered]@{
+    schemaVersion = 1; scope = 'signed update envelope and MSI byte identity only'; status = 'PASS'
+    version = $options['--version']; sourceCommit = $options['--source-commit']
+    envelopeSha256 = (Get-Sha $options['--envelope']); msiSha256 = (Get-Sha $options['--msi'])
+    msiSizeBytes = (Get-Item -LiteralPath $options['--msi']).Length
+} | ConvertTo-Json -Compress
+'@
+    [IO.File]::WriteAllText((Join-Path $shimRoot 'receipt.ps1'), $receiptShim, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $shimRoot 'dotnet.cmd'), "@echo off`r`npwsh -NoProfile -File `"%~dp0receipt.ps1`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText((Join-Path $shimRoot 'apksigner.bat'), "@echo off`r`nexit /b 0`r`n", [Text.Encoding]::ASCII)
     $msiexecShim = "@echo off`r`nrem cmd splits TARGETDIR=path into two tokens; %~5 is the unquoted path.`r`nset TD=%~5`r`nxcopy `"%PARUX_TEST_MSI_PAYLOAD%\*`" `"%TD%\PFiles64\PaRuX\`" /E /I /Q /Y >nul`r`nexit /b %ERRORLEVEL%`r`n"
     [IO.File]::WriteAllText((Join-Path $shimRoot 'msiexec.cmd'), $msiexecShim, [Text.Encoding]::ASCII)
@@ -243,7 +258,7 @@ try {
     $provenance = Get-Content -LiteralPath $fixture.WindowsProvenance -Raw | ConvertFrom-Json
     $provenance.artifacts = @($provenance.artifacts) + @($provenance.artifacts[0])
     Write-Json $fixture.WindowsProvenance $provenance
-    Assert-Rejected (Invoke-Validator $fixture) 'Duplicate MSI provenance entries' 'exactly one entry'
+    Assert-Rejected (Invoke-Validator $fixture) 'Duplicate MSI provenance entries' 'must list only the MSI and its signed envelope'
 
     $fixture = New-Fixture
     Assert-Passed (Invoke-Validator $fixture -RequireAndroid) 'Consistent Windows and Android release assets'
@@ -305,6 +320,10 @@ try {
     Assert-Rejected (Invoke-Validator $fixture) 'Extra file inside the MSI' 'unexpected extra.dll'
     $fixture = New-Fixture
     [IO.File]::WriteAllText((Join-Path $fixture.MsiPayload 'LICENSE.txt'), 'tampered', [Text.UTF8Encoding]::new($false))
+    Assert-Rejected (Invoke-Validator $fixture) 'Resized file inside the MSI' 'size mismatch LICENSE.txt'
+    # Same length, different bytes: only the SHA-256 can tell.
+    $fixture = New-Fixture
+    [IO.File]::WriteAllText((Join-Path $fixture.MsiPayload 'LICENSE.txt'), 'synthetic licensE', [Text.UTF8Encoding]::new($false))
     Assert-Rejected (Invoke-Validator $fixture) 'Modified file inside the MSI' 'hash mismatch LICENSE.txt'
 
     # Legacy provenance without payload hashes, a dirty tree, or a non-release build is refused.
@@ -336,7 +355,7 @@ try {
     if ([string]$manifest.buildMode -cne 'release' -or $manifest.sourceTreeClean -ne $true) { throw 'Manifest does not record release mode / clean tree.' }
     if ([int]$manifest.payloadFileCount -lt 5 -or [string]$manifest.payloadTreeSha256 -notmatch '^[0-9a-f]{64}$') { throw 'Manifest does not bind the payload tree.' }
     Write-Json $sbomPath ([ordered]@{ bomFormat = 'NotABom' })
-    Assert-Rejected (Invoke-Validator $fixture -Extra @{ SbomPath = $sbomPath }) 'Invalid SBOM' 'not a CycloneDX SBOM'
+    Assert-Rejected (Invoke-Validator $fixture -Extra @{ SbomPath = $sbomPath }) 'Invalid SBOM' 'not an unambiguous CycloneDX JSON object'
 
     # --- Android version rules -------------------------------------------------------------------
     $fixture = New-Fixture

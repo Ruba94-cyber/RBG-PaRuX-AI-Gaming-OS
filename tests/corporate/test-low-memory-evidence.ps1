@@ -3,7 +3,7 @@ $scriptPath = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate harness does not parse: $errors" }
-foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity', 'New-CorporateRunSummary')) {
+foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity', 'New-CorporateRunSummary', 'Test-CorporatePackageDescendant')) {
     $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true)
     if ($fn) { Invoke-Expression $fn.Extent.Text }
 }

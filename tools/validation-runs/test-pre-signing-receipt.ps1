@@ -39,9 +39,11 @@ $exactCalls = @($validationAst.FindAll({
         $node.GetCommandName() -eq 'Assert-PaRuXCandidateSource'
 }, $true))
 $validated = $validationAst.Extent.Text.IndexOf('$results.exactSourceVerified = $true', [StringComparison]::Ordinal)
-if ($exactCalls.Count -ne 2 -or $validated -lt 0 -or
+# Extra early checks are welcome; the first must precede any build and the last must precede the marker.
+if ($exactCalls.Count -lt 2 -or $validated -lt 0 -or
     $exactCalls[0].Extent.StartOffset -ge $validationAst.Extent.Text.IndexOf("Invoke-Checked 'Restore server tests'") -or
-    $exactCalls[1].Extent.EndOffset -ge $validated) {
+    $exactCalls[-1].Extent.StartOffset -le $validationAst.Extent.Text.LastIndexOf('Invoke-VerifiedSuite', $validated, [StringComparison]::Ordinal) -or
+    $exactCalls[-1].Extent.EndOffset -ge $validated) {
     throw 'The Windows validation marker is not guarded before the build and immediately before acceptance.'
 }
 

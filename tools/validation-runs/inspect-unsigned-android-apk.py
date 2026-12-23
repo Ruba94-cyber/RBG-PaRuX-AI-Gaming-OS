@@ -106,8 +106,19 @@ def apk_stamp(metadata):
     return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
 
 
+def observed_stamp(path):
+    # Windows can report a different change time by path and by handle for an untouched file, so take the
+    # complete stamp from a handle and require the path to name that same file, size and write time.
+    listed = apk_stamp(path.lstat())
+    with path.open("rb") as stream:
+        opened = apk_stamp(os.fstat(stream.fileno()))
+    if opened[:4] != listed[:4]:
+        raise ValueError("APK changed while opening")
+    return opened
+
+
 def copy_exact_apk(apk, snapshot):
-    before = apk_stamp(apk.lstat())
+    before = observed_stamp(apk)
     with apk.open("rb") as source, snapshot.open("xb") as target:
         if apk_stamp(os.fstat(source.fileno())) != before:
             raise ValueError("APK changed while opening")
@@ -120,20 +131,20 @@ def copy_exact_apk(apk, snapshot):
             target.write(block)
         if source.read(1) or apk_stamp(os.fstat(source.fileno())) != before:
             raise ValueError("APK changed while copying")
-    if apk_stamp(apk.lstat()) != before:
+    if observed_stamp(apk) != before:
         raise ValueError("APK changed while copying")
     return before
 
 
 def verify_same_apk(apk, expected_stamp, digest):
-    if apk_stamp(apk.lstat()) != expected_stamp:
+    if observed_stamp(apk) != expected_stamp:
         raise ValueError("APK changed during inspection; discard this run")
     with apk.open("rb") as stream:
         if (apk_stamp(os.fstat(stream.fileno())) != expected_stamp
                 or sha256_stream(stream, expected_stamp[2]) != digest
                 or apk_stamp(os.fstat(stream.fileno())) != expected_stamp):
             raise ValueError("APK changed during inspection; discard this run")
-    if apk_stamp(apk.lstat()) != expected_stamp:
+    if observed_stamp(apk) != expected_stamp:
         raise ValueError("APK changed during inspection; discard this run")
 
 
@@ -145,7 +156,7 @@ def inspect(apk, source_commit, build_tools, java, package, *, invoke):
     with tempfile.TemporaryDirectory(prefix="parux-apk-inspection-") as directory:
         snapshot = Path(directory) / "candidate.apk"
         original_stamp = copy_exact_apk(apk, snapshot)
-        snapshot_stamp = apk_stamp(snapshot.lstat())
+        snapshot_stamp = observed_stamp(snapshot)
         report = read_artifact(snapshot, source_commit)
         aapt = build_tools / ("aapt.exe" if os.name == "nt" else "aapt")
         signer = build_tools / "lib" / "apksigner.jar"
@@ -153,13 +164,13 @@ def inspect(apk, source_commit, build_tools, java, package, *, invoke):
         if badging.returncode != 0:
             raise ValueError("the Android SDK could not parse the APK manifest")
         report.update(parse_badging(badging.stdout, package))
-        if apk_stamp(snapshot.lstat()) != snapshot_stamp:
+        if observed_stamp(snapshot) != snapshot_stamp:
             raise ValueError("APK changed during inspection; discard this run")
         signature = invoke([java, "-jar", str(signer.resolve()), "verify", str(snapshot)])
         verify_unsigned(signature.returncode, signature.stdout + signature.stderr)
         verify_same_apk(snapshot, snapshot_stamp, report["sha256"])
         verify_same_apk(apk, original_stamp, report["sha256"])
-        if apk_stamp(snapshot.lstat()) != snapshot_stamp:
+        if observed_stamp(snapshot) != snapshot_stamp:
             raise ValueError("APK changed during inspection; discard this run")
     report.update(apk=apk.name, scope="unsigned technical APK only", signature="unsigned", pairedDeviceAcceptance="NOT RUN")
     return report

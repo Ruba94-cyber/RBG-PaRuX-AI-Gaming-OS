@@ -75,7 +75,8 @@ class LocalizationResourcesTest {
     @Test
     fun translationsAreNotEmptyAndDifferFromTheDefaultsExceptWhenExplicitlySame() {
         // These read the same in both languages (brand names, single loan words).
-        val sameInBoth = setOf("media_seconds", "studio_branch", "studio_diff", "tools_3d_torch", "tools_autopilot", "tools_avatar", "tools_internet", "tools_skill_workflow", "settings_auto", "tab_chat", "tab_pc", "tab_media", "media_title", "media_video", "jobs_video", "chat_profile_standard", "chat_profile_uncensored", "chat_model_auto")
+        // The two goal criterion rows hold only an order number and text supplied by the PC.
+        val sameInBoth = setOf("goals_requested_criterion", "goals_criterion_review", "media_seconds", "studio_branch", "studio_diff", "tools_3d_torch", "tools_autopilot", "tools_avatar", "tools_internet", "tools_skill_workflow", "settings_auto", "tab_chat", "tab_pc", "tab_media", "media_title", "media_video", "jobs_video", "chat_profile_standard", "chat_profile_uncensored", "chat_model_auto")
         val byName = defaults.associateBy { it.name }
         for (file in localeFiles()) {
             for (entry in read(file)) {

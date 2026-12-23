@@ -92,7 +92,7 @@ class ChatPrivateDisplayVisitTest {
         assertTrue(view.contains("privateDisplayVisit?.allows(viewModel.localCoreConnection.value) == true"))
         assertTrue(view.contains("if (composerIncognito && !isPrivateComposerCurrent()) return@send"))
         assertFalse(view.contains("if (state.incognito || ordinaryChatVisible) state.current.messages"))
-        assertTrue(model.contains("current = UiConversation(), sharedRoutingVisit = if (current.incognito) null else Any()"))
+        assertTrue(model.contains("current = UiConversation(), privateContextOmitted = false, sharedRoutingVisit = if (current.incognito) null else Any()"))
         assertTrue(model.contains("privateDisplayVisit = if (current.incognito && (client == null || route?.client === client))"))
         assertTrue(model.contains("val privateDisplayVisit = if (enabled && (client == null || container.ownsCurrentClient(client)))"))
     }

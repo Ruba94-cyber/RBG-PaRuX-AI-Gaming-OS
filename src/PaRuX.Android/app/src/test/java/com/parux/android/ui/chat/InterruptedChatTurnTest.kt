@@ -112,7 +112,7 @@ class InterruptedChatTurnTest {
         val turn = source.substringAfter("    private suspend fun runChatTurn(").substringBefore("    fun stopGeneration()")
         val done = turn.substringAfter("ChatStreamEvent.Done ->").substringBefore("ChatStreamEvent.Interrupted,")
         assertTrue(done.contains("after === before"))
-        assertTrue(done.contains("container.client.value !== client"))
+        assertTrue(done.contains("currentPairedRoutingClient() !== client"))
         assertTrue(done.contains("persistConfirmedTextTurn("))
         assertTrue(done.contains("confirmedAnswer = answer"))
         assertEquals(1, Regex("persistConfirmedTextTurn\\(").findAll(turn).count())

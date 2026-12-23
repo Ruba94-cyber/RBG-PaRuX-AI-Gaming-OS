@@ -19,6 +19,7 @@ if (-not $stage -or -not $final) { throw 'Expected unified status logic was not 
 . ([scriptblock]::Create($stage.Extent.Text))
 $overall = [scriptblock]::Create($final.Extent.Text)
 function Invoke-Checked([string]$Name, [string[]]$Arguments) {}
+function Resolve-PaRuXLocalValidationOutput([string]$Path) { $Path }
 function Read-PaRuXTrxEvidence([string]$Path, [string[]]$RequiredClasses, [string[]]$RequiredTests) { $script:proof }
 
 $ResultsDirectory = 'inert'
