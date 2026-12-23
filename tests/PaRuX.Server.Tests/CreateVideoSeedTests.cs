@@ -78,7 +78,8 @@ public sealed class CreateVideoSeedTests
         int operation = view.IndexOf("ticket = BeginOperation(hasPickedVideoReference", parse, StringComparison.Ordinal);
         int applied = view.IndexOf("draft.Apply(request)", parse, StringComparison.Ordinal);
         int save = view.IndexOf("string path = await SaveMediaAssetAsync(asset", operation, StringComparison.Ordinal);
-        int guard = view.IndexOf("if ((continueInpaint ?? continueVideo)?.Invoke() == false)", save, StringComparison.Ordinal);
+        Assert.Contains("bool IsCurrent() => (continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit)?.Invoke() != false;", view);
+        int guard = view.IndexOf("if (!IsCurrent()) { FinishOperation(ticket); return; }", save, StringComparison.Ordinal);
         int displayedSeed = view.IndexOf("mediaDetails[seedLabel] = asset.Seed.ToString", guard, StringComparison.Ordinal);
         Assert.True(parse > 0 && applied > parse && operation > applied && save > operation && guard > save && displayedSeed > guard);
         Assert.Contains("_videoSeed.TextChanged += (_, _) => ++_videoDraftRevision", view);

@@ -87,8 +87,8 @@ public sealed class CreateWorkflowLoraKeyboardSearchTests
         Assert.Contains("_loraNsfw.Checked += (_, _) => RetireLoraSearch();", ReadView());
         Assert.Contains("_loraNsfw.Unchecked += (_, _) => RetireLoraSearch();", ReadView());
         Assert.Contains("_activeLoraSearch?.Cancel();", ReadView());
-        Assert.Contains("_createLoaded = false;\n                RetireLoraSearch();", ReadView("CreateWorkspaceView.cs"));
-        Assert.Contains("Visibility != Visibility.Visible)\n            {\n                RetireLoraSearch();", ReadView("CreateWorkspaceView.cs"));
+        Assert.Contains("_createLoaded = false;\n                RetireImageDraft();\n                RetireInpaintStampControls();\n                Interlocked.Increment(ref _musicReviewVisit);\n                RetireLoraSearch();", ReadView("CreateWorkspaceView.cs"));
+        Assert.Contains("Visibility != Visibility.Visible)\n            {\n                RetireImageDraft();\n                Interlocked.Increment(ref _musicReviewVisit);\n                RetireLoraSearch();", ReadView("CreateWorkspaceView.cs"));
         Assert.Contains("_selectedMode == \"Workflows\" && selected != \"Workflows\") RetireLoraSearch();",
             ReadView("CreateWorkspaceView.Tabs.cs"));
     }

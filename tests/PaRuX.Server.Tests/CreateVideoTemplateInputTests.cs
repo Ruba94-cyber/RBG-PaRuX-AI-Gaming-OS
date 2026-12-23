@@ -38,13 +38,14 @@ public sealed class CreateVideoTemplateInputTests
         int missing = generation.IndexOf("requiresVideoReference && !hasPickedVideoReference",
             block, StringComparison.Ordinal);
         Assert.True(missing >= 0);
-        int read = generation.IndexOf("reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(", missing, StringComparison.Ordinal);
+        int read = generation.IndexOf("reviewedVideoReference = chatStart is not null", missing, StringComparison.Ordinal);
         Assert.True(read > missing);
         int check = generation.IndexOf("VideoStartImageHeader.Inspect(reviewedVideoReference)", read, StringComparison.Ordinal);
         Assert.True(check > read);
         int enhance = generation.IndexOf("ApplyPromptEnhancementAsync(_enhanceVideo", check, StringComparison.Ordinal);
         Assert.True(enhance > check);
         Assert.Contains("return;", generation[missing..read]);
+        Assert.Contains(": await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);", generation[read..check]);
         Assert.Contains("OwnsVideo()", generation[read..check]);
         int scope = generation.IndexOf("OwnsVideo()", enhance, StringComparison.Ordinal);
         int upload = generation.IndexOf("Convert.ToBase64String(reviewedVideoReference)", scope, StringComparison.Ordinal);
@@ -111,10 +112,10 @@ public sealed class CreateVideoTemplateInputTests
         Assert.Contains("++_videoInputVisit;", game);
         string view = Read();
         string retry = Between(view, "private async Task<(MediaAsset Asset", "private async Task<string> SaveMediaAssetAsync");
-        Assert.Contains("if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(ct);", retry);
+        Assert.Contains("if (stillCurrent?.Invoke() == false || exactVideoSource?.Invoke() == false)\n                    throw new OperationCanceledException(ct);", retry);
         Assert.Contains("continueVideo = OwnsVideo;", view);
         Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,", view);
-        Assert.Contains("continueInpaint ?? continueVideo, type == \"video\" ? review => acceptedVideo = review : null);", view);
+        Assert.Contains("continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit, type == \"video\" ? review => acceptedVideo = review : null,", view);
         string video = Between(view, "else if (type == \"video\")", "else if (type is \"edit\"");
         Assert.DoesNotContain("continueInpaint =", video);
         Assert.Contains("CheckCurrent();\n                return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct, acceptedVideo,\n                    acceptedVideo is null ? null : CheckCurrent);", retry);

@@ -327,8 +327,13 @@ public sealed class VideoContinuityFrameTests : IDisposable
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
-        int live = source.IndexOf("clipPath, frameTempDir, clipFrameCounts[i], RunMediaCommandAsync, ct)", StringComparison.Ordinal);
-        int recovered = source.IndexOf("paths[^1], tempDir, intent.VideoClips[i - 1].FrameCount, RunMediaCommandAsync, ct)", StringComparison.Ordinal);
+        Assert.Contains("int clipIndex = i;", source);
+        Assert.Contains("ExtractAsync(path, frameTempDir, clipFrameCounts[clipIndex],", source);
+        int live = source.IndexOf("VideoContinuityFrame.ExtractAsync(clipPath, frameTempDir, clipFrameCounts[clipIndex],", StringComparison.Ordinal);
+        Assert.Contains("int predecessorIndex = i - 1;", source);
+        Assert.Contains("MediaVideoClipRecord predecessor = intent.VideoClips[predecessorIndex];", source);
+        Assert.Contains("ExtractAsync(path, tempDir, predecessor.FrameCount,", source);
+        int recovered = source.IndexOf("VideoContinuityFrame.ExtractAsync(predecessorPath, tempDir, predecessor.FrameCount,", StringComparison.Ordinal);
         Assert.True(live >= 0);
         Assert.True(recovered > live);
         Assert.Contains("RequireQueuedStartImageRoute();", source[live..source.IndexOf("previousImageName = await UploadImageAsync", live, StringComparison.Ordinal)]);

@@ -50,11 +50,14 @@ public sealed class CreateVideoDraftTests
         string Read(string path) => File.ReadAllText(Path.Combine(root!.FullName, path));
         var view = Read(viewPath);
         int draft = view.IndexOf("draft.Apply(request)", StringComparison.Ordinal);
-        int intake = view.IndexOf("reviewedVideoReference = await", StringComparison.Ordinal);
+        // 97b42f5b2 takes either the exact saved Chat image or the picked file.
+        int intake = view.IndexOf("reviewedVideoReference = chatStart is not null", StringComparison.Ordinal);
+        Assert.Contains(": await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);", view);
         int enhance = view.IndexOf("await ApplyPromptEnhancementAsync(_enhanceVideo", StringComparison.Ordinal);
-        int send = view.IndexOf("continueInpaint ?? continueVideo,", StringComparison.Ordinal);
+        int send = view.IndexOf("continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit, type ==", StringComparison.Ordinal);
         int save = view.IndexOf("string path = await SaveMediaAssetAsync(asset", StringComparison.Ordinal);
-        int afterSave = view.IndexOf("if ((continueInpaint ?? continueVideo)?.Invoke() == false)", save, StringComparison.Ordinal);
+        Assert.Contains("bool IsCurrent() => (continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit)?.Invoke() != false;", view);
+        int afterSave = view.IndexOf("if (!IsCurrent()) { FinishOperation(ticket); return; }", save, StringComparison.Ordinal);
         int show = view.IndexOf("ShowResult(path);", save, StringComparison.Ordinal);
         Assert.True(draft >= 0 && draft < intake && intake < enhance && enhance < send);
         Assert.DoesNotContain("_videoWidth.Value", view[enhance..send]);

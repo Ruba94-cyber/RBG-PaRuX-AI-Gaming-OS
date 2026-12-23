@@ -35,7 +35,7 @@ public sealed class CreateInpaintKeyboardStampTests
             "await VideoStartImageUpload.ReadPickedFileAsync", "_inpaintReviewedSource = reviewed;", "RefreshInpaintStampControls();");
         InOrder(Method(view, "private void ApplyInpaintModeVisibility()", "private long _editVisit;"),
             "if (!InpaintMode)", "FinishInpaintStroke();", "RefreshInpaintStampControls();");
-        Assert.Contains("_createLoaded = false;\n                RetireInpaintStampControls();", Source(".cs"));
+        Assert.Contains("_createLoaded = false;\n                RetireImageDraft();\n                RetireInpaintStampControls();", Source(".cs"));
         Assert.Contains("_selectedMode = selected;\n            RefreshInpaintStampControls();", Source(".Tabs.cs"));
         InOrder(Method(Source(".Result.cs"), "private void OnCreateGamingStateChanged(", "private void LaunchResult("),
             "RefreshInpaintStampControls();", "RetireInpaintStampControls();", "++_editVisit;");
