@@ -20,11 +20,16 @@ public sealed class CSharpFinalizerDeclarationTests
             "    class Inner { ~Inner() => Trace(\"inner_marker\"); }",
             "}"
         ])!;
-        Assert.Equal(new[] { "Worker", "Worker", "Inner", "~Worker", "~Inner" },
-            rows.Where(row => !row.Name.StartsWith("constructor ", StringComparison.Ordinal)).Select(row => row.Name));
-        Assert.Equal(new[] { 1, 2, 6, 5, 6 },
-            rows.Where(row => !row.Name.StartsWith("constructor ", StringComparison.Ordinal)).Select(row => row.LineNumber));
-        Assert.Equal(("constructor Worker/0", "constructor Worker/0", 2), rows[^1]);
+        // Qualified navigation aliases follow the declarations; they are asserted separately.
+        var declared = rows.Where(row => !row.Name.StartsWith("constructor ", StringComparison.Ordinal)
+            && !row.Name.StartsWith("finalizer ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(new[] { "Worker", "Worker", "Inner", "~Worker", "~Inner" }, declared.Select(row => row.Name));
+        Assert.Equal(new[] { 1, 2, 6, 5, 6 }, declared.Select(row => row.LineNumber));
+        Assert.Equal(("constructor Worker/0", "constructor Worker/0", 2),
+            Assert.Single(rows, row => row.Name.StartsWith("constructor ", StringComparison.Ordinal)));
+        Assert.Equal(new[] { ("finalizer Worker", "finalizer Worker", 5), ("finalizer Worker.Inner", "finalizer Worker.Inner", 6) },
+            rows.Where(row => row.Name.StartsWith("finalizer ", StringComparison.Ordinal))
+                .Select(row => (row.Name, row.Signature, row.LineNumber)));
         Assert.All(rows.Where(row => row.Name.StartsWith('~')), row =>
         {
             Assert.DoesNotContain("marker", row.Signature, StringComparison.OrdinalIgnoreCase);
@@ -92,9 +97,12 @@ public sealed class CSharpFinalizerDeclarationTests
             Assert.Equal(existingMethod.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "Read").Id);
             Assert.Contains(graph.GetNeighborhood(user.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
             var search = index.Search(new SemanticIndexSearchRequest { Query = "worker", Aliases = new() { "repo" } });
-            var saved = Assert.Single(search.SymbolLocations, location => location.LineNumber == 3);
-            Assert.Equal(file, saved.RelativePath);
-            Assert.Contains(finalizer, search.RelevantSymbols[saved.Rank]);
+            var declared = search.SymbolLocations.Where(location => location.LineNumber == 3).ToArray();
+            Assert.All(declared, location => Assert.Equal(file, location.RelativePath));
+            // The declaration and its qualified navigation alias, and nothing else.
+            Assert.Equal(2, declared.Length);
+            var saved = Assert.Single(declared, location => search.RelevantSymbols[location.Rank].Contains(finalizer));
+            Assert.Single(declared, location => search.RelevantSymbols[location.Rank].Contains("finalizer Worker"));
             projected.Clear();
             index.Sync(request);
             Assert.Empty(projected);

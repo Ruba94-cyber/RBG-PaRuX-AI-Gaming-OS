@@ -74,7 +74,7 @@ public sealed class SeptemberCloseoutHardeningContractTests
         // Changed or pending files still use fingerprint-bound replacement.
         // Stable files refresh only the required declarations; optional
         // syntax cannot be credited if the corresponding worker is unavailable.
-        Assert.Contains("bool refreshAnyDeclarations = !csharpProjectionCurrent || !javaScriptProjectionCurrent || (mayHaveTypeScript && !typeScriptProjectionCurrent) || (mayHavePython && !pythonProjectionCurrent);",
+        Assert.Contains("bool refreshAnyDeclarations = !csharpProjectionCurrent || !goProjectionCurrent || !javaScriptProjectionCurrent || !rustDeclarationProjectionCurrent || !jvmQualifiedProjectionCurrent || (mayHaveTypeScript && !typeScriptProjectionCurrent) || (mayHavePython && !pythonProjectionCurrent);",
             normalizedSemantic, StringComparison.Ordinal);
         Assert.Contains(".Where(pair => NeedsProjectionRefresh(pair.Key) && !pending.Contains(pair.Key) && !BytesChanged(pair))",
             normalizedSemantic, StringComparison.Ordinal);
