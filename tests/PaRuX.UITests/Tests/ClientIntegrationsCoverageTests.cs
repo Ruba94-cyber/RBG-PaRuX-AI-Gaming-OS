@@ -160,12 +160,12 @@ public sealed class ClientIntegrationsCoverageTests
             var page = new SettingsIntegrationsPage(app.MainWindow);
             page.OpenDesktopIntegrationsCategory();
 
-            FindByName(app, "APPS ON THIS PC", ControlType.Text);
+            FindByName(app, "LOCAL SOURCES ON THIS PC", ControlType.Text);
 
-            var consentText = FindTextContaining(app, "Nothing is connected until you connect it");
+            var consentText = FindTextContaining(app, "Choose a local folder or file for read-only access.");
             string fullConsent = consentText.Name;
-            Assert.Contains("every source is read-only", fullConsent, StringComparison.Ordinal);
-            Assert.Contains("each one is limited to the single folder or file you choose", fullConsent, StringComparison.Ordinal);
+            Assert.Contains("A saved selection does not mean the files are available or have been read.", fullConsent, StringComparison.Ordinal);
+            Assert.Contains("does not link an online account or revoke its permissions", fullConsent, StringComparison.Ordinal);
 
             var scanButton = FindByName(app, "Scan this PC", ControlType.Button);
             UiWait.AssertEnabled(scanButton,

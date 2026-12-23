@@ -223,7 +223,7 @@ public sealed class SettingsCategoriesCoverageTests
 
             // 4. Your PC apps: Use PaRuX's folder button in Documents section
             settings.SelectCategory("Your PC apps");
-            settings.WaitForSectionHeadingVisible("APPS ON THIS PC");
+            settings.WaitForSectionHeadingVisible("LOCAL SOURCES ON THIS PC");
             var appsLast = app.MainWindow.FindFirstDescendant(cf =>
                 cf.ByControlType(ControlType.Button).And(cf.ByName("Use PaRuX's folder")));
             Assert.NotNull(appsLast);
@@ -348,12 +348,12 @@ public sealed class SettingsCategoriesCoverageTests
 
             // Switch to Your PC apps
             settings.SelectCategory("Your PC apps");
-            settings.WaitForSectionHeadingVisible("APPS ON THIS PC");
+            settings.WaitForSectionHeadingVisible("LOCAL SOURCES ON THIS PC");
             settings.WaitForSectionHeadingHidden("GENERAL");
 
             // Switch back to General again
             settings.SelectCategory("General");
             settings.WaitForSectionHeadingVisible("GENERAL");
-            settings.WaitForSectionHeadingHidden("APPS ON THIS PC");
+            settings.WaitForSectionHeadingHidden("LOCAL SOURCES ON THIS PC");
         });
 }
