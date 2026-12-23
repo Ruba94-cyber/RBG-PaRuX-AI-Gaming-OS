@@ -1155,7 +1155,10 @@ public sealed class ApiSecurityTests : IClassFixture<ApiSecurityTests.PaRuXFacto
     [Fact]
     public async Task Speech_transcribe_rejects_a_missing_audio_payload()
     {
-        SpeechService speech = _factory.Services.GetRequiredService<SpeechService>();
+        // The host's service first requires the managed speech engine, which a test machine need not have.
+        // The seam reports it installed; reaching a worker would fail the test.
+        using var speech = new SpeechService(new SpeechProcessAdmission(() => false), () => false,
+            () => CancellationToken.None, _ => throw new InvalidOperationException("No worker may be started."));
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             speech.TranscribeAsync(new TranscribeRequest { AudioBase64 = "" }, CancellationToken.None));
     }

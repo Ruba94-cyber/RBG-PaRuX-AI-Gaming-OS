@@ -123,7 +123,7 @@ public sealed class ModelHubRefreshRequestTests
         int end = view.IndexOf("private void InvalidatePendingRefresh", begin, StringComparison.Ordinal);
         string refresh = view[begin..end];
         Assert.Contains("await using var request = _refreshRequest.Begin()", refresh);
-        Assert.Contains("request.Start(ct => ModelDownloadClient.Current.ListManagedModelsAsync(ct))", refresh);
+        Assert.Contains("request.Start(ct => ModelRoutingClient.Current.ReadManagedInventoryForReviewAsync(ct))", refresh);
         Assert.Contains("await Task.WhenAll", refresh);
         Assert.Contains("if (!request.IsCurrent || generation != _refreshGeneration) return;", refresh);
         Assert.Equal(2, refresh.Split("request.IsCurrent && generation == _refreshGeneration").Length - 1);

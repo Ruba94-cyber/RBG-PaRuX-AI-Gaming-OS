@@ -160,7 +160,8 @@ public sealed class MediaHubSelectionPresenterTests
         Assert.True(hidden >= 0 && hidden < shown && shown < next);
         Assert.Contains("StopEnginePolling();", view[hidden..shown]);
         Assert.Contains("StartEnginePolling();", view[shown..next]);
-        Assert.Contains("_engineRead = null;\n            // Release ownership first", tabs);
+        Assert.Contains("_engineRead = null;\n            _mediaIdleRead = null;\n            // Release ownership first", tabs);
+        Assert.Contains("priorIdle?.Cancel();", tabs);
         Assert.Contains("prior?.Cancel();", tabs);
         Assert.Contains("if (_finished) _source.Dispose();", tabs);
         Assert.Contains("if (!_cancelling) _source.Dispose();", tabs);

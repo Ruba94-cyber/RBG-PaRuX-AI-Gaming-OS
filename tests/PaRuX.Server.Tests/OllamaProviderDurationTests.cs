@@ -132,8 +132,11 @@ public sealed class OllamaProviderDurationTests
             ? (object)new { model = "parux-main", prompt = "First", stream }
             : new { model = "parux-main", messages = new[] { new { role = "user", content = "First" } }, stream });
 
+        var clock = new SteppingClock();
+        var duration = OllamaRequestDuration.Start(clock);
+        clock.Now += 2_500;
         await Assert.IsAssignableFrom<Task>(route.Invoke(null,
-            [request, context.Response, gateway, generate, CancellationToken.None]));
+            [request, context.Response, gateway, generate, CancellationToken.None, duration]));
 
         Assert.Equal(1, transport.Calls);
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
@@ -143,7 +146,17 @@ public sealed class OllamaProviderDurationTests
         using var answer = JsonDocument.Parse(lines[0]);
         Assert.Equal("visible", Content(answer.RootElement, generate));
         using var final = JsonDocument.Parse(lines[^1]);
-        AssertMetrics(final.RootElement, 1_123_456);
+        // The handler's own elapsed time is reported on the confirmed terminal only,
+        // never on an earlier streamed frame and never as a load duration.
+        if (stream) AssertMetrics(answer.RootElement, null);
+        AssertMetrics(final.RootElement, 1_123_456, total: 2_500_000);
+    }
+
+    private sealed class SteppingClock : TimeProvider
+    {
+        internal long Now = 1;
+        public override long TimestampFrequency => 1_000_000;
+        public override long GetTimestamp() => Now;
     }
 
     private sealed class InertCompletion(bool stream) : HttpMessageHandler
@@ -169,9 +182,10 @@ public sealed class OllamaProviderDurationTests
     private static string Add(string json, string fields) => json[..^1] + "," + fields + "}";
     private static string Event(string json) => "data: " + json + "\n\n";
 
-    private static void AssertMetrics(JsonElement frame, long? decode)
+    private static void AssertMetrics(JsonElement frame, long? decode, long? total = null)
     {
-        Assert.False(frame.TryGetProperty("total_duration", out _));
+        if (total is long elapsed) Assert.Equal(elapsed, frame.GetProperty("total_duration").GetInt64());
+        else Assert.False(frame.TryGetProperty("total_duration", out _));
         Assert.False(frame.TryGetProperty("load_duration", out _));
         if (decode is long expected)
         {

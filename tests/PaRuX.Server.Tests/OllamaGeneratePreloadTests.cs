@@ -25,7 +25,8 @@ public sealed class OllamaGeneratePreloadTests
         context.Response.Body = output;
 
         // No gateway was supplied: reaching any dispatch would fail the test.
-        await (Task)handler.Invoke(null, new object?[] { body, context.Response, null, true, CancellationToken.None })!;
+        await (Task)handler.Invoke(null, new object?[] { body, context.Response, null, true, CancellationToken.None,
+            OllamaRequestDuration.Start() })!;
 
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
         Assert.StartsWith("application/json", context.Response.ContentType);

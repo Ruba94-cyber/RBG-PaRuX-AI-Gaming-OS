@@ -33,7 +33,7 @@ public sealed class CodingFindingLiteralFilterTests
         int toggle = view.IndexOf("void ToggleContext()", filter, StringComparison.Ordinal);
         Assert.True(filter >= 0 && toggle > filter);
         string scope = view[filter..toggle];
-        Assert.Contains("if (!isCurrent()) return;", scope);
+        Assert.Contains("if (!isCurrent() || clearingFindingDiffFilters) return;", scope);
         Assert.Contains("composition is null || compositions[i] == composition", scope);
         Assert.Contains("!onlyReportedLines || coversReportedLines", scope);
         Assert.Contains("MatchesLiteralChangedText", scope);

@@ -416,6 +416,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
             string file = NewTrackedFileName();
             byte[] content = new byte[4096];
             var reviewed = CandidateFor(file, observed, content);
+            reviewed.PublicUngatedVerified = true; // The final catalog gate admits only a publicly verified review.
             var store = new ModelDiscoveryCatalogStore(directory.FullName);
             store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = observed, Candidates = [reviewed] });
             int publisherReads = 0, heads = 0, transfers = 0;
@@ -488,6 +489,7 @@ public sealed class ModelDownloadServiceTests : IDisposable
             DateTime observed = DateTime.UtcNow.AddMinutes(-10);
             string file = NewTrackedFileName();
             var reviewed = CandidateFor(file, observed, new byte[4096]);
+            reviewed.PublicUngatedVerified = true; // So that only the retirement can refuse the transfer.
             var store = new ModelDiscoveryCatalogStore(directory.FullName);
             store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = observed, Candidates = [reviewed] });
             int publisherReads = 0, heads = 0, gets = 0;

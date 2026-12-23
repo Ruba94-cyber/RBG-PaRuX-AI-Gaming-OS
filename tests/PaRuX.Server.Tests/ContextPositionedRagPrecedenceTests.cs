@@ -114,7 +114,11 @@ public sealed class ContextPositionedRagPrecedenceTests : IDisposable
         service.Settings.Save(settings);
         KnowledgeContextProvider.Current = service;
 
-        var classic = new RagStore(classicModels, classicModels, Child("classic"));
+        var classic = new RagStore(classicModels, classicModels, Child("classic"))
+        {
+            // A temp folder never carries the private Corporate DACL; admission has its own tests.
+            CorporateStorageAdmissionForTests = _ => { }
+        };
         string classicFolder = Child("classic-docs");
         string file = Path.Combine(classicFolder, "classic.txt");
         await File.WriteAllTextAsync(file, "The red lantern in older material.");

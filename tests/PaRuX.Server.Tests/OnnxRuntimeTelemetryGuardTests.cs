@@ -82,7 +82,9 @@ public sealed class OnnxRuntimeTelemetryGuardTests
         {
             string source = File.ReadAllText(Path.Combine(folder, loader));
             int nativeStart = source.IndexOf("NativeEngine OpenNative(", StringComparison.Ordinal);
-            int coldStart = source.IndexOf("private bool TryEnsureLoaded()", nativeStart, StringComparison.Ordinal);
+            // The cold loader takes an optional request token, so match the name and not one parameter list.
+            int coldStart = source.IndexOf("private bool TryEnsureLoaded(", nativeStart, StringComparison.Ordinal);
+            Assert.True(nativeStart >= 0 && coldStart > nativeStart, loader);
             string native = source[nativeStart..coldStart];
             int privacy = native.IndexOf("OnnxRuntimeTelemetryGuard.Process.EnsureDisabled(cancellationToken);",
                 StringComparison.Ordinal);

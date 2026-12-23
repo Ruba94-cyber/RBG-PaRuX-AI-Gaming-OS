@@ -197,6 +197,9 @@ public sealed class CodingWorkspaceVerificationFingerprintTests : IDisposable
                 workspaceMode = "single-repository", diff, verifiedInlineDiff = new { version = proof.Version, head = proof.Head, diffSha256 = proof.DiffSha256 }
             })
         };
+        // Git writes its objects read-only, which Windows refuses to delete as they are.
+        foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(root, recursive: true);
         Assert.Equal(diff, CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "fixture-task"));
         Assert.Null(CodingTaskApplyAdmissionPolicy.TryGetSavedInlineDiff(task, "other-task"));

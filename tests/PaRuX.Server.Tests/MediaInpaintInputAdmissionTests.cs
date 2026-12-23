@@ -84,8 +84,10 @@ public sealed class MediaInpaintInputAdmissionTests
         Assert.True(decode >= 0 && retained > decode && acquire > retained && runtime > acquire && dispatch > runtime);
         string queue = Read("MediaJobService.cs");
         Assert.Contains("new(MediaInpaintMask.PreparedInput.FromRequest(request.SourceImageBase64, request.MaskImageBase64,", queue);
-        Assert.Contains("RunAsync(entry, request, videoReference, inpaintReference)", queue);
-        Assert.Contains("entry.Cancellation.Token, videoReference, inpaintReference)", queue);
+        Assert.Contains("RunAsync(entry, request, videoReference, inpaintReference, standardDesktopTextVideo)", queue);
+        // The job token stays in force: since e8df7c681 it is linked with the Gaming epoch captured at queue time.
+        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, epoch)", queue);
+        Assert.Contains("runCt, videoReference,\n                    inpaintReference, standardDesktopTextVideo, queuedGamingEpoch: epoch)", queue);
         string runner = Read("ComfyWorkflowRunner.cs");
         int known = runner.IndexOf("byte[] sourceImage, string sourceFileName,\n        string maskBase64", StringComparison.Ordinal);
         int shaped = runner.IndexOf("internal async Task<MediaResult> RunInpaintAsync(", known, StringComparison.Ordinal);

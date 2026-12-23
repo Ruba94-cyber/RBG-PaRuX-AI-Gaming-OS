@@ -18,9 +18,11 @@ public sealed class JavaScriptDestructuredRequireNavigationTests
             "const { open } = require(",
             "  '../items/reader.mjs');"
         ];
-        Assert.Equal(new[] { "./legacy.cjs", "./utility.js", "./codec.cjs", "../items/reader.mjs" },
+        // Plain requires in AST source order, then the destructured ones appended.
+        Assert.Equal(new[] { "./utility.js", "./legacy.cjs", "./codec.cjs", "../items/reader.mjs" },
             RepoIndexService.ExtractImportSpecs("src/main.cjs", lines));
-        Assert.Equal(new[] { "./legacy.cjs" }, RepoIndexService.ExtractImportSpecs("src/main.mjs", lines));
+        // require() is not module syntax in an .mjs file.
+        Assert.Empty(RepoIndexService.ExtractImportSpecs("src/main.mjs", lines));
     }
 
     [Theory]

@@ -140,6 +140,9 @@ public sealed class ManualGameHdrPreferenceTests : IDisposable
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(library);
         builder.Services.AddSingleton(store);
+        // The same map also registers the per-game controller response routes.
+        builder.Services.AddSingleton(new GameControllerProfileStore(
+            Path.Combine(Path.GetTempPath(), "parux-hdr-unused-" + Guid.NewGuid().ToString("N") + ".json")));
         var app = builder.Build();
         app.Use(async (context, next) =>
         {

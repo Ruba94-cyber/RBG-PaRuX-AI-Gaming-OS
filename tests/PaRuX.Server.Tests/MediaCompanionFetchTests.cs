@@ -175,7 +175,7 @@ public sealed class MediaCompanionFetchTests : IDisposable
         Assert.Contains("different size", result.Message);
         Assert.Equal(999, new FileInfo(Path.Combine(models, "text_encoders", "te.safetensors")).Length);
         Assert.False(plan.Installable);
-        Assert.Contains("another size", plan.Reason);
+        Assert.Contains("empty or differs from the pinned size", plan.Reason);
         Assert.Contains("text_encoders/te.safetensors", plan.Reason);
     }
 

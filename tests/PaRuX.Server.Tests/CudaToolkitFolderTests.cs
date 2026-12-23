@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -148,12 +149,19 @@ public sealed class CudaToolkitFolderTests
         string views = Path.Combine(root.FullName, "src", "PaRuX.App", "Views");
         string runtime = File.ReadAllText(Path.Combine(views, "RuntimeManagerView.cs"));
         string update = File.ReadAllText(Path.Combine(views, "UpdateManagerView.cs"));
-        foreach (string view in new[] { runtime, update })
-            Assert.Contains("!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit)", view, StringComparison.Ordinal);
+        Assert.Contains("!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit)", runtime, StringComparison.Ordinal);
+        // Update Manager delegates both the exclusion and the label to the reviewed rollback row.
+        var unidentified = new RuntimeBuildOption { Backend = "text-cuda", Tag = "b50001", InstalledLocally = true };
+        Assert.Empty(PaRuX.Services.ReviewedRuntimeRollback.Targets("text-cuda", [unidentified]));
+        unidentified.CudaToolkit = "13.1";
+        Assert.EndsWith(" / CUDA 13.1", Assert.Single(PaRuX.Services.ReviewedRuntimeRollback.Targets("text-cuda", [unidentified])).Label);
+        Assert.Contains("ReviewedRuntimeRollback.Targets(backend, installed)", update, StringComparison.Ordinal);
+        Assert.Contains("new ComboBoxItem { Content = target.Label, Tag = target }", update, StringComparison.Ordinal);
+        Assert.Contains("ApplyReviewedRollbackAsync(core, selected,", update, StringComparison.Ordinal);
+        string client = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "RuntimeManagerClient.cs"));
+        Assert.Contains("CudaToolkit = selected.CudaToolkit", client, StringComparison.Ordinal);
         Assert.Contains("""showCudaToolkit ? " / CUDA " + option.CudaToolkit""", runtime, StringComparison.Ordinal);
         Assert.Contains("cudaToolkit: cuda ? target.CudaToolkit : null", runtime, StringComparison.Ordinal);
-        Assert.Contains("""cuda ? " / CUDA " + target.CudaToolkit""", update, StringComparison.Ordinal);
-        Assert.Contains("cudaToolkit: cuda ? selected.CudaToolkit : null", update, StringComparison.Ordinal);
     }
 
     [Fact]

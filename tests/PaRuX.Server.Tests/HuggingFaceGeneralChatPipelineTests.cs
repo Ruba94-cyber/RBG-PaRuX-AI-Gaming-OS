@@ -81,7 +81,7 @@ public sealed class HuggingFaceGeneralChatPipelineTests
         string client = Read("PaRuX.App", "Services", "ModelDownloadClient.cs");
         Assert.Contains("or GeneralChatPublisherPipeline.EvaluationRefusal", client);
         string simple = Read("PaRuX.App", "Services", "SimpleCandidateEvaluation.cs");
-        Assert.Contains("or GeneralChatPublisherPipeline.EvaluationRefusal)\n            return new(null, reply.Error);",
+        Assert.Contains("or GeneralChatPublisherPipeline.EvaluationRefusal))\n            return new(null, reply.Error);",
             simple.Replace("\r\n", "\n", StringComparison.Ordinal));
         string cold = Read("PaRuX.App", "Services", "ColdCandidateDiagnostic.cs");
         Assert.Contains("or GeneralChatPublisherPipeline.EvaluationRefusal", cold);

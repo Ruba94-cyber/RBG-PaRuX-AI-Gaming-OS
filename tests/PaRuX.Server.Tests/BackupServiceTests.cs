@@ -947,7 +947,7 @@ public sealed class BackupServiceTests : IDisposable
     /// (which is a PaRuX.App type this test project doesn't reference).</summary>
     private static void CreateMinimalConversationsDb(string path, string id, string title)
     {
-        using var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadWriteCreate");
+        using var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadWriteCreate;Pooling=False");
         connection.Open();
         using (SqliteCommand create = connection.CreateCommand())
         {

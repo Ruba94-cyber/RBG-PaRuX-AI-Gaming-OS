@@ -2338,7 +2338,8 @@ public sealed class ModelDiscoverPolicyTests
         int end = view.IndexOf("return entries;", begin, StringComparison.Ordinal);
         Assert.True(begin >= 0 && end > begin);
         string search = view[begin..end];
-        Assert.Contains("ModelDiscoverPolicy.ChooseSearchFootprint(\n                    result.QuantChoices, DiscoverFitFor)", search);
+        // A disputed selected-Vulkan capacity withholds the fit; otherwise the shared estimator decides.
+        Assert.Contains("ModelDiscoverPolicy.ChooseSearchFootprint(\n                    result.QuantChoices, size => capacityUnconfirmed ? DiscoverFit.Unknown : DiscoverFitFor(size))", search);
         Assert.Contains("long size = choice?.SizeBytes ?? 0;", search);
         Assert.Contains("QuantHint = choice?.Quantization", search);
         Assert.Contains("0, fit, null, false, false, true,", search);
