@@ -336,6 +336,16 @@ namespace PaRuX.Views
             return null;
         }
 
+        private void PaintRating(Button button, bool rated)
+        {
+            if (rated) ThemeUi.Paint(button, Control.ForegroundProperty, "PaRuXBrandTextBrush");
+            else
+            {
+                ThemeUi.Unpaint(button, Control.ForegroundProperty);
+                if (LocalBrush("PaRuXDotOffBrush") is { } quiet) button.Foreground = quiet;
+            }
+        }
+
         private Brush? LocalBrush(string key)
         {
             try
@@ -1771,16 +1781,13 @@ namespace PaRuX.Views
                 visuals.EditButton = edit;
             }
 
-            Brush? ratingActiveBrush = LocalBrush("PaRuXBrandTextBrush");
-            Brush? ratingQuietBrush = LocalBrush("PaRuXDotOffBrush");
-
             // E8E1 is "Like" and E8E0 is "Dislike" in Segoe Fluent Icons; E8E2 (used before) is "Align right".
             Button thumbsUp = BuildActionButton("\uE8E1", T("Good reply", "Risposta utile"));
             Button thumbsDown = BuildActionButton("\uE8E0", T("Not useful", "Non utile"));
             void SyncRatingButtons()
             {
-                thumbsUp.Foreground = message.FeedbackRating == "up" ? ratingActiveBrush : ratingQuietBrush;
-                thumbsDown.Foreground = message.FeedbackRating == "down" ? ratingActiveBrush : ratingQuietBrush;
+                PaintRating(thumbsUp, message.FeedbackRating == "up");
+                PaintRating(thumbsDown, message.FeedbackRating == "down");
             }
             thumbsUp.Click += (s, e) =>
             {
@@ -1801,11 +1808,11 @@ namespace PaRuX.Views
             Button trainingCandidate = BuildActionButton("\uE734", message.TrainingCandidate
                 ? T("Marked as a training candidate", "Contrassegnato come candidato al training")
                 : T("Save as a training candidate", "Salva come candidato al training"));
-            trainingCandidate.Foreground = message.TrainingCandidate ? ratingActiveBrush : ratingQuietBrush;
+            PaintRating(trainingCandidate, message.TrainingCandidate);
             trainingCandidate.Click += (s, e) =>
             {
                 message.TrainingCandidate = !message.TrainingCandidate;
-                trainingCandidate.Foreground = message.TrainingCandidate ? ratingActiveBrush : ratingQuietBrush;
+                PaintRating(trainingCandidate, message.TrainingCandidate);
                 ToolTipService.SetToolTip(trainingCandidate, message.TrainingCandidate ? T("Marked as a training candidate", "Contrassegnato come candidato al training") : T("Save as a training candidate", "Salva come candidato al training"));
                 ChatSession.Current.Persist();
                 ShowTransientStatus(message.TrainingCandidate ? T("Saved as a training candidate.", "Salvato come candidato al training.") : T("Removed from training candidates.", "Rimosso dai candidati al training."));
@@ -3506,9 +3513,7 @@ namespace PaRuX.Views
             VoiceIndicator.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
             if (recording) VoiceIndicator.Text = "● " + VoiceRecordingSession.FormatElapsed(TimeSpan.Zero);
             MicIcon.Glyph = recording ? "" : "";
-            MicButton.Foreground = recording
-                ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
-                : LocalBrush("PaRuXTextTertiaryBrush");
+            ThemeUi.Paint(MicButton, Control.ForegroundProperty, recording ? "SystemFillColorCriticalBrush" : "PaRuXTextTertiaryBrush");
             ToolTipService.SetToolTip(MicButton, recording
                 ? T("Stop recording and transcribe (Esc cancels)", "Ferma la registrazione e trascrivi (Esc annulla)")
                 : T("Dictate: hold to talk and release to transcribe (or Ctrl+Space), or click to start and click again to stop (Esc cancels, 2 min max)", "Dettatura: tieni premuto per parlare e rilascia per trascrivere (o Ctrl+Spazio), oppure clicca per iniziare e clicca di nuovo per fermare (Esc annulla, massimo 2 min)"));
@@ -3813,9 +3818,7 @@ namespace PaRuX.Views
             VoiceModeStatus.Text = on ? label + (text.StartsWith(label, StringComparison.OrdinalIgnoreCase) ? text.Substring(label.Length) : " — " + text) : string.Empty;
             ToolTipService.SetToolTip(VoiceModeStatus, on ? text : null);
             VoiceModeIcon.Glyph = on ? "" : "";
-            VoiceModeButton.Foreground = on
-                ? (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"]
-                : LocalBrush("PaRuXTextTertiaryBrush");
+            ThemeUi.Paint(VoiceModeButton, Control.ForegroundProperty, on ? "SystemFillColorCriticalBrush" : "PaRuXTextTertiaryBrush");
             string tip = !on ? "Voice mode: hands-free conversation. PaRuX listens, answers aloud, then listens again (Esc leaves)"
                 : state == VoiceConversationState.Speaking ? "Interrupt the reply and speak (Esc leaves Voice mode)"
                 : state == VoiceConversationState.Paused ? "Resume listening (Esc leaves Voice mode)"
@@ -4161,10 +4164,7 @@ namespace PaRuX.Views
         {
             try
             {
-                Brush? focus = null;
-                object value;
-                if (Application.Current.Resources.TryGetValue("PaRuXFocusBrush", out value)) focus = value as Brush;
-                if (focus != null) ComposerBorder.BorderBrush = focus;
+                ThemeUi.Paint(ComposerBorder, Border.BorderBrushProperty, "PaRuXFocusBrush");
                 ComposerBorder.BorderThickness = new Thickness(2);
                 ComposerBorder.Padding = new Thickness(7);
             }
@@ -4178,10 +4178,7 @@ namespace PaRuX.Views
         {
             try
             {
-                Brush? stroke = null;
-                object value;
-                if (Application.Current.Resources.TryGetValue("PaRuXStrokeStrongBrush", out value)) stroke = value as Brush;
-                if (stroke != null) ComposerBorder.BorderBrush = stroke;
+                ThemeUi.Paint(ComposerBorder, Border.BorderBrushProperty, "PaRuXStrokeStrongBrush");
                 ComposerBorder.BorderThickness = new Thickness(1);
                 ComposerBorder.Padding = new Thickness(8);
             }

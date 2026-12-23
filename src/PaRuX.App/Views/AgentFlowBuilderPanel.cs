@@ -260,7 +260,7 @@ namespace PaRuX.Views
             JsonElement a = flow.GetProperty("automation");
             string id = CoreJson.Str(a, "id");
             var box = new StackPanel { Spacing = 6, Padding = new Thickness(10), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6) };
-            box.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            ThemeUi.Paint(box, StackPanel.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             box.Children.Add(new TextBlock { Text = CoreJson.Str(a, "name"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             box.Children.Add(new TextBlock
             {

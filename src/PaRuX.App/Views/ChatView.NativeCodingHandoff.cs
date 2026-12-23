@@ -246,10 +246,8 @@ namespace PaRuX.Views
                 MaxWidth = 720
             };
 
-            if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorDefaultBrush", out object? bgBrush) && bgBrush is Brush bg)
-                card.Background = bg;
-            if (Application.Current.Resources.TryGetValue("CardStrokeColorDefaultBrush", out object? strokeBrush) && strokeBrush is Brush stroke)
-                card.BorderBrush = stroke;
+            ThemeUi.Paint(card, Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
 
             var panel = new StackPanel { Spacing = 10 };
             card.Child = panel;
@@ -332,8 +330,7 @@ namespace PaRuX.Views
             if (!hasTask)
             {
                 badgeText.Text = string.IsNullOrWhiteSpace(currentRoot) ? T("Waiting for folder", "In attesa della cartella") : T("Starting...", "Avvio in corso...");
-                if (Application.Current.Resources.TryGetValue("SubtleFillColorSecondaryBrush", out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
             }
             else if (string.Equals(statusStr, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase))
             {
@@ -346,33 +343,28 @@ namespace PaRuX.Views
                     ? T("Completed · evidence not approved", "Completato · prove non approvate")
                     : LocalizeCodingVerificationBadge(verification);
                 string brush = isAccepted ? "SystemFillColorSuccessBackgroundBrush" : "SystemFillColorCautionBackgroundBrush";
-                if (Application.Current.Resources.TryGetValue(brush, out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, brush);
             }
             else if (AgentRunWaitPolicy.IsPausedForUserAnswer(statusStr, task?.Stage))
             {
                 badgeText.Text = T("Waiting for answer", "In attesa di risposta");
-                if (Application.Current.Resources.TryGetValue("SystemFillColorCautionBackgroundBrush", out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, "SystemFillColorCautionBackgroundBrush");
             }
             else if (string.Equals(statusStr, AgentTaskStatus.Failed, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(statusStr, AgentTaskStatus.Blocked, StringComparison.OrdinalIgnoreCase))
             {
                 badgeText.Text = T("Failed", "Non riuscito");
-                if (Application.Current.Resources.TryGetValue("SystemFillColorCriticalBackgroundBrush", out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, "SystemFillColorCriticalBackgroundBrush");
             }
             else if (string.Equals(statusStr, AgentTaskStatus.Cancelled, StringComparison.OrdinalIgnoreCase))
             {
                 badgeText.Text = T("Cancelled", "Annullato");
-                if (Application.Current.Resources.TryGetValue("SubtleFillColorSecondaryBrush", out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
             }
             else
             {
                 badgeText.Text = T("Running", "In esecuzione");
-                if (Application.Current.Resources.TryGetValue("SystemFillColorAttentionBackgroundBrush", out object? b) && b is Brush bb)
-                    badge.Background = bb;
+                ThemeUi.Paint(badge, Border.BackgroundProperty, "SystemFillColorAttentionBackgroundBrush");
             }
 
             Grid.SetColumn(badge, 1);
@@ -458,8 +450,7 @@ namespace PaRuX.Views
                     CornerRadius = new CornerRadius(6),
                     Margin = new Thickness(0, 4, 0, 4)
                 };
-                if (Application.Current.Resources.TryGetValue("LayerFillColorAltBrush", out object? logBg) && logBg is Brush lbg)
-                    logBox.Background = lbg;
+                ThemeUi.Paint(logBox, Border.BackgroundProperty, "LayerFillColorAltBrush");
 
                 var logStack = new StackPanel { Spacing = 4 };
                 foreach (AgentTaskLogEntryDto entry in logs.Logs.TakeLast(16))
@@ -508,8 +499,7 @@ namespace PaRuX.Views
                     BorderThickness = new Thickness(1),
                     Margin = new Thickness(0, 4, 0, 4)
                 };
-                if (Application.Current.Resources.TryGetValue("SystemFillColorCautionBackgroundBrush", out object? qb) && qb is Brush qbg)
-                    questionCard.Background = qbg;
+                ThemeUi.Paint(questionCard, Border.BackgroundProperty, "SystemFillColorCautionBackgroundBrush");
 
                 var qStack = new StackPanel { Spacing = 8 };
                 qStack.Children.Add(new TextBlock
@@ -727,8 +717,7 @@ namespace PaRuX.Views
                         Padding = new Thickness(10),
                         CornerRadius = new CornerRadius(6)
                     };
-                    if (Application.Current.Resources.TryGetValue("LayerFillColorAltBrush", out object? dbg) && dbg is Brush dbgBrush)
-                        diffBox.Background = dbgBrush;
+                    ThemeUi.Paint(diffBox, Border.BackgroundProperty, "LayerFillColorAltBrush");
 
                     diffBox.Child = AutoId(new TextBlock
                     {

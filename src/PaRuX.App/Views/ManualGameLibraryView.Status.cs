@@ -38,8 +38,7 @@ public sealed partial class ManualGameLibraryView
         layout.Children.Add(_gamingStripText);
         layout.Children.Add(_gamingStripReturn);
         _gamingStrip.Child = layout;
-        if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorSecondaryBrush", out object? brush) && brush is Microsoft.UI.Xaml.Media.Brush fill)
-            _gamingStrip.Background = fill;
+        ThemeUi.Paint(_gamingStrip, Border.BackgroundProperty, "CardBackgroundFillColorSecondaryBrush");
         AutomationProperties.SetAutomationId(_gamingStrip, "GameLibrary_Strip");
         AutomationProperties.SetName(_gamingStrip, T("Gaming session", "Sessione Gaming"));
     }

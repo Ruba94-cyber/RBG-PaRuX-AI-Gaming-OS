@@ -610,8 +610,7 @@ namespace PaRuX.Views
                 {
                     var badge = new TextBlock { Text = T("Active", "Attivo"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
                     ApplyCaptionStyle(badge);
-                    if (Application.Current.Resources.TryGetValue("PaRuXSuccessColor", out object okColor) && okColor is Windows.UI.Color okC)
-                        badge.Foreground = new SolidColorBrush(okC);
+                    ThemeUi.Paint(badge, TextBlock.ForegroundProperty, "PaRuXSuccessColor");
                     Grid.SetColumn(badge, 1);
                     row.Children.Add(badge);
                 }
@@ -749,9 +748,8 @@ namespace PaRuX.Views
                 else state = "Not reachable" + (string.IsNullOrEmpty(status.LastError) ? string.Empty : ": " + status.LastError);
                 var stateText = new TextBlock { Text = state, TextWrapping = TextWrapping.Wrap };
                 ApplyCaptionStyle(stateText);
-                if (status.Enabled && status.Connected
-                    && Application.Current.Resources.TryGetValue("PaRuXSuccessColor", out object okColor) && okColor is Windows.UI.Color okC)
-                    stateText.Foreground = new SolidColorBrush(okC);
+                if (status.Enabled && status.Connected)
+                    ThemeUi.Paint(stateText, TextBlock.ForegroundProperty, "PaRuXSuccessColor");
                 text.Children.Add(stateText);
 
                 Grid.SetColumn(text, 0);
@@ -2102,11 +2100,7 @@ namespace PaRuX.Views
                     ModelFit.NotRecommended => "PaRuXDangerTextBrush",
                     _ => null
                 };
-                if (fitBrushKey != null && Application.Current.Resources.TryGetValue(fitBrushKey, out object fitResource))
-                {
-                    if (fitResource is Brush fitBrush) fitText.Foreground = fitBrush;
-                    else if (fitResource is Windows.UI.Color fitColor) fitText.Foreground = new SolidColorBrush(fitColor);
-                }
+                if (fitBrushKey != null) ThemeUi.Paint(fitText, TextBlock.ForegroundProperty, fitBrushKey);
                 card.Children.Add(fitText);
 
                 string tradeoff = DescribeModelTradeoff(model);
@@ -2137,8 +2131,7 @@ namespace PaRuX.Views
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(badge,
                         "Settings_ModelRole_CurrentStandard_" + modelAutomationKey + "_Text");
                     ApplyCaptionStyle(badge);
-                    if (Application.Current.Resources.TryGetValue("PaRuXSuccessColor", out object okColor) && okColor is Windows.UI.Color okC)
-                        badge.Foreground = new SolidColorBrush(okC);
+                    ThemeUi.Paint(badge, TextBlock.ForegroundProperty, "PaRuXSuccessColor");
                     roleRow.Children.Add(badge);
                 }
                 if (isUncensored)
@@ -2221,8 +2214,7 @@ namespace PaRuX.Views
                 {
                     var badge = new TextBlock { Text = MediaSelectionPresenter.SettingsBadge(status, PaRuX.Services.UiText.IsItalian) };
                     ApplyCaptionStyle(badge);
-                    if (Application.Current.Resources.TryGetValue("PaRuXSuccessColor", out object okColor) && okColor is Windows.UI.Color okC)
-                        badge.Foreground = new SolidColorBrush(okC);
+                    ThemeUi.Paint(badge, TextBlock.ForegroundProperty, "PaRuXSuccessColor");
                     Grid.SetColumn(badge, 1);
                     titleRow.Children.Add(badge);
                 }
@@ -2577,10 +2569,8 @@ namespace PaRuX.Views
             if (ModelRoleStatusText == null) return;
             ModelRoleStatusText.Text = message;
             ModelRoleStatusText.Visibility = Visibility.Visible;
-            if (isError && Application.Current.Resources.TryGetValue("PaRuXDangerTextBrush", out object brush) && brush is Brush dangerBrush)
-                ModelRoleStatusText.Foreground = dangerBrush;
-            else
-                ModelRoleStatusText.ClearValue(TextBlock.ForegroundProperty);
+            if (isError) ThemeUi.Paint(ModelRoleStatusText, TextBlock.ForegroundProperty, "PaRuXDangerTextBrush");
+            else ThemeUi.Unpaint(ModelRoleStatusText, TextBlock.ForegroundProperty);
         }
 
         private static string FormatParams(long count)
@@ -4197,8 +4187,8 @@ namespace PaRuX.Views
                 string? brushKey = totalGb >= s.AiStorageWarningGigabytes ? "PaRuXDangerTextBrush"
                     : totalGb >= s.AiStorageBudgetGigabytes ? "PaRuXCautionTextBrush"
                     : null;
-                if (brushKey != null && Application.Current.Resources.TryGetValue(brushKey, out object brushResource) && brushResource is Brush brush)
-                    AiStorageBudgetText.Foreground = brush;
+                if (brushKey != null) ThemeUi.Paint(AiStorageBudgetText, TextBlock.ForegroundProperty, brushKey);
+                else ThemeUi.Unpaint(AiStorageBudgetText, TextBlock.ForegroundProperty);
             }
         }
 
@@ -4352,9 +4342,9 @@ namespace PaRuX.Views
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                Padding = new Thickness(12)
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
             var stack = new StackPanel { Spacing = 6 };
 
             bool deletable = skill.Source == "user" || skill.Source == "imported";
@@ -6844,9 +6834,9 @@ namespace PaRuX.Views
                 {
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(12),
-                    BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                    Padding = new Thickness(12)
                 };
+                ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
                 var stack = new StackPanel { Spacing = 4 };
                 var nameBlock = new TextBlock { Text = project.Name, TextWrapping = TextWrapping.Wrap };
                 ApplyBodyStrongStyle(nameBlock);
@@ -6935,9 +6925,9 @@ namespace PaRuX.Views
                 {
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(12),
-                    BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                    Padding = new Thickness(12)
                 };
+                ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
                 var stack = new StackPanel { Spacing = 6 };
                 var goal = new TextBlock { Text = run.Goal, TextWrapping = TextWrapping.Wrap };
                 ApplyBodyStrongStyle(goal);
@@ -7143,9 +7133,9 @@ namespace PaRuX.Views
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                Padding = new Thickness(12)
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
             var stack = new StackPanel { Spacing = 4 };
 
             var header = new Grid { ColumnSpacing = 8 };
@@ -7356,9 +7346,9 @@ namespace PaRuX.Views
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                Padding = new Thickness(12)
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
             var stack = new StackPanel { Spacing = 4 };
 
             var title = new TextBlock { Text = entry.Title, TextWrapping = TextWrapping.Wrap };
@@ -7442,9 +7432,9 @@ namespace PaRuX.Views
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                Padding = new Thickness(12)
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
             var header = new Grid { ColumnSpacing = 8 };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -7542,20 +7532,14 @@ namespace PaRuX.Views
             }
         }
 
-        private static Brush? AgentStatusBrush(string status)
+        private static string? AgentStatusBrushKey(string status) => status switch
         {
-            string? key = status switch
-            {
-                "completed" => "PaRuXSuccessColor",
-                "failed" => "PaRuXWarnColor",
-                "cancelled" => "PaRuXWarnColor",
-                "blocked" => "PaRuXWarnColor",
-                _ => null
-            };
-            if (key != null && Application.Current.Resources.TryGetValue(key, out object? color) && color is Windows.UI.Color c)
-                return new SolidColorBrush(c);
-            return null;
-        }
+            "completed" => "PaRuXSuccessColor",
+            "failed" => "PaRuXWarnColor",
+            "cancelled" => "PaRuXWarnColor",
+            "blocked" => "PaRuXWarnColor",
+            _ => null
+        };
 
         private FrameworkElement BuildAgentTaskCard(AgentTaskDto task)
         {
@@ -7563,9 +7547,9 @@ namespace PaRuX.Views
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                BorderBrush = (Brush)Application.Current.Resources["PaRuXStrokeBrush"]
+                Padding = new Thickness(12)
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "PaRuXStrokeBrush");
             var stack = new StackPanel { Spacing = 6 };
 
             bool terminal = task.Status is "completed" or "failed" or "cancelled";
@@ -7594,8 +7578,7 @@ namespace PaRuX.Views
                 VerticalAlignment = VerticalAlignment.Center
             };
             ApplyCaptionStyle(statusBlock);
-            Brush? statusBrush = AgentStatusBrush(task.Status);
-            if (statusBrush != null) statusBlock.Foreground = statusBrush;
+            if (AgentStatusBrushKey(task.Status) is { } statusKey) ThemeUi.Paint(statusBlock, TextBlock.ForegroundProperty, statusKey);
             Grid.SetColumn(statusBlock, 1);
             header.Children.Add(statusBlock);
 
@@ -7731,8 +7714,7 @@ namespace PaRuX.Views
             {
                 var errorBlock = new TextBlock { Text = task.Error, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
                 ApplyCaptionStyle(errorBlock);
-                if (Application.Current.Resources.TryGetValue("PaRuXWarnColor", out object warnColor) && warnColor is Windows.UI.Color wc)
-                    errorBlock.Foreground = new SolidColorBrush(wc);
+                ThemeUi.Paint(errorBlock, TextBlock.ForegroundProperty, "PaRuXWarnColor");
                 stack.Children.Add(errorBlock);
             }
 

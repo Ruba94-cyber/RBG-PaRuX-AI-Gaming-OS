@@ -378,9 +378,9 @@ namespace PaRuX.Views
                 Padding = new Thickness(12, 8, 12, 8),
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
                 Child = null
             };
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             AutomationProperties.SetAutomationId(card, row.AutomationPrefix + "_Row");
             AutomationProperties.SetName(card, row.Title + ": " + row.RecommendedText + ". " + row.StateText);
 

@@ -176,14 +176,15 @@ namespace PaRuX.Views
             panel.Children.Add(buttons);
             panel.Children.Add(progress);
 
-            return new Border
+            var frame = new Border
             {
                 Child = panel,
                 Padding = new Thickness(12),
                 CornerRadius = (CornerRadius)Application.Current.Resources["PaRuXRadiusMedium"],
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["PaRuXStrokeBrush"],
                 BorderThickness = new Thickness(1)
             };
+            ThemeUi.Paint(frame, Border.BorderBrushProperty, "PaRuXStrokeBrush");
+            return frame;
         }
 
         private Button ActionButton(string text, string automationId, bool enabled, Func<Task> action)

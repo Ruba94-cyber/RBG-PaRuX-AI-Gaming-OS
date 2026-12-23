@@ -558,13 +558,6 @@ namespace PaRuX.Views
             foreach (StartCard card in cards) _startCards.Children.Add(BuildStartCard(card));
         }
 
-        private static Brush StartBrush(string key, Color fallback)
-        {
-            try { if (Application.Current.Resources[key] is Brush brush) return brush; }
-            catch (Exception) { /* theme resource not present: fall back */ }
-            return new SolidColorBrush(fallback);
-        }
-
         private UIElement BuildStartCard(StartCard card)
         {
             var root = new Border
@@ -573,9 +566,9 @@ namespace PaRuX.Views
                 Padding = new Thickness(16),
                 CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(1),
-                BorderBrush = StartBrush("CardStrokeColorDefaultBrush", Color.FromArgb(40, 255, 255, 255)),
-                Background = StartBrush("CardBackgroundFillColorDefaultBrush", Color.FromArgb(12, 255, 255, 255))
             };
+            ThemeUi.Paint(root, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+            ThemeUi.Paint(root, Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
             AutomationProperties.SetAutomationId(root, card.AutomationId);
             AutomationProperties.SetName(root, card.Title + ": " + card.StatusText);
 
@@ -588,10 +581,10 @@ namespace PaRuX.Views
             var iconBox = new Border
             {
                 Width = 42, Height = 42, CornerRadius = new CornerRadius(10),
-                Background = StartBrush("SubtleFillColorSecondaryBrush", Color.FromArgb(24, 255, 255, 255)),
                 VerticalAlignment = VerticalAlignment.Top,
                 Child = new FontIcon { Glyph = card.Glyph, FontSize = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
+            ThemeUi.Paint(iconBox, Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
             Grid.SetColumn(iconBox, 0);
             head.Children.Add(iconBox);
 
@@ -608,15 +601,15 @@ namespace PaRuX.Views
                 Padding = new Thickness(10, 3, 10, 3),
                 CornerRadius = new CornerRadius(12),
                 VerticalAlignment = VerticalAlignment.Top,
-                Background = card.Readiness switch
-                {
-                    StartReadiness.Ready => StartBrush("SystemFillColorSuccessBackgroundBrush", Color.FromArgb(60, 0, 160, 80)),
-                    StartReadiness.NeedsSetup => StartBrush("SystemFillColorCautionBackgroundBrush", Color.FromArgb(60, 230, 160, 0)),
-                    StartReadiness.Problem => StartBrush("SystemFillColorCriticalBackgroundBrush", Color.FromArgb(60, 220, 50, 50)),
-                    _ => StartBrush("SystemFillColorNeutralBackgroundBrush", Color.FromArgb(30, 255, 255, 255))
-                },
                 Child = new TextBlock { Text = card.StatusText, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap }
             };
+            ThemeUi.Paint(pill, Border.BackgroundProperty, card.Readiness switch
+            {
+                StartReadiness.Ready => "SystemFillColorSuccessBackgroundBrush",
+                StartReadiness.NeedsSetup => "SystemFillColorCautionBackgroundBrush",
+                StartReadiness.Problem => "SystemFillColorCriticalBackgroundBrush",
+                _ => "SystemFillColorNeutralBackgroundBrush"
+            });
             AutomationProperties.SetAutomationId(pill, card.AutomationId + "_Status");
             Grid.SetColumn(pill, 2);
             head.Children.Add(pill);
@@ -627,16 +620,16 @@ namespace PaRuX.Views
                 var row = new Grid { ColumnSpacing = 10 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                Brush stepBrush = step.State switch
+                string stepBrush = step.State switch
                 {
-                    StartStepState.Done => StartBrush("SystemFillColorSuccessBrush", Color.FromArgb(255, 80, 200, 120)),
-                    StartStepState.Failed or StartStepState.Blocked => StartBrush("SystemFillColorCriticalBrush", Color.FromArgb(255, 240, 90, 90)),
-                    StartStepState.Running or StartStepState.Queued or StartStepState.Starting => StartBrush("AccentFillColorDefaultBrush", Color.FromArgb(255, 255, 120, 80)),
-                    _ => StartBrush("TextFillColorSecondaryBrush", Color.FromArgb(200, 255, 255, 255))
+                    StartStepState.Done => "SystemFillColorSuccessBrush",
+                    StartStepState.Failed or StartStepState.Blocked => "SystemFillColorCriticalBrush",
+                    StartStepState.Running or StartStepState.Queued or StartStepState.Starting => "AccentFillColorDefaultBrush",
+                    _ => "TextFillColorSecondaryBrush"
                 };
                 FrameworkElement glyph = step.State == StartStepState.Todo
                     // A hollow circle for "still to do": the icon font's ring glyph renders filled, which reads as "selected".
-                    ? new TextBlock { Text = "○", FontSize = 15, Foreground = stepBrush, VerticalAlignment = VerticalAlignment.Top }
+                    ? new TextBlock { Text = "○", FontSize = 15, VerticalAlignment = VerticalAlignment.Top }
                     : new FontIcon
                     {
                         Glyph = step.State switch
@@ -650,9 +643,9 @@ namespace PaRuX.Views
                         },
                         FontSize = 14,
                         VerticalAlignment = VerticalAlignment.Top,
-                        Margin = new Thickness(0, 2, 0, 0),
-                        Foreground = stepBrush
+                        Margin = new Thickness(0, 2, 0, 0)
                     };
+                ThemeUi.Paint(glyph, glyph is TextBlock ? TextBlock.ForegroundProperty : IconElement.ForegroundProperty, stepBrush);
                 Grid.SetColumn(glyph, 0);
                 row.Children.Add(glyph);
                 var text = new StackPanel { Spacing = 0 };

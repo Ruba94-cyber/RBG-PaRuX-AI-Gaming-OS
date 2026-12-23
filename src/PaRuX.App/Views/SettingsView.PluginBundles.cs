@@ -49,8 +49,7 @@ namespace PaRuX.Views
             {
                 Padding = new Thickness(16), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1)
             };
-            if (Application.Current.Resources.TryGetValue("CardStrokeColorDefaultBrush", out object? stroke) && stroke is Brush brush)
-                card.BorderBrush = brush;
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             var content = new StackPanel { Spacing = 9 };
             content.Children.Add(new TextBlock
             {

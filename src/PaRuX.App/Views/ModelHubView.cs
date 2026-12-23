@@ -336,10 +336,8 @@ namespace PaRuX.Views
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            if (Application.Current.Resources.TryGetValue("PaRuXSurfaceSubtleBrush", out object? bg) && bg is Microsoft.UI.Xaml.Media.Brush bgBrush)
-                _activityBar.Background = bgBrush;
-            if (Application.Current.Resources.TryGetValue("PaRuXStrokeBrush", out object? border) && border is Microsoft.UI.Xaml.Media.Brush borderBrush)
-                _activityBar.BorderBrush = borderBrush;
+            ThemeUi.Paint(_activityBar, Border.BackgroundProperty, "PaRuXSurfaceSubtleBrush");
+            ThemeUi.Paint(_activityBar, Border.BorderBrushProperty, "PaRuXStrokeBrush");
 
             _status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => UpdateActivityBarVisibility());
             _status.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateActivityBarVisibility());
@@ -367,7 +365,7 @@ namespace PaRuX.Views
                 Spacing = 18,
                 Margin = new Thickness(24),
                 MaxWidth = 1180,
-                HorizontalAlignment = HorizontalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
             var body = new StackPanel { Spacing = 18 };
             scroll.Content = outer;

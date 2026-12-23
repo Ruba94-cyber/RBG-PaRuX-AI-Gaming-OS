@@ -69,7 +69,7 @@ namespace PaRuX.Views
             Visibility = Visibility.Collapsed;
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(8);
-            BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            ThemeUi.Paint(this, BorderBrushProperty, "CardStrokeColorDefaultBrush");
             string id = "Create_Setup_" + type;
             AutomationProperties.SetAutomationId(this, id + "_Card");
             AutomationProperties.SetAutomationId(_headline, id + "_Headline");

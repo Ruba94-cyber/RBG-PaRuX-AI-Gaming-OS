@@ -124,10 +124,8 @@ namespace PaRuX.Views
             content.Children.Add(status);
 
             var card = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = content };
-            if (Application.Current.Resources.TryGetValue("CardStrokeColorDefaultBrush", out object? stroke) && stroke is Brush brush)
-                card.BorderBrush = brush;
-            if (Application.Current.Resources.TryGetValue("CardBackgroundFillColorDefaultBrush", out object? fill) && fill is Brush bg)
-                card.Background = bg;
+            ThemeUi.Paint(card, Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+            ThemeUi.Paint(card, Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
             return card;
         }
 

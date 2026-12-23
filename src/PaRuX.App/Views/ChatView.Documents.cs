@@ -231,8 +231,12 @@ namespace PaRuX.Views
         {
             if (DocumentsButton == null) return;
             bool on = ChatDocumentScopeState.Enabled;
-            DocumentsButton.Background = on ? (Brush?)Application.Current.Resources["AccentFillColorDefaultBrush"] ?? new SolidColorBrush(Microsoft.UI.Colors.SteelBlue)
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            if (on) ThemeUi.Paint(DocumentsButton, Control.BackgroundProperty, "AccentFillColorDefaultBrush");
+            else
+            {
+                ThemeUi.Unpaint(DocumentsButton, Control.BackgroundProperty);
+                DocumentsButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            }
             AutomationProperties.SetHelpText(DocumentsButton, on ? "On" : T("Off", "No"));
         }
 
