@@ -205,6 +205,7 @@ public sealed class WorkloadOrchestrator : BackgroundService
                 SuspendedAiWorkloads = _suspendedAiWorkloads.ToList(),
                 CanQuickResume = _suspendedProcessId.HasValue && _suspendedProcessId > 0,
                 Message = _lastErrorMessage ?? GetStateDescription(_state),
+                MessageNote = _lastErrorMessage is null ? UiNote.Of("gaming_" + _state) : null,
                 LastStateChangeUtc = _lastStateChangeUtc,
                 ManualReturnRequiredReason = _manualReturnRequiredReason,
                 LastVerifiedOwnedGameExitUtc = _lastVerifiedOwnedExitUtc,

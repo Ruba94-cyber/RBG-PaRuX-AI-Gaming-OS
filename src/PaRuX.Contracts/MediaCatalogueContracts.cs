@@ -21,6 +21,8 @@ public sealed class MediaCatalogueCapabilityDto
     public string Label { get; set; } = string.Empty;
     /// <summary>What Automatic mode would use for this capability right now, and why.</summary>
     public string AutomaticExplanation { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? AutomaticNote { get; set; }
     public string? AutomaticFile { get; set; }
     public List<MediaCatalogueEntryDto> Entries { get; set; } = new();
 }
@@ -105,6 +107,8 @@ public sealed class MediaCatalogueEntryDto
     /// <summary>supported (PaRuX has a validated workflow) or resolver_only.</summary>
     public string Support { get; set; } = "resolver_only";
     public string SupportReason { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? SupportNote { get; set; }
 
     /// <summary>Input declared by the shipped video graph only; not local runtime, checkpoint or job evidence.
     /// Null when unavailable, blocked or not a supported video family.</summary>
@@ -118,6 +122,8 @@ public sealed class MediaCatalogueEntryDto
     public bool IsRecommended { get; set; }
     public bool UsedAutomatically { get; set; }
     public string Reason { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public UiNote? ReasonNote { get; set; }
     public List<string> Evidence { get; set; } = new();
     /// <summary>True when the entry was discovered on Hugging Face rather than curated by PaRuX ("discovered, not curated").</summary>
     public bool Discovered { get; set; }

@@ -82,6 +82,8 @@ internal sealed record MediaFitInput(
 
 internal sealed record MediaFitResult(MediaFitClass Class, long RequiredVramBytes, long WeightBytes, string Reason, long SpillBytes = 0)
 {
+    internal PaRuX.Contracts.UiNote? Note { get; init; }
+
     /// <summary>The most a "light" offload may spill: a little of the weights waits in system RAM, the job still runs at near GPU speed.</summary>
     internal const long LightSpillMaxBytes = 2L * 1024 * 1024 * 1024;
     internal const double LightSpillMaxWeightFraction = 0.25;
@@ -160,7 +162,7 @@ internal static class MediaFitEstimator
         else if (BytesPerParameter(input.Precision) is { } bpp && input.ParametersBillion > 0)
             weights = (long)(input.ParametersBillion * 1e9 * bpp);
         else
-            return new MediaFitResult(MediaFitClass.Unknown, 0, 0, $"Size unknown: precision \"{input.Precision}\" has no size rule and no exact listing is held.");
+            return new MediaFitResult(MediaFitClass.Unknown, 0, 0, $"Size unknown: precision \"{input.Precision}\" has no size rule and no exact listing is held.") { Note = PaRuX.Contracts.UiNote.Of("fit_size_unknown", input.Precision) };
 
         long activation = ActivationBytes(input);
         // The text encoder runs first and is then released, so it is not part of the peak video memory; it is counted
@@ -168,26 +170,26 @@ internal static class MediaFitEstimator
         long required = weights + input.VaeBytes + activation;
 
         if (hw.VramBytes is null)
-            return new MediaFitResult(MediaFitClass.Unknown, required, weights, $"Needs about {Gb(required)} of video memory; this PC's GPU memory could not be detected, so fit is not claimed.");
+            return new MediaFitResult(MediaFitClass.Unknown, required, weights, $"Needs about {Gb(required)} of video memory; this PC's GPU memory could not be detected, so fit is not claimed.") { Note = PaRuX.Contracts.UiNote.Of("fit_vram_unknown", Gb(required)) };
         if (hw.VramBytes < MinimumUsableVramBytes)
-            return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Needs about {Gb(required)}; no GPU with at least 2 GB of dedicated video memory was detected.");
+            return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Needs about {Gb(required)}; no GPU with at least 2 GB of dedicated video memory was detected.") { Note = PaRuX.Contracts.UiNote.Of("fit_no_gpu", Gb(required)) };
 
         double usable = hw.VramBytes.Value * VramUsableFraction;
         if (required <= usable)
-            return new MediaFitResult(MediaFitClass.Fits, required, weights, $"Needs about {Gb(required)} of {Gb(hw.VramBytes.Value)} video memory: fits on the GPU.");
+            return new MediaFitResult(MediaFitClass.Fits, required, weights, $"Needs about {Gb(required)} of {Gb(hw.VramBytes.Value)} video memory: fits on the GPU.") { Note = PaRuX.Contracts.UiNote.Of("fit_fits", Gb(required), Gb(hw.VramBytes.Value)) };
 
         // Activations and the VAE must stay on the GPU; only weights can spill to system RAM.
         long mustStayOnGpu = activation + input.VaeBytes;
         if (mustStayOnGpu > usable)
-            return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Even with weights offloaded, working memory (~{Gb(mustStayOnGpu)}) exceeds the usable {Gb((long)usable)} of video memory.");
+            return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Even with weights offloaded, working memory (~{Gb(mustStayOnGpu)}) exceeds the usable {Gb((long)usable)} of video memory.") { Note = PaRuX.Contracts.UiNote.Of("fit_working_memory", Gb(mustStayOnGpu), Gb((long)usable)) };
         if (hw.RamBytes is null)
-            return new MediaFitResult(MediaFitClass.Unknown, required, weights, $"Needs about {Gb(required)}, more than the usable video memory; system RAM could not be detected so offloading is not claimed.");
+            return new MediaFitResult(MediaFitClass.Unknown, required, weights, $"Needs about {Gb(required)}, more than the usable video memory; system RAM could not be detected so offloading is not claimed.") { Note = PaRuX.Contracts.UiNote.Of("fit_ram_unknown", Gb(required)) };
 
         double spill = required - usable;
         double ramUsable = Math.Max(0, hw.RamBytes.Value - RamReserveBytes) * RamUsableFraction;
         if (spill + input.TextEncoderBytes <= ramUsable)
-            return new MediaFitResult(MediaFitClass.Offload, required, weights, $"Needs about {Gb(required)}; about {Gb((long)spill)} would spill to system RAM, so it runs but slower.", (long)spill);
-        return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Needs about {Gb(required)}; video memory plus usable system RAM (~{Gb((long)(usable + ramUsable))}) is not enough.");
+            return new MediaFitResult(MediaFitClass.Offload, required, weights, $"Needs about {Gb(required)}; about {Gb((long)spill)} would spill to system RAM, so it runs but slower.", (long)spill) { Note = PaRuX.Contracts.UiNote.Of("fit_offload", Gb(required), Gb((long)spill)) };
+        return new MediaFitResult(MediaFitClass.TooLarge, required, weights, $"Needs about {Gb(required)}; video memory plus usable system RAM (~{Gb((long)(usable + ramUsable))}) is not enough.") { Note = PaRuX.Contracts.UiNote.Of("fit_too_large", Gb(required), Gb((long)(usable + ramUsable))) };
     }
 
     private static string Gb(long bytes) => $"{bytes / Gib:0.#} GB";

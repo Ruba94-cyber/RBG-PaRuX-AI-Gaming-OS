@@ -99,13 +99,13 @@ namespace PaRuX.Views
             var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             heading.Children.Add(new TextBlock
             {
-                Text = status.DisplayName,
+                Text = PaRuX.Services.BuiltInText.SourceName(status.Id, status.DisplayName, PaRuX.Services.UiText.IsItalian),
                 Style = (Style)Application.Current.Resources["PaRuXBodyStrongTextStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             });
             heading.Children.Add(new TextBlock
             {
-                Text = status.Connected ? T("Local source selected", "Fonte locale selezionata") : status.Detected ? T("Found on this PC", "Trovata su questo PC") : status.Kind,
+                Text = status.Connected ? T("Local source selected", "Fonte locale selezionata") : status.Detected ? T("Found on this PC", "Trovata su questo PC") : PaRuX.Services.BuiltInText.SourceKind(status.Kind, PaRuX.Services.UiText.IsItalian),
                 Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"],
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -114,7 +114,7 @@ namespace PaRuX.Views
             // What it reads, before the button that turns it on.
             panel.Children.Add(new TextBlock
             {
-                Text = status.WhatItReads,
+                Text = PaRuX.Services.BuiltInText.SourceReads(status.Id, status.WhatItReads, PaRuX.Services.UiText.IsItalian),
                 TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Application.Current.Resources["PaRuXSubtleCaptionStyle"]
             });

@@ -98,11 +98,11 @@ namespace PaRuX.Views
             });
             foreach (MediaCheckpointStatus status in current.OrderBy(s => s.Type, StringComparer.OrdinalIgnoreCase))
             {
-                string label = status.Type switch { "image" => "Image", "video" => "Video", "edit" => "Image Edit", _ => status.Type };
+                string label = status.Type switch { "image" => T("Image", "Immagini"), "video" => "Video", "edit" => T("Image Edit", "Modifica immagini"), _ => status.Type };
                 _media.Children.Add(new TextBlock
                 {
                     Text = label + T(" · active: ", " · attivo: ") + (string.IsNullOrWhiteSpace(status.CurrentFile) ? T("not configured", "non configurato") : status.CurrentFile)
-                        + " · " + MediaSelectionPresenter.SummarySource(status),
+                        + " · " + MediaSelectionPresenter.SummarySource(status, StartItalian),
                     TextWrapping = TextWrapping.Wrap,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
                 });
@@ -177,11 +177,11 @@ namespace PaRuX.Views
                 string captured = lane;
                 var tab = new Button
                 {
-                    Content = MediaHubPresenter.LaneLabel(lane),
+                    Content = MediaHubPresenter.LaneLabel(lane, StartItalian),
                     FontWeight = lane == _mediaLane ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
                     Opacity = lane == _mediaLane ? 1.0 : 0.65
                 };
-                AutomationProperties.SetName(tab, T("Media lane ", "Corsia multimediale ") + MediaHubPresenter.LaneLabel(lane));
+                AutomationProperties.SetName(tab, T("Media lane ", "Corsia multimediale ") + MediaHubPresenter.LaneLabel(lane, StartItalian));
                 AutomationProperties.SetAutomationId(tab, "ModelHub_MediaLane_" + MediaHubPresenter.LaneLabel(lane));
                 tab.Click += (_, _) =>
                 {
@@ -204,7 +204,7 @@ namespace PaRuX.Views
             }
             if (_mediaLane == MediaHubPresenter.Standard)
             {
-                string pointer = MediaHubPresenter.UncensoredPointer(_mediaCatalogue, _globalMediaLane);
+                string pointer = MediaHubPresenter.UncensoredPointer(_mediaCatalogue, _globalMediaLane, StartItalian);
                 if (pointer.Length > 0)
                 {
                     var pointerLine = new TextBlock { Text = pointer, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 };
@@ -213,7 +213,7 @@ namespace PaRuX.Views
                 }
             }
 
-            foreach (MediaHubCapabilityModel cap in MediaHubPresenter.Build(_mediaCatalogue, _mediaLane))
+            foreach (MediaHubCapabilityModel cap in MediaHubPresenter.Build(_mediaCatalogue, _mediaLane, StartItalian))
             {
                 _media.Children.Add(new TextBlock
                 {
@@ -236,7 +236,7 @@ namespace PaRuX.Views
                 }
                 _media.Children.Add(new TextBlock
                 {
-                    Text = T("Found on Hugging Face (", "Trovati su Hugging Face (") + MediaHubPresenter.DiscoveredNote + ")", FontSize = 12, Opacity = 0.7, Margin = new Thickness(0, 6, 0, 0)
+                    Text = T("Found on Hugging Face (", "Trovati su Hugging Face (") + T(MediaHubPresenter.DiscoveredNote, MediaHubPresenter.DiscoveredNoteItalian) + ")", FontSize = 12, Opacity = 0.7, Margin = new Thickness(0, 6, 0, 0)
                 });
                 if (cap.DiscoveredCards.Count == 0)
                     _media.Children.Add(new TextBlock { Text = cap.DiscoveredMessage, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 });
@@ -259,7 +259,7 @@ namespace PaRuX.Views
                 && ReferenceEquals(panel.XamlRoot, anchor) && ReferenceEquals(_mediaSearchResultPanel, panel)
                 && ReferenceEquals(_mediaSearchResults, search) && _mediaSearchSelection.IsCurrent(lease, _mediaLane);
             foreach (MediaDiscoverySearchCandidateDto candidate in search.Candidates)
-                panel.Children.Add(BuildMediaCatalogueCard(MediaHubPresenter.Card(SearchEntry(candidate), best: false), null, IsCurrent));
+                panel.Children.Add(BuildMediaCatalogueCard(MediaHubPresenter.Card(SearchEntry(candidate), best: false, StartItalian), null, IsCurrent));
         }
 
         private static MediaCatalogueEntryDto SearchEntry(MediaDiscoverySearchCandidateDto c) => new()
@@ -278,10 +278,10 @@ namespace PaRuX.Views
             License = c.License,
             Support = c.ExecutionBlockedReason is null ? "resolver_only" : "blocked",
             SupportReason = c.ExecutionBlockedReason
-                ?? "Fit has not been measured for this PC; review hardware requirements before downloading.",
+                ?? T("Fit has not been measured for this PC; review hardware requirements before downloading.", "La compatibilità con questo PC non è stata misurata: controlla i requisiti prima di scaricare."),
             BundledVideoGraphAcceptsStartImage = c.ExecutionBlockedReason is null ? c.BundledVideoGraphAcceptsStartImage : null,
             Downloadable = c.Downloadable && c.ExecutionBlockedReason is null,
-            Reason = "Explicit Hugging Face search; review licence before download.",
+            Reason = T("Explicit Hugging Face search; review licence before download.", "Ricerca su Hugging Face: leggi la licenza prima di scaricare."),
             Evidence = c.LaneEvidence is null ? new List<string>() : new List<string> { c.LaneEvidence },
             Discovered = true,
             Revision = c.Revision,
@@ -311,7 +311,7 @@ namespace PaRuX.Views
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
                 if (w.CanShowMore)
                 {
-                    var more = new Button { Content = w.ShowMoreLabel };
+                    var more = new Button { Content = w.ShowMoreText(StartItalian) };
                     AutomationProperties.SetName(more, T("Show more discovered ", "Mostra altri modelli scoperti: ") + cap.Label + T(" models", " modelli"));
                     AutomationProperties.SetAutomationId(more, "ModelHub_Discovered_ShowMore_" + cap.CapabilityId + "_" + _mediaLane);
                     more.Click += (_, _) => { _discoveredLimits[key] = DiscoveredListWindow.Expand(limit); Rebuild(); };
@@ -319,7 +319,7 @@ namespace PaRuX.Views
                 }
                 if (w.CanShowFewer)
                 {
-                    var fewer = new Button { Content = w.ShowFewerLabel };
+                    var fewer = new Button { Content = w.ShowFewerText(StartItalian) };
                     AutomationProperties.SetName(fewer, T("Show fewer discovered ", "Mostra meno modelli scoperti: ") + cap.Label + T(" models", " modelli"));
                     AutomationProperties.SetAutomationId(fewer, "ModelHub_Discovered_ShowFewer_" + cap.CapabilityId + "_" + _mediaLane);
                     fewer.Click += (_, _) => { _discoveredLimits[key] = DiscoveredListWindow.Collapse(limit); Rebuild(); };
@@ -374,7 +374,7 @@ namespace PaRuX.Views
 
             AddBundledWorkflowRequirementsReview(panel, card, OwnsListing);
 
-            MediaSelectionModel selection = MediaSelectionPresenter.ForCard(card.Entry, current);
+            MediaSelectionModel selection = MediaSelectionPresenter.ForCard(card.Entry, current, StartItalian);
             if (selection.ShowUse)
             {
                 if (selection.ActiveLine.Length > 0)
@@ -469,7 +469,7 @@ namespace PaRuX.Views
         /// <summary>Per capability: which model is active and the "Automatic" choice that clears the pinned override.</summary>
         private UIElement BuildMediaSelectionHeader(string type, MediaCheckpointStatus? current)
         {
-            (string activeLine, bool automaticEnabled, string automaticLabel) = MediaSelectionPresenter.ForCapability(current);
+            (string activeLine, bool automaticEnabled, string automaticLabel) = MediaSelectionPresenter.ForCapability(current, StartItalian);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var line = new TextBlock { Text = activeLine, TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
             AutomationProperties.SetAutomationId(line, "ModelHub_ActiveModel_" + type);

@@ -163,8 +163,8 @@ namespace PaRuX.Views
                 Tag = engine.Type
             };
             AutomationProperties.SetAutomationId(card, MediaEngineHubPresenter.AutomationIdFor(engine.Type));
-            AutomationProperties.SetName(card, engine.Title);
-            RenderEngineCard(card, MediaEngineHubPresenter.Unavailable(engine, StartItalian ? "Controllo in corso…" : "Checking…") with { ButtonEnabled = false, StatusLine = StartItalian ? "Controllo in corso" : "Checking" });
+            AutomationProperties.SetName(card, MediaEngineHubPresenter.TitleFor(engine, StartItalian));
+            RenderEngineCard(card, MediaEngineHubPresenter.Unavailable(engine, StartItalian ? "Controllo in corso…" : "Checking…", StartItalian) with { ButtonEnabled = false, StatusLine = StartItalian ? "Controllo in corso" : "Checking" });
             return card;
         }
 
@@ -201,7 +201,7 @@ namespace PaRuX.Views
         private void UpdateEnginePollInterval()
         {
             if (_enginePoll != null)
-                _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued") ? 2 : 6);
+                _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel || c.StatusLine is "Queued" or "In coda") ? 2 : 6);
         }
 
         private async void EnginePollTick(object? sender, object e)
@@ -257,13 +257,13 @@ namespace PaRuX.Views
                     {
                         var observed = await MediaSetupClient.Current.GetAsync(engine.Type, token);
                         if (!OwnsRead()) return;
-                        model = MediaEngineHubPresenter.Present(engine, observed);
+                        model = MediaEngineHubPresenter.Present(engine, observed, StartItalian);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                     catch (Exception ex)
                     {
                         if (!OwnsRead()) return;
-                        model = MediaEngineHubPresenter.Unavailable(engine, CustomCheckpointPresenter.ExtractServerError(ex.Message));
+                        model = MediaEngineHubPresenter.Unavailable(engine, CustomCheckpointPresenter.ExtractServerError(ex.Message), StartItalian);
                     }
                     if (OwnsRead() && _engines.Children.Contains(shell)) RenderEngineCard(shell, model);
                 }
@@ -317,10 +317,8 @@ namespace PaRuX.Views
             var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             head.Children.Add(new TextBlock { Text = model.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
             bool speechPackages = model.Installed && model.Type == "speech";
-            string statusText = speechPackages
-                ? (StartItalian ? "Pacchetti installati" : model.StatusLine)
-                : model.Installed ? (StartItalian ? "Installato" : "Installed")
-                : model.StatusLine == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.StatusLine;
+            string statusText = speechPackages ? model.StatusLine
+                : model.Installed ? (StartItalian ? "Installato" : "Installed") : model.StatusLine;
             var state = new TextBlock { Text = statusText, FontSize = 12, Opacity = model.Installed ? 1.0 : 0.8 };
             AutomationProperties.SetAutomationId(state, id + "_Status");
             head.Children.Add(state);
@@ -344,8 +342,7 @@ namespace PaRuX.Views
                     Text = StartItalian ? "Non disponibile nell'edizione Microsoft Store." : StoreEditionPolicy.Reason,
                     FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap
                 });
-            string buttonLabel = model.IsStatusRetry && StartItalian ? "Riprova controllo"
-                : model.ButtonLabel == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.ButtonLabel;
+            string buttonLabel = model.IsStatusRetry && StartItalian ? "Riprova controllo" : model.ButtonLabel;
             var button = new Button { Content = buttonLabel, IsEnabled = model.ButtonEnabled && !storeBlocksEngine };
             AutomationProperties.SetAutomationId(button, id + "_Button");
             AutomationProperties.SetName(button, buttonLabel + " " + model.Title);
@@ -374,7 +371,7 @@ namespace PaRuX.Views
                 if (!string.IsNullOrWhiteSpace(next.Message)) _status.Text = next.Message;
                 MediaEngineDefinition engine = MediaEngineHubPresenter.Engines.First(e => e.Type == type);
                 Border? shell = _engines.Children.OfType<Border>().FirstOrDefault(b => (string)b.Tag == type);
-                if (shell != null) RenderEngineCard(shell, MediaEngineHubPresenter.Present(engine, next));
+                if (shell != null) RenderEngineCard(shell, MediaEngineHubPresenter.Present(engine, next, StartItalian));
                 _enginePoll?.Stop();
                 StartEnginePolling();
             }
@@ -442,7 +439,7 @@ namespace PaRuX.Views
             string repo = _hfRepo.Text.Trim();
             string file = _hfFile.Text.Trim();
             string type = _hfType.SelectedItem as string ?? string.Empty;
-            string? invalid = HuggingFaceCheckpointForm.Validate(repo, file, type);
+            string? invalid = HuggingFaceCheckpointForm.Validate(repo, file, type, StartItalian);
             if (invalid != null) { _hfStatus.Text = invalid; return; }
 
             _hfButton.IsEnabled = false;

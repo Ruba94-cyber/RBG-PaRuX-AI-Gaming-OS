@@ -198,7 +198,7 @@ namespace PaRuX.Views
         {
             AutomationProperties.SetAutomationId(_hardwareSummary, "ModelHub_HardwareSummary_Text");
             foreach (string value in new[] { "All categories", "general", "coding", "reasoning", "vision", "embedding", "reranker", "audio", "uncensored-roleplay", "abliterated" })
-                _category.Items.Add(value);
+                _category.Items.Add(new ComboBoxItem { Content = ModelCategoryFilter.DisplayName(value, StartItalian), Tag = value });
             _category.SelectedIndex = 0;
             _category.SelectionChanged += (_, _) => RenderSearch(FilterSearch());
             _candidateFilter.TextChanged += (_, _) => { InvalidateCandidateUtilityComparisons(); RenderCandidates(); };
@@ -490,7 +490,7 @@ namespace PaRuX.Views
             {
                 var chip = new ToggleButton
                 {
-                    Content = ModelCohortFilterPresenter.Label(option),
+                    Content = ModelCohortFilterPresenter.Label(option, StartItalian),
                     IsChecked = option == _cohortFilter,
                     Tag = option
                 };
@@ -904,7 +904,7 @@ namespace PaRuX.Views
             if (_recommended != null && _lastRecommendedModels.Count > 0) RenderRecommended(_lastRecommendedModels);
             if (_recommendedTitle != null)
             {
-                _recommendedTitle.Text = ModelHubSimpleModePresenter.GetRecommendedSectionTitle(advanced);
+                _recommendedTitle.Text = ModelHubSimpleModePresenter.GetRecommendedSectionTitle(advanced, StartItalian);
             }
 
             Visibility advancedVisibility = advanced ? Visibility.Visible : Visibility.Collapsed;
@@ -2010,7 +2010,7 @@ namespace PaRuX.Views
             string lane = ModelSuggestionLanePresenter.ResolveLane(SettingsStore.Current.Data.ModelHubSuggestionLane, null);
             ModelSuggestionLaneView section = ModelSuggestionLanePresenter.Present(
                 _maintenanceUnavailable ? null : _maintenanceStatus ?? new SuggestionFeedStatusDto(),
-                _suggestionDeferredKeys, _suggestionHiddenKeys, lane, _isAdvancedMode, DateTime.UtcNow);
+                _suggestionDeferredKeys, _suggestionHiddenKeys, lane, _isAdvancedMode, DateTime.UtcNow, StartItalian);
             _suggestions.Children.Add(new TextBlock { Text = section.Disclaimer, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.78 });
             var hardware = new TextBlock { Text = section.HardwareText, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72 };
             AutomationProperties.SetAutomationId(hardware, ModelSuggestionPresenter.HardwareAutomationId);
@@ -2022,7 +2022,7 @@ namespace PaRuX.Views
                 int count = laneId == ModelSuggestionLanePresenter.Uncensored ? section.UncensoredCount : section.StandardCount;
                 var tab = new ToggleButton
                 {
-                    Content = ModelSuggestionLanePresenter.LaneLabel(laneId) + " (" + count.ToString(CultureInfo.InvariantCulture) + ")",
+                    Content = ModelSuggestionLanePresenter.LaneLabel(laneId, StartItalian) + " (" + count.ToString(CultureInfo.InvariantCulture) + ")",
                     IsChecked = laneId == section.SelectedLane
                 };
                 AutomationProperties.SetAutomationId(tab, ModelSuggestionLanePresenter.LaneAutomationId(laneId));
@@ -2370,7 +2370,7 @@ namespace PaRuX.Views
                             + " · " + T("Revision ", "Revisione ") + LimitDisplay(observation.Revision, 64)
                             + " · " + T("Previously observed ", "Osservato in precedenza il ")
                             + observation.ObservedUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC"
-                            + " · " + ModelCohortFilterPresenter.CohortLine(observation.Cohorts),
+                            + " · " + ModelCohortFilterPresenter.CohortLine(observation.Cohorts, StartItalian),
                         TextWrapping = TextWrapping.Wrap
                     });
                 AutomationProperties.SetAutomationId(savedHistory, "ModelHub_UnavailableCohortHistory_ReadOnly");
@@ -2384,7 +2384,7 @@ namespace PaRuX.Views
                         ? T("No current Candidates match this filter.", "Nessun candidato attuale corrisponde a questo filtro.")
                         : filter.Length == 0 && _cohortFilter != ModelCohortFilter.All && allActiveCandidates.Length > 0
                         ? (StartItalian
-                            ? "Nessun candidato locale è stato elencato dal feed di scoperta " + ModelCohortFilterPresenter.Label(_cohortFilter) + ". Scegli Tutti per vedere il catalogo."
+                            ? "Nessun candidato locale è stato elencato dal feed di scoperta " + ModelCohortFilterPresenter.Label(_cohortFilter, true) + ". Scegli Tutti per vedere il catalogo."
                             : "No local Candidates were listed by the " + ModelCohortFilterPresenter.Label(_cohortFilter) + " discovery feed. Choose All to see the catalog.")
                         : filter.Length == 0
                         ? (StartItalian
@@ -2469,7 +2469,7 @@ namespace PaRuX.Views
                 });
                 var cohortText = new TextBlock
                 {
-                    Text = ModelCohortFilterPresenter.CohortLine(candidate.DiscoveryCohorts)
+                    Text = ModelCohortFilterPresenter.CohortLine(candidate.DiscoveryCohorts, StartItalian)
                         + (StartItalian ? " (solo provenienza di scoperta, non un segnale di qualità)." : " (discovery provenance only, not a quality signal)."),
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 12,
@@ -5847,7 +5847,7 @@ namespace PaRuX.Views
 
         private List<ModelSearchResult> FilterSearch()
         {
-            string selected = _category.SelectedItem as string ?? "All categories";
+            string selected = (_category.SelectedItem as ComboBoxItem)?.Tag as string ?? "All categories";
             IEnumerable<ModelSearchResult> query = _lastSearch;
             query = query.Where(r => ModelCategoryFilter.Matches(selected, r.Category));
             return query.OrderByDescending(r => r.Likes).ThenByDescending(r => r.Downloads).ToList();
@@ -5913,8 +5913,8 @@ namespace PaRuX.Views
                 {
                     card.Children.Add(new TextBlock
                     {
-                        Text = model.Category + " · " + model.ApproxParams + " · ~" + FormatBytes(model.EstimatedSizeBytes)
-                            + " · " + ModelFitVerdictWords.Of(fit.Verdict),
+                        Text = ModelCatalogText.Category(model.Category, StartItalian) + " · " + ModelCatalogText.Quant(model.ApproxParams, StartItalian) + " · ~" + FormatBytes(model.EstimatedSizeBytes)
+                            + " · " + ModelFitVerdictWords.Of(fit.Verdict, StartItalian),
                         FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap
                     });
                 }
@@ -5922,7 +5922,7 @@ namespace PaRuX.Views
                 {
                     card.Children.Add(new TextBlock
                     {
-                        Text = model.Category + T(" · download about ", " · download di circa ") + FormatBytes(model.EstimatedSizeBytes),
+                        Text = ModelCatalogText.Category(model.Category, StartItalian) + T(" · download about ", " · download di circa ") + FormatBytes(model.EstimatedSizeBytes),
                         FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap
                     });
                     IReadOnlyList<ModelBadge> badges = ModelBadgePresenter.For(model, fit.Verdict, fitByModel, StartItalian);
@@ -5930,7 +5930,7 @@ namespace PaRuX.Views
                 }
                 card.Children.Add(new TextBlock
                 {
-                    Text = ModelHubRowPresentation.CompactDescription(model.Description),
+                    Text = ModelHubRowPresentation.CompactDescription(ModelCatalogText.Description(model.Id, model.Description, StartItalian)),
                     TextWrapping = TextWrapping.Wrap, MaxLines = 2, Opacity = 0.78
                 });
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -5942,8 +5942,8 @@ namespace PaRuX.Views
                 details.Click += async (_, _) => await ShowModelDetailsAsync(model.Title,
                     new (string Label, string? Value)[]
                     {
-                        (T("Description", "Descrizione"), model.Description),
-                        (T("Category", "Categoria"), model.Category),
+                        (T("Description", "Descrizione"), ModelCatalogText.Description(model.Id, model.Description, StartItalian)),
+                        (T("Category", "Categoria"), ModelCatalogText.Category(model.Category, StartItalian)),
                         (T("Parameters", "Parametri"), _isAdvancedMode ? model.ApproxParams : null),
                         (T("Suggested quantization", "Quantizzazione suggerita"), _isAdvancedMode ? model.ChosenQuant ?? model.QuantHint : null),
                         (T("Publisher last updated", "Ultimo aggiornamento del publisher"), model.PublisherUpdatedUtc?.ToLocalTime().ToString("g")),
@@ -6186,7 +6186,7 @@ namespace PaRuX.Views
             planContent.Children.Add(new TextBlock
             {
                 Text = T("Text-only capacity estimate: ", "Stima della capacità per il solo testo: ")
-                    + ModelFitVerdictWords.Of(fit.Verdict) + " · " + fit.Summary
+                    + ModelFitVerdictWords.Of(fit.Verdict, StartItalian) + " · " + fit.Summary
                     + (footprints.TextWeightBytes > 0
                         ? " · " + footprints.TextWeightBytes.ToString("N0", CultureInfo.CurrentCulture)
                             + T(" weight bytes", " byte di pesi") : string.Empty),
@@ -7018,7 +7018,7 @@ namespace PaRuX.Views
                 });
                 card.Children.Add(new TextBlock
                 {
-                    Text = FormatBytes(model.SizeBytes) + " · " + ModelFitVerdictWords.Of(fit.Verdict)
+                    Text = FormatBytes(model.SizeBytes) + " · " + ModelFitVerdictWords.Of(fit.Verdict, StartItalian)
                         + (savedDecodeBadge is { } history ? " · " + history : string.Empty),
                     FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap
                 });

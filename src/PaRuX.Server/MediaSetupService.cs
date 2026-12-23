@@ -348,6 +348,9 @@ public sealed class MediaSetupService
                         : Label(type) + " files are present. Verify the pinned companions before using this setup."
                     : blocker is not null ? blocker.Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
+                status.MessageNote = plan.Ready
+                    ? status.Ready ? UiNote.Of("setup_complete", type) : UiNote.Of("setup_verify_files", type)
+                    : blocker is not null ? blocker.DetailNote : null;
             }
             status.LocalDepthPackImportAvailable = canImportDepth && !status.InventoryReady
                 && status.State is ("idle" or "failed" or "cancelled" or "blocked");
@@ -426,7 +429,7 @@ public sealed class MediaSetupService
         {
             // A missing admitted model is not a request to stage the engine or
             // assistant. Refuse before the setup can enter the worker queue.
-            return new MediaSetupStatus { State = "blocked", Message = blockedCheckpoint.Detail };
+            return new MediaSetupStatus { State = "blocked", Message = blockedCheckpoint.Detail, MessageNote = blockedCheckpoint.DetailNote };
         }
         if (current?.Steps.FirstOrDefault(step => RequiresInternetEpoch(request, step)) is not null
             && !IsCurrentInternetEpoch(request))
@@ -1360,12 +1363,12 @@ public sealed class MediaSetupService
 
     private static MediaSetupStepDto ToDto(MediaSetupStep s) => new()
     {
-        Id = s.Id, Title = s.Title, State = s.State.ToString().ToLowerInvariant(), SizeBytes = s.SizeBytes, Detail = s.Detail, License = s.License
+        Id = s.Id, Title = s.Title, State = s.State.ToString().ToLowerInvariant(), SizeBytes = s.SizeBytes, Detail = s.Detail, DetailNote = s.DetailNote, License = s.License
     };
 
     private static MediaSetupStatus Clone(MediaSetupStatus s) => new()
     {
-        State = s.State, Ready = s.Ready, InventoryReady = s.InventoryReady, CompanionsVerifiedUtc = s.CompanionsVerifiedUtc, CurrentStepId = s.CurrentStepId, Message = s.Message, Error = s.Error,
+        State = s.State, Ready = s.Ready, InventoryReady = s.InventoryReady, CompanionsVerifiedUtc = s.CompanionsVerifiedUtc, CurrentStepId = s.CurrentStepId, Message = s.Message, MessageNote = s.MessageNote, Error = s.Error,
         LocalMusicCheckpointVerificationAvailable = s.LocalMusicCheckpointVerificationAvailable,
         LocalMusicCheckpointVerifiedUtc = s.LocalMusicCheckpointVerifiedUtc,
         LocalMusicCheckpointReviewId = s.LocalMusicCheckpointReviewId,

@@ -491,7 +491,7 @@ namespace PaRuX.Views
             }
 
             // What PaRuX would download: the best-fit card of the lane the person is looking at, only if it can really run.
-            MediaHubCard? best = MediaHubPresenter.Build(_mediaCatalogue, _mediaLane)
+            MediaHubCard? best = MediaHubPresenter.Build(_mediaCatalogue, _mediaLane, StartItalian)
                 .FirstOrDefault(c => string.Equals(c.CapabilityId, capabilityId, StringComparison.OrdinalIgnoreCase))?.Best;
             RecommendedCheckpoint? download = best is { Action: MediaHubAction.Download } ? MediaHubPresenter.ToDownload(best.Entry) : null;
             if (download != null) _startMediaOffers[type] = download;
@@ -876,7 +876,7 @@ namespace PaRuX.Views
                 string name = StartEngineTitle(type, engine?.Title ?? type, it);
                 long pending = status.Steps.Where(s => s.State != "done").Sum(s => s.SizeBytes);
                 string size = ModelHubStartPresenter.FormatSize(pending);
-                string licence = MediaEngineHubPresenter.LicenseLine(status);
+                string licence = MediaEngineHubPresenter.LicenseLine(status, it);
 
                 var body = new StackPanel { Spacing = 8, MaxWidth = 480 };
                 body.Children.Add(new TextBlock

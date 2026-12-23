@@ -1588,8 +1588,8 @@ public static class ModelDiscoverPolicy
     public static string Facts(DiscoverEntry e, bool italian)
     {
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(e.Params)) parts.Add(e.Params);
-        if (!string.IsNullOrWhiteSpace(e.Quant) && !string.Equals(e.Quant, "unknown", StringComparison.OrdinalIgnoreCase)) parts.Add(e.Quant);
+        if (!string.IsNullOrWhiteSpace(e.Params)) parts.Add(ModelCatalogText.Quant(e.Params, italian));
+        if (!string.IsNullOrWhiteSpace(e.Quant) && !string.Equals(e.Quant, "unknown", StringComparison.OrdinalIgnoreCase)) parts.Add(ModelCatalogText.Quant(e.Quant, italian));
         string size = FormatSize(e.SizeBytes);
         if (size.Length > 0) parts.Add(size);
         string ctx = FormatContext(e.ContextLength);

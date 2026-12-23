@@ -64,11 +64,11 @@ namespace PaRuX.Views
             _role.SelectionChanged += async (_, _) => await RefreshAsync();
             _installed.SelectionChanged += (_, _) => UpdateInstalledStatus(null);
 
-            AddMode("Smart · role-aware", RouteMode.Smart);
-            AddMode("Quality · capability first", RouteMode.Quality);
-            AddMode("Performance · tok/s first", RouteMode.Performance);
-            AddMode("Low VRAM · smallest compatible", RouteMode.LowVram);
-            AddMode("Manual · configured assignment", RouteMode.Manual);
+            AddMode(T("Smart · role-aware", "Intelligente · in base al ruolo"), RouteMode.Smart);
+            AddMode(T("Quality · capability first", "Qualità · prima le capacità"), RouteMode.Quality);
+            AddMode(T("Performance · tok/s first", "Prestazioni · prima i tok/s"), RouteMode.Performance);
+            AddMode(T("Low VRAM · smallest compatible", "Poca VRAM · il più piccolo compatibile"), RouteMode.LowVram);
+            AddMode(T("Manual · configured assignment", "Manuale · assegnazione configurata"), RouteMode.Manual);
             _mode.SelectedIndex = 0;
 
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_codingAuto, "ModelRouting_CodingAuto_CheckBox");
@@ -90,15 +90,15 @@ namespace PaRuX.Views
 #endif
 
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_overrideMode, CapabilityOverridePresenter.OverrideComboBoxAutomationId);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideMode, CapabilityOverridePresenter.OverrideComboBoxLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideMode, CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.OverrideComboBoxLabel, PaRuX.Services.UiText.IsItalian));
 
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_overrideModel, CapabilityOverridePresenter.OverrideModelComboBoxAutomationId);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideModel, CapabilityOverridePresenter.OverrideModelComboBoxLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideModel, CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.OverrideModelComboBoxLabel, PaRuX.Services.UiText.IsItalian));
 
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_overrideStatus, CapabilityOverridePresenter.OverrideStatusTextAutomationId);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideStatus, CapabilityOverridePresenter.OverrideStatusLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_overrideStatus, CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.OverrideStatusLabel, PaRuX.Services.UiText.IsItalian));
 
-            foreach (CapabilityOverrideOptionPresentation opt in CapabilityOverridePresenter.GetStateOptions())
+            foreach (CapabilityOverrideOptionPresentation opt in CapabilityOverridePresenter.GetStateOptions(PaRuX.Services.UiText.IsItalian))
             {
                 _overrideMode.Items.Add(new ComboBoxItem
                 {
@@ -173,7 +173,8 @@ namespace PaRuX.Views
                 _codingSelection.Text = T("In use for /code: ", "In uso per /code: ") + (decision.SelectedFileName ?? T("(no coding model assigned)", "(nessun modello di programmazione assegnato)"))
                     + (decision.EffectiveSource == CodingModelSelectionMode.Auto
                         ? T(" · automatic measured choice", " · scelta automatica misurata") : T(" · assigned model", " · modello assegnato"))
-                    + "\n" + ModelHubRowPresentation.CompactDescription(decision.Reason, 150);
+                    + "\n" + ModelHubRowPresentation.CompactDescription(
+                        PaRuX.Services.ServerNoteText.Localize(decision.ReasonNote, decision.Reason, PaRuX.Services.UiText.IsItalian), 150);
             }
             catch (Exception ex)
             {
@@ -201,21 +202,25 @@ namespace PaRuX.Views
 
         internal static string DescribeCodingSelection(CodingModelSelectionDto decision)
         {
+            bool italian = PaRuX.Services.UiText.IsItalian;
             var text = new System.Text.StringBuilder();
-            text.Append("In use for /code: ").Append(decision.SelectedFileName ?? "(no coding model assigned)")
-                .Append(decision.EffectiveSource == CodingModelSelectionMode.Auto ? " · measured choice" : " · assigned model")
-                .Append('\n').Append(decision.Reason);
+            text.Append(T("In use for /code: ", "In uso per /code: "))
+                .Append(decision.SelectedFileName ?? T("(no coding model assigned)", "(nessun modello di programmazione assegnato)"))
+                .Append(decision.EffectiveSource == CodingModelSelectionMode.Auto
+                    ? T(" · measured choice", " · scelta misurata") : T(" · assigned model", " · modello assegnato"))
+                .Append('\n').Append(PaRuX.Services.ServerNoteText.Localize(decision.ReasonNote, decision.Reason, italian));
             foreach (CodingModelScoreDto score in decision.Candidates)
             {
                 text.Append('\n').Append("• ").Append(score.FileName).Append(": ")
-                    .Append(score.Verified).Append('/').Append(score.Attempts).Append(" verified");
+                    .Append(score.Verified).Append('/').Append(score.Attempts).Append(T(" verified", " verificati"));
                 if (score.MedianVerifiedSeconds.HasValue)
-                    text.Append(", median ").Append(score.MedianVerifiedSeconds.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Append(" s");
+                    text.Append(T(", median ", ", mediana ")).Append(score.MedianVerifiedSeconds.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)).Append(" s");
                 if (score.Utility.HasValue)
                     text.Append(string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        ", utility {0:0.000} (quality {1:0.00}, reliability {2:0.00}, speed {3:0.00})",
+                        T(", utility {0:0.000} (quality {1:0.00}, reliability {2:0.00}, speed {3:0.00})",
+                            ", utilità {0:0.000} (qualità {1:0.00}, affidabilità {2:0.00}, velocità {3:0.00})"),
                         score.Utility.Value, score.Quality, score.Reliability, score.Speed));
-                text.Append(" — ").Append(score.Status);
+                text.Append(" — ").Append(PaRuX.Services.ServerNoteText.CodingStatus(score.Status, italian));
             }
             return text.ToString();
         }
@@ -945,9 +950,9 @@ namespace PaRuX.Views
             });
 
             var controlsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            controlsRow.Children.Add(new TextBlock { Text = T(CapabilityOverridePresenter.OverrideComboBoxLabel, "Override avanzato"), VerticalAlignment = VerticalAlignment.Center });
+            controlsRow.Children.Add(new TextBlock { Text = CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.OverrideComboBoxLabel, PaRuX.Services.UiText.IsItalian), VerticalAlignment = VerticalAlignment.Center });
             controlsRow.Children.Add(_overrideMode);
-            controlsRow.Children.Add(new TextBlock { Text = T(CapabilityOverridePresenter.OverrideModelComboBoxLabel, "Modello override"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
+            controlsRow.Children.Add(new TextBlock { Text = CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.OverrideModelComboBoxLabel, PaRuX.Services.UiText.IsItalian), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
             controlsRow.Children.Add(_overrideModel);
             controlsRow.Children.Add(_saveOverride);
             panel.Children.Add(controlsRow);
@@ -977,7 +982,7 @@ namespace PaRuX.Views
             _overrideModel.IsEnabled = requiresModel;
 
             string? selectedModel = SelectedOverrideModel();
-            CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(mode, selectedModel);
+            CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(mode, selectedModel, italian: PaRuX.Services.UiText.IsItalian);
             _overrideStatus.Text = pres.StatusText;
         }
 
@@ -986,7 +991,7 @@ namespace PaRuX.Views
             if (_overrideEventsSuppressed) return;
             string mode = SelectedOverrideMode();
             string? selectedModel = SelectedOverrideModel();
-            CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(mode, selectedModel);
+            CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(mode, selectedModel, italian: PaRuX.Services.UiText.IsItalian);
             _overrideStatus.Text = pres.StatusText;
         }
 
@@ -996,7 +1001,7 @@ namespace PaRuX.Views
             string mode = SelectedOverrideMode();
             string? selectedModel = SelectedOverrideModel();
 
-            CapabilityOverrideValidationResult validation = CapabilityOverridePresenter.Validate(mode, selectedModel);
+            CapabilityOverrideValidationResult validation = CapabilityOverridePresenter.Validate(mode, selectedModel, PaRuX.Services.UiText.IsItalian);
             if (!validation.IsValid)
             {
                 _overrideStatus.Text = validation.ErrorMessage ?? T("Invalid override selection.", "Selezione dell'override non valida.");
@@ -1007,8 +1012,8 @@ namespace PaRuX.Views
             {
                 var dialog = new ContentDialog
                 {
-                    Title = CapabilityOverridePresenter.ForceConfirmationTitle,
-                    Content = CapabilityOverridePresenter.ForceWarningText + "\n\n"
+                    Title = CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.ForceConfirmationTitle, PaRuX.Services.UiText.IsItalian),
+                    Content = CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.ForceWarningText, PaRuX.Services.UiText.IsItalian) + "\n\n"
                         + T("Requests for ", "Le richieste per ") + role + T(" will use only ", " useranno solo ") + selectedModel
                         + T(" and will fail rather than use another model if it cannot run.\n\nAre you sure you want to force this model?", " e falliranno invece di usare un altro modello se non può girare.\n\nVuoi davvero forzare questo modello?"),
                     PrimaryButtonText = T("Force model", "Forza il modello"),
@@ -1034,7 +1039,7 @@ namespace PaRuX.Views
 
                 await CapabilityOverrideClient.Current.SetOverrideAsync(
                     role, CapabilityOverridePresenter.DefaultProfile, request, CancellationToken.None);
-                _overrideStatus.Text = CapabilityOverridePresenter.FormatSaveSuccess(role, mode, selectedModel);
+                _overrideStatus.Text = CapabilityOverridePresenter.FormatSaveSuccess(role, mode, selectedModel, PaRuX.Services.UiText.IsItalian);
             }
             catch (Exception ex)
             {
@@ -1073,14 +1078,14 @@ namespace PaRuX.Views
                     }
                     _overrideModel.IsEnabled = CapabilityOverridePresenter.RequiresModelSelection(existing.Mode);
                     string? model = SelectedOverrideModel();
-                    CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(existing.Mode, model);
+                    CapabilityOverridePresentation pres = CapabilityOverridePresenter.Present(existing.Mode, model, italian: PaRuX.Services.UiText.IsItalian);
                     _overrideStatus.Text = pres.StatusText;
                 }
                 else
                 {
                     SelectOverrideModeByTag(ScopedRouteMode.Automatic);
                     _overrideModel.IsEnabled = false;
-                    _overrideStatus.Text = CapabilityOverridePresenter.AutomaticExplanation;
+                    _overrideStatus.Text = CapabilityOverridePresenter.Localize(CapabilityOverridePresenter.AutomaticExplanation, PaRuX.Services.UiText.IsItalian);
                 }
             }
             finally

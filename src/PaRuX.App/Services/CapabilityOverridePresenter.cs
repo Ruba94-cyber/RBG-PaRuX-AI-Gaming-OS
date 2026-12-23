@@ -130,6 +130,25 @@ namespace PaRuX.Services
 
         public const string DefaultProfile = "balanced";
 
+        /// <summary>Display text for one of the constants above; the constants stay the English source.</summary>
+        public static string Localize(string english, bool italian) => !italian ? english : english switch
+        {
+            OverrideComboBoxLabel => "Override avanzato",
+            OverrideModelComboBoxLabel => "Modello override",
+            OverrideStatusLabel => "Stato dell'override",
+            AutomaticLabel => "Automatico · decide PaRuX",
+            AutomaticExplanation => "PaRuX sceglie il modello in base a compatibilità, velocità e capacità.",
+            PreferLabel => "Preferisci · modello compatibile con ripiego",
+            PreferExplanation => "Usa questo modello se è compatibile, con un ripiego visibile.",
+            ForceLabel => "Forza · solo questo modello",
+            ForceExplanation => "Usa solo questo modello; se non può, fallisce indicando il motivo.",
+            ForceWarningText => "La richiesta fallirà invece di usare un altro modello.",
+            ForceConfirmationTitle => "Conferma l'override forzato",
+            MissingModelForPreferMessage => "Per Preferisci serve un modello.",
+            MissingModelForForceMessage => "Per Forza serve un modello.",
+            _ => english
+        };
+
         public static string NormalizeMode(string? mode)
         {
             string trimmed = (mode ?? string.Empty).Trim().ToLowerInvariant();
@@ -172,41 +191,41 @@ namespace PaRuX.Services
                 ? MissingModelForForceMessage
                 : MissingModelForPreferMessage;
 
-        public static CapabilityOverrideValidationResult Validate(string? mode, string? selectedModel)
+        public static CapabilityOverrideValidationResult Validate(string? mode, string? selectedModel, bool italian = false)
         {
             string normalized = NormalizeMode(mode);
             if (normalized == ScopedRouteMode.Prefer)
             {
                 if (string.IsNullOrWhiteSpace(selectedModel))
-                    return new CapabilityOverrideValidationResult(false, MissingModelForPreferMessage);
+                    return new CapabilityOverrideValidationResult(false, Localize(MissingModelForPreferMessage, italian));
             }
             else if (normalized == ScopedRouteMode.Force)
             {
                 if (string.IsNullOrWhiteSpace(selectedModel))
-                    return new CapabilityOverrideValidationResult(false, MissingModelForForceMessage);
+                    return new CapabilityOverrideValidationResult(false, Localize(MissingModelForForceMessage, italian));
             }
 
             return new CapabilityOverrideValidationResult(true, null);
         }
 
-        public static IReadOnlyList<CapabilityOverrideOptionPresentation> GetStateOptions() => new[]
+        public static IReadOnlyList<CapabilityOverrideOptionPresentation> GetStateOptions(bool italian = false) => new[]
         {
             new CapabilityOverrideOptionPresentation(
                 ScopedRouteMode.Automatic,
-                AutomaticLabel,
-                AutomaticExplanation,
+                Localize(AutomaticLabel, italian),
+                Localize(AutomaticExplanation, italian),
                 RequiresModel: false,
                 RequiresConfirmation: false),
             new CapabilityOverrideOptionPresentation(
                 ScopedRouteMode.Prefer,
-                PreferLabel,
-                PreferExplanation,
+                Localize(PreferLabel, italian),
+                Localize(PreferExplanation, italian),
                 RequiresModel: true,
                 RequiresConfirmation: false),
             new CapabilityOverrideOptionPresentation(
                 ScopedRouteMode.Force,
-                ForceLabel,
-                ForceExplanation,
+                Localize(ForceLabel, italian),
+                Localize(ForceExplanation, italian),
                 RequiresModel: true,
                 RequiresConfirmation: true)
         };
@@ -214,15 +233,17 @@ namespace PaRuX.Services
         public static CapabilityOverridePresentation Present(
             string? mode,
             string? selectedModel,
-            string? customStatus = null)
+            string? customStatus = null,
+            bool italian = false)
         {
             string normalized = NormalizeMode(mode);
-            string label = GetStateLabel(normalized);
-            string explanation = GetStateExplanation(normalized);
+            string label = Localize(GetStateLabel(normalized), italian);
+            string explanation = Localize(GetStateExplanation(normalized), italian);
             bool isModelEnabled = RequiresModelSelection(normalized);
             bool isForce = string.Equals(normalized, ScopedRouteMode.Force, StringComparison.OrdinalIgnoreCase);
 
-            string status = customStatus ?? (isForce ? ForceWarningText : explanation);
+            string warning = Localize(ForceWarningText, italian);
+            string status = customStatus ?? (isForce ? warning : explanation);
 
             return new CapabilityOverridePresentation(
                 CurrentMode: normalized,
@@ -232,12 +253,19 @@ namespace PaRuX.Services
                 IsModelSelectorEnabled: isModelEnabled,
                 StatusText: status,
                 WarningVisible: isForce,
-                WarningText: isForce ? ForceWarningText : null);
+                WarningText: isForce ? warning : null);
         }
 
-        public static string FormatSaveSuccess(string role, string? mode, string? modelFileName)
+        public static string FormatSaveSuccess(string role, string? mode, string? modelFileName, bool italian = false)
         {
             string normalized = NormalizeMode(mode);
+            if (italian)
+                return normalized switch
+                {
+                    ScopedRouteMode.Prefer => $"Preferenza per {modelFileName} salvata per {role}.",
+                    ScopedRouteMode.Force => $"{modelFileName} forzato per {role}.",
+                    _ => $"Instradamento automatico salvato per {role}."
+                };
             return normalized switch
             {
                 ScopedRouteMode.Prefer => $"Prefer {modelFileName} override saved for {role}.",

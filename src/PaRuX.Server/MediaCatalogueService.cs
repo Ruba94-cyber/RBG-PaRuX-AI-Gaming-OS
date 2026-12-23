@@ -39,7 +39,7 @@ internal static class MediaCatalogueView
             var dto = new MediaCatalogueCapabilityDto
             {
                 CapabilityId = cap.Id, Label = cap.Label,
-                AutomaticExplanation = sel.Explanation, AutomaticFile = sel.Automatic?.Variant.FileName
+                AutomaticExplanation = sel.Explanation, AutomaticNote = sel.ExplanationNote, AutomaticFile = sel.Automatic?.Variant.FileName
             };
             bool UsesManagedOfferCapacity(MediaCatalogueVariant variant) =>
                 managedComfyCapacity is not null && variant.IsDiscovered && variant.Lane == "standard"
@@ -106,6 +106,8 @@ internal static class MediaCatalogueView
                     EstimatedVramBytes = shownFit.RequiredVramBytes, ManagedComfyCapacityFit = managedEstimate ? shownFit.Code : null,
                     Support = unsupportedGguf ? "unsupported" : v.Family.Support,
                     SupportReason = unsupportedGguf ? MediaCheckpointResolution.GgufUnavailableMessage : v.Family.Reason ?? string.Empty,
+                    SupportNote = unsupportedGguf ? UiNote.Of("gguf_unsupported")
+                        : v.Family.Reason is { } familyReason ? UiNote.Of("family_unsupported", v.Family.Id, familyReason) : null,
                     BundledVideoGraphAcceptsStartImage = BundledVideoGraphAcceptsStartImage(cap.Id, v.Family.RegistryFamily,
                         cap.Id == "video.generate" && v.Family.IsSupported && !unsupportedGguf && (disc is null
                             || MediaDiscoveryPolicy.LiveExecutionBlock(v.Variant.Path ?? v.Variant.FileName, v.Variant.Precision) is null)),
@@ -114,6 +116,8 @@ internal static class MediaCatalogueView
                     IsRecommended = recommended && (!v.Variant.IsDiscovered || offerCurrent || v.Installed),
                     UsedAutomatically = ReferenceEquals(v, sel.Automatic),
                     Reason = managedEstimate ? fitReason : MediaSelectionEngine.ReasonFor(v, recommended, unsupportedGguf),
+                    ReasonNote = managedEstimate ? UiNote.Of("managed_" + shownFit.Code)
+                        : MediaSelectionEngine.ReasonNoteFor(v, recommended, unsupportedGguf),
                     Evidence = evidence,
                     Discovered = disc is not null, IsBestProposed = isBestProposed,
                     Downloads = disc?.Downloads ?? 0, Likes = disc?.Likes ?? 0, LastModifiedUtc = disc?.LastModifiedUtc,
@@ -227,6 +231,7 @@ internal static class MediaCatalogueLive
                 capDto.Entries.AddRange(updatedCap.Entries);
                 capDto.AutomaticFile = updatedCap.AutomaticFile;
                 capDto.AutomaticExplanation = updatedCap.AutomaticExplanation;
+                capDto.AutomaticNote = updatedCap.AutomaticNote;
             }
         }
         return response;

@@ -241,7 +241,8 @@ namespace PaRuX.Views
                 if (!OwnsRefresh()) return;
                 if (s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
                     (s.Value.TryGetProperty("state", out JsonElement st) || s.Value.TryGetProperty("State", out st)))
-                    streaming = st.GetString() ?? streaming;
+                    streaming = st.GetString() is { } state
+                        ? PaRuX.Services.BuiltInText.StreamingState(state, PaRuX.Services.UiText.IsItalian) : streaming;
                 AddPlayniteRow("Streaming", T("Streaming mode", "Modalità streaming"), streaming);
                 try
                 {

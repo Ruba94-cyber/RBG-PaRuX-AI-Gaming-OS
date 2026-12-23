@@ -138,9 +138,9 @@ namespace PaRuX.Views
                 Opacity = 0.78
             });
             body.Children.Add(GuidanceUi.Intro(WorkspaceGuideIds.Updates));
-            body.Children.Add(Section("PARUX APPLICATION", _app));
-            body.Children.Add(Section("MANAGED RUNTIMES & COMPONENTS", _components));
-            body.Children.Add(Section("MODEL CONTENT", _models));
+            body.Children.Add(Section(T("PARUX APPLICATION", "APPLICAZIONE PARUX"), _app));
+            body.Children.Add(Section(T("MANAGED RUNTIMES & COMPONENTS", "MOTORI E COMPONENTI GESTITI"), _components));
+            body.Children.Add(Section(T("MODEL CONTENT", "CONTENUTI DEI MODELLI"), _models));
             return root;
         }
 

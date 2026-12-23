@@ -20,6 +20,11 @@ public sealed class CodeBuiltUiLocalizationTests
     private static readonly Regex Sentence = new(@"[A-Za-z]{3,}.*\s[A-Za-z]{2,}|^[A-Z][a-z]{3,}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
+    // Captions passed to the shared view helpers, and the automation name Lifecycle Lab gives a control through Id(...).
+    private static readonly Regex HelperCaption = new(
+        @"\b(?:Labeled|Section|SectionHeading|CollapsibleSection|AddMode)\(\s*""((?:[^""\\]|\\.)*)""|\bId\([^;]*?,\s*""LifecycleLab_[^""]*""(?:\s*\+[^,]+)?,\s*""((?:[^""\\]|\\.)*)""\)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+
     // Known leftovers that are NOT localizable UI text today: debug-only UI fixtures (built only in Debug), model/prompt text sent to
     // an AI, brand strings and format templates. A file may never exceed its count and no other file may add a literal: new
     // user-visible text goes through T(...)/UiText.Pick(...). Lower a number when a literal is removed.
@@ -71,6 +76,30 @@ public sealed class CodeBuiltUiLocalizationTests
                 growth.Add(file + ": " + count + " English-only literal(s), allowed " + Baseline.GetValueOrDefault(file)
                     + ". Route user-visible text through T(...) or UiText.Pick(...).");
         Assert.True(growth.Count == 0, string.Join("\n", growth));
+    }
+
+    [Fact]
+    public void Captions_passed_to_view_helpers_are_localized_where_they_are_written_or_by_the_helper()
+    {
+        string views = Path.Combine(FindRepositoryRoot(), "src", "PaRuX.App", "Views");
+        var missing = new List<string>();
+        foreach (string file in Directory.EnumerateFiles(views, "*.cs", SearchOption.AllDirectories))
+        {
+            string source = File.ReadAllText(file);
+            // The helper may live in another part of the same partial view.
+            string view = string.Concat(Directory.EnumerateFiles(Path.GetDirectoryName(file)!, Path.GetFileName(file).Split('.')[0] + "*.cs")
+                .Select(File.ReadAllText));
+            foreach (Match match in HelperCaption.Matches(source))
+            {
+                string caption = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+                if (!Sentence.IsMatch(caption)) continue;
+                // A helper may translate by switching on the English caption in the same view.
+                if (!view.Contains("\"" + caption + "\" => \"", StringComparison.Ordinal)
+                    && !view.Contains("\"" + caption + "\" => T(", StringComparison.Ordinal))
+                    missing.Add(Path.GetFileName(file) + ": " + caption);
+            }
+        }
+        Assert.True(missing.Count == 0, "English-only captions:\n" + string.Join("\n", missing));
     }
 
     // Sets the culture of THIS thread only (never the process-wide default), so tests running in parallel keep their own language.

@@ -1894,24 +1894,38 @@ namespace PaRuX.Views
         private static StackPanel Labeled(string label, Control control)
         {
             var panel = new StackPanel { Spacing = 3 };
-            panel.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = 0.68 });
+            panel.Children.Add(new TextBlock { Text = FieldName(label), FontSize = 11, Opacity = 0.68 });
             if (string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control)))
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, FieldName(label));
             panel.Children.Add(control);
             return panel;
         }
 
-        /// <summary>Like <see cref="Labeled(string, Control)"/> but shows the plain-language catalog label and tooltip. The automation name stays the original English label.</summary>
+        /// <summary>Like <see cref="Labeled(string, Control)"/> but shows the plain-language catalog label and tooltip. The automation name is the field label in the UI language.</summary>
         private static StackPanel Labeled(string label, Control control, string helpId)
         {
             if (string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control)))
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, FieldName(label));
             GuidanceUi.Help(control, helpId);
             var panel = new StackPanel { Spacing = 3 };
             panel.Children.Add(new TextBlock { Text = ControlHelpCatalog.Label(helpId, PaRuX.Services.UiText.IsItalian), FontSize = 11, Opacity = 0.68 });
             panel.Children.Add(control);
             return panel;
         }
+
+        /// <summary>Field labels follow the UI language; call sites keep the English source text.</summary>
+        private static string FieldName(string label) => !PaRuX.Services.UiText.IsItalian ? label : label switch
+        {
+            "Width" => "Larghezza",
+            "Height" => "Altezza",
+            "Seconds" => "Secondi",
+            "Steps" => "Passaggi",
+            "Edit mode" => "Modalità di modifica",
+            "Length (seconds)" => "Durata (secondi)",
+            "Lyrics language" => "Lingua del testo",
+            "Edge blend (pixels)" => "Sfumatura bordi (pixel)",
+            _ => label
+        };
 
         private static NumberBox DimensionBox(double value) => new NumberBox
         {
