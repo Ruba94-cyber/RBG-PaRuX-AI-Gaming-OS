@@ -130,8 +130,11 @@ namespace PaRuX.Views
                 finally { _executionProfileUiLoading = false; }
 
                 ExecutionResourceBudget b = status.Effective.Budget;
+                string activeProfile = _executionQualityCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag?.ToString(), status.ActiveQualityProfile, StringComparison.Ordinal))
+                    ?.Content as string ?? status.ActiveQualityProfile;
                 _executionProfileSummary.Text =
-                    T($"Active: {status.ActiveQualityProfile} · wall clock {b.MaxWallClockMinutes} min · tools {b.MaxToolSteps:N0} · ", $"Attivo: {status.ActiveQualityProfile} · tempo reale {b.MaxWallClockMinutes} min · strumenti {b.MaxToolSteps:N0} · ") +
+                    T($"Active: {activeProfile} · wall clock {b.MaxWallClockMinutes} min · tools {b.MaxToolSteps:N0} · ", $"Attivo: {activeProfile} · tempo reale {b.MaxWallClockMinutes} min · strumenti {b.MaxToolSteps:N0} · ") +
                     T($"parallel tasks {b.MaxParallelTasks} · subagents {b.MaxDirectSubagents} · verification {b.VerificationPasses} pass(es) · ", $"attività parallele {b.MaxParallelTasks} · subagenti {b.MaxDirectSubagents} · verifica {b.VerificationPasses} passaggi · ") +
                     T($"context {(b.ContextFraction * 100):0}% · artifact cap {FormatExecutionProfileBytes(b.MaxArtifactBytes)} · RAM ≤ {b.MaxSystemRamPercent}% · VRAM ≤ {b.MaxVramPercent}%.", $"contesto {(b.ContextFraction * 100):0}% · limite artefatti {FormatExecutionProfileBytes(b.MaxArtifactBytes)} · RAM ≤ {b.MaxSystemRamPercent}% · VRAM ≤ {b.MaxVramPercent}%.");
 

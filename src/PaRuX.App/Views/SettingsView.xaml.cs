@@ -594,7 +594,7 @@ namespace PaRuX.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var text = new StackPanel { Spacing = 1 };
-                var name = new TextBlock { Text = persona.Name + (persona.IsBuiltIn ? "" : T("  ·  custom", "  ·  personalizzato")) };
+                var name = new TextBlock { Text = PaRuX.Services.BuiltInText.PersonaName(persona.Id, persona.Name, persona.IsBuiltIn, PaRuX.Services.UiText.IsItalian) + (persona.IsBuiltIn ? "" : T("  ·  custom", "  ·  personalizzato")) };
                 ApplyBodyStrongStyle(name);
                 text.Children.Add(name);
                 if (!string.IsNullOrEmpty(persona.SystemPrompt))
@@ -2219,7 +2219,7 @@ namespace PaRuX.Views
                 titleRow.Children.Add(title);
                 if (status.IsCheckpointPinned || status.RoutingMode is "Force" or "Prefer")
                 {
-                    var badge = new TextBlock { Text = MediaSelectionPresenter.SettingsBadge(status) };
+                    var badge = new TextBlock { Text = MediaSelectionPresenter.SettingsBadge(status, PaRuX.Services.UiText.IsItalian) };
                     ApplyCaptionStyle(badge);
                     if (Application.Current.Resources.TryGetValue("PaRuXSuccessColor", out object okColor) && okColor is Windows.UI.Color okC)
                         badge.Foreground = new SolidColorBrush(okC);
@@ -2236,7 +2236,7 @@ namespace PaRuX.Views
                 ApplyCaptionStyle(currentHint);
                 card.Children.Add(currentHint);
 
-                if (MediaSelectionPresenter.SettingsRoutingHint(status) is { } routingHint)
+                if (MediaSelectionPresenter.SettingsRoutingHint(status, PaRuX.Services.UiText.IsItalian) is { } routingHint)
                 {
                     var route = new TextBlock { Text = routingHint, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
                     ApplyCaptionStyle(route);
@@ -2723,7 +2723,7 @@ namespace PaRuX.Views
                     "not_configured" => T("not configured", "non configurato"),
                     _ => T("not used yet", "non ancora usato")
                 };
-                lines.Add(p.Name + ": " + state);
+                lines.Add(PaRuX.Services.BuiltInText.SearchProvider(p.Id, p.Name, PaRuX.Services.UiText.IsItalian) + ": " + state);
             }
             if (status.LastProvider.Length > 0)
                 lines.Add(T("Last answer from: ", "Ultima risposta da: ") + status.LastProvider);
@@ -4174,7 +4174,7 @@ namespace PaRuX.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var label = new TextBlock { Text = category.Name + (category.PaRuXManaged ? string.Empty : T("  ·  not counted toward the quota", "  ·  non conteggiato nella quota")) };
+                var label = new TextBlock { Text = PaRuX.Services.BuiltInText.StorageCategory(category.Name, PaRuX.Services.UiText.IsItalian) + (category.PaRuXManaged ? string.Empty : T("  ·  not counted toward the quota", "  ·  non conteggiato nella quota")) };
                 ApplyCaptionStyle(label);
                 Grid.SetColumn(label, 0);
                 row.Children.Add(label);
@@ -5184,7 +5184,7 @@ namespace PaRuX.Views
                 var titleRow = new Grid { ColumnSpacing = 8 };
                 titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var title = new TextBlock { Text = rec.Title + "  ·  " + rec.Category };
+                var title = new TextBlock { Text = rec.Title + "  ·  " + PaRuX.Services.ModelCatalogText.Category(rec.Category, PaRuX.Services.UiText.IsItalian) };
                 ApplyBodyStrongStyle(title);
                 Grid.SetColumn(title, 0);
                 titleRow.Children.Add(title);
@@ -5204,11 +5204,11 @@ namespace PaRuX.Views
                     "SplitWithRam" => T("Estimated to fit using graphics and system memory", "Compatibilità stimata con memoria video e di sistema"),
                     _ => T("Estimated to fit on CPU", "Compatibilità stimata su CPU")
                 };
-                var fitLabel = new TextBlock { Text = rec.ApproxParams + "  ·  " + (rec.ChosenQuant ?? rec.QuantHint) + "  ·  " + fitNote, TextWrapping = TextWrapping.Wrap };
+                var fitLabel = new TextBlock { Text = PaRuX.Services.ModelCatalogText.Quant(rec.ApproxParams + "  ·  " + (rec.ChosenQuant ?? rec.QuantHint), PaRuX.Services.UiText.IsItalian) + "  ·  " + fitNote, TextWrapping = TextWrapping.Wrap };
                 ApplyCaptionStyle(fitLabel);
                 card.Children.Add(fitLabel);
 
-                var description = new TextBlock { Text = rec.Description, TextWrapping = TextWrapping.Wrap };
+                var description = new TextBlock { Text = PaRuX.Services.ModelCatalogText.Description(rec.Id, rec.Description, PaRuX.Services.UiText.IsItalian), TextWrapping = TextWrapping.Wrap };
                 ApplyCaptionStyle(description);
                 card.Children.Add(description);
 
@@ -7946,7 +7946,7 @@ namespace PaRuX.Views
                     }
                     if (GamingStatusMessage != null)
                     {
-                        GamingStatusMessage.Text = status.Message ?? string.Empty;
+                        GamingStatusMessage.Text = PaRuX.Services.ServerNoteText.Localize(status.MessageNote, status.Message ?? string.Empty, PaRuX.Services.UiText.IsItalian);
                     }
                     if (GamingActiveLauncherLabel != null)
                     {
@@ -7960,8 +7960,8 @@ namespace PaRuX.Views
                     {
                         // Null means the driver could not report the game's GPU memory; show that, never a guessed number.
                         string gameVram = status.SuspendedVramMib is long usedMib
-                            ? usedMib + " MB used by game"
-                            : "game VRAM not reported by the driver";
+                            ? usedMib + T(" MB used by game", " MB usati dal gioco")
+                            : T("game VRAM not reported by the driver", "il driver non indica la VRAM del gioco");
                         GamingVramLabel.Text = T($"VRAM Allocation: {gameVram} / {status.SystemTotalVramMib} MB total", $"Allocazione VRAM: {gameVram} / {status.SystemTotalVramMib} MB in totale");
                     }
                     if (GamingSuspendedGameLabel != null)
@@ -7993,8 +7993,8 @@ namespace PaRuX.Views
                         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                         var infoStack = new StackPanel { Spacing = 2 };
-                        var title = new TextBlock { Text = p.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-                        var desc = new TextBlock { Text = p.Description, Style = (Style)FindResource("PaRuXCaptionTextStyle") };
+                        var title = new TextBlock { Text = PaRuX.Services.BuiltInText.ProviderName(p.Name, PaRuX.Services.UiText.IsItalian), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+                        var desc = new TextBlock { Text = PaRuX.Services.BuiltInText.GamingProvider(p.Category, p.Name, p.Description ?? string.Empty, PaRuX.Services.UiText.IsItalian), Style = (Style)FindResource("PaRuXCaptionTextStyle") };
                         infoStack.Children.Add(title);
                         infoStack.Children.Add(desc);
                         grid.Children.Add(infoStack);

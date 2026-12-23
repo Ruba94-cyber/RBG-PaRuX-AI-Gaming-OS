@@ -127,10 +127,10 @@ namespace PaRuX.Views
             {
                 _ = RefreshArtifactsAsync(CancellationToken.None);
             };
-            body.Children.Add(Section("MEDIA OUTPUT GALLERY · THUMBNAILS & ACTIONS", _mediaGallery));
-            body.Children.Add(Section("ARTIFACTS IN ACTIVE PROJECT", _projectArtifacts));
-            body.Children.Add(CollapsibleSection("All artifacts · link explicitly", _allArtifacts, "Projects_AllArtifacts_Expander"));
-            body.Children.Add(CollapsibleSection("Selected artifact version history", _versions, "Projects_Versions_Expander"));
+            body.Children.Add(Section(T("MEDIA OUTPUT GALLERY · THUMBNAILS & ACTIONS", "GALLERIA CONTENUTI CREATI · MINIATURE E AZIONI"), _mediaGallery));
+            body.Children.Add(Section(T("ARTIFACTS IN ACTIVE PROJECT", "ARTEFATTI DEL PROGETTO ATTIVO"), _projectArtifacts));
+            body.Children.Add(CollapsibleSection(T("All artifacts · link explicitly", "Tutti gli artefatti · collegamento esplicito"), _allArtifacts, "Projects_AllArtifacts_Expander"));
+            body.Children.Add(CollapsibleSection(T("Selected artifact version history", "Cronologia versioni dell'artefatto selezionato"), _versions, "Projects_Versions_Expander"));
             return scroll;
         }
 

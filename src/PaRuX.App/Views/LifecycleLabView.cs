@@ -120,54 +120,54 @@ namespace PaRuX.Views
 
         private void AssignAutomationIds()
         {
-            Id(_status, "LifecycleLab_Status_Text", "Lifecycle Lab status");
-            Id(_busy, "LifecycleLab_Busy_ProgressBar", "Lifecycle Lab loading indicator");
-            Id(_datasetSearch, "LifecycleLab_DatasetSearch_TextBox", "Search Hugging Face datasets");
+            Id(_status, "LifecycleLab_Status_Text", T("Lifecycle Lab status", "Stato di Lifecycle Lab"));
+            Id(_busy, "LifecycleLab_Busy_ProgressBar", T("Lifecycle Lab loading indicator", "Caricamento di Lifecycle Lab"));
+            Id(_datasetSearch, "LifecycleLab_DatasetSearch_TextBox", T("Search Hugging Face datasets", "Cerca dataset su Hugging Face"));
             Id(_datasetResults, "LifecycleLab_DatasetResults_List");
             Id(_datasetDownloads, "LifecycleLab_DatasetDownloads_List");
-            Id(_sourcePath, "LifecycleLab_SourcePath_TextBox", "Downloaded dataset path");
-            Id(_inspectSummary, "LifecycleLab_InspectSummary_Text", "Dataset inspection summary");
-            Id(_promptColumn, "LifecycleLab_PromptColumn_ComboBox", "Prompt column");
-            Id(_expectedColumn, "LifecycleLab_ExpectedColumn_ComboBox", "Expected behavior column");
-            Id(_systemColumn, "LifecycleLab_SystemColumn_ComboBox", "Optional system-prompt column");
-            Id(_recipeMethod, "LifecycleLab_TrainingRecipeMethod_ComboBox", "Training dataset recipe method");
-            Id(_recipeExtraColumn, "LifecycleLab_TrainingRecipeExtra_ComboBox", "Rejected or boolean label dataset column");
-            Id(_recipeSummary, "LifecycleLab_TrainingRecipeSummary_Text", "Training recipe result");
-            Id(_evalDataset, "LifecycleLab_EvalDataset_ComboBox", "Eval dataset");
-            Id(_newEvalName, "LifecycleLab_NewEvalName_TextBox", "New Eval dataset name");
-            Id(_evalRole, "LifecycleLab_EvalRole_ComboBox", "Eval run role");
+            Id(_sourcePath, "LifecycleLab_SourcePath_TextBox", T("Downloaded dataset path", "Percorso del dataset scaricato"));
+            Id(_inspectSummary, "LifecycleLab_InspectSummary_Text", T("Dataset inspection summary", "Riepilogo del dataset"));
+            Id(_promptColumn, "LifecycleLab_PromptColumn_ComboBox", T("Prompt column", "Colonna del prompt"));
+            Id(_expectedColumn, "LifecycleLab_ExpectedColumn_ComboBox", T("Expected behavior column", "Colonna del comportamento atteso"));
+            Id(_systemColumn, "LifecycleLab_SystemColumn_ComboBox", T("Optional system-prompt column", "Colonna del prompt di sistema (facoltativa)"));
+            Id(_recipeMethod, "LifecycleLab_TrainingRecipeMethod_ComboBox", T("Training dataset recipe method", "Metodo per il dataset di training"));
+            Id(_recipeExtraColumn, "LifecycleLab_TrainingRecipeExtra_ComboBox", T("Rejected or boolean label dataset column", "Colonna dei rifiutati o dell'etichetta sì/no"));
+            Id(_recipeSummary, "LifecycleLab_TrainingRecipeSummary_Text", T("Training recipe result", "Risultato della preparazione dati"));
+            Id(_evalDataset, "LifecycleLab_EvalDataset_ComboBox", T("Eval dataset", "Dataset di valutazione"));
+            Id(_newEvalName, "LifecycleLab_NewEvalName_TextBox", T("New Eval dataset name", "Nome del nuovo dataset di valutazione"));
+            Id(_evalRole, "LifecycleLab_EvalRole_ComboBox", T("Eval run role", "Ruolo della valutazione"));
             Id(_evalSummary, "LifecycleLab_EvalSummary_List");
-            Id(_trainingEngine, "LifecycleLab_TrainingEngine_Text", "Training runtime status");
-            Id(_trainingPath, "LifecycleLab_TrainingPath_TextBox", "Training dataset path");
-            Id(_baseModel, "LifecycleLab_BaseModel_TextBox", "Unsloth base model id");
-            Id(_trainingMethod, "LifecycleLab_TrainingMethod_ComboBox", "Training method");
-            Id(_steps, "LifecycleLab_Steps_NumberBox", "Training steps");
-            Id(_rank, "LifecycleLab_LoraRank_NumberBox", "LoRA rank");
+            Id(_trainingEngine, "LifecycleLab_TrainingEngine_Text", T("Training runtime status", "Stato del motore di training"));
+            Id(_trainingPath, "LifecycleLab_TrainingPath_TextBox", T("Training dataset path", "Percorso del dataset di training"));
+            Id(_baseModel, "LifecycleLab_BaseModel_TextBox", T("Unsloth base model id", "ID del modello base Unsloth"));
+            Id(_trainingMethod, "LifecycleLab_TrainingMethod_ComboBox", T("Training method", "Metodo di training"));
+            Id(_steps, "LifecycleLab_Steps_NumberBox", T("Training steps", "Passi di training"));
+            Id(_rank, "LifecycleLab_LoraRank_NumberBox", T("LoRA rank", "Rango LoRA"));
             Id(_trainingJobs, "LifecycleLab_TrainingJobs_List");
-            Id(_conversionStatus, "LifecycleLab_ConversionStatus_Text", "Adapter conversion status");
+            Id(_conversionStatus, "LifecycleLab_ConversionStatus_Text", T("Adapter conversion status", "Stato della conversione adapter"));
             Id(_adapters, "LifecycleLab_Adapters_List");
-            Id(_sweepRoles, "LifecycleLab_SweepRoles_TextBox", "Comparison sweep roles");
+            Id(_sweepRoles, "LifecycleLab_SweepRoles_TextBox", T("Comparison sweep roles", "Ruoli da confrontare"));
             Id(_experiments, "LifecycleLab_Experiments_List");
-            Id(_planSummary, "LifecycleLab_PlanSummary_Text", "Training plan summary");
-            Id(_planRecommendation, "LifecycleLab_PlanRecommendation_Text", "Training plan recommendation");
+            Id(_planSummary, "LifecycleLab_PlanSummary_Text", T("Training plan summary", "Riepilogo del piano di training"));
+            Id(_planRecommendation, "LifecycleLab_PlanRecommendation_Text", T("Training plan recommendation", "Consiglio sul piano di training"));
             Id(_planFindings, "LifecycleLab_PlanFindings_List");
             Id(_applyRecommended, "LifecycleLab_UseRecommended_Button");
-            Id(_trainingPrecision, "LifecycleLab_Precision_ComboBox", "Training base precision");
-            Id(_trainingTargets, "LifecycleLab_Targets_ComboBox", "LoRA target layers");
-            Id(_trainingPacking, "LifecycleLab_Packing_CheckBox", "Pack short SFT sequences");
-            Id(_multiGpuStrategy, "LifecycleLab_MultiGpuStrategy_ComboBox", "Multi-GPU training strategy");
+            Id(_trainingPrecision, "LifecycleLab_Precision_ComboBox", T("Training base precision", "Precisione del modello base"));
+            Id(_trainingTargets, "LifecycleLab_Targets_ComboBox", T("LoRA target layers", "Livelli LoRA"));
+            Id(_trainingPacking, "LifecycleLab_Packing_CheckBox", T("Pack short SFT sequences", "Raggruppa sequenze SFT brevi"));
+            Id(_multiGpuStrategy, "LifecycleLab_MultiGpuStrategy_ComboBox", T("Multi-GPU training strategy", "Strategia di training multi-GPU"));
             Id(_gpuSelectionPanel, "LifecycleLab_GpuSelection_Panel");
-            Id(_gpuInventoryHint, "LifecycleLab_GpuInventoryHint_Text", "Detected GPU inventory for training");
-            Id(_learningRate, "LifecycleLab_LearningRate_NumberBox", "Learning rate");
-            Id(_maxSequenceLength, "LifecycleLab_MaxSequence_NumberBox", "Max sequence length");
-            Id(_dpoBeta, "LifecycleLab_DpoBeta_NumberBox", "DPO beta");
-            Id(_grpoReward, "LifecycleLab_GrpoReward_ComboBox", "GRPO reward");
-            Id(_grpoImportanceSampling, "LifecycleLab_GrpoImportanceSampling_ComboBox", "GRPO or GSPO policy");
-            Id(_grpoGenerations, "LifecycleLab_GrpoGenerations_NumberBox", "GRPO generations");
+            Id(_gpuInventoryHint, "LifecycleLab_GpuInventoryHint_Text", T("Detected GPU inventory for training", "GPU rilevate per il training"));
+            Id(_learningRate, "LifecycleLab_LearningRate_NumberBox", T("Learning rate", "Tasso di apprendimento"));
+            Id(_maxSequenceLength, "LifecycleLab_MaxSequence_NumberBox", T("Max sequence length", "Lunghezza massima della sequenza"));
+            Id(_dpoBeta, "LifecycleLab_DpoBeta_NumberBox", T("DPO beta", "Beta DPO"));
+            Id(_grpoReward, "LifecycleLab_GrpoReward_ComboBox", T("GRPO reward", "Ricompensa GRPO"));
+            Id(_grpoImportanceSampling, "LifecycleLab_GrpoImportanceSampling_ComboBox", T("GRPO or GSPO policy", "Criterio GRPO o GSPO"));
+            Id(_grpoGenerations, "LifecycleLab_GrpoGenerations_NumberBox", T("GRPO generations", "Generazioni GRPO"));
             Id(_textField, "LifecycleLab_TextField_TextBox");
             Id(_imageField, "LifecycleLab_ImageField_TextBox");
             Id(_audioField, "LifecycleLab_AudioField_TextBox");
-            Id(_methodRequirements, "LifecycleLab_MethodRequirements_Text", "Training method requirements");
+            Id(_methodRequirements, "LifecycleLab_MethodRequirements_Text", T("Training method requirements", "Requisiti del metodo di training"));
         }
 
         public async void OnShown() => await RefreshAllAsync();
@@ -338,7 +338,7 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12, Opacity = 0.78
             });
-            Id(_quickTrainButton, "LifecycleLab_QuickTrain_Button", "Quick fine-tune using checked settings");
+            Id(_quickTrainButton, "LifecycleLab_QuickTrain_Button", T("Quick fine-tune using checked settings", "Fine-tuning rapido con impostazioni verificate"));
             _quickTrainButton.Click += async (_, _) => await StartQuickTrainingAsync();
             content.Children.Add(_quickTrainButton);
 
@@ -461,7 +461,7 @@ namespace PaRuX.Views
             {
                 DatasetRepoDetails details = await DatasetHubClient.Current.GetDetailsAsync(repoId, CancellationToken.None);
                 var combo = new ComboBox { MinWidth = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
-                Id(combo, "LifecycleLab_DatasetFile_ComboBox", "Dataset file");
+                Id(combo, "LifecycleLab_DatasetFile_ComboBox", T("Dataset file", "File del dataset"));
                 foreach (DatasetFileOption file in details.Files
                     .Where(f => System.IO.Path.GetExtension(f.FileName).ToLowerInvariant() is ".csv" or ".json" or ".jsonl" or ".parquet")
                     .OrderBy(f => f.SizeBytes > 0 ? f.SizeBytes : long.MaxValue)
@@ -1361,7 +1361,7 @@ namespace PaRuX.Views
             // instead of a free-text box that can only be typed wrong. Same source of truth the
             // Model Routing panel already lists from.
             var role = new ComboBox { MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Stretch };
-            Id(role, "LifecycleLab_PromoteRole_ComboBox", "Promotion role");
+            Id(role, "LifecycleLab_PromoteRole_ComboBox", T("Promotion role", "Ruolo da promuovere"));
             foreach (string known in ModelRoleCatalog.TextRoles) role.Items.Add(known);
             role.SelectedItem = ModelRoleCatalog.TextRoles.Contains("standard") ? "standard" : ModelRoleCatalog.TextRoles[0];
             var dialog = new ContentDialog
