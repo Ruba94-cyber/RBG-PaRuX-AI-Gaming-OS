@@ -21,6 +21,8 @@ public sealed class MediaSwapOverlapTests : IDisposable
         _state = LocalAiPaths.UseStateDirForTests(Path.Combine(_work, "state"));
         WriteFile(Path.Combine(LocalAiPaths.RuntimeVulkanPath, LocalAiPaths.LlamaServerExecutable));
         WriteFile(LocalAiPaths.SmallModel);
+        // The assistant start refuses a file without a readable GGUF header.
+        File.WriteAllBytes(LocalAiPaths.SmallModel, MediaAssistantModelPathTests.GgufHeaderFixture());
         WriteFile(LocalAiPaths.ComfyPython);
         WriteFile(LocalAiPaths.ComfyMain);
     }

@@ -344,7 +344,8 @@ public sealed class RuntimeOutputSanityLaunchTests : IDisposable
     private static void WriteTestModel(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, new byte[16]);
+        // A readable header: the media assistant start refuses anything else.
+        File.WriteAllBytes(path, MediaAssistantModelPathTests.GgufHeaderFixture());
     }
 
     private enum TextStartPath

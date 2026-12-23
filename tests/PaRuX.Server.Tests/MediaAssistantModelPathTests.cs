@@ -78,7 +78,7 @@ public sealed class MediaAssistantModelPathTests : IDisposable
         Assert.Equal(standard, LocalAiPaths.StandardMediaAssistantModel);
     }
 
-    private static byte[] GgufHeaderFixture()
+    internal static byte[] GgufHeaderFixture()
     {
         var bytes = new byte[96];
         "GGUF"u8.CopyTo(bytes);
