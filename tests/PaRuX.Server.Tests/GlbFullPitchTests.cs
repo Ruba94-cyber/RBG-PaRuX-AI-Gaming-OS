@@ -70,7 +70,9 @@ public sealed class GlbFullPitchTests
         Assert.Contains("pitch.Value = angles.X;", action);
         Assert.Contains("yaw.Value = angles.Y;", action);
         Assert.Contains("roll.Value = angles.Z;", action);
-        Assert.Contains("if (changed) Invalidate();", action);
+        int applied = action.IndexOf("finally { resettingModel = false; }", StringComparison.Ordinal);
+        Assert.True(applied >= 0 && action.IndexOf("Invalidate();", applied, StringComparison.Ordinal) > applied);
+        Assert.Contains("exactAngles.TextChanged += (_, _) => Invalidate();", view);
         Assert.DoesNotContain("TransformCopy", action);
         Assert.DoesNotContain("SaveTransformed", action);
     }

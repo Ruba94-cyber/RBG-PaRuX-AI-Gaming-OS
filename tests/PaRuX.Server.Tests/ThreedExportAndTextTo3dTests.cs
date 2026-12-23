@@ -239,9 +239,11 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("axis.TextChanged += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("currentOffset != offset", view, StringComparison.Ordinal);
         Assert.Contains("matchesReview?.Invoke() != true", view, StringComparison.Ordinal);
-        Assert.Contains("The view centers each model; check the coordinates to review position.", view, StringComparison.Ordinal);
+        Assert.Contains("Use Keep model positions and switch versions to see the move. The coordinates above report both models", view, StringComparison.Ordinal);
         Assert.Contains("session.CanEditChatMedia(owner, sourceCard, selectedPath)", view, StringComparison.Ordinal);
-        Assert.Contains("ComputeGlbDigest(ReadLocalGlb(path, ct), ct).AsSpan().SequenceEqual(originalDigest)", view, StringComparison.Ordinal);
+        // ea9b86824 holds a read-only-shared handle on the verified original through the save.
+        Assert.Contains("ComputeGlbDigest(ReadLocalGlb(lease, ct), ct).AsSpan().SequenceEqual(originalDigest)", view, StringComparison.Ordinal);
+        Assert.Contains("new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)", view, StringComparison.Ordinal);
         Assert.Contains("IncrementalHash.CreateHash(HashAlgorithmName.SHA256)", view, StringComparison.Ordinal);
         Assert.Contains("!ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root)", view, StringComparison.Ordinal);
         Assert.Contains("session.ConversationChanged += Invalidate;", view, StringComparison.Ordinal);
@@ -253,8 +255,9 @@ public sealed class ThreedExportAndTextTo3dTests : IDisposable
         Assert.Contains("if (selected == null || !StillHere()) return;", view, StringComparison.Ordinal);
         Assert.Contains("if (StillHere()) ShowGlbError();", view, StringComparison.Ordinal);
         Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(ct)", view, StringComparison.Ordinal);
-        Assert.Contains("if (!matchesOriginal)", view, StringComparison.Ordinal);
-        Assert.Contains("SaveTransformedGlbCopyAsync(owner, reviewed, StillHere, ct)", view, StringComparison.Ordinal);
+        Assert.Contains("if (originalLease == null)", view, StringComparison.Ordinal);
+        Assert.Contains("bool ReviewStillOwned() => StillHere() && matchesReview?.Invoke() == true && ReferenceEquals(revised, reviewed);", view, StringComparison.Ordinal);
+        Assert.Contains("SaveTransformedGlbCopyAsync(owner, reviewed, ReviewStillOwned, ct)", view, StringComparison.Ordinal);
         Assert.Contains("ground.Checked += (_, _) => GroundModeChanged();", view, StringComparison.Ordinal);
         Assert.Contains("keepGroundXZ.Checked += (_, _) => Invalidate();", view, StringComparison.Ordinal);
         Assert.Contains("KeepGroundXZ() != keepXZRequested", view, StringComparison.Ordinal);
