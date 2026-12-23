@@ -74,7 +74,9 @@ public sealed class ChatVideoReviewVisitTests
             "if (!OriginallySelected()) return;", "choice = await dialog.ShowAsync();");
         Assert.DoesNotContain("StorageFile.GetFileFromPathAsync(path)", open);
         Assert.Contains("bool canExportSource = story is null", open);
-        Assert.Contains("canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed", open);
+        Assert.Contains("bool CanSaveClipCopy() => CanSaveCopy() && (canExportSource || OwnsStoryExcerpt());", open);
+        InOrder(open, "choice == ContentDialogResult.Primary && clipToSave is { } reviewed", "CanSaveClipCopy())",
+            "if (canExportSource)", "await ExportChatVideoClipAsync(", "else if (story is not null && excerptRow is not null)");
         Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame", open);
     }
 

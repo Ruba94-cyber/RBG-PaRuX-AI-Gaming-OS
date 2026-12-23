@@ -79,8 +79,10 @@ public sealed class GlbAxisViewportTests
         Assert.Contains("scene.RenderAxisInto(direction", view);
         Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis)", view);
         Assert.Contains("scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis)", view);
-        Assert.Contains("reset.Click += (_, _) => ApplyCamera(Camera.Default);", view);
-        Assert.Contains("static Camera Default => new(35, 55, 1, 0, default);", view);
+        Assert.Contains("reset.Click += (_, _) => ApplyCamera(Camera.Default with { KeepModelPositions = keepModelPositions });", view);
+        // 476f36a55 moved the camera record into its own linked source.
+        Assert.Contains("static LocalGlbPreviewCamera Default => new(35, 55, 1, 0, default);",
+            File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/LocalGlbPreviewCamera.cs")));
         Assert.Contains("view.SelectedIndex = camera.Direction;", view);
         Assert.Contains("yaw.Value = camera.Yaw;", view);
         Assert.Contains("pitch.Value = camera.Pitch;", view);

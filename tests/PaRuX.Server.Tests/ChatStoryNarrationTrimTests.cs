@@ -16,12 +16,18 @@ public sealed class ChatStoryNarrationTrimTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
-        const string verify = "await StoryNarrationWav.VerifyEditSourceAsync";
-        int landed = source.IndexOf("pendingPath = saved.FullPath", StringComparison.Ordinal);
+        const string verify = "StoryNarrationWav.VerifyHeldEditSource(directory, edit.Receipt, prior);";
+        int branch = source.IndexOf("await CommitExactStoryboardPcmEditAsync(", StringComparison.Ordinal);
+        int ordinaryCopy = source.IndexOf("var saved = await StoryNarrationWav.SaveAsync(", StringComparison.Ordinal);
+        // Range edits leave through the held-source commit before any ordinary copy is written.
+        Assert.True(branch >= 0 && ordinaryCopy > branch);
+        Assert.Contains("return;", source[branch..ordinaryCopy]);
+        int held = source.IndexOf("await StoryNarrationWav.HoldVerifiedEditSourceAsync(directory, edit.Receipt, ct)", StringComparison.Ordinal);
         int verified = source.IndexOf(verify, StringComparison.Ordinal);
-        int committed = source.IndexOf("if (!PersistStoryNarrationMarker", StringComparison.Ordinal);
-        Assert.True(landed >= 0 && verified > landed && committed > verified);
-        Assert.Contains("bool watchConversation = editExistingPcm || copy is not null;", source);
+        int committed = source.IndexOf("HistoryStore.SaveExactStoryboardPcmEdit(", StringComparison.Ordinal);
+        Assert.True(held >= 0 && verified > held && committed > verified);
+        // b13c232a0 also watches the conversation while a generated narration is pending.
+        Assert.Contains("bool watchConversation = generated || editExistingPcm || copy is not null;", source);
         Assert.Contains("if (watchConversation) ConversationChanged += StopForRetiredEdit;", source);
         Assert.Contains("if (watchConversation) ConversationChanged -= StopForRetiredEdit;", source);
     }

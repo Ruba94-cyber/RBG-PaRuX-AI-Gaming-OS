@@ -170,7 +170,12 @@ public sealed class ChatStoryNarrationGainTests
         Assert.DoesNotContain("Synthesize", operation);
         Assert.Contains("ConversationChanged += StopForRetired", narration);
         Assert.Contains("MatchesNarrationGain(owner, gain, GamingManager.Current.IsActive)", narration);
-        Assert.Contains("await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token)", narration);
+        Assert.Contains("replacement: gain.Replacement, gain: gain);", narration);
+        Assert.Contains("pcmEdit.Receipt != replacement.Receipt", narration);
+        int held = narration.IndexOf("await StoryNarrationWav.HoldVerifiedEditSourceAsync(directory, edit.Receipt, ct)", StringComparison.Ordinal);
+        int rechecked = narration.IndexOf("StoryNarrationWav.VerifyHeldEditSource(directory, edit.Receipt, prior);", StringComparison.Ordinal);
+        int linked = narration.IndexOf("HistoryStore.SaveExactStoryboardPcmEdit(", StringComparison.Ordinal);
+        Assert.True(held >= 0 && rechecked > held && linked > rechecked);
         Assert.Contains("File.Delete(pendingPath)", narration);
     }
 

@@ -116,7 +116,7 @@ public sealed class StoryboardDurableStageDispatchTests
         Assert.Contains("cts.Token, verifyBeforeCreate: requireSavedStoryDispatch).ConfigureAwait(false)", source[videoDispatch..], StringComparison.Ordinal);
         Assert.Contains("verifyBeforeCreate: verifyCreate", recover, StringComparison.Ordinal);
         int preCreate = client.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal);
-        int send = client.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal);
+        int send = client.IndexOf("await transport.SendAsync(create, completion, createToken)", StringComparison.Ordinal);
         Assert.True(preCreate >= 0 && send > preCreate);
         int retired = source.IndexOf("catch (StoryMediaException ex) when (requireSavedStoryDispatch is not null", videoDispatch,
             StringComparison.Ordinal);

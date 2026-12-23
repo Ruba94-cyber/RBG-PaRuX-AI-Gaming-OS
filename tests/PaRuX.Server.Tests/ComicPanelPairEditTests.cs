@@ -52,7 +52,8 @@ public sealed class ComicPanelPairEditTests
         string editor = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim())", editor);
         Assert.Contains("session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)", editor);
-        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root", editor);
+        Assert.Contains("result == ContentDialogResult.Primary && OwnsEditor()", editor);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", editor);
         Assert.DoesNotContain("SendAsync", editor);
     }
 

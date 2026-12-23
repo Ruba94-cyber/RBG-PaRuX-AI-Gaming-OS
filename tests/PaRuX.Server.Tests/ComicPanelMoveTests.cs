@@ -81,7 +81,8 @@ public sealed class ComicPanelMoveTests
         Assert.Contains("if (canMove) field.Items.Add(", editor);
         Assert.Contains("position.SelectedIndex = -1;", editor);
         Assert.Contains("draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null", editor);
-        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && OwnsEditor()", StringComparison.Ordinal);
         int move = editor.IndexOf("session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)", StringComparison.Ordinal);
         Assert.True(confirmed >= 0 && move > confirmed);
 
@@ -107,7 +108,8 @@ public sealed class ComicPanelMoveTests
         Assert.Contains("draft.Panels[panel.SelectedIndex].Caption", editor);
         Assert.Contains("draft.RemovePanel(panel.SelectedIndex + 1) is not null", editor);
         Assert.Contains("DefaultButton = ContentDialogButton.Close", editor);
-        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && OwnsEditor()", StringComparison.Ordinal);
         int remove = editor.IndexOf("session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)", StringComparison.Ordinal);
         Assert.True(confirmed >= 0 && remove > confirmed);
 
@@ -133,7 +135,8 @@ public sealed class ComicPanelMoveTests
         Assert.Contains("if (canAppend) field.Items.Add(T(\"Insert before this panel\"", editor);
         Assert.Contains("bool adding = appending || Inserting()", editor);
         Assert.Contains("draft.InsertPanelBefore(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null", editor);
-        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && OwnsEditor()", StringComparison.Ordinal);
         int insert = editor.IndexOf("session.SavePreparedComicPanelInsertionBefore(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)", StringComparison.Ordinal);
         Assert.True(confirmed >= 0 && insert > confirmed);
 

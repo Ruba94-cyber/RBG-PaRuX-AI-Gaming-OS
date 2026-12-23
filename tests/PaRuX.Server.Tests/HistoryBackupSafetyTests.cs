@@ -13,6 +13,14 @@ public sealed class HistoryBackupSafetyTests : IDisposable
 
     public HistoryBackupSafetyTests() => Directory.CreateDirectory(_root);
 
+    private static byte[] ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
@@ -134,13 +142,13 @@ public sealed class HistoryBackupSafetyTests : IDisposable
             [Guid.NewGuid().ToString("N")], true);
         Assert.True(LocalStoryboardRenderArchive.Save(source, chat, ticket));
         Assert.True(File.Exists(backup + "-wal"));
-        byte[] sourceBytes = File.ReadAllBytes(backup);
-        byte[] sourceWalBytes = File.ReadAllBytes(backup + "-wal");
+        byte[] sourceBytes = ReadShared(backup);
+        byte[] sourceWalBytes = ReadShared(backup + "-wal");
 
         HistoryBackupSafety.StageRecoverySnapshot(backup, staging);
 
-        Assert.Equal(sourceBytes, File.ReadAllBytes(backup));
-        Assert.Equal(sourceWalBytes, File.ReadAllBytes(backup + "-wal"));
+        Assert.Equal(sourceBytes, ReadShared(backup));
+        Assert.Equal(sourceWalBytes, ReadShared(backup + "-wal"));
         Assert.Equal(ticket.AttemptId, LocalStoryboardRenderArchive.Read(source, chat)?.AttemptId);
         Assert.False(File.Exists(staging + "-wal"));
         Assert.False(File.Exists(staging + "-shm"));

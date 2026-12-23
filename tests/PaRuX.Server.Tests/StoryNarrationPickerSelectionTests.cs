@@ -217,7 +217,7 @@ public sealed class StoryNarrationPickerSelectionTests
         Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 1)", stage);
         Assert.Contains("confirmExactWrite: ownsWrite", stage);
         Assert.Contains("SaveCore(staged, localCheckpoint: false", stage);
-        Assert.Contains("|| confirmExactWrite is not null\n                        ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open()", history.Replace("\r\n", "\n"));
+        Assert.Contains("|| confirmExactWrite is not null || pairedImport is not null\n                        ? OpenExistingHistory(SqliteOpenMode.ReadWrite) : Open()", history.Replace("\r\n", "\n"));
         int reservation = history.IndexOf("if (confirmExactWrite is not null)", ordinary, StringComparison.Ordinal);
         int commit = history.IndexOf("guardedWrite?.Commit();", reservation, StringComparison.Ordinal);
         Assert.True(reservation > ordinary && commit > reservation);

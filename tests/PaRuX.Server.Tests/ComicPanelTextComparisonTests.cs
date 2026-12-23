@@ -106,7 +106,10 @@ public sealed class ComicPanelTextComparisonTests
         Assert.True(begin >= 0 && end > begin);
         string read = source[begin..end];
         Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)", read);
-        Assert.Contains("requireUnchangedPinEvent: true", read);
+        Assert.Contains("ComicSavedPanelReview.ComparePreviousPanel(live, saved, target, number)", read);
+        string exact = File.ReadAllText(Source("ComicDiscussionMode.cs"));
+        Assert.Contains("ComicPreviousDraft.ResolveMarker(live, liveMarker, requireUnchangedPinEvent: true)", exact);
+        Assert.Contains("ComicPreviousDraft.ResolveMarker(durable, saved, requireUnchangedPinEvent: true)", exact);
         Assert.Contains("!owner.IsIncognito", read);
         Assert.DoesNotContain("Messages.Add", read);
         Assert.DoesNotContain("HistoryStore.Save", read);

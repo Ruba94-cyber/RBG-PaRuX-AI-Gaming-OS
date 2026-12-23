@@ -195,7 +195,10 @@ public sealed class ComicPreviousPanelFieldTests
         string send = File.ReadAllText(Path.Combine(root.FullName, sendPath));
         string session = File.ReadAllText(Path.Combine(directory, "ChatSession.ComicStory.cs"));
         string literal = File.ReadAllText(Path.Combine(directory, "ChatSession.ComicPanelEdit.cs"));
-        Assert.Contains("Conversation.IsIncognito ? ComicStoryChat.ParsePreviousPanelField(text)", send);
+        int literalRoute = send.IndexOf("var comic = Conversation.IsIncognito ? ComicStoryChat.", StringComparison.Ordinal);
+        int generalRoute = send.IndexOf(": ComicStoryChat.Parse(text);", literalRoute, StringComparison.Ordinal);
+        Assert.True(literalRoute >= 0 && generalRoute > literalRoute);
+        Assert.Contains("?? ComicStoryChat.ParsePreviousPanelField(text)", send[literalRoute..generalRoute]);
         Assert.True(session.IndexOf("if (command.EditsPanels)", StringComparison.Ordinal) <
             session.IndexOf("ObserveDefaultProfile()", StringComparison.Ordinal));
         Assert.Contains("ComicPreviousDraft.RestorePanelField(restoreCurrent, restorePrevious", literal);

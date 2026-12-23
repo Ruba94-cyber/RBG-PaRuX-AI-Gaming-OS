@@ -10,20 +10,27 @@ public sealed class AndroidChatHistoryVisitContractTests
         string screen = Read("ChatScreen.kt");
         string vm = Read("ChatViewModel.kt");
         Assert.Contains("var showHistory by remember(localCore, state.sharedRoutingVisit)", screen, StringComparison.Ordinal);
-        Assert.Contains("viewModel.renameConversation(id, title, sharedRoutingScope)", screen, StringComparison.Ordinal);
-        Assert.Contains("viewModel.deleteConversation(id, sharedRoutingScope)", screen, StringComparison.Ordinal);
-        Assert.Contains("viewModel.openConversation(id, sharedRoutingScope)", screen, StringComparison.Ordinal);
+        Assert.Contains("viewModel.renameConversation(target, title, sharedRoutingScope)", screen, StringComparison.Ordinal);
+        Assert.Contains("viewModel.deleteConversation(target, sharedRoutingScope)", screen, StringComparison.Ordinal);
+        Assert.Contains("viewModel.openConversation(target, sharedRoutingScope)", screen, StringComparison.Ordinal);
         string rename = Between(vm, "internal fun renameConversation(", "internal fun deleteConversation(");
         string delete = Between(vm, "internal fun deleteConversation(", "private fun beginHistoryMutation(");
         string open = Between(vm, "internal fun openConversation(", "private suspend fun restoreMediaHistory(");
         string list = Between(vm, "fun refreshConversationList()", "fun refreshProjects()");
         foreach (string operation in new[] { rename, delete, open })
         {
-            Assert.Contains("if (!scope.isCurrent()) return", operation, StringComparison.Ordinal);
-            Assert.Contains("fun canApply() = scope.isCurrent()", operation, StringComparison.Ordinal);
+            Assert.Contains("if (!scope.isCurrent() || !ownsHistoryRow(target)) return", operation, StringComparison.Ordinal);
+            Assert.Contains("fun canApply() = ", operation, StringComparison.Ordinal);
             Assert.Contains("historyPersistence.afterPendingWrites", operation, StringComparison.Ordinal);
         }
-        Assert.Contains("if (!canApply() || _state.value.isStreaming) return@afterPendingWrites\n                    client.api.saveConversation", rename, StringComparison.Ordinal);
+        Assert.Contains("fun canApply() = scope.isCurrent() && ownsHistoryRow(target)", rename, StringComparison.Ordinal);
+        Assert.Contains("fun canApply() = scope.isCurrent() && ownsHistoryRow(target)", delete, StringComparison.Ordinal);
+        Assert.Contains("fun ownsOpen(): Boolean = retainedChatOpen.owns(ticket) && scope.isCurrent() && ownsHistoryRow(target)", open, StringComparison.Ordinal);
+        Assert.Contains("fun canApply() = ownsOpen() && _state.value.current === previous", open, StringComparison.Ordinal);
+        int admitted = rename.IndexOf("if (!canApply() || _state.value.isStreaming) return@afterPendingWrites", StringComparison.Ordinal);
+        int renamed = rename.IndexOf("client.api.renameConversation(id, ConversationRenameRequest(title))", StringComparison.Ordinal);
+        Assert.True(admitted >= 0 && renamed > admitted);
+        Assert.DoesNotContain("saveConversation", rename, StringComparison.Ordinal);
         Assert.Contains("if (!canApply() || _state.value.isStreaming) return@afterPendingWrites\n                    client.api.deleteConversation", delete, StringComparison.Ordinal);
         Assert.Contains("if (canApply()) client.api.getConversation", open, StringComparison.Ordinal);
         Assert.Contains("scope.onCurrentRoute { it.api.listConversations() }", list, StringComparison.Ordinal);

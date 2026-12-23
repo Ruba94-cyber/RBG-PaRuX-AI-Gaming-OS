@@ -67,8 +67,10 @@ public sealed class ChatPickerInventoryRefreshTests
         Assert.DoesNotContain("SettingsStore.Current", project);
 
         string transport = Between(Read("Services", "ModelDownloadClient.cs"), "ReadReviewedManagedModelsAsync(", "ListExternalModelsAsync(");
-        Ordered(transport, "TryReadReviewedCoreIdentity() != peer", "\"/api/v1/models/library\", null, ct, method: HttpMethod.Get",
+        Ordered(transport, "TryReadReviewedCoreIdentity() != peer", "\"/api/v1/models/library\",", "null, ct, method: HttpMethod.Get",
             "TryReadReviewedCoreIdentity() != peer");
+        // The picker takes the default, so it never asks for split-set update review.
+        Assert.Contains("bool includeSplitUpdateReview = false", transport);
         Assert.DoesNotContain("EnsureRunningAsync", transport);
     }
 

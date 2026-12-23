@@ -69,11 +69,12 @@ public sealed class CreateResultVideoHandoffTests
         string generation = Between(create, "private async Task GenerateMediaAsync(", "private async Task<(MediaAsset Asset");
         Assert.Contains("string? selectedStartImage = type == \"video\" ? _videoStartImagePath : null;", generation);
         Assert.Contains("new CreateVideoDraft(_videoInputVisit, _videoStartImageRevision, _videoDraftRevision,", generation);
-        Assert.Contains("OwnsVideo() => IsCurrentVideoDraft(draft);", generation);
+        // daed65f8e and 97b42f5b2 narrowed ownership to the reviewed canvas and saved Chat source.
+        Assert.Contains("bool OwnsVideo() => IsCurrentVideoDraft(draft) && OwnsCanvas()", generation);
         Assert.Contains("continueVideo = OwnsVideo;", generation);
 
         string preflight = Between(generation, "else if (type == \"video\")", "else if (type is \"edit\"");
-        string read = "reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);";
+        string read = ": await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);";
         string guard = "if (!OwnsVideo()) throw new OperationCanceledException(ticket.Token);";
         string beforeRead = Between(preflight, "ticket = BeginOperation(", read);
         Assert.Contains(guard, beforeRead);
@@ -90,7 +91,7 @@ public sealed class CreateResultVideoHandoffTests
         Assert.Contains("request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);", reuse);
         Assert.DoesNotContain("ReadPickedFileAsync(", reuse);
         Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token,", generation);
-        Assert.Contains("continueInpaint ?? continueVideo, type == \"video\" ? review => acceptedVideo = review : null);", generation);
+        Assert.Contains("continueInpaint ?? continueVideo ?? continueImage ?? continueReviewedEdit, type == \"video\" ? review => acceptedVideo = review : null,", generation);
     }
 
     private static string Between(string text, string start, string end)

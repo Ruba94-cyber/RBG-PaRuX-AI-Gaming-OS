@@ -66,7 +66,9 @@ public sealed class ChatVideoSourceMetadataTests
             int openExport = export.IndexOf("MediaClip.CreateFromFileAsync(input)", StringComparison.Ordinal);
             int confirmed = export.IndexOf("await inputProof.RequireCompleteAsync()", StringComparison.Ordinal);
             Assert.True(current >= 0 && admitExport > current && openExport > admitExport && confirmed > openExport);
-            Assert.Contains("OwnsExportPublication() => inputProof.IsComplete", export);
+            Assert.Contains("bool OwnsExportPublication() => attachedReview is null", export);
+            Assert.Contains("? inputProof.IsComplete && visit.IsCurrent && ownsReview()", export);
+            Assert.Contains(": !cts.IsCancellationRequested && inputProof.IsComplete && CanSaveCopy();", export);
             Assert.DoesNotContain("input.Path", export);
         }
     }

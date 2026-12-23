@@ -86,7 +86,7 @@ public sealed class ComicPanelLiteralEditTests
         string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
         int draftActions = view.IndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null",
             StringComparison.Ordinal);
-        int panelAction = view.IndexOf("ShowComicPanelEditorAsync(message)", StringComparison.Ordinal);
+        int panelAction = view.IndexOf("ShowComicPanelEditorAsync(message, editPanel)", StringComparison.Ordinal);
         Assert.True(draftActions >= 0);
         int ordinaryActions = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message)", draftActions, StringComparison.Ordinal);
         int regenerate = view.IndexOf("Button regenerate = BuildActionButton", ordinaryActions, StringComparison.Ordinal);
@@ -96,7 +96,8 @@ public sealed class ComicPanelLiteralEditTests
 
         string editor = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs"));
         Assert.Contains("session.PrepareComicPanelEdit(message)", editor);
-        Assert.Contains("ContentDialogResult.Primary && XamlRoot == root", editor);
+        Assert.Contains("ContentDialogResult.Primary && OwnsEditor()", editor);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", editor);
         Assert.Contains("session.SavePreparedComicPanelEdit(selection", editor);
         Assert.Contains("Does not generate or change images", editor);
         Assert.DoesNotContain("InputBox", editor);

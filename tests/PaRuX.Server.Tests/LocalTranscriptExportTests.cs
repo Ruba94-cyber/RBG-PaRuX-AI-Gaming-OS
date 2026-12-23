@@ -97,7 +97,7 @@ public sealed class LocalTranscriptExportTests
 
     private static Task<string?> Save(string dir, string text, Func<bool> current)
     {
-        MethodInfo? method = typeof(LocalTranscriptionUpload).Assembly.GetType("PaRuX.Services.LocalTranscriptExport")
+        MethodInfo? method = typeof(LocalTranscriptExportTests).Assembly.GetType("PaRuX.Services.LocalTranscriptExport")
             ?.GetMethod("SaveCopyAsync", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.NotNull(method);
         return (Task<string?>)method.Invoke(null, [dir, text, current])!;
