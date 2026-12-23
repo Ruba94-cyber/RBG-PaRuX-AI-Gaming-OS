@@ -26,8 +26,8 @@ android {
         applicationId = "com.parux.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "5.0.0"
+        versionCode = 35
+        versionName = "5.1.0"
         buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
