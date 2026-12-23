@@ -112,7 +112,7 @@ public sealed class OllamaStructuredCompletionTests
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         int format = source.IndexOf("OllamaStructuredCompletion.ForRequest(request[\"format\"])", StringComparison.Ordinal);
-        int buffered = source.IndexOf("requestedTopLogprobs, offeredTools, requestedFormat);", format, StringComparison.Ordinal);
+        int buffered = source.IndexOf("requestedTopLogprobs, offeredTools, requestedFormat, observedUserInput, duration);", format, StringComparison.Ordinal);
         int pending = source.IndexOf("if (!translator.StructuredOutputIsComplete)", buffered, StringComparison.Ordinal);
         int terminal = source.IndexOf("await translator.WriteDoneAsync(ct);", pending, StringComparison.Ordinal);
         Assert.True(format >= 0 && buffered > format && terminal > pending && pending > buffered);

@@ -189,7 +189,8 @@ public sealed class OllamaManagedReasoningReplayTests
             using var stream = new MemoryStream();
             context.Response.Body = stream;
             await Assert.IsAssignableFrom<Task>(method.Invoke(null,
-                [body.ToJsonString(), context.Response, gateway, false, CancellationToken.None]));
+                [body.ToJsonString(), context.Response, gateway, false, CancellationToken.None,
+                    OllamaRequestDuration.Start()]));
             stream.Position = 0;
             using var reader = new StreamReader(stream);
             return (context.Response.StatusCode, await reader.ReadToEndAsync());
