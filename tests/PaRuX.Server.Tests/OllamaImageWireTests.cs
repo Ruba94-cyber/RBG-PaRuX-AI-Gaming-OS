@@ -53,7 +53,8 @@ public sealed class OllamaImageWireTests
         context.Response.Body = output;
 
         // A null gateway means an accidental model dispatch fails this inert test.
-        await (Task)handler.Invoke(null, new object?[] { Body(generate, images), context.Response, null, generate, CancellationToken.None })!;
+        await (Task)handler.Invoke(null, new object?[] { Body(generate, images), context.Response, null, generate, CancellationToken.None,
+            OllamaRequestDuration.Start() })!;
 
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
         using JsonDocument json = JsonDocument.Parse(output.ToArray());

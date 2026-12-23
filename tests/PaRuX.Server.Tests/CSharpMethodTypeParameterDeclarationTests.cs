@@ -151,6 +151,6 @@ public sealed class CSharpMethodTypeParameterDeclarationTests
             reopened.Sync(request);
             Assert.Empty(projected);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

@@ -81,7 +81,7 @@ public sealed class SemanticIndexV2InventoryEvidenceTests
             Assert.False(settled.FullRebuild);
             Assert.Contains(graph.ListEntities("symbol"), row => row.Name == "Updated");
         }
-        finally { temp.Delete(recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(recursive: true); }
     }
 
     [UnixPermissionFact]
@@ -141,6 +141,6 @@ public sealed class SemanticIndexV2InventoryEvidenceTests
             Assert.DoesNotContain(graph.ListEntities("symbol"), row => row.Id == target.Id);
             Assert.DoesNotContain(graph.GetNeighborhood(importer.Id)!.OutgoingRelations, row => row.Id == edge.Id);
         }
-        finally { temp.Delete(recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(recursive: true); }
     }
 }

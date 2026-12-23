@@ -7,7 +7,10 @@ public sealed class PlayniteOptionalStartupWiringTests
     [Fact]
     public void Only_automatic_startup_keeps_a_live_opt_in_fence_through_the_existing_handoff()
     {
-        string app = "src/PaRuX.App";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string app = Path.Combine(root.FullName, "src", "PaRuX.App");
         string startup = File.ReadAllText(Path.Combine(app, "MainWindow.PlayniteStartup.cs"));
         string normal = File.ReadAllText(Path.Combine(app, "MainWindow.ConsoleStartup.cs"));
         string logon = File.ReadAllText(Path.Combine(app, "MainWindow.LogonStartup.cs"));

@@ -41,7 +41,10 @@ public sealed class CandidateRecommendationPublicationCancellationTests : IDispo
         {
             Assert.Equal(Cancelled, result.Reason);
             Assert.Equal(RecommendationTransitionResult.FailedRestored, result.Outcome);
-            Assert.Equal(1, _runtime.Stops); // The fake records removal of the uncommitted loaded model before restore.
+            // dfe5d1ae9: the exact restore replaces the uncommitted model itself, with no separate stop in between.
+            Assert.Equal(0, _runtime.Stops);
+            Assert.True(_runtime.Running);
+            Assert.Equal((RecFx.PathOf(proof.Incumbent), proof.Incumbent.Identity.LocalSha256), _runtime.Loaded);
             Assert.Equal(2, durable.Generation);
             Assert.Equal(new[] { RecFx.PathOf(proof.Challenger), RecFx.PathOf(proof.Incumbent) }, _runtime.Loads);
         }
@@ -77,7 +80,10 @@ public sealed class CandidateRecommendationPublicationCancellationTests : IDispo
         {
             Assert.Equal(Cancelled, result.Reason);
             Assert.Equal(RecommendationTransitionResult.FailedRestored, result.Outcome);
-            Assert.Equal(1, _runtime.Stops); // The fake records removal of the uncommitted loaded model before restore.
+            // dfe5d1ae9: the exact restore replaces the uncommitted model itself, with no separate stop in between.
+            Assert.Equal(0, _runtime.Stops);
+            Assert.True(_runtime.Running);
+            Assert.Equal((RecFx.PathOf(second.Challenger), second.Challenger.Identity.LocalSha256), _runtime.Loaded);
             Assert.Equal(6, durable.Generation);
             Assert.Equal(new[] { RecFx.PathOf(first.Challenger), RecFx.PathOf(second.Challenger) }, _runtime.Loads);
         }

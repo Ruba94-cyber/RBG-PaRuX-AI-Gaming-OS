@@ -118,11 +118,11 @@ namespace PaRuX.Server.Tests
             string ui = File.ReadAllText(Path.Combine(root, "tests", "PaRuX.UITests", "Tests", "NavigationLayoutReachabilityTests.cs"));
             int collapsed = ui.IndexOf("public void Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened", StringComparison.Ordinal);
             Assert.True(collapsed >= 0);
-            int call = ui.IndexOf("AssertCtrlFReopensChatSearchWithoutChangingDraft(app);", collapsed, StringComparison.Ordinal);
+            int call = ui.IndexOf("AssertCtrlFReopensChatSearchWithoutChangingDraft(app,", collapsed, StringComparison.Ordinal);
             Assert.True(call > collapsed);
             int phase = ui.IndexOf("CheckNativeDpi(app, nativeCell, expectedDpi, width, height, \"after reopening pane\");", call, StringComparison.Ordinal);
             Assert.True(phase > call);
-            int method = ui.IndexOf("private static void AssertCtrlFReopensChatSearchWithoutChangingDraft(", phase, StringComparison.Ordinal);
+            int method = ui.IndexOf("private void AssertCtrlFReopensChatSearchWithoutChangingDraft(", phase, StringComparison.Ordinal);
             Assert.True(method > phase);
             int next = ui.IndexOf("private static void EnableAdvancedFromNavigation(", method, StringComparison.Ordinal);
             Assert.True(next > method);
@@ -132,7 +132,8 @@ namespace PaRuX.Server.Tests
             Assert.Contains("Assert.Equal(query, search.Text);", body);
             Assert.Contains("Assert.Equal(draft, chat.Prompt.Text);", body);
             Assert.DoesNotContain("search.Focus()", body);
-            Assert.DoesNotContain(".Invoke(", body);
+            // The only Invoke calls are the optional native observers, never a UIA invocation standing in for the keys.
+            Assert.DoesNotContain(".Invoke(", body.Replace("observeNativeComposer?.Invoke();", string.Empty, StringComparison.Ordinal));
         }
 
         [Fact]

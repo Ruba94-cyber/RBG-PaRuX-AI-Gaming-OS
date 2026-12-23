@@ -298,11 +298,11 @@ public sealed class BackupReviewedRestoreTests
         int gated = backup.IndexOf("private async Task<BackupImportResult> ImportCoreAsync", StringComparison.Ordinal);
         int verified = backup.IndexOf("RequireReviewedArchiveAsync(reviewedStage", gated, StringComparison.Ordinal);
         Assert.True(verified > gated && verified < backup.IndexOf("new ZipArchive(reviewedStage", gated, StringComparison.Ordinal));
-        int snapshot = backup.IndexOf("private async Task<(string Path, IReadOnlyList<string> Missing)> CreatePreRestoreSnapshotAsync", StringComparison.Ordinal);
+        int snapshot = backup.IndexOf("private async Task<(string Path, IReadOnlyList<string> Missing, BackupRollbackSnapshot Evidence)> CreatePreRestoreSnapshotAsync", StringComparison.Ordinal);
         int write = backup.IndexOf("WriteArchiveAsync(stage, token, missing)", snapshot, StringComparison.Ordinal);
         int requireRisk = backup.IndexOf("RequireReviewedSnapshotRisk(reviewedRisk, missing)", snapshot, StringComparison.Ordinal);
         int retention = backup.IndexOf("retention is best effort", snapshot, StringComparison.Ordinal);
-        Assert.True(snapshot < write && write < requireRisk && requireRisk < retention);
+        Assert.True(snapshot >= 0 && snapshot < write && write < requireRisk && requireRisk < retention);
     }
 
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

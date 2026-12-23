@@ -115,6 +115,11 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
             Set(entry, "installing", "Preparing managed ExLlamaV3 pack…");
             var progress = new Progress<string>(message => Set(entry, "installing", message));
             string path = await _packs.InstallAsync(entry.Status.Tag, progress, gaming.Token, admission).ConfigureAwait(false);
+            // Record the staged pack first: a client that reads "completed" must find it, and nothing is written afterwards.
+            TryTransition(
+                asset,
+                ManagedAiUpdateState.Staged,
+                "ExLlamaV3 " + entry.Status.Tag + " was downloaded, SHA-256 verified, imported successfully and staged side-by-side. Engine Race promotion is still required.");
             lock (entry.Gate)
             {
                 entry.Status.State = "completed";
@@ -122,10 +127,6 @@ public sealed class ExLlamaV3InstallJobService : IDisposable
                 entry.Status.InstalledPath = path;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
-            TryTransition(
-                asset,
-                ManagedAiUpdateState.Staged,
-                "ExLlamaV3 " + entry.Status.Tag + " was downloaded, SHA-256 verified, imported successfully and staged side-by-side. Engine Race promotion is still required.");
         }
         catch (Exception ex) when (ex is OperationCanceledException
             || ex is InvalidOperationException && admission is not null && !admission.IsCurrent)

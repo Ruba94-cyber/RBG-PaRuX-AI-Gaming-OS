@@ -187,5 +187,5 @@ public sealed class ComputerUseCurrentRunTests : IDisposable
         Assert.True(saved.FinishConditionSatisfied);
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }
