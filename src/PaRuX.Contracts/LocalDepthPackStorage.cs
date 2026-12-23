@@ -14,7 +14,7 @@ public static class LocalDepthPackStorage
     private const int BufferSize = 128 * 1024;
     private const int MaximumPathCharacters = 1024;
     private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, DeleteAccess = 0x00010000;
-    private const uint ListDirectory = 1, ReadAttributes = 0x80, ShareRead = 1;
+    private const uint ListDirectory = 1, ReadAttributes = 0x80, ShareRead = 1, ShareWrite = 2;
     private const uint CreateNew = 1, OpenExisting = 3, DirectoryFlags = 0x02000000;
     private const uint OpenNoRecall = 0x00100000, OpenReparsePoint = 0x00200000, SequentialScan = 0x08000000;
     private const uint BlockedAttributes = 0x00441440; // Recall, offline, reparse and device.
@@ -584,7 +584,7 @@ public static class LocalDepthPackStorage
 
         string target = NormalizeDirectory(destination);
         string parent = Path.GetDirectoryName(target) ?? throw InvalidLocation();
-        using var targetParent = FolderLease.Open(parent, createParent, ct);
+        using var targetParent = FolderLease.Open(parent, createParent, ct, receivesRename: true);
         ct.ThrowIfCancellationRequested();
 
         // Never reuse an occupied staging name. The exact staging directory handle stays open
@@ -653,7 +653,7 @@ public static class LocalDepthPackStorage
         using var input = new FileStream(inputHandle, FileAccess.Read, BufferSize, isAsync: false);
         if (!HasExactlyOneOrdinaryLink(inputHandle) || input.Length != LocalCutoutModelPin.Bytes)
             throw InvalidLocation();
-        using var target = FolderLease.Open(targetParent, createMissing: true, ct);
+        using var target = FolderLease.Open(targetParent, createMissing: true, ct, receivesRename: true);
         ct.ThrowIfCancellationRequested();
         string stagePath = Path.Combine(target.Path, ".cutout-stage-" + Guid.NewGuid().ToString("N"));
         // Exclusive, owned once; never remove a file by name on an uncertain path.
@@ -851,7 +851,8 @@ public static class LocalDepthPackStorage
         private FolderLease(string path) => Path = path;
 
         internal static FolderLease Open(string requested, bool createMissing, CancellationToken ct,
-            bool corporateReadOnlyVolume = false, DriveType? expectedNamedMiniLmVolume = null)
+            bool corporateReadOnlyVolume = false, DriveType? expectedNamedMiniLmVolume = null,
+            bool receivesRename = false)
         {
             string path = NormalizeDirectory(requested);
             string root = System.IO.Path.GetPathRoot(path) ?? throw InvalidLocation();
@@ -870,22 +871,28 @@ public static class LocalDepthPackStorage
             {
                 string current = root;
                 lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
-                foreach (string segment in path[root.Length..].Split('\\'))
+                string[] segments = path[root.Length..].Split('\\');
+                for (int index = 0; index < segments.Length; index++)
                 {
+                    string segment = segments[index];
+                    // Windows opens the destination directory for writing to rename an entry into it,
+                    // so only that last handle shares writes. Delete sharing stays denied, so the
+                    // directory still cannot be renamed or replaced while it is held.
+                    uint share = receivesRename && index == segments.Length - 1 ? ShareRead | ShareWrite : ShareRead;
                     ct.ThrowIfCancellationRequested();
                     current = System.IO.Path.Combine(current, segment);
                     // Each preceding component is open and protected against ordinary rename/replacement.
                     // Do not demand creation rights on existing system profile ancestors.
                     try
                     {
-                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
+                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, share, OpenExisting, directory: true));
                     }
                     catch (DepthPackException ex) when (createMissing && IsMissingError(ex.NativeError))
                     {
                         if (!CreateDirectoryW(current, IntPtr.Zero)
                             && Marshal.GetLastPInvokeError() != 183 /* ERROR_ALREADY_EXISTS */)
                             throw InvalidLocation();
-                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, ShareRead, OpenExisting, directory: true));
+                        lease._handles.Add(OpenExact(current, ListDirectory | ReadAttributes, share, OpenExisting, directory: true));
                     }
                 }
                 return lease;
