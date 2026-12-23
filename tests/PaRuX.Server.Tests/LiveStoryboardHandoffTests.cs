@@ -100,10 +100,11 @@ public sealed class LiveStoryboardHandoffTests
         var verifier = typeof(ChatCharacterReferencePolicy).GetMethod("BuildClipManifestAsync",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         Assert.NotNull(verifier);
-        Assert.Equal("exactLiveHandoff", verifier.GetParameters()[^1].Name);
+        // 794ec0d76 appended the ordered-export parameters after it.
+        Assert.Equal("exactLiveHandoff", verifier.GetParameters()[^3].Name);
         var failure = await Assert.ThrowsAsync<StoryClipCheckException>(async () =>
             await (Task<StoryClipManifest>)verifier.Invoke(null, [chat, (long)Limit, Path.GetTempPath(),
-                CancellationToken.None, scene.RevisionId, null, true])!);
+                CancellationToken.None, scene.RevisionId, null, true, null, null])!);
         Assert.Equal("missing", failure.Code);
         Assert.Equal(1, failure.Order);
     }
@@ -231,7 +232,7 @@ public sealed class LiveStoryboardHandoffTests
         int lockGate = session.IndexOf("lock (_persistGate)", handled, StringComparison.Ordinal);
         int commit = session.IndexOf("HistoryStore.SaveTrackedStoryboardClip(", lockGate, StringComparison.Ordinal);
         int visible = session.IndexOf("ChatMediaJobReconciler.ApplyCompleted(reply, committed.Reply.Attachments.Single()", commit, StringComparison.Ordinal);
-        int loose = session.IndexOf("if (!scopedStoryboardTailHandled) PersistConversation(", visible, StringComparison.Ordinal);
+        int loose = session.IndexOf("if (!scopedStoryboardTailHandled && !numberedPinnedVideo) PersistConversation(", visible, StringComparison.Ordinal);
         Assert.True(0 <= handled && handled < lockGate && lockGate < commit && commit < visible && visible < loose);
         Assert.Contains("TryMarkUnconfirmedStoryboardVideo(turnConversation, reply", session[commit..visible]);
     }
@@ -331,8 +332,10 @@ public sealed class LiveStoryboardHandoffTests
         Assert.Contains("storyboardVideoDispatch.Source != storyboardVideoOrigin.Source", tail[guard..checkInitial]);
         Assert.Contains("storyboardVideoOrigin: storyboardVideoOrigin", session);
         string jobClient = File.ReadAllText(Path.Combine(services, "MediaJobClient.cs"));
-        Assert.True(jobClient.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal)
-            < jobClient.IndexOf("await Http.SendAsync(create, ct)", StringComparison.Ordinal));
+        // b15575754: the create request may go out on a retained transport; the guard still precedes it.
+        int guardCall = jobClient.IndexOf("verifyBeforeCreate?.Invoke();", StringComparison.Ordinal);
+        int createSend = jobClient.IndexOf("await transport.SendAsync(create, completion, createToken)", StringComparison.Ordinal);
+        Assert.True(guardCall >= 0 && guardCall < createSend);
     }
 
     private static (Conversation, ChatAttachment, Storyboard, Scene, ChatAttachment) Fixture()

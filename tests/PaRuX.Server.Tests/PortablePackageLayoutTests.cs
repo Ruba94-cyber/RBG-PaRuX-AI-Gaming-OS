@@ -164,7 +164,10 @@ public sealed class PortablePackageLayoutTests
         Assert.Contains("processes_5s_after_launcher_killed", measure, StringComparison.Ordinal);
         Assert.Contains("PaRuX-launcher", measure, StringComparison.Ordinal);
         // CloseMainWindow must never be sent to the (windowless) launcher.
-        Assert.Contains("$realApp.CloseMainWindow()", measure, StringComparison.Ordinal);
+        // 634ff4ea4: the close goes through a check bound to the same live app process.
+        Assert.Contains("$realApp = if ($app) { Get-PackageAppProcess $app } else { $null }", measure, StringComparison.Ordinal);
+        Assert.Contains("Test-CorporateAppAliveAfterWindowClose $realApp", measure, StringComparison.Ordinal);
+        Assert.Contains("$AppProcess.CloseMainWindow() -ne $true", measure, StringComparison.Ordinal);
         Assert.DoesNotContain("$appProc.CloseMainWindow()", measure, StringComparison.Ordinal);
     }
 

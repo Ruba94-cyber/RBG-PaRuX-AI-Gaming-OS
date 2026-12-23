@@ -263,7 +263,8 @@ public sealed class CorporateBackupExportCopyTests : IDisposable
         Assert.Contains("if (!OwnsVisit()) return;", export);
         Assert.DoesNotContain("WriteBytesAsync", export);
         Assert.DoesNotContain("ex.Message", export);
-        Assert.Contains("""if (_selectedSettingsCategory == "Data" && category != "Data") RetireBackupExport();""", view);
+        // c17500a9d: leaving Data retires the export together with the reviewed snapshot deletion.
+        Assert.Matches("""if \(_selectedSettingsCategory == "Data" && category != "Data"\)\s*\{\s*_backupSnapshotDeletionCategoryVisit\+\+;\s*RetireBackupExport\(\);""", view);
     }
 
     private static byte[] Zip(string text)

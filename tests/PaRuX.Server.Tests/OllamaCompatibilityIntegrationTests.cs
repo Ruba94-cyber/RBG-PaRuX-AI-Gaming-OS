@@ -668,7 +668,9 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal("stop", terminal.GetProperty("done_reason").GetString());
         Assert.Equal(9, terminal.GetProperty("prompt_eval_count").GetInt32());
         Assert.Equal(2, terminal.GetProperty("eval_count").GetInt32());
-        Assert.False(terminal.TryGetProperty("total_duration", out _));
+        // 4997daec7: the whole request is measured; no other duration is invented.
+        Assert.True(terminal.GetProperty("total_duration").GetInt64() > 0);
+        Assert.False(terminal.TryGetProperty("eval_duration", out _));
         foreach (JsonDocument frame in parsedFrames) frame.Dispose();
         using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
         Assert.True(forwarded.RootElement.GetProperty("stream").GetBoolean());
@@ -841,7 +843,7 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [Fact]
     public async Task Streaming_chat_keeps_both_text_chunks_and_finish_but_omits_stale_partial_usage()
     {
-        const string upstream = "data: {\"choices\":[null]}\n\n" +
+        const string upstream = "data: {\"choices\":[]}\n\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}],\"usage\":{\"prompt_tokens\":null,\"completion_tokens\":4}}\n\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\" second\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":\"unknown\",\"completion_tokens\":-1}}\n\n" +
             "data: [DONE]\n\n";
@@ -865,6 +867,22 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
         Assert.False(terminal.RootElement.TryGetProperty("eval_count", out _));
         Assert.False(terminal.RootElement.TryGetProperty("prompt_eval_count", out _));
+    }
+
+    [Fact]
+    public async Task Streaming_chat_refuses_a_malformed_selected_choice_instead_of_reporting_success()
+    {
+        // 69c18b27f: a null selected choice is not a heartbeat.
+        using var provider = new RecordingProviderHandler(
+            "data: {\"choices\":[null]}\n\ndata: [DONE]\n\n", "text/event-stream");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+
+        using HttpResponseMessage response = await client.PostAsync("/api/chat", JsonBody(
+            """{"model":"parux-main","messages":[{"role":"user","content":"one phrase"}],"stream":true}"""));
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
     }
 
     [Fact]
@@ -1143,7 +1161,8 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     [InlineData("/api/embeddings", "{\"model\":\"parux-embedding\",\"prompt\":\"x\",\"truncate\":false}", "truncate")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"keep_alive\":\"5m\"}", "keep_alive")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"options\":{\"num_ctx\":8}}", "options")]
-    [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"dimensions\":64}", "dimensions")]
+    [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"dimensions\":-1}", "dimensions")] // 80773046b: smaller positive sizes are now honoured
+    [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"dimensions\":1000000}", "dimensions")]
     [InlineData("/api/embed", "{\"model\":\"parux-embedding\",\"input\":\"x\",\"vendor\":1}", "request field 'vendor'")]
     [InlineData("/api/embeddings", "{\"model\":\"parux-embedding\",\"prompt\":\"x\",\"keep_alive\":\"5m\"}", "keep_alive")]
     [InlineData("/api/embeddings", "{\"model\":\"parux-embedding\",\"prompt\":\"x\",\"options\":{\"num_ctx\":8}}", "options")]
@@ -1329,8 +1348,9 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     public async Task Ollama_chat_forwards_each_supported_field_to_the_provider(
         string body, string expectedA, string expectedB)
     {
+        // 81c6970d2: a structured request only succeeds with a complete JSON answer, so the fake returns one.
         using var provider = new RecordingProviderHandler(
-            "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}",
+            "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"{}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}",
             "application/json");
         using var providerHttp = new HttpClient(provider);
         using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
@@ -1429,9 +1449,9 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         string completedLine = sse.Split('\n').Last(line => line.StartsWith("data: {\"type\":\"response.completed\"", StringComparison.Ordinal));
         using JsonDocument completed = JsonDocument.Parse(completedLine[6..]);
         JsonElement final = completed.RootElement.GetProperty("response");
-        Assert.Equal(49, final.GetProperty("usage").GetProperty("total_tokens").GetInt32());
-        Assert.Equal(8, final.GetProperty("usage").GetProperty("input_tokens_details").GetProperty("cached_tokens").GetInt32());
-        Assert.Equal(2, final.GetProperty("usage").GetProperty("output_tokens_details").GetProperty("reasoning_tokens").GetInt32());
+        // d993b0803: usage is published only for a text reply whose id and model are witnessed;
+        // this unidentified tool stream must report it as unknown, not as partial numbers.
+        Assert.Equal(JsonValueKind.Null, final.GetProperty("usage").ValueKind);
         string id = final.GetProperty("id").GetString()!;
 
         // The streamed turn (text + tool call) is the continuation state for the next request.

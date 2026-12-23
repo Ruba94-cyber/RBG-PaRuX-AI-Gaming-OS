@@ -173,7 +173,8 @@ public sealed class ProfileSurfaceUiContractTests
         string review = MethodSlice(search, "private async Task ReviewFolderRemovalAsync(", "private async Task AddFolderAsync(");
         Assert.Contains("ReviewFolderRemovalAsync(row, id, source.FolderPath, source.AddedUtc)", search, StringComparison.Ordinal);
         AssertOrdered(hidden, "_shown = false;", "_retireFolderRemoval?.Invoke();");
-        AssertOrdered(refresh, "_sources = await RagClient.Current.ListSourcesAsync(", "_recheckFolderRemoval?.Invoke();",
+        // 99f6cd5e3: the list is read into a local and published only while this visit still owns it.
+        AssertOrdered(refresh, "if (!IsCurrent()", "_sources = observed;", "_recheckFolderRemoval?.Invoke();",
             "if (rowsChanged)", "_retireFolderRemoval?.Invoke();", "_rows.Clear();");
         Assert.Contains("!retired && _shown && IsLoaded", review, StringComparison.Ordinal);
         Assert.Contains("ReferenceEquals(XamlRoot, root) && row.Container.IsLoaded", review, StringComparison.Ordinal);
@@ -206,22 +207,30 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("refine search", copy, StringComparison.Ordinal);
         Assert.Contains("preference.manualModelFileName.takeIf", screen, StringComparison.Ordinal);
         Assert.Contains("ByteArrayOutputStream()", screen, StringComparison.Ordinal);
-        string draft = MethodSlice(screen, "val accepted = if (image == null)", "onStop = viewModel::stopGeneration");
-        Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito\)\s*else viewModel\.sendPickedAttachmentMessage\(text, image, skillId\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
+        string draft = MethodSlice(screen, "val accepted = if (image == null)", "onStop = stopScope?.let");
+        Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito,\s*expectedSharedVisit = state\.sharedRoutingVisit\)\s*else viewModel\.sendPickedAttachmentMessage\(text, image, skillId\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
         string send = MethodSlice(model, "fun sendMessage(", "private fun enqueueChatTurn(");
         AssertOrdered(send, "expectedChatId: String? = null", "expectedIncognito: Boolean? = null",
-            "): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito)");
-        string admit = MethodSlice(model, "private fun enqueueChatTurn(", "fun startVoiceMode()");
+            "): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito,",
+            "expectedSharedVisit = expectedSharedVisit)");
+        // c864dcb03: the visible Stop only stops the turn it was drawn for.
+        AssertOrdered(model, "internal fun stopVisibleGeneration(", "!scope.isCurrent(_state.value, client)) return", "stopGeneration()");
+        string admit = MethodSlice(model, "private fun enqueueChatTurn(", "internal fun startVoiceMode(");
         AssertOrdered(admit, "expectedChatId: String?", "expectedIncognito: Boolean?", "): Boolean {",
             "expectedChatId != null && expectedChatId != admitted.current.id",
-            "expectedIncognito != null && expectedIncognito != admitted.incognito) return false",
+            "expectedIncognito != null && expectedIncognito != admitted.incognito",
+            "expectedSharedVisit != null && expectedSharedVisit !== admitted.sharedRoutingVisit) return false",
             "|| admitted.incognito && image != null) return false", "if (_state.value.gamingMode)",
-            "val client = container.client.value", "if (client == null || client.deviceToken != conversationDeviceToken)",
+            // 640f18f66: an ordinary turn is admitted only on the exact paired PC visit it was drawn for.
+            "val route = if (admitted.incognito) null else readOrdinaryRoute()",
+            "val client = if (admitted.incognito) currentPairedRoutingClient() else route?.client",
+            "if (client == null || (if (admitted.incognito) !privatePairedVisit.admits(client) else ordinaryVisit == null))",
             "chatJob = viewModelScope.launch",
             "if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch",
             "runChatTurn(text, image, oneShotSkillId,",
-            "expectedClient = if (admitted.incognito || regeneration != null || pickedAttachment != null) client else null,",
-            "regeneration = regeneration)", "return true");
+            "expectedClient = client, expectedOrdinaryVisit = ordinaryVisit,",
+            // 0dfdb6369: the bounded private window travels with the exact admitted turn.
+            "regeneration = regeneration,", "privateWindow = privateWindow)", "return true");
         string picker = MethodSlice(screen, "val imagePicker = rememberLauncherForActivityResult", "val microphonePermission");
         AssertOrdered(picker, "attachmentPicker.consume(viewModel::ownsAttachmentPickerScope", "uriToPendingImage(",
             "pendingImage = ScopedPendingChatImage(image, result.scope)");
@@ -229,28 +238,44 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("current = opened, attachmentComposerVisit = Any()", model, StringComparison.Ordinal);
 
         string turn = MethodSlice(model, "private suspend fun runChatTurn(", "events.collect { event ->");
+        // 640f18f66, 0dfdb6369, d8693830d: each edition of the turn is bound to its own exact paired visit,
+        // only an advertised capability sends privately, and only the reviewed enqueue reaches the network.
         AssertOrdered(turn, "if (expectedClient != null && client !== expectedClient) return null",
-            "val incognito = before.incognito", "if (incognito && image != null) return null",
+            "val incognito = before.incognito",
+            "if (!incognito && (ordinaryRoute?.client !== client || !ordinaryPairedVisit.admits(ordinaryVisit, ordinaryRoute)))",
+            "return null",
+            "if (incognito && (privateWindow == null || image != null || !privatePairedVisit.admits(client) || currentPairedRoutingClient() !== client))",
+            "return null",
             "val forcedSkillId = if (incognito) null else", "selectedProjectId.takeUnless { incognito }",
-            "if (incognito) {", "client.api.health().incognitoChat", "if (!supportsPrivateChat) {",
-            "keepUnconfirmedTurn(container.appContext.getString(R.string.chat_incognito_upgrade_core))",
-            "return null", "if (!selectedProjectId.isNullOrBlank())", "if (container.client.value !== client",
-            "sc.stream(request, conversation.id, selectedProjectId, incognito)",
-            "sc.streamReviewed(request, conversation.id, selectedProjectId, incognito)");
+            "if (incognito) {", "client.api.health().incognitoChat", "ChatIncognitoCapability.SUPPORTED -> null",
+            "if (refusal != null) {", "keepUnconfirmedTurn(container.appContext.getString(refusal))",
+            "return null", "if (!selectedProjectId.isNullOrBlank())",
+            "if (!voiceIsCurrent() || currentPairedRoutingClient() !== client || !stillOwnsVisibleTurn()",
+            "sc.streamReviewed(request, conversation.id, selectedProjectId, incognito)",
+            "container.enqueueForCurrentClient(client)",
+            "if (!canEnqueue || !voiceIsCurrent() || !stillOwnsVisibleTurn()) false");
+        Assert.DoesNotContain("sc.stream(request", model, StringComparison.Ordinal);
         string persist = MethodSlice(model, "private fun persistConfirmedTextTurn(", "client.api.saveConversation(");
-        AssertOrdered(persist, "container.client.value !== client", "current.current.id != conversationId",
-            "current.incognito != incognito", "if (incognito || conversation.messages.isEmpty()) return",
+        AssertOrdered(persist, "route?.client === client && ordinaryPairedVisit.admits(visit, route)",
+            "!ownsOriginalRoute() || current.current.id != conversationId || current.incognito) return",
+            "if (conversation.messages.isEmpty() || previous.historyCreation !== conversation.historyCreation) return",
             "historyPersistence.persist(", "canRefresh = { !_state.value.incognito }");
 
         string wire = Read("src", "PaRuX.Android", "app", "src", "main", "java", "com", "parux", "android",
             "core", "network", "ChatStreamClient.kt");
         string build = MethodSlice(wire, "internal fun buildRequest(", "fun stream(");
         AssertOrdered(build, "require(!incognito || request.model == \"local-default\" && request.messages.all { it.images.isEmpty() })",
+            "encodeChatRequest(request, conversationId, projectId, incognito)",
+            "if (incognito) \"/api/v1/chat/incognito/completions\" else \"/api/v1/chat/completions\"",
+            ".url(endpoint.trimEnd('/') + path)", ".post(body)");
+        // 0dfdb6369: the private body rewrite moved into the shared encoder used to size the window.
+        string encode = Read("src", "PaRuX.Android", "app", "src", "main", "java", "com", "parux", "android",
+            "core", "network", "IncognitoTextWindow.kt");
+        AssertOrdered(encode, "internal fun encodeChatRequest(",
             "if (incognito) {", "fields.remove(\"skillId\")", "fields[\"incognito\"] = JsonPrimitive(true)",
             "fields[\"includeConversationHistory\"] = JsonPrimitive(false)",
             "conversationId?.takeUnless { incognito }", "projectId?.takeUnless { incognito }",
-            "if (incognito) \"/api/v1/chat/incognito/completions\" else \"/api/v1/chat/completions\"",
-            ".url(endpoint.trimEnd('/') + path)", ".post(body)");
+            "return JsonObject(fields).toString()");
         AssertOrdered(wire, "fun stream(", "streamCall(request, conversationId, projectId, incognito, null)",
             "internal fun streamReviewed(", "streamCall(request, conversationId, projectId, incognito, enqueueIfCurrent)",
             "private fun streamCall(", "okHttp.newCall(buildRequest(request, conversationId, projectId, incognito))");

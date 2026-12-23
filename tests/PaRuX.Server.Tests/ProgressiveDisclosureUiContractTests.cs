@@ -82,10 +82,15 @@ public sealed class ProgressiveDisclosureUiContractTests
         string routing = ReadSource("ModelRoutingPanel.cs");
         string runtime = ReadSource("RuntimeManagerView.cs");
 
-        Assert.Contains("var filterBar = new Grid", gallery, StringComparison.Ordinal);
-        Assert.Contains("Grid.SetRow(_filterCombo, 1)", gallery, StringComparison.Ordinal);
-        Assert.Contains("Grid.SetRow(_sortCombo, 1)", gallery, StringComparison.Ordinal);
-        Assert.Contains("_searchBox.MinWidth = 0", gallery, StringComparison.Ordinal);
+        // 9342d25fe: the filters sit in a panel that stacks them when their measured widths do not fit.
+        Assert.Contains("var filterBar = new StackPanel", gallery, StringComparison.Ordinal);
+        Assert.Contains("filterBar.Children.Add(_searchBox)", gallery, StringComparison.Ordinal);
+        Assert.Contains("var filterActions = new MediaOutputActionPanel();", gallery, StringComparison.Ordinal);
+        Assert.Contains("filterActions.Children.Add(_filterCombo)", gallery, StringComparison.Ordinal);
+        Assert.Contains("filterActions.Children.Add(_sortCombo)", gallery, StringComparison.Ordinal);
+        Assert.Contains("_filterCombo.MinWidth = 0", gallery, StringComparison.Ordinal);
+        Assert.Contains("_sortCombo.MinWidth = 0", gallery, StringComparison.Ordinal);
+        Assert.Contains("_oneRow = MediaGalleryActionLayout.FitsSingleRow(", ReadSource("MediaOutputActionPanel.cs"), StringComparison.Ordinal);
         Assert.Contains("var roleRow = new StackPanel", routing, StringComparison.Ordinal);
         Assert.Contains("var policyRow = new StackPanel", routing, StringComparison.Ordinal);
         Assert.Contains("var defaultsActions = new StackPanel", routing, StringComparison.Ordinal);
@@ -100,8 +105,9 @@ public sealed class ProgressiveDisclosureUiContractTests
         Assert.Contains("args.NewSize.Width < 620", gallery, StringComparison.Ordinal);
         Assert.Contains("Grid.SetRow(contentPanel, compact ? 1 : 0)", gallery, StringComparison.Ordinal);
         Assert.Contains("Grid.SetColumn(contentPanel, compact ? 0 : 1)", gallery, StringComparison.Ordinal);
-        Assert.Contains("actions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal", gallery,
-            StringComparison.Ordinal);
+        // 4845dc7d9: card actions use the measured stacking panel instead of a width breakpoint.
+        Assert.Contains("var actions = new MediaOutputActionPanel", gallery, StringComparison.Ordinal);
+        Assert.Contains("contentPanel.Children.Add(actions)", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_Open_", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_Delete_", gallery, StringComparison.Ordinal);
         Assert.Contains("MediaGallery_ReuseEdit_", gallery, StringComparison.Ordinal);
@@ -138,7 +144,7 @@ public sealed class ProgressiveDisclosureUiContractTests
         Assert.Contains("dialog.Opened += (_, _) => picker.Focus(FocusState.Programmatic)", review, StringComparison.Ordinal);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = selected?.Complete == true", review, StringComparison.Ordinal);
         int confirmed = review.IndexOf("if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;", StringComparison.Ordinal);
-        Assert.True(confirmed >= 0 && confirmed < review.IndexOf("await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice)", StringComparison.Ordinal));
+        Assert.True(confirmed >= 0 && confirmed < review.IndexOf("await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice, selectedRepositoryRevision: selectedRepositoryRevision)", StringComparison.Ordinal));
     }
 
     [Fact]

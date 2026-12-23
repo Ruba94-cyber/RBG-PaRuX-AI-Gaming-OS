@@ -107,7 +107,8 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         var benchmarkStore = new ModelBenchmarkStore(state);
         ModelBenchmarkRun benchmark = benchmarkStore.Create(modelPath, "exact-lock-evidence", automatic: false);
         benchmarkStore.Complete(benchmark.Id, 42.5, generatedTokens: 100, repetitions: 1,
-            backend: "test-runtime", hardwareKey: "test-hardware");
+            backend: "test-runtime", hardwareKey: "test-hardware",
+            inputFileObservation: ModelBenchmarkInput.ReadSingleFileObservation(new FileInfo(modelPath)));
         var benchmarks = new ModelBenchmarkService(benchmarkStore, new NeverRunBenchmark());
         var runtime = new RuntimeManagerService(new LocalAiProcessManager(),
             new FixedSystemRamSnapshotProvider(new SystemRamSnapshot(1UL << 30, 0)),
@@ -144,7 +145,8 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
 
         var store = new ModelBenchmarkStore(state);
         ModelBenchmarkRun run = store.Create(path, "history-routing", automatic: false);
-        store.Complete(run.Id, 88.5, 100, 1, "test-runtime", "test-hardware");
+        store.Complete(run.Id, 88.5, 100, 1, "test-runtime", "test-hardware",
+            ModelBenchmarkInput.ReadSingleFileObservation(new FileInfo(path)));
         var profiler = new PaRuX.Server.CapabilityProfiler.CapabilityProfilerStore(state);
         profiler.CreateRun(new CapabilityProfileRunDto
         {
@@ -833,9 +835,14 @@ public sealed class CapabilityRoutingPreferenceTests : IDisposable
         string state = Path.Combine(_root, "race-state");
         Directory.CreateDirectory(state);
         CandidateUtilityComparisonProof proof = RecFx.Proof("org/challenger", "challenger.gguf", 'a', "org/baseline", "baseline.gguf", 'b');
-        CandidateProofIdentity winner = proof.Challenger.Identity;
         byte[] bytes = Encoding.UTF8.GetBytes("race-candidate-bytes");
         string digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        // 31a8dd6d1: a recommendation is bound to its exact bytes, so the proof must describe this file
+        // or the load is refused before the changed-while-waiting check this test is about.
+        proof = proof with { Challenger = proof.Challenger with
+            { Identity = proof.Challenger.Identity with { LocalSha256 = digest, SizeBytes = bytes.Length } } };
+        proof = proof with { ProofSha256 = CandidateUtilityProofDigest.Proof(proof) };
+        CandidateProofIdentity winner = proof.Challenger.Identity;
         var candidate = new ModelDiscoveryCandidate
         {
             Provider = ModelDiscoveryIdentity.Provider, ProviderAdapterVersion = ModelDiscoveryIdentity.AdapterVersion,

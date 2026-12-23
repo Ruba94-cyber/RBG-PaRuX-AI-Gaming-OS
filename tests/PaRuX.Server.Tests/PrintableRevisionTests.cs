@@ -457,7 +457,9 @@ public sealed class PrintableRevisionTests
         Assert.NotNull(root);
         string views = Path.Combine(root!.FullName, "src", "PaRuX.App", "Views");
         string viewport = File.ReadAllText(Path.Combine(views, "ChatView.PrintableViewport.cs"));
-        Assert.Contains("!Token.IsCancellationRequested && ReferenceEquals(_view.XamlRoot, Root)", viewport, StringComparison.Ordinal);
+        // 2c9623e3a: the same scope also retires when the cached Chat is unloaded or hidden.
+        Assert.Contains("!Token.IsCancellationRequested && _view.IsLoaded", viewport, StringComparison.Ordinal);
+        Assert.Contains("&& _view.Visibility == Visibility.Visible && ReferenceEquals(_view.XamlRoot, Root)", viewport, StringComparison.Ordinal);
         Assert.Contains("session.ConversationChanged += Revoke;", viewport, StringComparison.Ordinal);
         Assert.Contains("view.Unloaded += OnUnloaded;", viewport, StringComparison.Ordinal);
         Assert.Contains("Session.ConversationChanged -= Revoke;", viewport, StringComparison.Ordinal);
@@ -467,7 +469,9 @@ public sealed class PrintableRevisionTests
 
         string confirm = File.ReadAllText(Path.Combine(views, "ChatView.PrintableRevision.cs"));
         Assert.Contains("using var scope = TryCapturePrintableRevision(message);", confirm, StringComparison.Ordinal);
-        Assert.Contains("await scope.ShowAsync(dialog) != ContentDialogResult.Primary || !scope.IsCurrent()", confirm, StringComparison.Ordinal);
+        Assert.Contains("await scope.ShowAsync(dialog) != ContentDialogResult.Primary", confirm, StringComparison.Ordinal);
+        // 48abe905c: an invalid instruction keeps the dialog open; the stale scope is still refused.
+        Assert.Contains("|| instruction is null || !scope.IsCurrent()) return;", confirm, StringComparison.Ordinal);
         Assert.Contains("scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent)",
             confirm, StringComparison.Ordinal);
         string session = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.PrintableRevision.cs"));

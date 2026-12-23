@@ -16,7 +16,9 @@ public sealed class CorporateBusyNoticePathTests
 
         Assert.Contains("_corporateBusyAdmission = memory.Busy;", source, StringComparison.Ordinal);
         Assert.Contains("_corporateBusyAdmission = result.Success && memory.Busy;", source, StringComparison.Ordinal);
-        int gpuReturn = source.IndexOf("return new RuntimeResult(true, gpuResult.Message + gpuNotice + fallbackNotice", StringComparison.Ordinal);
+        // 678656191: the GPU result is now copied with `with`, keeping its launch identity.
+        Assert.Contains("return gpuResult with", source, StringComparison.Ordinal);
+        int gpuReturn = source.IndexOf("Message = gpuResult.Message + gpuNotice + fallbackNotice", StringComparison.Ordinal);
         Assert.True(gpuReturn > 0);
         Assert.Contains("CorporateMemoryMessages.Busy", source.Substring(gpuReturn, 300), StringComparison.Ordinal);
     }

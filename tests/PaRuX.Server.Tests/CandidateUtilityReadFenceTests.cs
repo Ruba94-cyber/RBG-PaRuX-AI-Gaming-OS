@@ -101,8 +101,10 @@ public sealed class CandidateUtilityReadFenceTests
         Assert.Contains("_candidateMeasuredShortlistMessages.Clear();", clearingBody);
         Assert.DoesNotContain("_candidatePromotable", clearingBody);
         Assert.DoesNotContain("_candidateUtilityResultMessages", clearingBody);
-        Assert.Contains("shortlistMatchingKeys is not null ? _measuredShortlistVisit.Capture()", view);
-        Assert.Contains("_measuredShortlistVisit.Owns(shortlistVisit, _activeTab == ModelHubTab.Text)", view);
+        // 4b600d9d7: every comparison, shortlist or not, is bound to the visit captured when it started.
+        Assert.Contains("object reviewVisit = _measuredShortlistVisit.Capture();", view);
+        Assert.Contains("object? shortlistVisit = shortlistMatchingKeys is not null ? reviewVisit : null;", view);
+        Assert.Contains("_measuredShortlistVisit.Owns(reviewVisit, _activeTab == ModelHubTab.Text)", view);
         Assert.Contains("originalScope, SelectionIsCurrent", view);
         Assert.Contains("scope is not null && SelectionIsCurrent()", view);
         int read = view.IndexOf("originalScope, SelectionIsCurrent", StringComparison.Ordinal);
