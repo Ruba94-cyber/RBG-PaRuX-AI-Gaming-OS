@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PaRuX.Services
 {
-    public enum MarkdownBlockKind { Paragraph, Code, Table, Heading, List }
+    public enum MarkdownBlockKind { Paragraph, Code, Table, Heading, List, Math }
 
     /// <summary>One top-level Markdown block: the source lines it covers plus what the splitter learned about it.</summary>
     public sealed class MarkdownBlock
@@ -15,7 +15,9 @@ namespace PaRuX.Services
         public IReadOnlyList<string> Lines { get; init; } = Array.Empty<string>();
         /// <summary>Code blocks: text after the opening fence.</summary>
         public string Language { get; init; } = string.Empty;
-        /// <summary>Code blocks: true once the closing fence has arrived.</summary>
+        /// <summary>Math blocks: the LaTeX between the delimiters (empty while unclosed).</summary>
+        public string Latex { get; init; } = string.Empty;
+        /// <summary>Code and math blocks: true once the closing delimiter has arrived.</summary>
         public bool Closed { get; init; } = true;
         public MarkdownTableParser.Table? Table { get; init; }
     }
@@ -79,6 +81,15 @@ namespace PaRuX.Services
                     continue;
                 }
 
+                MarkdownBlock? math = TryReadMath(lines, starts, i);
+                if (math != null)
+                {
+                    FlushParagraph();
+                    blocks.Add(math);
+                    i += math.Lines.Count;
+                    continue;
+                }
+
                 MarkdownTableParser.Table? table = MarkdownTableParser.TryParse(lines, i);
                 if (table != null)
                 {
@@ -124,6 +135,53 @@ namespace PaRuX.Services
 
             FlushParagraph();
             return blocks;
+        }
+
+        /// <summary>
+        /// A display formula opening a line with $$ or \[. It ends at a line ending with the closer; like in LaTeX it
+        /// cannot contain a blank line, so a stray opener never swallows the rest of the reply.
+        /// </summary>
+        private static MarkdownBlock? TryReadMath(List<string> lines, List<int> starts, int index)
+        {
+            string first = lines[index].Trim();
+            string? closer = first.StartsWith("$$", StringComparison.Ordinal) ? "$$"
+                : first.StartsWith("\\[", StringComparison.Ordinal) ? "\\]" : null;
+            if (closer == null) return null;
+
+            MarkdownBlock Block(int count, bool closed, string latex) => new()
+            {
+                Kind = MarkdownBlockKind.Math,
+                StartOffset = starts[index],
+                Lines = lines.GetRange(index, count),
+                Closed = closed,
+                Latex = latex
+            };
+
+            int sameLine = first.IndexOf(closer, 2, StringComparison.Ordinal);
+            if (sameLine >= 0)
+            {
+                // "$$x$$ and more" is ordinary text with inline math.
+                if (sameLine != first.Length - 2) return null;
+                string latex = first.Substring(2, sameLine - 2).Trim();
+                // A reference such as \[1\] on its own line stays text.
+                if (closer == "\\]" && latex.Length > 0 && MathSpan.IsCitation(latex)) return null;
+                return Block(1, true, latex);
+            }
+
+            var body = new List<string> { first.Substring(2) };
+            int i = index + 1;
+            for (; i < lines.Count; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal)) break;
+                if (line.EndsWith(closer, StringComparison.Ordinal))
+                {
+                    body.Add(line.Substring(0, line.Length - 2));
+                    return Block(i - index + 1, true, string.Join("\n", body).Trim());
+                }
+                body.Add(line);
+            }
+            return Block(i - index, false, string.Empty);
         }
 
         /// <summary>Splits on \n, \r\n and lone \r (the old renderer normalised all three) while remembering original offsets.</summary>
@@ -191,7 +249,8 @@ namespace PaRuX.Services
 
             // The open tail is the last block, plus the one before it when the last is a plain paragraph: an
             // unrecognised trailing line can later turn into a list item or table row and extend that previous block.
-            int open = blocks.Count > 0 && blocks[blocks.Count - 1].Kind == MarkdownBlockKind.Paragraph ? 2 : 1;
+            // A one-line $$x$$ formula counts too: text typed after it turns it back into paragraph text.
+            int open = blocks.Count > 0 && blocks[blocks.Count - 1].Kind is MarkdownBlockKind.Paragraph or MarkdownBlockKind.Math ? 2 : 1;
             int newlyStable = Math.Max(0, blocks.Count - open);
             if (newlyStable > 0)
             {

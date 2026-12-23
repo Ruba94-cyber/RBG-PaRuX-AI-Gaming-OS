@@ -15,7 +15,8 @@ namespace PaRuX.Services
     /// <summary>
     /// A small, self-contained Markdown to XAML renderer. No third-party package:
     /// it covers exactly what assistant replies actually use — headings, bold,
-    /// italic, inline code, fenced code blocks, lists and links.
+    /// italic, inline code, fenced code blocks with syntax highlighting, LaTeX math
+    /// (as Unicode text, see <see cref="LatexText"/>), lists and links.
     /// </summary>
     public static class MarkdownRenderer
     {
@@ -94,8 +95,7 @@ namespace PaRuX.Services
                 && blocks[0].Language == state.TailCodeLanguage)
             {
                 string code = string.Join(Environment.NewLine, blocks[0].Lines);
-                if (!string.Equals(state.TailCodeText.Text, code, StringComparison.Ordinal))
-                    state.TailCodeText.Text = code;
+                (state.TailCodeText.Tag as CodePainter)?.Show(code);
                 return;
             }
 
@@ -153,6 +153,9 @@ namespace PaRuX.Services
                             target.Add(BuildListItem(ordered.Groups[2].Value + ".", ordered.Groups[3].Value, ordered.Groups[1].Value.Length, incognito));
                     }
                     break;
+                case MarkdownBlockKind.Math:
+                    target.Add(BuildMathBlock(block, incognito));
+                    break;
                 default:
                     AddParagraph(block.Lines, target, incognito);
                     break;
@@ -164,6 +167,13 @@ namespace PaRuX.Services
             string text = string.Join(" ", lines).Trim();
             if (text.Length == 0) return;
 
+            var p = new Paragraph();
+            AddInlines(p.Inlines, text, incognito);
+            target.Add(TextHost(p, incognito));
+        }
+
+        private static RichTextBlock TextHost(Paragraph paragraph, bool incognito)
+        {
             var rtb = new RichTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
@@ -171,10 +181,42 @@ namespace PaRuX.Services
                 Margin = new Thickness(0, 0, 0, 8),
                 LineHeight = 21
             };
+            rtb.Blocks.Add(paragraph);
+            return rtb;
+        }
+
+        /// <summary>A display formula, or its untouched source when it is unfinished or not supported.</summary>
+        private static UIElement BuildMathBlock(MarkdownBlock block, bool incognito)
+        {
             var p = new Paragraph();
-            AddInlines(p.Inlines, text, incognito);
-            rtb.Blocks.Add(p);
-            target.Add(rtb);
+            if (!block.Closed || !LatexText.TryConvert(block.Latex, display: true, out string math))
+            {
+                p.Inlines.Add(new Run { Text = string.Join(Environment.NewLine, block.Lines) });
+                return TextHost(p, incognito);
+            }
+
+            var run = new Run { Text = math };
+            bool multiline = math.IndexOf('\n') >= 0;
+            if (multiline) run.FontFamily = Mono;   // matrix columns are aligned with spaces
+            p.Inlines.Add(run);
+            RichTextBlock host = TextHost(p, incognito);
+            if (!multiline)
+            {
+                p.TextAlignment = TextAlignment.Center;
+                p.FontSize = 16;
+                return host;
+            }
+
+            host.TextWrapping = TextWrapping.NoWrap;
+            host.LineHeight = 0;
+            return new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalScrollMode = ScrollMode.Auto,
+                VerticalScrollMode = ScrollMode.Disabled,
+                Content = host
+            };
         }
 
         private static UIElement BuildTable(MarkdownTableParser.Table table, bool incognito)
@@ -285,13 +327,14 @@ namespace PaRuX.Services
             var stack = new StackPanel();
             var text = new TextBlock
             {
-                Text = code,
                 FontFamily = Mono,
                 FontSize = 13,
                 TextWrapping = TextWrapping.NoWrap,
                 IsTextSelectionEnabled = !incognito
             };
             codeText = text;
+            var painter = new CodePainter(text, language);
+            painter.Show(code);
 
             bool previewable = !incognito && CodePreviewHandler != null
                 && PaRuX.Intelligence.CanvasPreviewPolicy.Classify(language) != PaRuX.Intelligence.CanvasPreviewKind.None;
@@ -320,7 +363,7 @@ namespace PaRuX.Services
                     Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(preview,
                         italian ? "Anteprima isolata del blocco di codice" : "Sandboxed preview of this code block");
                     string lang = language ?? string.Empty;
-                    preview.Click += (_, _) => CodePreviewHandler?.Invoke(lang, text.Text);
+                    preview.Click += (_, _) => CodePreviewHandler?.Invoke(lang, painter.Source);
                     Grid.SetColumn(preview, 1);
                     header.Children.Add(preview);
                 }
@@ -355,8 +398,104 @@ namespace PaRuX.Services
             return border;
         }
 
+        /// <summary>Shows one code block as coloured runs, appending only what changed while it streams.</summary>
+        private sealed class CodePainter
+        {
+            private static readonly Dictionary<int, SolidColorBrush> Brushes = new();
+            private readonly TextBlock _text;
+            private readonly CodeHighlighter _highlighter;
+            private readonly List<CodeTokenKind> _kinds = new();
+            private bool _highlighted;
+
+            public CodePainter(TextBlock text, string? language)
+            {
+                _text = text;
+                _highlighter = new CodeHighlighter(language);
+                text.Tag = this;
+                // The real theme is only known once the block is in the tree, and can change afterwards.
+                text.Loaded += (_, _) => Recolor();
+                text.ActualThemeChanged += (_, _) => Recolor();
+            }
+
+            /// <summary>The exact source currently shown.</summary>
+            public string Source { get; private set; } = string.Empty;
+
+            public void Show(string code)
+            {
+                if (string.Equals(code, Source, StringComparison.Ordinal)) return;
+                Source = code;
+                int kept = _highlighter.Update(code);
+                if (kept < 0)
+                {
+                    _highlighted = false;
+                    _kinds.Clear();
+                    _text.Text = code;
+                    return;
+                }
+
+                if (!_highlighted)
+                {
+                    _text.Inlines.Clear();
+                    _kinds.Clear();
+                    _highlighted = true;
+                    kept = 0;
+                }
+                while (_text.Inlines.Count > kept)
+                {
+                    _text.Inlines.RemoveAt(_text.Inlines.Count - 1);
+                    _kinds.RemoveAt(_kinds.Count - 1);
+                }
+
+                Palette palette = CurrentPalette();
+                for (int i = kept; i < _highlighter.Tokens.Count; i++)
+                {
+                    CodeToken token = _highlighter.Tokens[i];
+                    var run = new Run { Text = code.Substring(token.Start, token.Length) };
+                    Paint(run, token.Kind, palette);
+                    _text.Inlines.Add(run);
+                    _kinds.Add(token.Kind);
+                }
+            }
+
+            private enum Palette { Light, Dark, System }
+
+            private Palette CurrentPalette()
+            {
+                try
+                {
+                    if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) return Palette.System;
+                }
+                catch (Exception) { /* Unavailable: follow the element theme. */ }
+                return _text.ActualTheme == ElementTheme.Light ? Palette.Light : Palette.Dark;
+            }
+
+            private void Recolor()
+            {
+                if (!_highlighted) return;
+                Palette palette = CurrentPalette();
+                for (int i = 0; i < _kinds.Count && i < _text.Inlines.Count; i++)
+                    if (_text.Inlines[i] is Run run) Paint(run, _kinds[i], palette);
+            }
+
+            private static void Paint(Run run, CodeTokenKind kind, Palette palette)
+            {
+                int? rgb = palette == Palette.System ? null : CodePalette.Rgb(kind, palette == Palette.Dark);
+                if (rgb is not int value)
+                {
+                    run.ClearValue(TextElement.ForegroundProperty);
+                    return;
+                }
+                if (!Brushes.TryGetValue(value, out SolidColorBrush? brush))
+                {
+                    brush = new SolidColorBrush(Color.FromArgb(255, (byte)(value >> 16), (byte)(value >> 8), (byte)value));
+                    Brushes[value] = brush;
+                }
+                run.Foreground = brush;
+            }
+        }
+
         // ------------------------------------------------------------------
-        // Inline scanning: **bold**, *italic*, `code`, [text](url)
+        // Inline scanning: **bold**, *italic*, `code`, [text](url), $math$
         // ------------------------------------------------------------------
 
         private static void AddInlines(InlineCollection target, string text, bool incognito)
@@ -386,6 +525,22 @@ namespace PaRuX.Services
                         i = close + 1;
                         continue;
                     }
+                }
+
+                // math  $..$  $$..$$  \(..\)  \[..\]; unsupported formulas keep their source untouched
+                if ((c == '$' || c == '\\') && MathSpan.TryRead(text, i, out int mathEnd, out string latex))
+                {
+                    if (LatexText.TryConvert(latex, display: false, out string math))
+                    {
+                        Flush(target, literal);
+                        target.Add(new Run { Text = math });
+                    }
+                    else
+                    {
+                        literal.Append(text, i, mathEnd - i);
+                    }
+                    i = mathEnd;
+                    continue;
                 }
 
                 // bold  ** ** or __ __
