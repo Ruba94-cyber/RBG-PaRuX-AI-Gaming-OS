@@ -70,6 +70,25 @@ public sealed class VisualDefectRegressionTests
         Assert.Contains("PlaceholderText=\"" + english + "\" loc:Loc.ItPlaceholder=\"" + italian + "\"", combo);
     }
 
+    [Fact]
+    public void Every_dialog_uses_the_theme_chosen_in_settings()
+    {
+        string app = File.ReadAllText(Path.Combine(App(), "App.xaml"));
+        Assert.Contains("<Style TargetType=\"ContentDialog\" BasedOn=\"{StaticResource DefaultContentDialogStyle}\">", app);
+        Assert.Contains("<Setter Property=\"views:ThemeUi.UsesAppTheme\" Value=\"True\" />", app);
+        // A local Style would replace the application-wide one and lose the theme.
+        Assert.DoesNotContain(Directory.EnumerateFiles(App(), "*.cs", SearchOption.AllDirectories),
+            path => Regex.IsMatch(File.ReadAllText(path), @"new ContentDialog\s*\{[^;]*?\bStyle = [^;]*?ContentDialogStyle"));
+    }
+
+    [Fact]
+    public void Pill_radii_stay_small_enough_not_to_become_ellipses()
+    {
+        string theme = File.ReadAllText(Path.Combine(App(), "Styles", "Theme.xaml"));
+        foreach (Match radius in Regex.Matches(theme, "<CornerRadius x:Key=\"(\\w+)\">(\\d+)</CornerRadius>"))
+            Assert.InRange(int.Parse(radius.Groups[2].Value), 0, 18);
+    }
+
     private static string App()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

@@ -9,8 +9,18 @@ namespace PaRuX.Views;
 /// theme, not the theme chosen in PaRuX Settings, so code must never read brushes or colours from it: use
 /// <see cref="Paint"/>, which resolves the key for the element's own theme and repaints when that theme changes.
 /// </summary>
-internal static class ThemeUi
+public static class ThemeUi
 {
+    /// <summary>Set by the application-wide ContentDialog style: gives a popup-hosted element the theme chosen in Settings.</summary>
+    public static readonly DependencyProperty UsesAppThemeProperty = DependencyProperty.RegisterAttached(
+        "UsesAppTheme", typeof(bool), typeof(ThemeUi), new PropertyMetadata(false, (sender, change) =>
+        {
+            if (change.NewValue is true && sender is FrameworkElement element) element.RequestedTheme = App.CurrentElementTheme;
+        }));
+
+    public static bool GetUsesAppTheme(DependencyObject element) => (bool)element.GetValue(UsesAppThemeProperty);
+    public static void SetUsesAppTheme(DependencyObject element, bool value) => element.SetValue(UsesAppThemeProperty, value);
+
     private static readonly DependencyProperty PaintsProperty = DependencyProperty.RegisterAttached(
         "ThemePaints", typeof(object), typeof(ThemeUi), new PropertyMetadata(null));
 

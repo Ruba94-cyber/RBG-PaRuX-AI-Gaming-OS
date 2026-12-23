@@ -416,7 +416,10 @@
     <CornerRadius x:Key="PaRuXRadiusMedium">8</CornerRadius>
     <CornerRadius x:Key="PaRuXRadiusLarge">12</CornerRadius>
     <CornerRadius x:Key="PaRuXRadiusXLarge">16</CornerRadius>
-    <CornerRadius x:Key="PaRuXRadiusPill">999</CornerRadius>
+    <!-- WinUI does not scale an oversized radius evenly: a wide pill becomes an ellipse. Use half the height. -->
+    <CornerRadius x:Key="PaRuXRadiusPill">10</CornerRadius>
+    <CornerRadius x:Key="PaRuXRadiusSegment">14</CornerRadius>
+    <CornerRadius x:Key="PaRuXRadiusSegmentShell">18</CornerRadius>
 
     <!-- Type ramp -->
     <FontFamily x:Key="PaRuXFontFamily">Segoe UI Variable Text, Segoe UI</FontFamily>
@@ -567,7 +570,7 @@
         <Setter Property="Background" Value="{ThemeResource PaRuXSurfaceSubtleBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource PaRuXStrokeBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource PaRuXRadiusPill}" />
+        <Setter Property="CornerRadius" Value="{StaticResource PaRuXRadiusSegmentShell}" />
         <Setter Property="Padding" Value="3" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>

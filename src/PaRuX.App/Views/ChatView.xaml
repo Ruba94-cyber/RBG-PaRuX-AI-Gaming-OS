@@ -234,7 +234,7 @@
                                 Height="28"
                                 Padding="12,0,12,0"
                                 FontSize="{StaticResource PaRuXFontSizeCaption}"
-                                CornerRadius="{StaticResource PaRuXRadiusPill}"
+                                CornerRadius="{StaticResource PaRuXRadiusSegment}"
                                 Click="ProfileToggle_Click"
                                 Tag="AUTO"
                                 ToolTipService.ToolTip="Use whichever text profile is already loaded" loc:Loc.ItToolTip="Usa il profilo di testo già caricato" />
@@ -246,7 +246,7 @@
                                 Height="28"
                                 Padding="12,0,12,0"
                                 FontSize="{StaticResource PaRuXFontSizeCaption}"
-                                CornerRadius="{StaticResource PaRuXRadiusPill}"
+                                CornerRadius="{StaticResource PaRuXRadiusSegment}"
                                 Click="ProfileToggle_Click"
                                 Tag="STANDARD"
                                 ToolTipService.ToolTip="Switch llama-server to the Standard profile (reloads the model)" loc:Loc.ItToolTip="Passa a llama-server con il profilo Standard (ricarica il modello)" />
@@ -258,7 +258,7 @@
                                 Height="28"
                                 Padding="12,0,12,0"
                                 FontSize="{StaticResource PaRuXFontSizeCaption}"
-                                CornerRadius="{StaticResource PaRuXRadiusPill}"
+                                CornerRadius="{StaticResource PaRuXRadiusSegment}"
                                 Click="ProfileToggle_Click"
                                 Tag="UNCENSORED"
                                 ToolTipService.ToolTip="Switch to the configured Uncensored provider (requires a compatible accelerator)" loc:Loc.ItToolTip="Passa al provider Senza censura configurato (richiede un acceleratore compatibile)" />
