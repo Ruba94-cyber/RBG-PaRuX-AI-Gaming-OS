@@ -126,3 +126,32 @@ opencode --model parux/parux-auto
 - Tool-call arguments are sent when each call is complete, not character by character. Text is streamed live.
 - Responses continuation (`previous_response_id`) is bounded and in memory. It does not survive a PaRuX restart.
 - Hosted tools such as web search, code interpreter and MCP connectors are not executed by PaRuX. Only function tools are forwarded.
+
+## Additional provider endpoints
+
+These routes reuse PaRuX's local engines. They never install or download anything: a missing engine
+is reported as unavailable. `/v1/*` routes are served on the gateway and Core ports; `/api/*` routes
+on the Core port only. Errors use the OpenAI shape (`{"error":{"message","type","param","code"}}`) on
+`/v1` and the Ollama shape (`{"error":"..."}`) on `/api`. Authentication failures raised before a route
+is reached keep PaRuX's existing bodies.
+
+| Endpoint | Callers | Behaviour |
+|---|---|---|
+| `POST /v1/rerank` | Desktop, API key | Jina/Cohere shape: `query`, `documents` (strings or `{text}`), `top_n`, `return_documents` (default false). `relevance_score` is 0..1. At most 128 documents. `model` is ignored; the response names the engine used |
+| `POST /v1/audio/transcriptions` | Any authenticated | Multipart `file` up to 45 MiB. `response_format` `json` or `text`. `language`, `temperature` and `model` are ignored; `prompt`, streaming and timestamps are refused |
+| `POST /v1/audio/translations` | Any authenticated | 501: there is no local speech translation engine |
+| `POST /v1/audio/speech` | Any authenticated | `input` up to 4096 characters. `response_format` `wav` (the default here, unlike OpenAI's mp3) or `pcm`. OpenAI voice names select the default voice for the text's language; local voice ids pass through. `speed` must be 1.0 |
+| `POST /v1/images/generations` | Desktop; API key only if enabled for it | `prompt`, `n` = 1, `size` `auto` or `WxH` (256 to 2048, multiple of 8), `response_format` `b64_json` only. `model` is ignored. Refused in Corporate Lite and during Gaming |
+| `GET /v1/models/{id}`, `POST /v1/embeddings` | Any authenticated | As before |
+| `POST /api/pull` | Desktop owner | Succeeds only for a model already on this PC. Otherwise 501: download it in the Model Hub, where it can be reviewed |
+| `DELETE /api/delete` | Desktop owner | Deletes a managed model **file** with the same blockers as the UI (assigned, loaded, linked from another app). Role aliases such as `parux-main` cannot be deleted |
+| `POST /api/copy`, `POST /api/create` | Desktop owner | 501: model names are fixed role aliases and Modelfiles are not supported |
+
+Image generation is off for every API key, including existing ones, until the owner ticks **Allow image
+generation** on it (Settings, API key list; or `PUT /api/v1/apikeys/{id}/image-generation` with
+`{"enabled":true}`, desktop only). Otherwise the call gets 403 `image_generation_not_enabled`.
+
+Paired devices and browser sessions cannot use the desktop-owner, rerank or image routes. API keys
+cannot manage models. Too many concurrent rerank, speech or image requests get 429; retry shortly.
+
+`/api/version`, `/api/tags`, `/api/show`, `/api/ps`, `/api/embed` and `/api/embeddings` were already served.

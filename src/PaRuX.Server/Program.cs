@@ -880,13 +880,13 @@ app.Use(async (context, next) =>
             if (!ProviderSurface.CoversRequest(context.Request))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                await context.Response.WriteAsJsonAsync(new
-                {
-                    error = new
-                    {
-                        message = "An API key may call the OpenAI (/v1) and Ollama provider endpoints only."
-                    }
-                });
+                const string refusal = "An API key may call the OpenAI (/v1) and Ollama provider endpoints only.";
+                string requested = context.Request.Path.Value ?? string.Empty;
+                // Ollama's model management routes are desktop-only; their clients read "error" as a string.
+                if (requested is "/api/pull" or "/api/delete" or "/api/copy" or "/api/create")
+                    await context.Response.WriteAsJsonAsync(new { error = refusal });
+                else
+                    await context.Response.WriteAsJsonAsync(new { error = new { message = refusal } });
                 return;
             }
             // Admitted under the key's revocation scope, then the key is checked again. Revoking removes the key before
@@ -1789,6 +1789,8 @@ app.MapGet(WebClientEndpoint.Path, (HttpContext context, WebAccessService web) =
 
 app.MapWebAccessEndpoints();
 app.MapOllamaCompatibilityEndpoints();
+app.MapOllamaModelManagementEndpoints();
+app.MapProviderMediaEndpoints();
 app.MapMethods("/", [HttpMethods.Head], (HttpContext context) =>
 {
     if (!IsLoopback(context) || !ProviderSurface.IsOllamaHeartbeat(context.Request)
@@ -1906,6 +1908,17 @@ app.MapDelete("/api/v1/apikeys/{id}", (string id, HttpContext context, ApiKeySer
     if (revokedKey) AuditLogService.TryRecord("apikey.revoke", id);
     return revokedKey ? Results.NoContent() : Results.NotFound(new { error = "No such API key." });
 });
+
+app.MapPut("/api/v1/apikeys/{id}/image-generation", (string id, ApiKeyImageGenerationRequest request, ApiKeyService keys) =>
+{
+    try
+    {
+        if (!keys.SetImageGeneration(id, request.Enabled)) return Results.NotFound(new { error = "No such API key." });
+    }
+    catch (InvalidDataException exception) { return Results.BadRequest(new { error = exception.Message }); }
+    AuditLogService.TryRecord("apikey.image-generation", id, request.Enabled ? "enabled" : "disabled");
+    return Results.NoContent();
+}).RequireDesktopOwner();
 
 // Universal Gateway: settings and live status for Settings > Integrations. Desktop only; the
 // gateway port itself never serves these. Port changes apply on the next Core start.

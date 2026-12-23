@@ -75,6 +75,8 @@ public sealed class ApiKeyService
         public string Hash { get; set; } = string.Empty;
         public DateTime CreatedUtc { get; set; }
         public DateTime? LastUsedUtc { get; set; }
+        /// <summary>Owner-granted; a key stored before this field existed reads as false.</summary>
+        public bool AllowImageGeneration { get; set; }
     }
 
     public IReadOnlyList<ApiKeyInfo> List()
@@ -88,7 +90,8 @@ public sealed class ApiKeyService
                     Id = key.Id,
                     Name = key.Name,
                     CreatedUtc = key.CreatedUtc,
-                    LastUsedUtc = key.LastUsedUtc
+                    LastUsedUtc = key.LastUsedUtc,
+                    AllowImageGeneration = key.AllowImageGeneration
                 })
                 .OrderBy(key => key.CreatedUtc)
                 .ToList();
@@ -158,6 +161,39 @@ public sealed class ApiKeyService
         }
         _inFlight.Cancel(InFlightRequestRegistry.ApiKeyScope(id));
         return true;
+    }
+
+    /// <summary>Turns the per-key image generation permission on or off; false when there is no such key.</summary>
+    public bool SetImageGeneration(string id, bool enabled)
+    {
+        lock (_gate)
+        {
+            EnsureReadable();
+            int index = _document.Keys.FindIndex(key => string.Equals(key.Id, id, StringComparison.Ordinal));
+            if (index < 0) return false;
+            StoredKey current = _document.Keys[index];
+            var keys = new List<StoredKey>(_document.Keys);
+            keys[index] = new StoredKey
+            {
+                Id = current.Id,
+                Name = current.Name,
+                Hash = current.Hash,
+                CreatedUtc = current.CreatedUtc,
+                LastUsedUtc = current.LastUsedUtc,
+                AllowImageGeneration = enabled
+            };
+            // As with Create, nothing changes unless the new document reaches disk.
+            var next = new ApiKeyDocument { Keys = keys };
+            Save(next);
+            _document = next;
+            return true;
+        }
+    }
+
+    public bool AllowsImageGeneration(string id)
+    {
+        lock (_gate)
+            return _document.Keys.Exists(key => string.Equals(key.Id, id, StringComparison.Ordinal) && key.AllowImageGeneration);
     }
 
     /// <summary>

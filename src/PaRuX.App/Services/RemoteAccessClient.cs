@@ -92,6 +92,10 @@ namespace PaRuX.Services
             await SendAsync<ApiKeyCreated>(HttpMethod.Post, "/api/v1/apikeys",
                 new ApiKeyCreateRequest { Name = name }, ct).ConfigureAwait(false);
 
+        public async Task SetApiKeyImageGenerationAsync(string id, bool enabled, CancellationToken ct) =>
+            await SendAsync<object>(HttpMethod.Put, "/api/v1/apikeys/" + Uri.EscapeDataString(id) + "/image-generation",
+                new ApiKeyImageGenerationRequest { Enabled = enabled }, ct).ConfigureAwait(false);
+
         public async Task RevokeApiKeyAsync(string id, CancellationToken ct) =>
             await SendAsync<object>(HttpMethod.Delete, "/api/v1/apikeys/" + Uri.EscapeDataString(id), null, ct).ConfigureAwait(false);
 
