@@ -77,11 +77,15 @@ public sealed class CommandPaletteFilterTests
         foreach (string key in new[] { "Control", "Shift", "Menu", "LeftWindows", "RightWindows" })
             Assert.InRange(handler.IndexOf("IsDown(VirtualKey." + key + ")", StringComparison.Ordinal), 0, arrows - 1);
         Assert.InRange(handler.IndexOf("e.Handled ||", StringComparison.Ordinal), 0, arrows - 1);
-        int run = handler.IndexOf("Run(command);", StringComparison.Ordinal);
+        // 9fa07260f: keys only choose; the action runs once, after the dialog, if the shell scope is still current.
+        Assert.DoesNotContain("Run(", handler, StringComparison.Ordinal);
+        Assert.Contains("if (command is null || chosen is not null || !IsCurrent()) return false;", view[..begin], StringComparison.Ordinal);
+        Assert.Matches(@"if \(chosen is not null && IsCurrent\(\) && IsPaletteShellAvailable\(root\)\)\s*chosen\.Run\(\);", view[click..]);
+        int run = handler.IndexOf("Select(command)", StringComparison.Ordinal);
         Assert.True(run > arrows);
         Assert.InRange(handler.IndexOf("!e.KeyStatus.WasKeyDown", StringComparison.Ordinal), arrows, run - 1);
         Assert.InRange(handler.IndexOf("list.SelectedItem is ListViewItem { Tag: PaletteCommand command }",
             StringComparison.Ordinal), arrows, run - 1);
-        Assert.Contains("list.ItemClick += (_, e) => Run(", view, StringComparison.Ordinal);
+        Assert.Matches(@"list\.ItemClick \+= \(_, e\) =>\s*\{\s*if \(e\.ClickedItem is ListViewItem item && list\.Items\.Contains\(item\)\)\s*Select\(item\.Tag as PaletteCommand\);", view);
     }
 }

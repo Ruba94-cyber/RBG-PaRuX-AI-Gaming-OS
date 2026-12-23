@@ -137,7 +137,10 @@ public sealed class GoalResearchStageSizeOverrideTests : IDisposable
 
         string stage = File.ReadAllText(Path.Combine(server, "Workflow", "GoalResearchLocalStage.cs"));
         int lease = stage.IndexOf("await runtime.AcquireTextInferenceAsync", StringComparison.Ordinal);
-        int binding = stage.IndexOf("if (!TryAdmit(stage, route, launch", StringComparison.Ordinal);
+        // 341d94a0f: a reviewed resident selection has its own admission; both refuse before the size check.
+        int reviewed = stage.IndexOf("!TryAdmitReviewedLocalText(stage, reviewedComic, launch", StringComparison.Ordinal);
+        int binding = stage.IndexOf("else if (route is null || !TryAdmit(stage, route, launch, out alias)) return null;", StringComparison.Ordinal);
+        Assert.True(reviewed > lease && binding > reviewed);
         int size = stage.IndexOf("if (!SmartRouterService.HasObservedStageModelSize", StringComparison.Ordinal);
         int send = stage.IndexOf("await client.SendAsync", StringComparison.Ordinal);
         Assert.True(lease >= 0 && binding > lease && size > binding && send > size);

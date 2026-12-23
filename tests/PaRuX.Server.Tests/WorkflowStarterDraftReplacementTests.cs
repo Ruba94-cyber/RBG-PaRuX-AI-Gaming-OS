@@ -95,7 +95,10 @@ public sealed class WorkflowStarterDraftReplacementTests
         Assert.Contains("if (Visibility != Visibility.Visible) RetireStarterVisit();", editor);
         Assert.Contains("Unloaded -= OnStarterUnloaded;", editor);
         Assert.Contains("void CheckInsertedDraft()", editor);
-        Assert.Contains("reconnectDraftEpoch++;" + Environment.NewLine + "                        UpdateStarterUndo();",
+        // 74ff22bb0 moved the epoch bump into one shared observer; every inserted-draft edit still runs it first.
+        Assert.Contains("void ObserveJoinedInputDraftEdit()" + Environment.NewLine + "                {" + Environment.NewLine + "                    reconnectDraftEpoch++;",
+            editor.ReplaceLineEndings());
+        Assert.Contains("void CheckInsertedDraft()" + Environment.NewLine + "                    {" + Environment.NewLine + "                        ObserveJoinedInputDraftEdit();" + Environment.NewLine + "                        UpdateStarterUndo();",
             editor.ReplaceLineEndings());
         Assert.Contains("void UpdatePriorityActions()" + Environment.NewLine + "                            {" + Environment.NewLine + "                                UpdateStarterUndo();",
             editor.ReplaceLineEndings());

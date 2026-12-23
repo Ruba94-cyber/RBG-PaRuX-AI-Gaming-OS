@@ -190,7 +190,8 @@ public sealed class WorkflowRestorePreviousDraftTests
         Assert.Contains("WorkflowStepEditor.RestorablePreviousVersions(_snapshot, latest)", view);
         Assert.Contains("restorable?.Contains(version) == true", view);
         Assert.Contains("WorkflowStepEditor.Copy(restoreStepsFrom.Steps)", view);
-        int check = view.IndexOf("if (!RestoreIsCurrent() || !ResumeMatchesCurrent())", StringComparison.Ordinal);
+        // 0ffffe416 added the reviewed-restoration check to the same refusal.
+        int check = view.IndexOf("if (!RestoreIsCurrent() || !RestorationReviewCurrent() || !ResumeMatchesCurrent())", StringComparison.Ordinal);
         Assert.True(check >= 0);
         int dispatch = view.IndexOf("WorkflowClient.Current.SaveAuthoringDraftAsync(editorPeer!, request", check, StringComparison.Ordinal);
         Assert.True(dispatch > check);

@@ -120,7 +120,9 @@ public sealed class UiLocalizationHookTests
         Assert.Contains("SetHelpText(choice, expiry)", roles);
         Assert.Contains("RemoteAccessClient.Current.RevokeAsync", lan);
         Assert.Contains("device.Name + \" · \" + lastSeen + (expiry == null ? string.Empty", lan);
-        Assert.Contains("Line(expiry == null ? device.Name : device.Name + \" · \" + expiry)", roles);
+        // 6899c1d98: the role list shows recorded activity and still appends the expiry notice.
+        Assert.Contains("string deviceSummary = device.Name + \" · \" + activity + (expiry == null ? string.Empty : \" · \" + expiry);", roles);
+        Assert.Contains("Line(deviceSummary)", roles);
     }
 
     [Fact]

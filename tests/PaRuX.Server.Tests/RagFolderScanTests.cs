@@ -227,8 +227,11 @@ public sealed class RagFolderScanTests
     {
         string source = ReadSource(filename);
         int scan = source.IndexOf(invocation, StringComparison.Ordinal);
-        int clear = source.IndexOf("RemoveDeletedFiles(registration, diskFileSet,", StringComparison.Ordinal);
+        int clear = source.IndexOf("RemoveDeletedFiles(registration, diskFiles,", StringComparison.Ordinal);
         Assert.True(scan >= 0 && clear > scan);
+        // Pruning receives the complete scan result itself, never a filtered or partial list (3531ce58f).
+        Assert.Contains("List<string> diskFiles = ScanIndexableFiles(", source[..clear]);
+        Assert.DoesNotContain("diskFiles.Remove", source[scan..clear]);
         Assert.Contains(fence, source[scan..clear]);
         int end = source.IndexOf(';', clear);
         string prune = source[clear..end];
@@ -237,7 +240,7 @@ public sealed class RagFolderScanTests
         string store = ReadSource("RagStore.cs");
         Assert.Contains("tx => RequireIndexingSource(connection, registration, tx)", store);
 
-        Assert.Contains("RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract)", ReadSource("RagStore.cs"));
+        Assert.Contains("RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtractForRag)", ReadSource("RagStore.cs"));
     }
 
     private static string ReadSource(string file) => ReadRepoFile("src", "PaRuX.Server", file);
