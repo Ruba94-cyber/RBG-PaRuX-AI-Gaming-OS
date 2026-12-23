@@ -1506,7 +1506,7 @@ public sealed partial class SettingsView
             var credentials = new StackPanel();
             credentials.Children.Add(new TextBlock
             {
-                Text = $"{displayName} · {(isViewer ? viewer : localOperator)}",
+                Text = displayName + " · " + (isViewer ? viewer : localOperator),
                 TextWrapping = TextWrapping.Wrap
             });
             credentials.Children.Add(new TextBlock

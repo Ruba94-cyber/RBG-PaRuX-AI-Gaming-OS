@@ -18,6 +18,9 @@ namespace PaRuX.Services;
 internal static class ChatCharacterReferencePolicy
 {
     internal const string Pin = "pin";
+    // Slash commands stored as the user's turn. They are parsed input, so they are never translated.
+    internal const string PinCommandText = "/character pin";
+    internal const string ReferencesCommandText = "/character references";
     internal const string FirstAttachedPin = "attached-reference";
     private const string NumberedAttachmentPinPrefix = "attached-reference:";
     internal const string PinSet = "pin-set";

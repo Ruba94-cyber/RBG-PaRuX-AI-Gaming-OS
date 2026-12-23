@@ -46,7 +46,7 @@ public sealed partial class ChatSession
 
             var pin = new ChatMessage
             {
-                Role = "user", Content = "/character references", CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
+                Role = "user", Content = ChatCharacterReferencePolicy.ReferencesCommandText, CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
                 CharacterReferenceOwnerId = review.OwnerId, CharacterReferenceDigest = review.Selected.Digest,
                 Attachments = review.Entries.Select(entry => entry.CopyAttachment()).ToList(),
                 CharacterReferenceDigests = review.Entries.Select(entry => entry.Digest).ToList(), CharacterReferenceIndex = index
@@ -151,7 +151,7 @@ public sealed partial class ChatSession
 
             var pin = new ChatMessage
             {
-                Role = "user", Content = append ? "/character references" : "/character pin",
+                Role = "user", Content = append ? ChatCharacterReferencePolicy.ReferencesCommandText : ChatCharacterReferencePolicy.PinCommandText,
                 Attachments = primary is null ? [source] : [primary, source],
                 CharacterReferenceOwnerId = review.OwnerId, CharacterReferenceAction = ChatCharacterReferencePolicy.Pin,
                 CharacterReferenceDigest = addition?.PrimaryDigest ?? digest,

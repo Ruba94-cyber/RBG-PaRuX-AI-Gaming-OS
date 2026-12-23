@@ -82,7 +82,7 @@ public sealed partial class ChatSession
 
             var pin = new ChatMessage
             {
-                Role = "user", Content = "/character pin", Attachments = [source],
+                Role = "user", Content = ChatCharacterReferencePolicy.PinCommandText, Attachments = [source],
                 CharacterReferenceOwnerId = ownerId, CharacterReferenceAction = Pin, CharacterReferenceDigest = digest
             };
             ConversationBranching.EnsureMessageId(pin);
@@ -221,7 +221,7 @@ public sealed partial class ChatSession
             }
             var pin = new ChatMessage
             {
-                Role = "user", Content = "/character references", Attachments = sources,
+                Role = "user", Content = ChatCharacterReferencePolicy.ReferencesCommandText, Attachments = sources,
                 CharacterReferenceOwnerId = ownerId, CharacterReferenceAction = Pin,
                 CharacterReferenceDigest = digests[0], CharacterReferenceDigests = digests, CharacterReferenceIndex = 1
             };
