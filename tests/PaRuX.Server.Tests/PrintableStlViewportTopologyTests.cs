@@ -204,7 +204,11 @@ public sealed class PrintableStlViewportTopologyTests
         Assert.Contains("SecondaryButtonText = canEdit ?", view);
         Assert.Contains("IsPrimaryButtonEnabled = canEdit", view);
         Assert.Contains("IsSecondaryButtonEnabled = canEdit", view);
-        Assert.Contains("if (!canEdit) return;", view);
+        // a6ef84bcb: an edit needs a review captured at the click, and capture refuses an unverified preview.
+        Assert.Contains("PrintableStlViewport.RevisionReviewSelection.Capture(hole, !closed && scope.IsCurrent(), canEdit,", view);
+        Assert.Contains("if (reviewed is not { } exact) return;", view);
+        Assert.Contains("if (!ownsReview || !canEdit || rulerActive) return null;",
+            File.ReadAllText(Path.Combine(directory.FullName, "src/PaRuX.App/Services/PrintableStlViewport.cs")));
         Assert.Contains("This preview is read-only", view);
         Assert.Contains("PickOrthographicProjected", view);
         Assert.Contains("closedSurfaceShells is int shells", view);

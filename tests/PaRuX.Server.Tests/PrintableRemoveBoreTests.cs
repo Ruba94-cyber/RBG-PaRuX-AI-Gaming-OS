@@ -407,12 +407,15 @@ public sealed class PrintableRemoveBoreTests
         string dictation = Read(app + "Services/ChatSession.DictationAdmission.cs");
         string edit = Read(app + "Services/ChatSession.PrintableRevision.cs");
         string review = Read(app + "Views/ChatView.PrintableRevision.cs");
-        Assert.Contains("|| clipRefit || moveResizeBore", session);
-        Assert.Contains("!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit || moveResizeBore)", session);
+        Assert.Contains("|| clipRefit || standRefit || moveResizeBore", session);
+        Assert.Contains("!Conversation.IsIncognito && (!incompatiblePrintable || clipRefit || standRefit || moveResizeBore)", session);
         Assert.Contains("TrySendPrintableFollowUp(text, incompatiblePrintable)", session);
         Assert.Contains("|| PrintableHoleRevision.IsLatestBoreMoveResizeIntent(text)", dictation);
         Assert.Contains("moveResize && (incompatibleInput || !PrintableHoleRevision.TryMoveResizeLatestBore(text, out _))", edit);
-        Assert.Contains("!combined || !owner.IsIncognito", edit);
+        // 8003bba69: the stand refit shares the ordinary-chat-only rule with the combined move and resize.
+        Assert.Contains("bool ordinaryOnly = PrintableHoleRevision.IsLatestBoreMoveResizeIntent(instruction)", edit);
+        Assert.Contains("|| PrintableReferencePhrasing.IsStandRefitIntent(instruction);", edit);
+        Assert.Contains("(!ordinaryOnly || !owner.IsIncognito)", edit);
         Assert.Contains("TryMoveResizeLatestBore(text, out _)", review);
         int click = review.IndexOf("dialog.PrimaryButtonClick +=", StringComparison.Ordinal);
         int dispatch = review.IndexOf("scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent)", StringComparison.Ordinal);

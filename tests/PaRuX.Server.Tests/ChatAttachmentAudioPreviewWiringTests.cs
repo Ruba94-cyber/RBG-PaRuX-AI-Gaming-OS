@@ -58,7 +58,9 @@ public sealed class ChatAttachmentAudioPreviewWiringTests
         string view = Source("ChatView.xaml.cs");
         Assert.Contains("if (Visibility != Visibility.Visible) StopChatAttachmentAudio();", view);
         Assert.Contains("Unloaded += (_, _) => StopChatAttachmentAudio();", view);
-        Assert.Contains("if (gaming) RetireChatAttachmentAudioForUi();", view);
+        // 73f870125 retires the voice visit in the same gaming block, ahead of the player release.
+        Assert.Matches(@"if \(gaming\)\s*\{[^{}]*voiceAtEntry\?\.RetireForGaming\([^;]*;\s*RetireChatAttachmentAudioForUi\(\);", view);
+        Assert.Contains("if (gaming) StopChatAttachmentAudio();", view);
         Assert.Contains("RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt));", view);
         string owner = Source("ChatView.AudioAttachments.cs");
         Assert.Contains("exact.Revoke();", owner);

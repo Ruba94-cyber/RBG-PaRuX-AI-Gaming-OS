@@ -60,10 +60,13 @@ public sealed class WorkflowDraftPrerequisiteTests
         int start = view.IndexOf("var inspectImpact = new Button", StringComparison.Ordinal);
         int end = view.IndexOf("var remove = new Button", Math.Max(0, start), StringComparison.Ordinal);
         string review = view[start..end];
-        Assert.Contains("InspectDraftPrerequisites(steps, index, step)", review);
-        Assert.Contains("review is null || prerequisites is null", review);
-        Assert.Contains("prerequisites.Direct", review);
-        Assert.Contains("prerequisites.IndirectOnly", review);
+        // 1490a16ef: the view captures one connection review, which is built on the same prerequisite inspection.
+        Assert.Contains("WorkflowStepEditor.CaptureDraftConnections(steps, index, step)", review);
+        Assert.Contains("if (connectionReview is not { } review)", review);
+        Assert.Contains("review.Prerequisites.Direct", review);
+        Assert.Contains("review.Prerequisites.IndirectOnly", review);
+        Assert.Contains("InspectDraftPrerequisites(steps, index, expected) is not { } prerequisites) return null;",
+            File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/WorkflowStepEditor.cs")));
         Assert.Contains("refreshDependencyImpact = RefreshImpact;", review);
         Assert.DoesNotContain("SaveAsync", review);
         Assert.DoesNotContain("RunAsync", review);

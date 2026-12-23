@@ -80,7 +80,9 @@ public sealed class ComicPanelImageSwapTests
         Assert.Contains("confirmedSwap = confirmedAsSwap ? displayedSwap : null", view);
         Assert.Contains("confirmedVersion != swapReviewVersion", view);
         Assert.Contains("session.SavePreparedComicPanelImageSwap(selection, swap.First.Number, swap.Second.Number)", view);
-        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root && OwnsEditor()", view);
+        // 6b5bf9570: the root check moved into the one ownership predicate the confirmation uses.
+        Assert.Contains("if (result == ContentDialogResult.Primary && OwnsEditor())", view);
+        Assert.Contains("&& XamlRoot == root && trigger.XamlRoot == root && Visibility == Visibility.Visible", view);
         Assert.Contains("Volatile.Read(ref retired) == 0 && IsLoaded", view);
         Assert.Contains("session.ConversationChanged += Retire", view);
         Assert.Contains("Unloaded += OnUnloaded", view);
