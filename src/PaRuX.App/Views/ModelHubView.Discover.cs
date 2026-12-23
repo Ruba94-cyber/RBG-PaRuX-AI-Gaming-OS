@@ -208,7 +208,7 @@ namespace PaRuX.Views
                 string id = model.SourceKind == "installed" ? model.Id : "rec:" + model.Id;
                 _discoverTextSource[id] = model;
                 var discoverEntry = new DiscoverEntry(
-                    id, model.Title, model.Description, model.HuggingFaceRepoId, task,
+                    id, model.Title, ModelCatalogText.Description(model.Id, model.Description, StartItalian), model.HuggingFaceRepoId, task,
                     model.SourceKind is "curated" or "installed",
                     model.EstimatedSizeBytes, model.QuantHint, model.ApproxParams, model.RecommendedContextLength,
                     fit, null, false, installed != null,
@@ -266,7 +266,7 @@ namespace PaRuX.Views
                             bool builtinReady = !fixedSpeechRoute && alt.IsInstalled && alt.IsAvailableInCurrentEdition;
                             long size = group.MediaCandidates.FirstOrDefault(c => c.Id == alt.CandidateId)?.EstimatedSizeBytes ?? 0;
                             entries.Add(new DiscoverEntry(
-                                audioId, alt.Title, alt.Reason, string.Empty, DiscoverTask.Audio, true,
+                                audioId, alt.Title, ModelCatalogText.Description(alt.CandidateId, alt.Reason, StartItalian), string.Empty, DiscoverTask.Audio, true,
                                 size, string.Empty, string.Empty, 0,
                                 fixedSpeechRoute ? DiscoverFit.Unknown
                                     : alt.Tradeoff.Contains("Too large", StringComparison.OrdinalIgnoreCase) ? DiscoverFit.TooBig : DiscoverFit.RunsFast,
@@ -284,7 +284,7 @@ namespace PaRuX.Views
                             if (entries.Any(e => e.Id == embId)) continue;
                             long size = group.TextCandidates.FirstOrDefault(c => c.Model.Id == alt.CandidateId)?.Model.EstimatedSizeBytes ?? 0;
                             entries.Add(new DiscoverEntry(
-                                embId, alt.Title, alt.Reason, string.Empty, DiscoverTask.Embeddings, true,
+                                embId, alt.Title, ModelCatalogText.Description(alt.CandidateId, alt.Reason, StartItalian), string.Empty, DiscoverTask.Embeddings, true,
                                 size, string.Empty, string.Empty, 0, DiscoverFit.RunsFast,
                                 null, false, true, false,
                                 alt.EstimateConfidence, "catalog-estimate", "open", null, "ready", null));

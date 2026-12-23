@@ -98,14 +98,14 @@ namespace PaRuX.Services
 
         public static string CardAutomationId(string key, string part) => "ModelHub_Suggestion_" + part + "_" + key;
 
-        public static string FormatFit(string? fitClass) => fitClass switch
+        public static string FormatFit(string? fitClass, bool italian = false) => fitClass switch
         {
-            "FitsOnGpu" => "Fits GPU",
-            "SplitWithRam" => "GPU/RAM split",
+            "FitsOnGpu" => italian ? "Entra nella GPU" : "Fits GPU",
+            "SplitWithRam" => italian ? "Diviso tra GPU e RAM" : "GPU/RAM split",
             "FitsSharedGpu" => UiText.Pick("Fits shared GPU memory (system RAM)", "Compatibile con la memoria GPU condivisa (RAM di sistema)"),
             "SharedGpuWithRam" => UiText.Pick("Fits system RAM (shared GPU)", "Compatibile con la RAM di sistema (GPU condivisa)"),
-            "CpuOnly" => "CPU-only",
-            _ => "Fit unknown"
+            "CpuOnly" => italian ? "Solo CPU" : "CPU-only",
+            _ => italian ? "Compatibilità sconosciuta" : "Fit unknown"
         };
 
         private static int FitRank(string? fitClass) => fitClass switch
@@ -113,31 +113,41 @@ namespace PaRuX.Services
             "FitsOnGpu" or "FitsSharedGpu" => 0, "SplitWithRam" or "SharedGpuWithRam" => 1, "CpuOnly" => 2, _ => 3
         };
 
-        public static string? CohortLabel(string? cohort) => cohort?.Trim().ToLowerInvariant() switch
+        public static string? CohortLabel(string? cohort, bool italian = false) => cohort?.Trim().ToLowerInvariant() switch
         {
-            "popular" => "Popular",
-            "new" => "New",
-            "recently_updated" or "updated" => "Recently updated",
+            "popular" => italian ? "Popolari" : "Popular",
+            "new" => italian ? "Nuovi" : "New",
+            "recently_updated" or "updated" => italian ? "Aggiornati di recente" : "Recently updated",
             "trending" => UiText.Pick("Trending", "Di tendenza"),
             _ => null
         };
 
-        public static IReadOnlyList<string> CohortChips(IEnumerable<string>? cohorts) =>
-            (cohorts ?? Array.Empty<string>()).Select(CohortLabel).Where(l => l != null)
+        public static IReadOnlyList<string> CohortChips(IEnumerable<string>? cohorts, bool italian = false) =>
+            (cohorts ?? Array.Empty<string>()).Select(c => CohortLabel(c, italian)).Where(l => l != null)
                 .Select(l => l!).Distinct(StringComparer.Ordinal).ToList();
 
-        public static string FormatSize(long? bytes)
+        public static string FormatSize(long? bytes, bool italian = false)
         {
-            if (bytes is not > 0) return "size not declared";
+            if (bytes is not > 0) return italian ? "dimensione non dichiarata" : "size not declared";
             double gb = bytes.Value / 1073741824.0;
             return gb >= 1
                 ? "~" + gb.ToString("0.0", CultureInfo.InvariantCulture) + " GB"
                 : "~" + (bytes.Value / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB";
         }
 
-        public static string FormatCapability(string? capability)
+        public static string FormatCapability(string? capability, bool italian = false)
         {
-            if (string.IsNullOrWhiteSpace(capability)) return "Capability unknown";
+            if (string.IsNullOrWhiteSpace(capability)) return italian ? "Funzione sconosciuta" : "Capability unknown";
+            if (italian)
+                return capability.Trim().ToLowerInvariant() switch
+                {
+                    "chat" or "general" => "Chat",
+                    "coding" => "Programmazione",
+                    "reasoning" => "Ragionamento",
+                    "vision" => "Visione",
+                    "embedding" => "Ricerca semantica",
+                    _ => capability.Trim().Replace('_', ' ').Replace('-', ' ')
+                };
             string text = capability.Trim().Replace('_', ' ').Replace('-', ' ');
             return char.ToUpperInvariant(text[0]) + text[1..];
         }
@@ -153,7 +163,7 @@ namespace PaRuX.Services
             }
             if (fingerprint.Adapters.Count == 0) parts.Add(UiText.Pick("no adapter details reported", "nessun dettaglio sulla scheda disponibile"));
             if (fingerprint.SystemRamBytes > 0) parts.Add(Gb(fingerprint.SystemRamBytes) + " RAM");
-            return "Based on this PC: " + string.Join(" · ", parts) + ".";
+            return UiText.Pick("Based on this PC: ", "In base a questo PC: ") + string.Join(" · ", parts) + ".";
         }
 
         private static string Gb(long bytes) =>
@@ -161,10 +171,12 @@ namespace PaRuX.Services
 
         public static ModelSuggestionSection Present(
             SuggestionFeedStatusDto? status, ISet<string>? deferredKeys, ISet<string>? hiddenKeys = null,
-            int maximumCards = MaximumCards)
+            int maximumCards = MaximumCards, bool italian = false)
         {
-            const string title = "SUGGESTED FOR THIS PC · CANDIDATES, NOT VALIDATED";
-            const string disclaimer = "Chosen from public model feeds by how well they fit this PC. Publisher metadata is unverified; nothing is downloaded, validated or routed until you review it.";
+            string title = italian ? "SUGGERITI PER QUESTO PC · CANDIDATI, NON VERIFICATI" : "SUGGESTED FOR THIS PC · CANDIDATES, NOT VALIDATED";
+            string disclaimer = italian
+                ? "Scelti dai cataloghi pubblici in base all'adattamento a questo PC. I metadati degli autori non sono verificati; nulla viene scaricato, convalidato o instradato senza la tua verifica."
+                : "Chosen from public model feeds by how well they fit this PC. Publisher metadata is unverified; nothing is downloaded, validated or routed until you review it.";
             string hardware = FormatHardware(status?.Fingerprint);
             SuggestionFeedReportDto? report = status?.LastReport;
             if (report == null)
@@ -173,8 +185,8 @@ namespace PaRuX.Services
                         ? UiText.Pick("Suggestions are unavailable: PaRuX Core did not return a maintenance report. Nothing was assumed.", "Suggerimenti non disponibili: PaRuX Core non ha restituito un report di manutenzione. Non è stato ipotizzato nulla.")
                         : UiText.Pick("No suggestions yet. PaRuX has not completed a hardware check; none is shown until it does.", "Ancora nessun suggerimento. PaRuX non ha completato il controllo dell'hardware; non ne verranno mostrati finché non lo fa."));
 
-            string provenance = "Maintenance check " + report.FinishedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-                + " UTC (" + (string.IsNullOrWhiteSpace(report.Trigger) ? "unknown trigger" : report.Trigger) + ")";
+            string provenance = (italian ? "Controllo di manutenzione " : "Maintenance check ") + report.FinishedUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+                + " UTC (" + (string.IsNullOrWhiteSpace(report.Trigger) ? (italian ? "origine sconosciuta" : "unknown trigger") : report.Trigger) + ")";
             List<ModelSuggestionCard> cards = (report.Proposals ?? new List<SuggestionFeedProposalDto>())
                 .Where(p => p.Kind is KindNewCandidate or KindNeedsRuntime
                     && !string.IsNullOrWhiteSpace(p.Repo) && !string.IsNullOrWhiteSpace(p.Key))
@@ -183,7 +195,7 @@ namespace PaRuX.Services
                 .ThenBy(p => (p.Cohorts ?? new List<string>()).Any(c => c is "new" or "recently_updated") ? 0 : 1)
                 .ThenBy(p => p.Key, StringComparer.Ordinal)
                 .Take(maximumCards)
-                .Select(p => BuildCard(p, provenance))
+                .Select(p => BuildCard(p, provenance, italian))
                 .ToList();
             string? empty = cards.Count > 0 ? null : EmptyText(report, (deferredKeys?.Count ?? 0) > 0);
             return new ModelSuggestionSection(title, disclaimer, hardware, cards, empty);
@@ -200,7 +212,7 @@ namespace PaRuX.Services
                 : UiText.Pick("No suggestions yet. The last check found no public model that beats what is installed on this PC.", "Ancora nessun suggerimento. L'ultimo controllo non ha trovato modelli pubblici migliori di quelli installati su questo PC.")
         };
 
-        private static ModelSuggestionCard BuildCard(SuggestionFeedProposalDto p, string provenance)
+        private static ModelSuggestionCard BuildCard(SuggestionFeedProposalDto p, string provenance, bool italian)
         {
             bool needsRuntime = p.Kind == KindNeedsRuntime;
             string repo = p.Repo!.Trim();
@@ -209,23 +221,25 @@ namespace PaRuX.Services
                 p.Key.Trim(),
                 repo,
                 repo,
-                FormatSize(p.SizeBytes) + (file is null ? " · " + UiText.Pick("file not pinned", "file non identificato") : " · " + file.RepoFilePath),
-                "On this PC: " + FormatFit(p.FitClass),
-                CohortChips(p.Cohorts),
-                FormatCapability(p.Capability),
-                string.IsNullOrWhiteSpace(p.License) ? "Licence not declared" : "Publisher-declared licence: " + p.License.Trim() + " (unverified)",
+                FormatSize(p.SizeBytes, italian) + (file is null ? " · " + UiText.Pick("file not pinned", "file non identificato") : " · " + file.RepoFilePath),
+                (italian ? "Su questo PC: " : "On this PC: ") + FormatFit(p.FitClass, italian),
+                CohortChips(p.Cohorts, italian),
+                FormatCapability(p.Capability, italian),
+                string.IsNullOrWhiteSpace(p.License) ? (italian ? "Licenza non dichiarata" : "Licence not declared")
+                    : (italian ? "Licenza dichiarata dall'autore: " : "Publisher-declared licence: ") + p.License.Trim() + (italian ? " (non verificata)" : " (unverified)"),
                 string.IsNullOrWhiteSpace(p.Reason) ? p.Detail ?? string.Empty : p.Reason!,
                 provenance,
                 CanReviewAndDownload: !needsRuntime && file is not null,
                 RuntimeNoticeText: needsRuntime
-                    ? "Needs a newer runtime before it can run. Update the runtime in Runtime Manager first; no download is offered."
+                    ? (italian ? "Serve un runtime più recente. Aggiornalo prima in Runtime; il download non è offerto."
+                        : "Needs a newer runtime before it can run. Update the runtime in Runtime Manager first; no download is offered.")
                     : file is null ? UiText.Pick("This saved suggestion does not identify an exact file. Review a new check or open Discover.",
                         "Questo suggerimento salvato non identifica un file preciso. Verifica un nuovo controllo o apri Scopri.") : null,
                 CanDefer: true,
                 CanIgnore: true,
                 Lane: ModelSuggestionLanePresenter.NormalizeLane(p.Lane) ?? ModelSuggestionLanePresenter.Standard,
                 LaneEvidenceText: ModelSuggestionLanePresenter.NormalizeLane(p.Lane) == ModelSuggestionLanePresenter.Uncensored
-                    ? "Uncensored lane because the publisher declares it (" + (string.IsNullOrWhiteSpace(p.LaneEvidence) ? "marker not recorded" : p.LaneEvidence!.Trim()) + ")."
+                    ? (italian ? "Corsia Senza censura perché lo dichiara l'autore (" : "Uncensored lane because the publisher declares it (") + (string.IsNullOrWhiteSpace(p.LaneEvidence) ? (italian ? "indicatore non registrato" : "marker not recorded") : p.LaneEvidence!.Trim()) + ")."
                     : null,
                 CapabilityGroup: ModelSuggestionLanePresenter.CapabilityGroupOf(p.Capability)) { ExactFile = file };
         }
@@ -238,13 +252,13 @@ namespace PaRuX.Services
     {
         public static string AutomationId(ModelCohortFilter filter) => "ModelHub_CohortFilter_" + filter;
 
-        public static string Label(ModelCohortFilter filter) => filter switch
+        public static string Label(ModelCohortFilter filter, bool italian = false) => filter switch
         {
-            ModelCohortFilter.Popular => "Popular",
-            ModelCohortFilter.New => "New",
-            ModelCohortFilter.Updated => "Updated",
+            ModelCohortFilter.Popular => italian ? "Popolari" : "Popular",
+            ModelCohortFilter.New => italian ? "Nuovi" : "New",
+            ModelCohortFilter.Updated => italian ? "Aggiornati" : "Updated",
             ModelCohortFilter.Trending => ModelSuggestionPresenter.CohortLabel("trending")!,
-            _ => "All"
+            _ => italian ? "Tutti" : "All"
         };
 
         public static bool Matches(ModelCohortFilter filter, IEnumerable<string>? cohorts)
@@ -264,10 +278,11 @@ namespace PaRuX.Services
         }
 
         /// <summary>"Discovery feed: Popular, New" or an honest note when no feed label was recorded.</summary>
-        public static string CohortLine(IEnumerable<string>? cohorts)
+        public static string CohortLine(IEnumerable<string>? cohorts, bool italian = false)
         {
-            IReadOnlyList<string> chips = ModelSuggestionPresenter.CohortChips(cohorts);
-            return chips.Count == 0 ? "Discovery feed: not recorded" : "Discovery feed: " + string.Join(", ", chips);
+            IReadOnlyList<string> chips = ModelSuggestionPresenter.CohortChips(cohorts, italian);
+            string head = italian ? "Feed di scoperta: " : "Discovery feed: ";
+            return chips.Count == 0 ? head + (italian ? "non registrato" : "not recorded") : head + string.Join(", ", chips);
         }
     }
 
@@ -276,6 +291,20 @@ namespace PaRuX.Services
     public static class ModelCategoryFilter
     {
         public const string AllCategories = "All categories";
+
+        /// <summary>Display text of one filter value; the value itself stays the matching key.</summary>
+        public static string DisplayName(string value, bool italian = false) => !italian ? value : value switch
+        {
+            AllCategories => "Tutte le categorie",
+            "general" => "generale",
+            "coding" => "programmazione",
+            "reasoning" => "ragionamento",
+            "vision" => "visione",
+            "reranker" => "riordinamento",
+            "uncensored-roleplay" => "gioco di ruolo senza censura",
+            "abliterated" => "senza rifiuti",
+            _ => value
+        };
 
         public static string Normalize(string? value) =>
             (value ?? string.Empty).Trim().ToLowerInvariant().Replace('_', '-').Replace(' ', '-');

@@ -9,6 +9,8 @@ public sealed record DiscoveredWindowResult<T>(
 {
     public string ShowMoreLabel => "Show more (" + HiddenCount + ")";
     public string ShowFewerLabel => "Show fewer";
+    public string ShowMoreText(bool italian) => italian ? "Mostra altri (" + HiddenCount + ")" : ShowMoreLabel;
+    public string ShowFewerText(bool italian) => italian ? "Mostra meno" : ShowFewerLabel;
 }
 
 /// <summary>

@@ -34,12 +34,12 @@ namespace PaRuX.Services
     /// Settings. The words are the verdict's own names, not a second scale.</summary>
     public static class ModelFitVerdictWords
     {
-        public static string Of(ModelFitVerdict verdict) => verdict switch
+        public static string Of(ModelFitVerdict verdict, bool italian = false) => verdict switch
         {
-            ModelFitVerdict.Fits => "Fits",
-            ModelFitVerdict.Tight => "Tight",
-            ModelFitVerdict.Big => "Big",
-            _ => "Unknown"
+            ModelFitVerdict.Fits => italian ? "Entra" : "Fits",
+            ModelFitVerdict.Tight => italian ? "Al limite" : "Tight",
+            ModelFitVerdict.Big => italian ? "Grande" : "Big",
+            _ => italian ? "Sconosciuto" : "Unknown"
         };
     }
 

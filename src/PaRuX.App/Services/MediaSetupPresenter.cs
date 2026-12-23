@@ -287,6 +287,7 @@ namespace PaRuX.Services
         public static MediaSetupCardModel Present(MediaSetupStatus status, string label = "image generation", bool italian = false)
         {
             if (status == null) throw new ArgumentNullException(nameof(status));
+            string message = ServerNoteText.Localize(status.MessageNote, status.Message, italian);
             if (status.Ready)
                 return new MediaSetupCardModel(false, string.Empty, string.Empty, string.Empty, false, false, 0, false);
             if (status.InventoryReady && status.State is not ("running" or "queued" or "waiting" or "blocked"))
@@ -294,7 +295,7 @@ namespace PaRuX.Services
                 string detail = italian
                     ? "I file sono presenti. Verifica i checksum locali senza scaricare nulla."
                     : "Files are present. Verify the local checksums without downloading anything.";
-                if (status.State == "failed" && !string.IsNullOrWhiteSpace(status.Message)) detail = status.Message + " " + detail;
+                if (status.State == "failed" && !string.IsNullOrWhiteSpace(message)) detail = message + " " + detail;
                 return new MediaSetupCardModel(true, italian ? "Verifica dell’installazione" : "Verify the installation",
                     detail, italian ? "Verifica file" : "Verify files", true, false, 0, false);
             }
@@ -348,35 +349,36 @@ namespace PaRuX.Services
 
         private static MediaSetupCardModel PresentItalian(MediaSetupStatus status, string label)
         {
+            string message = ServerNoteText.Localize(status.MessageNote, status.Message, true);
             switch (status.State)
             {
                 case "running":
                     bool known = status.TotalBytes > 0;
                     double fraction = known ? Math.Min(1.0, (double)status.BytesDownloaded / status.TotalBytes) : 0;
-                    return new MediaSetupCardModel(true, "Configurazione in corso: " + label, status.Message, "Annulla configurazione", true,
+                    return new MediaSetupCardModel(true, "Configurazione in corso: " + label, message, "Annulla configurazione", true,
                         true, fraction, !known);
                 case "queued":
                 case "waiting":
-                    return new MediaSetupCardModel(true, "In attesa che finisca un'altra configurazione", status.Message,
+                    return new MediaSetupCardModel(true, "In attesa che finisca un'altra configurazione", message,
                         "Configura: " + label, false, false, 0, false);
                 case "failed":
                     return new MediaSetupCardModel(true, "Configurazione interrotta: " + label,
-                        string.IsNullOrWhiteSpace(status.Error) ? status.Message : status.Message + " " + status.Error,
+                        string.IsNullOrWhiteSpace(status.Error) ? message : message + " " + status.Error,
                         "Riprova", true, false, 0, false);
                 case "cancelled":
                     return new MediaSetupCardModel(true, "Configurazione annullata: " + label,
-                        status.Message + " I download riprendono da dove si erano fermati.", "Riprendi la configurazione", true, false, 0, false);
+                        message + " I download riprendono da dove si erano fermati.", "Riprendi la configurazione", true, false, 0, false);
                 case "blocked":
                     return new MediaSetupCardModel(true, Cap(label) + ": non disponibile su questo PC",
-                        status.Message, "Configura: " + label, false, false, 0, false);
+                        message, "Configura: " + label, false, false, 0, false);
                 default:
                     var pending = status.Steps.Where(s => s.State == "pending").ToList();
                     long bytes = pending.Sum(s => s.SizeBytes);
-                    string licenses = string.Join(", ", pending.Where(s => !string.IsNullOrWhiteSpace(s.License)).Select(s => s.License + " (" + s.Title + ")"));
+                    string licenses = string.Join(", ", pending.Where(s => !string.IsNullOrWhiteSpace(s.License)).Select(s => s.License + " (" + ServerNoteText.StepTitle(s.Id, s.Title, true) + ")"));
                     string what = pending.Count == 0
-                        ? status.Message
+                        ? message
                         : "PaRuX scaricherà e installerà, un passaggio verificato alla volta: "
-                          + string.Join(", ", pending.Select(s => s.Title)) + " (circa " + FormatSize(bytes) + "). Licenze: " + licenses + ".";
+                          + string.Join(", ", pending.Select(s => ServerNoteText.StepTitle(s.Id, s.Title, true))) + " (circa " + FormatSize(bytes) + "). Licenze: " + licenses + ".";
                     return new MediaSetupCardModel(true, "Configura: " + label, what, "Configura: " + label, true, false, 0, false);
             }
         }

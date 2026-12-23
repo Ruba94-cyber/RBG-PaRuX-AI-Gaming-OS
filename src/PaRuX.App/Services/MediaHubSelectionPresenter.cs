@@ -85,53 +85,68 @@ public static class MediaEngineHubPresenter
 
     public static string AutomationIdFor(string type) => "ModelHub_Engine_" + type;
 
-    public static MediaEngineHubCard Unavailable(MediaEngineDefinition engine, string reason) => new(
-        engine.Type, engine.Title, AutomationIdFor(engine.Type), false, "Status unavailable", string.Empty, string.Empty,
-        reason, "Retry", true, false, false, 0, false) { IsStatusRetry = true };
+    public static string TitleFor(MediaEngineDefinition engine, bool italian) => !italian ? engine.Title : engine.Type switch
+    {
+        "image" => "Motore immagini (ComfyUI)",
+        "video" => "Motore video (ComfyUI)",
+        "edit" => "Motore modifica immagini (ComfyUI)",
+        "speech" => "Pacchetti del motore vocale",
+        "3d" => "Motore da immagine a 3D",
+        "music" => "Motore musica",
+        _ => engine.Title
+    };
 
-    public static MediaEngineHubCard Present(MediaEngineDefinition engine, MediaSetupStatus status)
+    public static MediaEngineHubCard Unavailable(MediaEngineDefinition engine, string reason, bool italian = false) => new(
+        engine.Type, TitleFor(engine, italian), AutomationIdFor(engine.Type), false, italian ? "Stato non disponibile" : "Status unavailable",
+        string.Empty, string.Empty, reason, italian ? "Riprova" : "Retry", true, false, false, 0, false) { IsStatusRetry = true };
+
+    public static MediaEngineHubCard Present(MediaEngineDefinition engine, MediaSetupStatus status, bool italian = false)
     {
         if (status == null) throw new ArgumentNullException(nameof(status));
-        string size = SizeLine(status);
-        string license = LicenseLine(status);
+        string Text(string en, string it) => italian ? it : en;
+        string title = TitleFor(engine, italian);
+        string size = SizeLine(status, italian);
+        string license = LicenseLine(status, italian);
         if (status.Ready && engine.Type == "speech")
         {
             // An older Core may also report ready after only detecting Python packages.
-            return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), true,
-                "Packages installed", size, license, SpeechModelsNotVerified(), "Installed", false, false, false, 0, false);
+            return new MediaEngineHubCard(engine.Type, title, AutomationIdFor(engine.Type), true,
+                Text("Packages installed", "Pacchetti installati"), size, license, SpeechModelsNotVerified(italian),
+                Text("Installed", "Installato"), false, false, false, 0, false);
         }
         if (status.Ready)
         {
-            return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), true, "Installed",
-                size, license, string.IsNullOrWhiteSpace(status.Message) ? "Installed and verified." : status.Message,
-                "Installed", false, false, false, 0, false);
+            return new MediaEngineHubCard(engine.Type, title, AutomationIdFor(engine.Type), true, Text("Installed", "Installato"),
+                size, license, string.IsNullOrWhiteSpace(status.Message) ? Text("Installed and verified.", "Installato e verificato.")
+                    : ServerNoteText.Localize(status.MessageNote, status.Message, italian),
+                Text("Installed", "Installato"), false, false, false, 0, false);
         }
 
-        MediaSetupCardModel card = MediaSetupPresenter.Present(status, engine.Title);
+        MediaSetupCardModel card = MediaSetupPresenter.Present(status, title, italian);
         bool running = status.State == "running";
         bool queued = status.State == "queued";
         string statusLine = status.State switch
         {
-            "running" => "Installing",
-            "queued" => "Queued",
-            "failed" => "Setup stopped",
-            "cancelled" => "Setup cancelled",
-            "blocked" => "Not available on this PC",
-            "waiting" => "Waiting",
-            _ => "Not installed"
+            "running" => Text("Installing", "Installazione in corso"),
+            "queued" => Text("Queued", "In coda"),
+            "failed" => Text("Setup stopped", "Configurazione interrotta"),
+            "cancelled" => Text("Setup cancelled", "Configurazione annullata"),
+            "blocked" => Text("Not available on this PC", "Non disponibile su questo PC"),
+            "waiting" => Text("Waiting", "In attesa"),
+            _ => Text("Not installed", "Non installato")
         };
         // The Create card words every button "Set up <label>"; in the Hub the engine's own title is already the card heading.
-        string button = running ? "Cancel" : status.State switch
+        string button = running ? Text("Cancel", "Annulla") : status.State switch
         {
-            "queued" => "Queued",
-            "failed" => "Try again",
-            "cancelled" => "Resume",
-            "blocked" or "waiting" => "Install",
-            _ => "Install"
+            "queued" => Text("Queued", "In coda"),
+            "failed" => Text("Try again", "Riprova"),
+            "cancelled" => Text("Resume", "Riprendi"),
+            _ => Text("Install", "Installa")
         };
-        string detail = queued && !string.IsNullOrWhiteSpace(status.Message) ? status.Message : card.Detail;
+        string detail = queued && !string.IsNullOrWhiteSpace(status.Message)
+            ? ServerNoteText.Localize(status.MessageNote, status.Message, italian) : card.Detail;
         bool enabled = card.ButtonEnabled && status.State is not ("blocked" or "waiting" or "queued");
-        return new MediaEngineHubCard(engine.Type, engine.Title, AutomationIdFor(engine.Type), false, statusLine,
+        return new MediaEngineHubCard(engine.Type, title, AutomationIdFor(engine.Type), false, statusLine,
             size, license, detail, button, enabled, running, card.ShowProgress, card.Progress, card.Indeterminate);
     }
 
@@ -139,22 +154,22 @@ public static class MediaEngineHubPresenter
         ? "Pacchetti installati. Modelli vocali e di trascrizione non verificati dalla configurazione: l’inferenza non scarica le risorse mancanti."
         : "Packages are installed. Voice and transcription models are not verified by setup; inference does not download missing assets.";
 
-    internal static string SizeLine(MediaSetupStatus status)
+    internal static string SizeLine(MediaSetupStatus status, bool italian = false)
     {
         if (status.Steps.Count == 0) return string.Empty;
         long total = status.Steps.Sum(s => s.SizeBytes);
         if (total <= 0) return string.Empty;
         long pending = status.Steps.Where(s => s.State != "done").Sum(s => s.SizeBytes);
         return status.Ready || pending == 0
-            ? "Size on disk: " + FormatBytes(total)
-            : "Download: " + FormatBytes(pending) + " of " + FormatBytes(total);
+            ? (italian ? "Spazio su disco: " : "Size on disk: ") + FormatBytes(total)
+            : (italian ? "Da scaricare: " : "Download: ") + FormatBytes(pending) + (italian ? " di " : " of ") + FormatBytes(total);
     }
 
-    internal static string LicenseLine(MediaSetupStatus status)
+    internal static string LicenseLine(MediaSetupStatus status, bool italian = false)
     {
         List<string> licenses = status.Steps.Select(s => s.License).Where(l => !string.IsNullOrWhiteSpace(l))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return licenses.Count == 0 ? string.Empty : "Licence: " + string.Join(", ", licenses);
+        return licenses.Count == 0 ? string.Empty : (italian ? "Licenza: " : "Licence: ") + string.Join(", ", licenses);
     }
 
     internal static string FormatBytes(long bytes) =>
@@ -172,20 +187,36 @@ public sealed record MediaSelectionModel(bool ShowUse, bool UseEnabled, string U
 /// </summary>
 public static class MediaSelectionPresenter
 {
-    public static string SummarySource(MediaCheckpointStatus status) => status.RoutingUsesOverride
-        ? status.IsCheckpointPinned ? $"{status.RoutingMode} routing · saved pin shadowed" : $"{status.RoutingMode} routing"
-        : status.IsCheckpointPinned ? "custom selection" : "Automatic selection";
+    public static string SummarySource(MediaCheckpointStatus status, bool italian = false) => status.RoutingUsesOverride
+        ? (italian ? "instradamento " + RouteName(status.RoutingMode, true) : status.RoutingMode + " routing")
+            + (status.IsCheckpointPinned ? (italian ? " · scelta salvata ignorata" : " · saved pin shadowed") : string.Empty)
+        : status.IsCheckpointPinned ? (italian ? "scelta manuale" : "custom selection") : (italian ? "selezione automatica" : "Automatic selection");
 
-    public static string SettingsBadge(MediaCheckpointStatus status) => status.RoutingUsesOverride
-        ? status.RoutingMode + " routing"
-        : status.IsCheckpointPinned ? "Custom" : "Automatic";
+    private static string RouteName(string mode, bool italian) => !italian ? mode : mode switch
+    {
+        "Force" => "Forza",
+        "Prefer" => "Preferisci",
+        _ => "Automatico"
+    };
 
-    public static string? SettingsRoutingHint(MediaCheckpointStatus status) => status.RoutingUsesOverride
+    public static string SettingsBadge(MediaCheckpointStatus status, bool italian = false) => status.RoutingUsesOverride
+        ? (italian ? "Instradamento " + RouteName(status.RoutingMode, true) : status.RoutingMode + " routing")
+        : status.IsCheckpointPinned ? (italian ? "Manuale" : "Custom") : (italian ? "Automatico" : "Automatic");
+
+    public static string? SettingsRoutingHint(MediaCheckpointStatus status, bool italian = false) => italian ? ItalianRoutingHint(status)
+        : status.RoutingUsesOverride
         ? status.IsCheckpointPinned
             ? $"The active model is selected by {status.RoutingMode} routing; a saved checkpoint pin is shadowed."
             : $"The active model is selected by {status.RoutingMode} routing."
         : status.RoutingMode is "Force" or "Prefer"
             ? $"No {status.RoutingMode} model is currently available; the active checkpoint is the fallback."
+            : null;
+
+    private static string? ItalianRoutingHint(MediaCheckpointStatus status) => status.RoutingUsesOverride
+        ? "Il modello attivo è scelto dall'instradamento " + RouteName(status.RoutingMode, true)
+            + (status.IsCheckpointPinned ? "; la scelta salvata è ignorata." : ".")
+        : status.RoutingMode is "Force" or "Prefer"
+            ? "Nessun modello " + RouteName(status.RoutingMode, true) + " disponibile: si usa quello di riserva."
             : null;
 
     /// <summary>The checkpoint type ("image", "video", "edit") a catalogue capability is assigned through, or null for none.</summary>
@@ -197,7 +228,7 @@ public static class MediaSelectionPresenter
         _ => null
     };
 
-    public static MediaSelectionModel ForCard(MediaCatalogueEntryDto entry, MediaCheckpointStatus? current)
+    public static MediaSelectionModel ForCard(MediaCatalogueEntryDto entry, MediaCheckpointStatus? current, bool italian = false)
     {
         string? type = TypeFor(entry.CapabilityId);
         // Only a model PaRuX has a validated workflow for, that is on disk in ComfyUI's folder, can be pinned.
@@ -208,37 +239,38 @@ public static class MediaSelectionPresenter
         bool pinned = current != null && current.IsCheckpointPinned && !routed
             && string.Equals(current.CurrentFile, entry.FileName, StringComparison.OrdinalIgnoreCase);
         if (pinned)
-            return new MediaSelectionModel(true, false, "In use", true, "Active: you chose this model.");
+            return new MediaSelectionModel(true, false, italian ? "In uso" : "In use", true, italian ? "Attivo: l'hai scelto tu." : "Active: you chose this model.");
         bool active = current != null && string.Equals(current.CurrentFile, entry.FileName, StringComparison.OrdinalIgnoreCase);
-        string line = active ? RouteDescription(current!) : string.Empty;
-        return new MediaSelectionModel(true, true, "Use this model", active, line);
+        string line = active ? RouteDescription(current!, italian) : string.Empty;
+        return new MediaSelectionModel(true, true, italian ? "Usa questo modello" : "Use this model", active, line);
     }
 
     /// <summary>The per-capability header: which choice is active and whether the Automatic button does anything.</summary>
-    public static (string ActiveLine, bool AutomaticEnabled, string AutomaticLabel) ForCapability(MediaCheckpointStatus? current)
+    public static (string ActiveLine, bool AutomaticEnabled, string AutomaticLabel) ForCapability(MediaCheckpointStatus? current, bool italian = false)
     {
-        if (current == null) return ("Active model unknown.", false, "Automatic");
+        string Text(string en, string it) => italian ? it : en;
+        string automatic = Text("Automatic", "Automatico");
+        string automaticActive = Text("Automatic (active)", "Automatico (attivo)");
+        if (current == null) return (Text("Active model unknown.", "Modello attivo sconosciuto."), false, automatic);
         if (current.RoutingUsesOverride)
         {
-            string route = current.RoutingMode switch
-            {
-                "Force" => "Force",
-                "Prefer" => "Prefer",
-                _ => "Automatic"
-            };
-            string pinNote = current.IsCheckpointPinned ? " A saved pin is shadowed by routing." : string.Empty;
-            return ($"Active: {current.CurrentFile} (selected by {route} routing).{pinNote}", current.IsCheckpointPinned, current.IsCheckpointPinned ? "Clear pinned model" : "Automatic (active)");
+            string route = RouteName(current.RoutingMode is "Force" or "Prefer" ? current.RoutingMode : "Automatic", italian);
+            string pinNote = current.IsCheckpointPinned
+                ? Text(" A saved pin is shadowed by routing.", " La scelta salvata è ignorata dall'instradamento.") : string.Empty;
+            return (Text($"Active: {current.CurrentFile} (selected by {route} routing).{pinNote}", $"Attivo: {current.CurrentFile} (scelto dall'instradamento {route}).{pinNote}"),
+                current.IsCheckpointPinned, current.IsCheckpointPinned ? Text("Clear pinned model", "Rimuovi la scelta") : automaticActive);
         }
         if (current.IsCheckpointPinned)
-            return ("Active: " + current.CurrentFile + " (your choice).", true, "Automatic");
+            return (Text("Active: ", "Attivo: ") + current.CurrentFile + Text(" (your choice).", " (scelto da te)."), true, automatic);
         if (current.RoutingMode is "Force" or "Prefer")
         {
             string fallback = current.RoutingRefusalCode is null ? string.Empty : $" ({current.RoutingRefusalCode})";
-            return ($"Active: {current.CurrentFile} (no {current.RoutingMode} model available{fallback}; using fallback).", false, "Automatic");
+            return (Text($"Active: {current.CurrentFile} (no {current.RoutingMode} model available{fallback}; using fallback).",
+                $"Attivo: {current.CurrentFile} (nessun modello {RouteName(current.RoutingMode, true)} disponibile{fallback}; uso quello di riserva)."), false, automatic);
         }
         return (string.IsNullOrWhiteSpace(current.CurrentFile)
-            ? "Automatic: no model installed yet."
-            : "Automatic: " + current.CurrentFile + ".", false, "Automatic (active)");
+            ? Text("Automatic: no model installed yet.", "Automatico: nessun modello installato.")
+            : Text("Automatic: ", "Automatico: ") + current.CurrentFile + ".", false, automaticActive);
     }
 
     internal static string DescribeMutation(string type, string? requestedFile, string title,
@@ -280,9 +312,11 @@ public static class MediaSelectionPresenter
             : unconfirmed;
     }
 
-    private static string RouteDescription(MediaCheckpointStatus current) => current.RoutingUsesOverride
-        ? $"Active: selected by {current.RoutingMode} routing." + (current.IsCheckpointPinned ? " A saved pin is shadowed by routing." : string.Empty)
-        : current.IsCheckpointPinned ? "Active: you chose this model." : "Active: picked by Automatic.";
+    private static string RouteDescription(MediaCheckpointStatus current, bool italian) => current.RoutingUsesOverride
+        ? (italian ? "Attivo: scelto dall'instradamento " + RouteName(current.RoutingMode, true) + "." : $"Active: selected by {current.RoutingMode} routing.")
+            + (current.IsCheckpointPinned ? (italian ? " La scelta salvata è ignorata." : " A saved pin is shadowed by routing.") : string.Empty)
+        : current.IsCheckpointPinned ? (italian ? "Attivo: l'hai scelto tu." : "Active: you chose this model.")
+        : italian ? "Attivo: scelto da Automatico." : "Active: picked by Automatic.";
 }
 
 /// <summary>Client-side shape check of the "Add a checkpoint from Hugging Face" form. The server repeats and enforces it.</summary>
@@ -291,12 +325,12 @@ public static class HuggingFaceCheckpointForm
     public static readonly string[] Types = { "image", "video", "edit" };
 
     /// <summary>Null when the three fields are plausible; otherwise the reason to show.</summary>
-    public static string? Validate(string? repoId, string? filePath, string? type)
+    public static string? Validate(string? repoId, string? filePath, string? type, bool italian = false)
     {
-        if (type == null || !Types.Contains(type, StringComparer.Ordinal)) return "Choose image, video or edit.";
+        if (type == null || !Types.Contains(type, StringComparer.Ordinal)) return italian ? "Scegli immagine, video o modifica." : "Choose image, video or edit.";
         string[] parts = (repoId ?? string.Empty).Trim().Split('/');
         if (parts.Length != 2 || parts.Any(p => p.Length == 0))
-            return "Repository must look like owner/name.";
+            return italian ? "Il repository va scritto come proprietario/nome." : "Repository must look like owner/name.";
         string path = (filePath ?? string.Empty).Trim();
         if (path.Length == 0) return "Enter the file path inside the repository.";
         if (!path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)) return "Only .safetensors checkpoints can be added.";

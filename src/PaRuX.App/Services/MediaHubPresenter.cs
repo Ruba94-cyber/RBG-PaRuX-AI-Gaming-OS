@@ -34,11 +34,14 @@ public static class MediaHubPresenter
     public const string DeclaredTierNote = "declared tier, not measured";
     public const string BestForThisPcBadge = "Best for this PC";
     public const string DiscoveredNote = "discovered, not curated";
+    public const string DiscoveredNoteItalian = "trovati online, non selezionati";
 
     private static bool CanShowSavedDiscovery(MediaCatalogueResponse catalogue) =>
         catalogue.DiscoveryStatus is not ("offline_unavailable" or "unavailable");
 
-    public static string LaneLabel(string lane) => lane == Uncensored ? "Uncensored" : "Standard";
+    /// <summary>Also part of automation ids, so it stays English unless a caller asks for display text.</summary>
+    public static string LaneLabel(string lane, bool italian = false) =>
+        lane == Uncensored ? (italian ? "Senza censura" : "Uncensored") : "Standard";
 
     /// <summary>The Model Hub tab to open first for the global content lane (Standard / Uncensored / Automatic): Uncensored opens the
     /// Uncensored group so its models are not hidden behind the Standard tab; Standard and Automatic open Standard.</summary>
@@ -47,19 +50,24 @@ public static class MediaHubPresenter
 
     /// <summary>One line for the Standard tab that says which uncensored models exist (catalogue and discovered) and where they are, so an
     /// uncensored-capable family such as Chroma is never invisible. Empty when the catalogue lists none.</summary>
-    public static string UncensoredPointer(MediaCatalogueResponse catalogue, string globalLane)
+    public static string UncensoredPointer(MediaCatalogueResponse catalogue, string globalLane, bool italian = false)
     {
         List<MediaCatalogueEntryDto> entries = catalogue.Capabilities.SelectMany(c => c.Entries).Where(e => e.Lane == Uncensored && (!e.Discovered || CanShowSavedDiscovery(catalogue))).ToList();
         if (entries.Count == 0) return string.Empty;
         List<string> names = entries.Where(e => !e.Discovered).Select(e => e.Title).Distinct(StringComparer.Ordinal).Take(4).ToList();
         int discovered = entries.Count(e => e.Discovered);
-        string listed = string.Join(", ", names) + (discovered > 0 ? (names.Count > 0 ? " and " : string.Empty) + discovered + " found on Hugging Face" : string.Empty);
+        string listed = string.Join(", ", names) + (discovered > 0
+            ? (names.Count > 0 ? (italian ? " e " : " and ") : string.Empty) + discovered + (italian ? " trovati su Hugging Face" : " found on Hugging Face")
+            : string.Empty);
         string when = string.Equals(globalLane?.Trim(), "Uncensored", StringComparison.OrdinalIgnoreCase)
-            ? "Your content lane is Uncensored, so only these are used."
+            ? (italian ? "La tua corsia è Senza censura: vengono usati solo questi." : "Your content lane is Uncensored, so only these are used.")
             : string.Equals(globalLane?.Trim(), "Automatic", StringComparison.OrdinalIgnoreCase)
-                ? "Your content lane is Automatic: they are used only when the prompt explicitly asks for adult content."
-                : "They are used only when the content lane is Uncensored, or Automatic with an explicit adult prompt.";
-        return "Uncensored models are listed in the Uncensored tab: " + listed + ". " + when;
+                ? (italian ? "La tua corsia è Automatica: sono usati solo se il prompt chiede esplicitamente contenuti per adulti."
+                    : "Your content lane is Automatic: they are used only when the prompt explicitly asks for adult content.")
+                : (italian ? "Sono usati solo con la corsia Senza censura, o Automatica con un prompt per adulti esplicito."
+                    : "They are used only when the content lane is Uncensored, or Automatic with an explicit adult prompt.");
+        return (italian ? "I modelli senza censura sono nella scheda Senza censura: " : "Uncensored models are listed in the Uncensored tab: ")
+            + listed + ". " + when;
     }
 
     /// <summary>One input-oriented task from the current Standard discovery; no installed or runtime claim.</summary>
@@ -94,7 +102,7 @@ public static class MediaHubPresenter
             .ToArray();
     }
 
-    public static IReadOnlyList<MediaHubCapabilityModel> Build(MediaCatalogueResponse catalogue, string lane)
+    public static IReadOnlyList<MediaHubCapabilityModel> Build(MediaCatalogueResponse catalogue, string lane, bool italian = false)
     {
         string l = lane == Uncensored ? Uncensored : Standard;
         var result = new List<MediaHubCapabilityModel>();
@@ -108,48 +116,63 @@ public static class MediaHubPresenter
                 : new List<MediaCatalogueEntryDto>();
             // Entries arrive ranked best-first, so the first runnable one that fits is the best for this lane.
             MediaCatalogueEntryDto? best = inLane.FirstOrDefault(e => e.Support == "supported" && e.FitClass != "too_large");
-            List<MediaHubCard> alternatives = inLane.Where(e => !ReferenceEquals(e, best)).Select(e => Card(e, false)).ToList();
+            List<MediaHubCard> alternatives = inLane.Where(e => !ReferenceEquals(e, best)).Select(e => Card(e, false, italian)).ToList();
+            string label = ServerNoteText.CapabilityLabel(cap.CapabilityId, cap.Label, italian);
+            string name = label.ToLowerInvariant();
             string empty = inLane.Count == 0
                 ? (l == Uncensored
-                    ? "No uncensored " + cap.Label.ToLowerInvariant() + " model is in the catalogue yet. A model is listed here only when its own repository declares it."
-                    : "No " + cap.Label.ToLowerInvariant() + " model is in the catalogue.")
-                : best is null ? "No catalogue model that PaRuX can run fits this PC for " + cap.Label.ToLowerInvariant() + "; alternatives are listed below."
+                    ? (italian ? "Nel catalogo non c'è ancora un modello senza censura per " + name + ". Un modello compare qui solo se il suo repository lo dichiara."
+                        : "No uncensored " + name + " model is in the catalogue yet. A model is listed here only when its own repository declares it.")
+                    : (italian ? "Nel catalogo non c'è un modello per " + name + "." : "No " + name + " model is in the catalogue."))
+                : best is null ? (italian ? "Nessun modello eseguibile da PaRuX è adatto a questo PC per " + name + "; le alternative sono elencate sotto."
+                    : "No catalogue model that PaRuX can run fits this PC for " + name + "; alternatives are listed below.")
                 : string.Empty;
             string foundMessage = found.Count > 0 ? string.Empty
                 : catalogue.DiscoveryStatus == "never_refreshed"
-                    ? "Nothing discovered yet. Press \"Refresh from Hugging Face\" to look for " + cap.Label.ToLowerInvariant() + " models PaRuX can run."
+                    ? (italian ? "Ancora nessuna ricerca. Premi \"Aggiorna da Hugging Face\" per cercare modelli per " + name + " eseguibili da PaRuX."
+                        : "Nothing discovered yet. Press \"Refresh from Hugging Face\" to look for " + name + " models PaRuX can run.")
                     : catalogue.DiscoveryLastSuccessUtc is null && catalogue.DiscoveryStatus != "ok"
-                        ? "No successful discovery is available for " + cap.Label.ToLowerInvariant() + "."
-                        : "No " + l + " " + cap.Label.ToLowerInvariant() + " model is in the saved discovery results.";
-            result.Add(new MediaHubCapabilityModel(cap.CapabilityId, cap.Label, AutomaticLine(cap), best is null ? null : Card(best, true), alternatives, empty,
-                found.Select(e => Card(e, false)).ToList(), foundMessage));
+                        ? (italian ? "Nessuna ricerca valida disponibile per " + name + "." : "No successful discovery is available for " + name + ".")
+                        : (italian ? "Nella ricerca salvata non c'è un modello " + (l == Uncensored ? "senza censura" : "Standard") + " per " + name + "."
+                            : "No " + l + " " + name + " model is in the saved discovery results.");
+            result.Add(new MediaHubCapabilityModel(cap.CapabilityId, label, AutomaticLine(cap, italian), best is null ? null : Card(best, true, italian), alternatives, empty,
+                found.Select(e => Card(e, false, italian)).ToList(), foundMessage));
         }
         return result;
     }
 
-    internal static string AutomaticLine(MediaCatalogueCapabilityDto cap) =>
-        string.IsNullOrEmpty(cap.AutomaticFile)
-            ? cap.AutomaticExplanation
-            : "Use automatically: " + cap.AutomaticFile + ". " + cap.AutomaticExplanation;
-
-    internal static MediaHubCard Card(MediaCatalogueEntryDto e, bool best)
+    internal static string AutomaticLine(MediaCatalogueCapabilityDto cap, bool italian = false)
     {
+        string explanation = ServerNoteText.Localize(cap.AutomaticNote, cap.AutomaticExplanation, italian);
+        return string.IsNullOrEmpty(cap.AutomaticFile)
+            ? explanation
+            : (italian ? "Uso automatico: " : "Use automatically: ") + cap.AutomaticFile + ". " + explanation;
+    }
+
+    internal static MediaHubCard Card(MediaCatalogueEntryDto e, bool best, bool italian = false)
+    {
+        string Text(string en, string it) => italian ? it : en;
         MediaHubAction action = e.Installed ? MediaHubAction.Installed : e.Downloadable ? MediaHubAction.Download : MediaHubAction.None;
         string label = action switch
         {
-            MediaHubAction.Download => "Download (review licence first)",
-            MediaHubAction.Installed => e.UsedAutomatically ? "Installed - used automatically" : "Installed",
-            _ => e.Support != "supported" ? "Not runnable by PaRuX yet"
-                : e.Discovered ? "Listing only · download not offered" : "Bundled with PaRuX workflows"
+            MediaHubAction.Download => Text("Download (review licence first)", "Scarica (prima leggi la licenza)"),
+            MediaHubAction.Installed => e.UsedAutomatically ? Text("Installed - used automatically", "Installato - usato in automatico") : Text("Installed", "Installato"),
+            _ => e.Support != "supported" ? Text("Not runnable by PaRuX yet", "PaRuX non può ancora eseguirlo")
+                : e.Discovered ? Text("Listing only · download not offered", "Solo elencato · download non offerto")
+                : Text("Bundled with PaRuX workflows", "Incluso nei flussi di PaRuX")
         };
         string status = e.Support != "supported"
-            ? "Listed only. " + e.SupportReason
-            : e.Installed ? (e.UsedAutomatically ? "Installed. Automatic mode uses this one." : "Installed.") : string.Empty;
-        string reason = best && !e.Reason.StartsWith("Best fit", StringComparison.Ordinal) ? "Best fit for this PC: " + e.Reason : e.Reason;
+            ? Text("Listed only. ", "Solo elencato. ") + ServerNoteText.Localize(e.SupportNote, e.SupportReason, italian)
+            : e.Installed ? (e.UsedAutomatically ? Text("Installed. Automatic mode uses this one.", "Installato. La modalità Automatica usa questo.")
+                : Text("Installed.", "Installato.")) : string.Empty;
+        string serverReason = ServerNoteText.Localize(e.ReasonNote, e.Reason, italian);
+        string reason = best && !e.Reason.StartsWith("Best fit", StringComparison.Ordinal)
+            ? Text("Best fit for this PC: ", "La scelta migliore per questo PC: ") + serverReason : serverReason;
         bool scoped = e.Discovered && e.Lane == Standard && e.ManagedComfyCapacityFit is not null;
         bool proposed = e.Discovered && e.IsBestProposed && (!scoped || e.ManagedComfyCapacityFit is "fits" or "offload");
-        return new MediaHubCard(e.VariantId, e.Title, Subtitle(e), reason, status.Trim(), action, label, best, e.UsedAutomatically, e,
-            proposed, proposed ? (scoped ? "Recommended by capacity estimate" : BestForThisPcBadge) : string.Empty);
+        return new MediaHubCard(e.VariantId, e.Title, Subtitle(e, italian), reason, status.Trim(), action, label, best, e.UsedAutomatically, e,
+            proposed, !proposed ? string.Empty : scoped ? Text("Recommended by capacity estimate", "Consigliato in base alla capacità stimata")
+                : italian ? "Il migliore per questo PC" : BestForThisPcBadge);
     }
 
     internal static string? BundledVideoGraphInputLine(MediaCatalogueEntryDto e, bool italian)
@@ -218,22 +241,24 @@ public static class MediaHubPresenter
             : " This does not verify free memory, compatibility, speed or quality.");
     }
 
-    internal static string Subtitle(MediaCatalogueEntryDto e)
+    internal static string Subtitle(MediaCatalogueEntryDto e, bool italian = false)
     {
         string fit = e.FitClass switch
         {
-            "fits" => "Fits this GPU",
-            "offload" => "Runs with offloading (slower)",
-            "too_large" => "Too large for this PC",
-            _ => "Fit unknown"
+            "fits" => italian ? "Entra in questa GPU" : "Fits this GPU",
+            "offload" => italian ? "Usa anche la RAM (più lento)" : "Runs with offloading (slower)",
+            "too_large" => italian ? "Troppo grande per questo PC" : "Too large for this PC",
+            _ => italian ? "Compatibilità sconosciuta" : "Fit unknown"
         };
         string size = (e.SizeBasis == "exact_listing" ? string.Empty : "~") + FormatBytes(e.SizeBytes);
         if (e.Discovered)
-            return (e.Lane == Standard && e.ManagedComfyCapacityFit is not null ? string.Empty : fit + " · ") + size + " · " + e.License + " · " + DiscoveredNote + " · "
-                + e.Downloads.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " downloads, "
-                + e.Likes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " likes"
-                + (e.Lane == Uncensored && e.LaneEvidence.Length > 0 ? " · lane evidence: " + e.LaneEvidence : string.Empty);
-        return fit + " · " + size + " · " + e.License + " · tier " + e.DeclaredTier + "/5 (" + DeclaredTierNote + ")";
+            return (e.Lane == Standard && e.ManagedComfyCapacityFit is not null ? string.Empty : fit + " · ") + size + " · " + e.License + " · "
+                + (italian ? DiscoveredNoteItalian : DiscoveredNote) + " · "
+                + e.Downloads.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + (italian ? " download, " : " downloads, ")
+                + e.Likes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + (italian ? " mi piace" : " likes")
+                + (e.Lane == Uncensored && e.LaneEvidence.Length > 0 ? (italian ? " · dichiarazione: " : " · lane evidence: ") + e.LaneEvidence : string.Empty);
+        return fit + " · " + size + " · " + e.License + (italian ? " · livello " : " · tier ") + e.DeclaredTier + "/5 ("
+            + (italian ? "livello dichiarato, non misurato" : DeclaredTierNote) + ")";
     }
 
     /// <summary>One line under the "Refresh from Hugging Face" button: how current the discovered list is.</summary>

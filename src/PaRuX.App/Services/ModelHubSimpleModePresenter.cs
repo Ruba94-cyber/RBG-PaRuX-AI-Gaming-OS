@@ -58,8 +58,9 @@ public static class ModelHubSimpleModePresenter
     /// <summary>
     /// Returns the recommended section header text based on interface mode.
     /// </summary>
-    public static string GetRecommendedSectionTitle(bool advanced) =>
-        advanced ? AdvancedRecommendedTitle : SimpleRecommendedTitle;
+    public static string GetRecommendedSectionTitle(bool advanced, bool italian = false) => italian
+        ? advanced ? "MODELLI DI TESTO CONSIGLIATI" : "Consigliati per questo PC"
+        : advanced ? AdvancedRecommendedTitle : SimpleRecommendedTitle;
 
     /// <summary>
     /// Determines whether a given section identifier represents an advanced-only capability.
