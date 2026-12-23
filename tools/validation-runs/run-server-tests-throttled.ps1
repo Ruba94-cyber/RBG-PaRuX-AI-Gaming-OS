@@ -111,8 +111,9 @@ foreach ($variable in $corporateVariables) {
     $previousCorporateEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
     [Environment]::SetEnvironmentVariable($variable, $null)
 }
-$platformProperties = if ($Configuration -eq 'Release') { @('-p:Platform=x64') } else { @() }
-$restoreArgs = if ($CorporateNamedSynthetic -or $DedicatedGpuMemory) { @('--no-restore') } else { @() }
+# Keep these arrays: a one-item "if" result unrolls to a string, and splatting a string passes it letter by letter.
+$platformProperties = @(if ($Configuration -eq 'Release') { '-p:Platform=x64' })
+$restoreArgs = @(if ($CorporateNamedSynthetic -or $DedicatedGpuMemory) { '--no-restore' })
 if ($CorporateNamedSynthetic -or $DedicatedGpuMemory) {
     foreach ($variable in @('DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE')) {
         $previousCorporateEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
