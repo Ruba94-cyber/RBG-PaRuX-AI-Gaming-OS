@@ -2519,6 +2519,14 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
 
     private static string Phrase(string term) => "\"" + term.Replace("\"", "\"\"") + "\"";
 
+    // The word tokenizer keeps '.' inside tokens (file names, versions), so a word that ends a sentence
+    // is indexed with its full stop. Ask for both forms.
+    private static string[] SentenceForms(string word)
+    {
+        string bare = word.TrimEnd('.');
+        return bare.Length < 2 ? [word] : [bare, bare + "."];
+    }
+
     public IReadOnlyList<KnowledgeHit> Search(string query, KnowledgeSearchMode mode = KnowledgeSearchMode.Auto, int topK = 10,
         IReadOnlyCollection<string>? sourceIds = null, CancellationToken ct = default) =>
         SearchCore(query, mode, topK, sourceIds, ct, namedFile: null);
@@ -2744,7 +2752,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             ct.ThrowIfCancellationRequested();
             using SqliteConnection c = Open();
             if (_hasFts5)
-                Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", string.Join(" OR ", words.Select(Phrase)), topK, sources, hits, label, 1.0, ct, namedFile);
+                Collect(c, "SELECT rowid, bm25(kn_fts,1.0,3.0) FROM kn_fts WHERE kn_fts MATCH $q ORDER BY 2 LIMIT $n;", string.Join(" OR ", words.SelectMany(SentenceForms).Distinct(StringComparer.OrdinalIgnoreCase).Select(Phrase)), topK, sources, hits, label, 1.0, ct, namedFile);
             else foreach (string w in words) CollectScan(c, w, topK, sources, hits, ct, namedFile);
         }
         ct.ThrowIfCancellationRequested();

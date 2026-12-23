@@ -153,7 +153,9 @@ public sealed class StructuredPresentationCacheEligibilityTests : IDisposable
 
         File.WriteAllBytes(path, valid);
         Assert.Equal(1, (await reopened.IndexFolderAsync("odf", source)).Indexed);
-        Assert.Equal(OpenDocumentExtractor.CurrentName, ReadExtractor(id));
+        // A full re-extraction stores a new row (ids are never reused), so look the file up again.
+        Assert.Equal(OpenDocumentExtractor.CurrentName,
+            ReadExtractor(Assert.Single(reopened.FindFiles("lesson.odt", ["odf"])).Id));
         Assert.False(reopened.HasWithheldPresentationRows("odf"));
         Assert.Contains(reopened.Search("orchardlesson", KnowledgeSearchMode.Lexical), hit => hit.FilePath == path);
         Assert.Equal(1, (await reopened.IndexFolderAsync("odf", source)).Unchanged);
