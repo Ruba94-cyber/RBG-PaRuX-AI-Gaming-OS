@@ -100,7 +100,9 @@ public sealed class PlaynitePassiveReturnObservationTests
         string watch = start[worker..epoch];
         Assert.Contains("PlayniteClient.Current.ObserveRunningReturnStatusAsync", watch);
         Assert.DoesNotContain("GetLiveStatusAsync", watch);
-        Assert.Contains("var before = await PlayniteClient.Current.GetLiveStatusAsync();", start[..worker]);
+        // 09e8d05c9: the reviewed switch still reads live status, now only from the admitted Core.
+        Assert.Contains("var before = await PlayniteClient.Current.ReadControllerSwitchStatusAsync(peer, CanDispatch);", start[..worker]);
+        Assert.Matches(@"ReadControllerSwitchStatusAsync\([^;]*=>\s*SendReviewedStartupRequestAsync<PlayniteStatusDto>\(peer, HttpMethod\.Get, Root \+ ""/status\?live=true""", client);
         int passive = client.IndexOf("internal Task<PlayniteStatusDto?> ObserveRunningReturnStatusAsync", StringComparison.Ordinal);
         Assert.True(passive >= 0);
         string adapter = client[passive..client.IndexOf("ObserveControllerSessionAsync", passive, StringComparison.Ordinal)];

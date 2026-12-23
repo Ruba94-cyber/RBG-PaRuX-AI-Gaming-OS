@@ -734,9 +734,11 @@ public sealed class PlayniteConsoleReturnTests
         string src = Src("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
         Assert.Contains("Playnite-first Console handoff: Playnite closed, returning to PaRuX", src);
         Assert.Contains("PlayniteReturnWatcher.RunAsync", src);
-        Assert.Contains("GetLiveStatusAsync", src);
+        // d4bad2041 made the return poll passive; 09e8d05c9 bound the controller switch's live read to one Core.
+        Assert.Contains("PlayniteClient.Current.ObserveRunningReturnStatusAsync", src);
+        Assert.Contains("PlayniteClient.Current.ReadControllerSwitchStatusAsync(peer, CanDispatch)", src);
         Assert.Contains("ReturnToPaRuXAfterPlaynite", src);
-        Assert.Contains("if (automaticTv == null && PlayniteFullscreenFocusPolicy.FromLaunch(result.Value) is { } focus)", src);
+        Assert.Contains("if (automaticTv == null && reviewedStartupTv == null && PlayniteFullscreenFocusPolicy.FromLaunch(result.Value) is { } focus)", src);
         string returnMethod = src.Split("private bool ReturnToPaRuXAfterPlaynite(long consoleEpoch)", StringSplitOptions.None)[1]
             .Split("private void RaisePlayniteFullscreen(", StringSplitOptions.None)[0];
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", returnMethod);

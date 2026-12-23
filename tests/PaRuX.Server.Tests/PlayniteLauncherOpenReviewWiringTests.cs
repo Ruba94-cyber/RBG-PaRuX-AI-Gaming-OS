@@ -121,9 +121,11 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         Assert.Contains("if (_tvObservation.AbandonPendingProbe()) _tick = 0;", method);
         int lastGuard = method.LastIndexOf("if (!IsCurrent()) return;", StringComparison.Ordinal);
         int status = method.IndexOf("_status = status.Value;", StringComparison.Ordinal);
-        int streaming = method.IndexOf("_streamingState = streamingState;", StringComparison.Ordinal);
+        // df1605d70: the streaming observation is kept only while it still belongs to the current Core.
+        int streaming = method.IndexOf("_streamingReview = streamingReview?.OwnsCurrentCore() == true ? streamingReview : null;", StringComparison.Ordinal);
         int publish = method.IndexOf("Render();", StringComparison.Ordinal);
         Assert.True(lastGuard >= 0 && lastGuard < status && status < streaming && streaming < publish);
+        Assert.True(method.IndexOf("Render(preferenceReadback: true)", StringComparison.Ordinal) > streaming);
     }
     [Fact]
     public void Preference_save_has_one_in_flight_snapshot_and_requires_a_new_readback()

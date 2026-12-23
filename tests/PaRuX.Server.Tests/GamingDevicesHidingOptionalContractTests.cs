@@ -30,7 +30,9 @@ public sealed class GamingDevicesHidingOptionalContractTests
     {
         string code = Panel();
         Assert.Contains("StartAsync(device, hide, SelectedGameId, allowUnhidden: true)", code, StringComparison.Ordinal);
-        Assert.Contains("bool hide = _hideConsent.IsChecked == true;", code, StringComparison.Ordinal);
+        // 3285cab43: the checked box counts only for the controller it was ticked on.
+        Assert.Contains("bool requestedHide = _hideConsent.IsChecked == true;", code, StringComparison.Ordinal);
+        Assert.Contains("bool hide = RawMappingWizardModel.HideConsentApplies(requestedHide, _hideConsentDeviceId, device.Id);", code, StringComparison.Ordinal);
         Assert.DoesNotContain("forwarding does not start, because every input would be doubled", code, StringComparison.Ordinal);
         // The missing-driver message names ViGEmBus and says HidHide is not required.
         Assert.Contains("ViGEmBus", code, StringComparison.Ordinal);

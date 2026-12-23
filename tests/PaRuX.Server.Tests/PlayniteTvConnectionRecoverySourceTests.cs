@@ -42,14 +42,20 @@ public sealed class PlayniteTvConnectionRecoverySourceTests
         string source = Read("MainWindow.PlayniteTvConnection.cs");
         string eligibility = Slice(source, "private string? EligibleTvConnectionSelectionKey()", "private void ReconcilePlayniteTvConnectionObserver()");
         Assert.Contains("App.IsShuttingDown || CorporateMode.IsActive", eligibility);
-        Assert.Contains("!SettingsStore.Current.Data.ConsoleStartOnTvConnection", eligibility);
-        Assert.Contains("t.Selected && PlayniteTvConnectionGate.IsStrongDisplayId(t.StableId)", eligibility);
+        // 4a124f76d: eligibility reads the committed preference key, which holds the same opt-in and TV rules.
+        Assert.Contains("return SettingsStore.Current.CommittedTvConnection.SelectionKey;", eligibility);
+        string store = Read("Services/SettingsStore.cs");
+        string key = Slice(store, "internal static string? TvConnectionSelectionKey(", "private bool CommitTvConnection(");
+        Assert.Contains("if (!enabled) return null;", key);
+        Assert.Contains("entry.Selected && PlayniteTvConnectionGate.IsStrongDisplayId(entry.StableId)", key);
+        Assert.Contains("TvConnectionSelectionKey(loaded.ConsoleStartOnTvConnection, loaded.ConsoleTvs)", store);
         Assert.Contains("string.Equals(EligibleTvConnectionSelectionKey(), failed, StringComparison.Ordinal)", eligibility);
         Assert.Contains("if (!CanRetryPlayniteTvConnectionObserver() || _tvAutomaticDispatchActive) return;", eligibility);
         Assert.DoesNotContain("TryStartPlayniteConsoleAsync", eligibility);
         Assert.DoesNotContain("SettingsStore.Current.Save", eligibility);
         string reconcile = Slice(source, "private void ReconcilePlayniteTvConnectionObserver()", "private void OnTvWatcherStopped");
-        Assert.Contains("if (string.Equals(key, _tvFailedSelectionKey, StringComparison.Ordinal)) return;", reconcile);
+        // 4a124f76d: only the same committed preference stays suppressed after a failure.
+        Assert.Matches(@"if \(string\.Equals\(key, _tvFailedSelectionKey, StringComparison\.Ordinal\)\s*&& ReferenceEquals\(incarnation, _armedTvConnection\)\) return;", reconcile);
         string initial = Slice(source, "private void OnTvInitialEnumerationCompleted", "private void OnTvDisplayAdded");
         Assert.Contains("PlayniteTvProbeTrigger.ReadOnlyBaseline", initial);
     }

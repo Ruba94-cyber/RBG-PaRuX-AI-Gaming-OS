@@ -282,7 +282,7 @@ public sealed class ConsoleSupportAppLifecycleTests
         Assert.Contains("_consoleSupportApps.TryBegin(", view);
         Assert.Contains("consoleHandoffWatcher: true, support: support", view);
         Assert.Contains("if (!consoleHandoffWatcher &&", view);
-        Assert.Contains("mayReleaseOnOwnedDesktop: explicitRequest && result.Value.Outcome == \"started\"", view);
+        Assert.Contains("mayReleaseOnOwnedDesktop: anchor != null && explicitRequest && result.Value!.Outcome == \"started\"", view);
         Assert.Contains("support.TryEndAfterStartupAsync(() => CanReturn() && !GamingManager.Current.IsActive)", view);
         Assert.Contains("outcome is PlayniteReturnWatchOutcome.Returned or PlayniteReturnWatchOutcome.SettledNoReturn", view);
         int end = view.IndexOf("await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit)", StringComparison.Ordinal);

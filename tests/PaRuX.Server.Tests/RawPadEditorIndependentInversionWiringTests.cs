@@ -28,8 +28,12 @@ public sealed class RawPadEditorIndependentInversionWiringTests
         Assert.Contains("_rawInvertRightY.IsChecked = loaded.InvertRightY;", source);
         Assert.Contains("InvertRightX = _rawInvertRightX.IsChecked == true", source);
         Assert.Contains("InvertRightY = _rawInvertRightY.IsChecked == true", source);
-        Assert.Contains("Profiles.Save(game, device, mapping, out _)", source);
-        Assert.Contains("new RawPadMappingStore().Save(id, mapping, out string? saveError)", source);
+        // Both saves now run behind the guard that refuses to flatten an unrepresentable stored mapping (1cb99056d).
+        Assert.Contains("var profiles = VirtualPadActivationController.Current.Profiles;", source);
+        Assert.Contains("() => profiles.Save(game, device, mapping, out _)", source);
+        Assert.Contains("var store = new RawPadMappingStore();", source);
+        Assert.Contains("() => store.Save(id, mapping, out saveError)", source);
+        Assert.Equal(2, source.Split("RawMappingWizardModel.SaveWithoutFlatteningStoredButtons(").Length - 1);
     }
 
     [Fact]

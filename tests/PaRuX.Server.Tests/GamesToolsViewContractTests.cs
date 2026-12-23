@@ -223,7 +223,9 @@ public sealed class GamesToolsViewContractTests
         Assert.Contains("ShowPlayniteLauncherAsync(PlayniteLauncherAction.Console", pad, StringComparison.Ordinal);
         Assert.Contains("MainWindow_PlayniteConsole_Button", Read("src", "PaRuX.App", "MainWindow.xaml"), StringComparison.Ordinal);
         Assert.Contains("PlayniteLauncherAction.Console", Read("src", "PaRuX.App", "MainWindow.CommandPalette.cs"), StringComparison.Ordinal);
-        Assert.Contains("TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly)", Read("src", "PaRuX.App", "MainWindow.LogonStartup.cs"), StringComparison.Ordinal);
+        // 7dc2e6b46: sign-in start also hands over the reviewed startup preference and TV.
+        Assert.Matches(@"TryStartPlayniteConsoleAsync\(explicitRequest: playniteOnly,\s*ownsStartupPreference: ownsStartupPreference, reviewedStartupTv: reviewedStartupTv\)",
+            Read("src", "PaRuX.App", "MainWindow.LogonStartup.cs"));
         Assert.Contains("PadSwitchPlayniteAsync", start, StringComparison.Ordinal);
     }
 

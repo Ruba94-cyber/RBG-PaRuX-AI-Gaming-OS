@@ -179,7 +179,8 @@ public sealed class ConsoleTvSelectorTests
             Assert.DoesNotContain("AppWindowPresenterKind.FullScreen", src);
         }
         string startup = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "MainWindow.ConsoleStartup.cs"));
-        Assert.Contains("TryStartPlayniteConsoleAsync()", startup);
+        // 7dc2e6b46: the TV start carries the reviewed preference and TV into the handoff.
+        Assert.Matches(@"TryStartPlayniteConsoleAsync\(\s*ownsStartupPreference: OwnsReviewedTvStartup, reviewedStartupTv: reviewedTv\)", startup);
         Assert.Contains("PaRuX stays in its normal window", startup);
     }
 
