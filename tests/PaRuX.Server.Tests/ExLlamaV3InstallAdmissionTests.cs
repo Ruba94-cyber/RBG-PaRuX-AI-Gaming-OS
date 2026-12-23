@@ -11,7 +11,7 @@ public sealed class ExLlamaV3InstallAdmissionTests : IDisposable
 
     public void Dispose()
     {
-        if (_root.Exists) _root.Delete(recursive: true);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (_root.Exists) _root.Delete(recursive: true);
     }
 
     [Fact]

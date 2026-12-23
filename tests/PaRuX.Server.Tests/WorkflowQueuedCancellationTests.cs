@@ -341,5 +341,5 @@ public sealed class WorkflowQueuedCancellationTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct) => send(req, ct);
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

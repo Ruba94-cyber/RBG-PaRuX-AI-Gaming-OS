@@ -141,5 +141,5 @@ VALUES ('one','fixture',0,'First synthetic chunk'),('two','fixture',1,'Second sy
             throw new InvalidOperationException("No inference expected.");
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

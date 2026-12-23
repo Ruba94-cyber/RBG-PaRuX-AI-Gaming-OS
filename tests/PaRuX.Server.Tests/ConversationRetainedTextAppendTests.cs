@@ -147,5 +147,5 @@ public sealed class ConversationRetainedTextAppendTests : IDisposable
     }
 
     private static ConversationUpsertRequest Request(string json) => new() { Title = "Fixture", DocumentJson = json };
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

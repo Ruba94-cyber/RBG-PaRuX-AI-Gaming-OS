@@ -150,5 +150,5 @@ public sealed class CppIncludeTopologyTests : IDisposable
         File.WriteAllText(full, content);
     }
 
-    public void Dispose() => _fixture.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true); }
 }

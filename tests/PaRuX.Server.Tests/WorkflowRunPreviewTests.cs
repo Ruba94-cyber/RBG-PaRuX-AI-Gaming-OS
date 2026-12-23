@@ -60,5 +60,5 @@ public sealed class WorkflowRunPreviewTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root.FullName, "orchestrator.db")));
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

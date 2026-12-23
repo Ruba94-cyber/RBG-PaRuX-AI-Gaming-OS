@@ -9,7 +9,7 @@ namespace PaRuX.Server.Tests;
 public sealed class LargeImportReferrerTests : IDisposable
 {
     private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("parux-import-referrer-fixture-");
-    public void Dispose() => _fixture.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true); }
 
     [Theory]
     [InlineData("bounded-ascii")]

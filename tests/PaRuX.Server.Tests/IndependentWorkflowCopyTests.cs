@@ -74,5 +74,5 @@ public sealed class IndependentWorkflowCopyTests : IDisposable
         new() { Name = "Final", Goal = "An inert final goal", Role = "review", DependsOnStepIndexes = [1, 0] }
     ];
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

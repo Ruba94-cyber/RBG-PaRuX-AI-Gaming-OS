@@ -16,7 +16,7 @@ public sealed class HistoryBackupSafetyTests : IDisposable
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
-        try { Directory.Delete(_root, recursive: true); } catch { }
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(_root, recursive: true); } catch { }
     }
 
     private string Snapshot(string name, int rows)

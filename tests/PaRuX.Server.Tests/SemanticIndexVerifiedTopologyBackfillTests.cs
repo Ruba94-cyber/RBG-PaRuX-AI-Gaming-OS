@@ -125,6 +125,6 @@ public sealed class SemanticIndexVerifiedTopologyBackfillTests
                 return command.ExecuteScalar();
             }
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(root, recursive: true); }
     }
 }

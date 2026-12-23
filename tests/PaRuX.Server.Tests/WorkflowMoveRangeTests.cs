@@ -159,7 +159,7 @@ public sealed class WorkflowMoveRangeTests
         }
         finally
         {
-            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         }
     }
 }

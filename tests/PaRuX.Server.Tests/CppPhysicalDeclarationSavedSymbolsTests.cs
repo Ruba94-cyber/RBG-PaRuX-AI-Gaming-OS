@@ -90,6 +90,6 @@ public sealed class CppPhysicalDeclarationSavedSymbolsTests
             Assert.Contains(graph.ExportSnapshot().Relations, relation => relation.Id == link);
             Assert.Equal(0, index.GitHistoryProbeCountForTest);
         }
-        finally { temp.Delete(recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(recursive: true); }
     }
 }

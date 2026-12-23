@@ -185,5 +185,5 @@ public sealed class SemanticIndexPythonProjectionTests : IDisposable
 
     private ContextEntityDto Symbol(string name) => Assert.Single(_graph.ListEntities("symbol"), item => item.Name == name);
     private void Write(string name, string body) => File.WriteAllText(Path.Combine(_repo, name), body);
-    public void Dispose() => _fixture.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true); }
 }

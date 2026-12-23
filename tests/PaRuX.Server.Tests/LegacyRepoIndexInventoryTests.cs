@@ -86,6 +86,6 @@ public sealed class LegacyRepoIndexInventoryTests
             Assert.Contains(prior.Relations, relation => relation.RelationType == "DEPENDS_ON");
             check(root, target, index, graph);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

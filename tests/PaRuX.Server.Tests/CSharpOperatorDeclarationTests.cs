@@ -75,7 +75,7 @@ public sealed class CSharpOperatorDeclarationTests
             using var metadata = System.Text.Json.JsonDocument.Parse(entity.MetadataJson!);
             Assert.Equal(3, metadata.RootElement.GetProperty("line").GetInt32());
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 
     [Fact]
@@ -128,6 +128,6 @@ public sealed class CSharpOperatorDeclarationTests
             reopened.Sync(request);
             Assert.Empty(projected);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

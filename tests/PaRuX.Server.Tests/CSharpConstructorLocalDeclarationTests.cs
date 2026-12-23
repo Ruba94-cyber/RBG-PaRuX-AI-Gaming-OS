@@ -126,7 +126,7 @@ public sealed class CSharpConstructorLocalDeclarationTests
             reopened.Sync(request);
             Assert.Empty(projected);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 
     private static List<(string Name, string Signature, int LineNumber)> Read(string source) =>

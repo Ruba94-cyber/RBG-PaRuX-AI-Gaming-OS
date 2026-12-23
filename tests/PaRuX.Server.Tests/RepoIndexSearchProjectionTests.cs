@@ -35,7 +35,7 @@ public sealed class RepoIndexSearchProjectionTests
         }
         finally
         {
-            try { temp.Delete(recursive: true); }
+            try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
@@ -60,7 +60,7 @@ public sealed class RepoIndexSearchProjectionTests
             Assert.Contains("校正", Assert.Single(index.SearchContext(root, "校正").RelevantSymbols));
             Assert.Empty(index.SearchContext(root, "測定会議").RelevantSymbols);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class RepoIndexSearchProjectionTests
                     EntityType = "symbol", Name = name, Source = prefix + indexedPath, MetadataJson = metadata
                 });
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class RepoIndexSearchProjectionTests
         }
         finally
         {
-            try { temp.Delete(recursive: true); }
+            try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }

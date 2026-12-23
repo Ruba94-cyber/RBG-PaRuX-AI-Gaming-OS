@@ -215,5 +215,5 @@ public sealed class RepoIndexStageManagedTypeScriptTests : IDisposable
         public void Dispose() => Disposed = true;
     }
 
-    public void Dispose() => _fixture.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true); }
 }

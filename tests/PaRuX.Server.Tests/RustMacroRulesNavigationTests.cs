@@ -139,6 +139,6 @@ public sealed class RustMacroRulesNavigationTests
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-rust-macro-navigation-");
         public string State => Directory.CreateDirectory(Path.Combine(_root.FullName, "state")).FullName;
         public string Repository => Directory.CreateDirectory(Path.Combine(_root.FullName, "repo")).FullName;
-        public void Dispose() => _root.Delete(recursive: true);
+        public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
     }
 }

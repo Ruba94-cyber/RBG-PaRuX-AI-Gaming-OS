@@ -108,7 +108,7 @@ public sealed class PythonFallbackSavedDeclarationTests
             Assert.Contains(graph.ExportSnapshot().Relations, relation => relation.Id == manualLink);
             Assert.Equal(0, index.GitHistoryProbeCountForTest);
         }
-        finally { temporary.Delete(recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temporary.Delete(recursive: true); }
     }
 
     [Fact]

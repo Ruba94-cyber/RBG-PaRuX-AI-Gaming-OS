@@ -59,5 +59,5 @@ public sealed class WorkflowMissingPredecessorTests : IDisposable
         Assert.Equal(1, command.ExecuteNonQuery());
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

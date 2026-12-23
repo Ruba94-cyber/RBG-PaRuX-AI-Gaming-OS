@@ -115,6 +115,6 @@ public sealed class CppQualifiedSpecialMemberSavedSymbolsTests
             Assert.Contains(graph.ExportSnapshot().Relations, relation => relation.Id == link);
             Assert.Equal(0, index.GitHistoryProbeCountForTest);
         }
-        finally { temporary.Delete(recursive: true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temporary.Delete(recursive: true); }
     }
 }

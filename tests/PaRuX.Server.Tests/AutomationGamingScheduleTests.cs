@@ -81,7 +81,7 @@ public sealed class AutomationGamingScheduleTests
         }
         finally
         {
-            if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
         }
     }
 }

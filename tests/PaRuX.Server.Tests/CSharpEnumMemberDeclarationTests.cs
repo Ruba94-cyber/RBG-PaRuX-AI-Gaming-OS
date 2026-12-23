@@ -99,6 +99,6 @@ public sealed class CSharpEnumMemberDeclarationTests
             index.Sync(request);
             Assert.Empty(projected);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

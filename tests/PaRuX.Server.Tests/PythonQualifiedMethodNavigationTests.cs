@@ -141,6 +141,6 @@ public sealed class PythonQualifiedMethodNavigationTests
     private sealed class FixtureDirectory : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("parux-python-qualified-").FullName;
-        public void Dispose() => Directory.Delete(Root, recursive: true);
+        public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(Root, recursive: true); }
     }
 }

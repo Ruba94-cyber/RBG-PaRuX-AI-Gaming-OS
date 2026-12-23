@@ -167,6 +167,6 @@ public sealed class JavaScriptTopLevelBindingNavigationTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_base)) Directory.Delete(_base, true);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); if (Directory.Exists(_base)) Directory.Delete(_base, true);
     }
 }

@@ -127,10 +127,10 @@ public sealed class BackupServiceTests : IDisposable
     {
         _mcpClients.DisposeAsync().AsTask().GetAwaiter().GetResult();
         SqliteConnection.ClearAllPools();
-        try { Directory.Delete(_serverDir, recursive: true); } catch { /* best effort */ }
-        try { Directory.Delete(_clientDir, recursive: true); } catch { /* best effort */ }
-        try { Directory.Delete(_modelsDir, recursive: true); } catch { /* best effort */ }
-        try { Directory.Delete(_ragDir, recursive: true); } catch { /* best effort */ }
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(_serverDir, recursive: true); } catch { /* best effort */ }
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(_clientDir, recursive: true); } catch { /* best effort */ }
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(_modelsDir, recursive: true); } catch { /* best effort */ }
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(_ragDir, recursive: true); } catch { /* best effort */ }
     }
 
     [Fact]

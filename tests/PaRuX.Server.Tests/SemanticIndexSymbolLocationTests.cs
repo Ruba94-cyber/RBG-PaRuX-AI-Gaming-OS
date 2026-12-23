@@ -84,6 +84,6 @@ public sealed class SemanticIndexSymbolLocationTests
             Assert.Equal(2, index.Sync(new SemanticIndexSyncRequest { Aliases = new() { "left", "right" } }).Repositories.Count);
             check(index, graph, left, right);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

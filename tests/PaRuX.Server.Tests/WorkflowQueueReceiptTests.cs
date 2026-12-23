@@ -122,5 +122,5 @@ public sealed class WorkflowQueueReceiptTests : IDisposable
         command.ExecuteNonQuery();
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }
 }

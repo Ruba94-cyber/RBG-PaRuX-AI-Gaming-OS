@@ -108,6 +108,6 @@ public sealed class CSharpQualifiedOperatorProjectionTests
             restarted.Sync(request);
             Assert.Empty(projected);
         }
-        finally { temp.Delete(true); }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); temp.Delete(true); }
     }
 }

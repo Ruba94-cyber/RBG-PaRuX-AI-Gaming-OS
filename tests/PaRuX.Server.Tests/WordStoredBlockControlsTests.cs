@@ -418,5 +418,5 @@ public sealed class WordStoredBlockControlsTests : IDisposable
         "<w:p>" + (outline < 0 ? "" : $"<w:pPr><w:outlineLvl w:val='{outline}'/></w:pPr>")
         + "<w:r><w:t>" + text + "</w:t></w:r></w:p>";
 
-    public void Dispose() => _fixture.Delete(recursive: true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true); }
 }

@@ -138,7 +138,7 @@ public sealed class JavaScriptObjectCallablePropertyNavigationTests
         }
         finally
         {
-            Directory.Delete(sandbox, recursive: true);
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(sandbox, recursive: true);
         }
     }
 }

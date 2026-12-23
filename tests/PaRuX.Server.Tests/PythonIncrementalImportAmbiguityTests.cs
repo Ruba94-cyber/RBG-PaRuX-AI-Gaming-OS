@@ -219,5 +219,5 @@ public sealed class PythonIncrementalImportAmbiguityTests : IDisposable
         File.WriteAllText(path, body);
     }
 
-    public void Dispose() => _fixture.Delete(true);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(true); }
 }

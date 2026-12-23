@@ -726,6 +726,6 @@ INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1
     public void Dispose()
     {
         SqlitePoolIsolation.ClearDatabasePools(Path.Combine(_root.FullName, "rag", "rag.db"));
-        _root.Delete(recursive: true);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true);
     }
 }

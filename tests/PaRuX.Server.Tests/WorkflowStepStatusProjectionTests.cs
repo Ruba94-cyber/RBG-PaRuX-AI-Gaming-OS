@@ -257,6 +257,6 @@ public sealed class WorkflowStepStatusProjectionTests : IDisposable
     public void Dispose()
     {
         _services.Dispose();
-        _fixture.Delete(recursive: true);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _fixture.Delete(recursive: true);
     }
 }
