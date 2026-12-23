@@ -63,17 +63,24 @@ public sealed class OnboardingCancellationWiringTests
         begin = client.IndexOf("private static async Task<T> SendManualGgufAsync<T>", StringComparison.Ordinal);
         end = client.IndexOf("public Task<List<RecommendedModel>> GetRecommendedAsync", begin, StringComparison.Ordinal);
         string transport = client[begin..end];
-        Assert.Equal(2, transport.Split("RequireReviewedRecommendationCore(peer, ct)", StringSplitOptions.None).Length - 1);
+        // Before dispatch, after the reply, and (c598497f1) before trusting a quota refusal.
+        Assert.Equal(3, transport.Split("RequireReviewedRecommendationCore(peer, ct)", StringSplitOptions.None).Length - 1);
+        Assert.Matches(@"RequireReviewedRecommendationCore\(peer, ct\);\s*if \(exactRefusal\) throw", transport);
         Assert.Contains("CreateRecommendationPeerClient(peer", transport);
         Assert.DoesNotContain("EnsureRunningAsync", transport);
         Assert.Contains("SendManualGgufAsync<List<ModelDownloadStatus>>(peer, HttpMethod.Get, \"/api/v1/models/downloads\"", client);
         Assert.Contains("SendManualGgufAsync<ChatRoutingPreferenceDto>(peer, HttpMethod.Get, \"/api/v1/chat/model-routing\"", client);
         Assert.Contains("SendManualGgufAsync<RoleAutoAssignResponse>(peer, HttpMethod.Post, \"/api/v1/models/roles/auto-assign\"", client);
 
-        int pinnedPreflight = view.IndexOf("if (expectedPublisherFiles is not null && peer is null)", StringComparison.Ordinal);
-        int pinnedDispatch = view.IndexOf("StartReviewedOnboardingPlanAsync(peer, request, ct)", pinnedPreflight, StringComparison.Ordinal);
-        Assert.True(pinnedPreflight >= 0 && pinnedDispatch > pinnedPreflight);
-        Assert.Contains("throw new OnboardingDownloadCoreChangedException();", view[pinnedPreflight..pinnedDispatch]);
+        // dcae7af34: a pinned plan has its own dispatch, gated on the exact reviewed plan and Core.
+        Assert.Matches(@"started = expectedPublisherFiles is not null\s*\? await client\.StartReviewedTextWeightsPlanAsync\(RequireTextWeightsReview\(plan\), request, ct\)", view);
+        int gate = view.IndexOf("private WorkflowQueueIdentity RequireTextWeightsReview(", StringComparison.Ordinal);
+        int gateEnd = view.IndexOf("return reviewed.Peer;", gate, StringComparison.Ordinal);
+        Assert.True(gate >= 0 && gateEnd > gate);
+        Assert.Contains("!ReferenceEquals(plan, reviewed.Plan)", view[gate..gateEnd]);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() != reviewed.Peer", view[gate..gateEnd]);
+        Assert.Contains("throw new OnboardingDownloadCoreChangedException();", view[gate..gateEnd]);
+        Assert.Contains("SendManualGgufAsync<GuidedTextWeightsDownloadReceipt>(", client);
     }
 
     [Fact]

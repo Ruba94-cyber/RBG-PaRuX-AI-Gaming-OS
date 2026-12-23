@@ -71,11 +71,14 @@ public sealed class AdaptiveWorkspaceUiContractTests
         Assert.Contains("if (_settingsCategoryRefreshEnabled)", code, StringComparison.Ordinal);
         foreach (string category in new[]
         {
-            "General", "Models", "Chat Behavior", "Your PC apps", "Media Generation",
+            "Models", "Chat Behavior", "Your PC apps", "Media Generation",
             "Automation", "Agents", "Integrations", "Gaming & AI Sharing", "PaRuX Platform",
             "Privacy & Network", "Data", "Advanced"
         })
             Assert.Contains("case \"" + category + "\":", code, StringComparison.Ordinal);
+        // General reads nothing: its only read, Diagnostics, belongs to the visible Advanced section (14846f78b).
+        Assert.DoesNotContain("case \"General\":", code, StringComparison.Ordinal);
+        Assert.Matches(@"case ""Advanced"":\s*_ = RefreshDiagnosticsAsync\(\);", code);
     }
 
     [Fact]
@@ -153,11 +156,13 @@ public sealed class AdaptiveWorkspaceUiContractTests
         Assert.True(searchEnd > end);
         string search = hub[end..searchEnd];
         int refresh = search.IndexOf("await refreshTask;", StringComparison.Ordinal);
-        int current = search.IndexOf("if (generation != _refreshGeneration) return;", StringComparison.Ordinal);
+        // The same stale-result exit now also refuses a draft edited during the refresh (332382558).
+        int current = search.IndexOf("if (generation != _refreshGeneration || searchDraftRevision != _searchDraftRevision", StringComparison.Ordinal);
         int candidate = search.IndexOf("_firstModelHandoffRepoId = repoId.Trim();", StringComparison.Ordinal);
         int hint = search.IndexOf("_firstModelHandoffQuantHint = quantizationHint?.Trim();", StringComparison.Ordinal);
         int query = search.IndexOf("await SearchAsync(generation);", StringComparison.Ordinal);
         Assert.True(refresh >= 0 && current > refresh && candidate > current && hint > candidate && query > hint);
+        Assert.Contains("|| !string.Equals(searchDraft, _search.Text, StringComparison.Ordinal)) return;", search[current..candidate]);
         Assert.DoesNotContain("DownloadAsync(", search, StringComparison.Ordinal);
     }
 

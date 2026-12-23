@@ -13,7 +13,8 @@ public sealed class FirstModelCandidateDialogContractTests
         Assert.True(begin >= 0 && end > begin);
         string view = main[begin..end];
         int click = view.IndexOf("choose.Click +=", StringComparison.Ordinal);
-        int guard = view.IndexOf("if (retired || !IsLoaded", click, StringComparison.Ordinal);
+        // 236ffee5b put the read-only Vision refusal in front of the same stale-advice guard.
+        int guard = view.IndexOf("if (IsReadOnlyVisionCandidate() || retired || !IsLoaded", click, StringComparison.Ordinal);
         int handoff = view.IndexOf("FindModelRequested?.Invoke", click, StringComparison.Ordinal);
         int selection = view.IndexOf("_explicitlySelectedFirstModel = reviewed", click, StringComparison.Ordinal);
         Assert.True(click >= 0 && guard > click && handoff > guard && selection > guard);

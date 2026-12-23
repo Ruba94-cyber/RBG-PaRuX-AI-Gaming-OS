@@ -28,7 +28,10 @@ public sealed class StartChatOfferReviewWiringTests
             Read("ModelHubView.Tabs.cs"));
         string hub = Read("ModelHubView.cs");
         Assert.Contains("stillOwnsSource?.Invoke() != false", hub);
-        Assert.Contains("ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent)", hub);
+        // 64d82ca8a: the file set comes from the pinned discovery set of the same offer, not from a search.
+        Assert.Contains("ModelHubSplitSetPresentation.BindPinnedDiscoverySet(recommendation)", hub);
+        Assert.Contains("if (reviewedSet is null || !RecommendationIsCurrent()) throw RecommendationNoLongerMatches();", hub);
+        Assert.Contains("ChooseQuantChoiceAsync(reviewedSet.RepoId, reviewedSet.Choice, recommendation, RecommendationIsCurrent)", hub);
     }
 
     [Fact]

@@ -142,7 +142,7 @@ public sealed class DiscoverCardLayoutTests
         Assert.Contains("new DiscoverCardPanel(searchBox, searchButton)", controls);
         Assert.Contains("Content = WrappedCardActionLabel", controls);
         Assert.Contains("await SearchMediaDiscoveryAsync(searchBox.Text, searchButton)", controls);
-        Assert.Contains("await RefreshMediaDiscoveryAsync(refresh, refreshLine)", controls);
+        Assert.Contains("await RefreshMediaDiscoveryAsync(refresh, receiptLine)", controls);
         Assert.Contains("ModelHub_MediaDiscovery_Search_Button", controls);
         Assert.DoesNotContain("Width = 320", controls);
         Assert.DoesNotContain("Orientation = Orientation.Horizontal", controls);
