@@ -201,10 +201,10 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.Equal("wal", pragma.ExecuteScalar());
         Add(db, Exact, "source.cs", "Seen", null);
         string before = Hash();
-        string walBefore = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database + "-wal")));
+        string walBefore = Convert.ToHexString(SHA256.HashData(ReadShared(Database + "-wal")));
         Assert.Equal("Seen", Assert.Single(Read("seen").Symbols).Name);
         Assert.Equal(before, Hash());
-        Assert.Equal(walBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database + "-wal"))));
+        Assert.Equal(walBefore, Convert.ToHexString(SHA256.HashData(ReadShared(Database + "-wal"))));
     }
 
     [Fact]
@@ -683,7 +683,7 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Add(db, scope, path, name, System.Text.Json.JsonSerializer.Serialize(new { relativePath = path, line }));
 
     private SavedRepoSymbolSearchResult Read(string query) => SavedRepoSymbolReader.Read(Database, Exact, query, default);
-    private string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database)));
+    private string Hash() => Convert.ToHexString(SHA256.HashData(ReadShared(Database)));
     private SqliteConnection OpenFixture()
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
@@ -711,6 +711,14 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         cmd.Parameters.AddWithValue("$metadata", (object?)metadata ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$source", "repo-index:" + root + "::" + file);
         cmd.ExecuteNonQuery();
+    }
+
+    private static byte[] ReadShared(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
     }
 
     public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); _root.Delete(recursive: true); }

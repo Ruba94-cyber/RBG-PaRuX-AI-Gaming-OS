@@ -36,7 +36,7 @@ public sealed class ChatStoryboardPcmEditTests
         }
         if (mode == "retired")
             owner.Messages.Add(new ChatMessage { Role = "user", MessageId = Id(), CharacterReferenceOwnerId = owner.Id,
-                CharacterReferenceAction = StoryClose, CharacterStoryScopeId = target.Scene.ScopeId });
+                CharacterReferenceAction = StoryClose, Content = "close", CharacterStoryScopeId = target.Scene.ScopeId });
         if (mode == "fork") owner.ParentConversationId = Id();
         if (mode == "private") owner.IsIncognito = true;
         var edit = CaptureNarrationEditIdentity(owner, target.Scene);

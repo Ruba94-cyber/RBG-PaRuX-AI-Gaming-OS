@@ -24,7 +24,7 @@ public sealed class DocumentSearchSourceIdentityTests
     [Fact]
     public void Exact_scope_is_checked_at_click_admission_and_result_publication()
     {
-        string view = File.ReadAllText("src/PaRuX.App/Views/DocumentSearchView.cs");
+        string view = ReadSource("src/PaRuX.App/Views/DocumentSearchView.cs");
         Assert.Contains("!ReferenceEquals(activeRow, row) || !identity.IsAvailable(_sources)", view);
         Assert.Contains("Capture(item.Source)", view);
         var search = view[view.IndexOf("private async Task SearchAsync()", StringComparison.Ordinal)..];
@@ -35,7 +35,7 @@ public sealed class DocumentSearchSourceIdentityTests
         int publish = search.IndexOf("_openFeedback.BeginResults()", StringComparison.Ordinal);
         Assert.True(0 <= before && before < request && request < after && after < currentCore && currentCore < publish);
         Assert.Contains("SearchAsync(q, mode, requested, search.Token, scope)", search);
-        string client = File.ReadAllText("src/PaRuX.App/Services/KnowledgeClient.cs");
+        string client = ReadSource("src/PaRuX.App/Services/KnowledgeClient.cs");
         Assert.Contains("source.RegistrationFingerprint", client);
         Assert.Contains("/api/v1/knowledge/search-in-reviewed-source", client);
         Assert.DoesNotContain("/api/v1/knowledge/search-in-source", client);
@@ -55,7 +55,7 @@ public sealed class DocumentSearchSourceIdentityTests
     [Fact]
     public void Corporate_search_omits_proof_and_selected_source_keeps_attested_identity()
     {
-        string client = File.ReadAllText("src/PaRuX.App/Services/KnowledgeClient.cs");
+        string client = ReadSource("src/PaRuX.App/Services/KnowledgeClient.cs");
         int flag = client.IndexOf("bool requestPositionProof = !CorporateMode.IsActive;", StringComparison.Ordinal);
         int regular = client.IndexOf("if (requestPositionProof && PaRuXServerController.TryReadReviewedCoreIdentity()", StringComparison.Ordinal);
         int selected = client.IndexOf("if (source.RegistrationFingerprint", StringComparison.Ordinal);
@@ -71,4 +71,12 @@ public sealed class DocumentSearchSourceIdentityTests
     {
         Id = id, FolderPath = path, Enabled = enabled, AddedUtc = DateTime.UnixEpoch.AddHours(later ? 1 : 0)
     };
+
+    private static string ReadSource(string relative)
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
+    }
 }

@@ -55,8 +55,12 @@ public sealed class SavedRepoOutlineLineOrderTests
     [Fact]
     public void WinUI_changes_only_the_current_outline_presentation()
     {
+        const string relative = "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !System.IO.File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
         string view = System.IO.File.ReadAllText(Environment.GetEnvironmentVariable("SYMBOL_VIEW")
-            ?? "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs");
+            ?? Path.Combine(root.FullName, relative));
         int start = view.IndexOf("orderOutline.Click +=", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string handler = view[start..view.IndexOf("void PublishResult(", start, StringComparison.Ordinal)];
