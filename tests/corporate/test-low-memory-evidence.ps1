@@ -3,7 +3,7 @@ $scriptPath = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate harness does not parse: $errors" }
-foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity', 'New-CorporateRunSummary', 'Test-CorporatePackageDescendant')) {
+foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyStream', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity', 'New-CorporateRunSummary', 'Test-CorporatePackageDescendant')) {
     $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true)
     if ($fn) { Invoke-Expression $fn.Extent.Text }
 }
@@ -67,7 +67,7 @@ function Api($Method, $Path, $Body, $Timeout) {
         '/api/v1/chat/completions' {
             $script:chatCount++
             $bodyText = if ($script:chatCount -eq 1) { $script:firstReply } else { $script:secondReply }
-            return @{ Status = 200; Json = ($bodyText | ConvertFrom-Json); Text = $bodyText }
+            return @{ Status = 200; Json = $(try { $bodyText | ConvertFrom-Json } catch { $null }); Text = $bodyText }
         }
         default { throw 'Unexpected synthetic probe' }
     }
@@ -81,7 +81,22 @@ $truncated = $ready.Replace('"stop"', '"length"')
 $wrongRole = $ready.Replace('"assistant"', '"user"')
 $wrongChoice = $ready.Replace('"index":0', '"index":1')
 $applicationError = $ready.Insert(1, '"error":{"message":"fixture"},')
+$stream = @(
+    'data: {"parux_event":"model_routed","selectedModel":"fixture"}', ''
+    'data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}', ''
+    'data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"rea"}}]}', ''
+    'data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"dy"}}]}', ''
+    'data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}', ''
+    'data: [DONE]', '') -join "`n"
 $cases = @(
+    @{ Label = 'Complete stream from the app route'; First = $stream; Second = $stream; Count = 1; Pass = $true }
+    @{ Label = 'Stream cut before DONE'; First = $stream; Second = $stream.Replace('data: [DONE]', ''); Count = 1; Pass = $false }
+    @{ Label = 'Stream stopped by length'; First = $stream.Replace('"stop"', '"length"'); Second = $stream; Count = 1; Pass = $false }
+    @{ Label = 'Stream with a wrong answer'; First = $stream; Second = $stream.Replace('"dy"', '"d"'); Count = 1; Pass = $false }
+    @{ Label = 'Stream with an error event'; First = $stream.Replace('"parux_event":"model_routed"', '"error":"fixture"'); Second = $stream; Count = 1; Pass = $false }
+    @{ Label = 'Stream with malformed JSON'; First = $stream.Replace('"delta":{}}]}', '"delta":{'); Second = $stream; Count = 1; Pass = $false }
+    @{ Label = 'Stream with another role'; First = $stream.Replace('"assistant"', '"user"'); Second = $stream; Count = 1; Pass = $false }
+    @{ Label = 'Stream with another choice'; First = $stream.Replace('"index":0', '"index":1'); Second = $stream; Count = 1; Pass = $false }
     @{ Label = 'Actual fallback and reused process'; First = $ready; Second = $ready; Count = 1; Pass = $true }
     @{ Label = 'Busy notice from exact Italian status field only'; First = $ready; Second = $ready; Count = 1; Busy = 'Typed'; Pass = $true; Provenance = $true }
     @{ Label = 'Busy notice from exact English status field only'; First = $ready; Second = $ready; Count = 1; Busy = 'English'; Pass = $true; Provenance = $true }

@@ -1337,8 +1337,43 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
 }
 
 # The buffered readiness probe needs a completed assistant answer, not only HTTP success.
+# The app's own chat route always streams, whatever the request asks for. Accept only one complete stream:
+# every event is valid JSON, nothing reports an error, one choice speaks as the assistant, it finishes with
+# "stop" and the stream is closed by [DONE].
+function Test-LowMemoryReadyStream([string]$Text) {
+    $answer = ''; $role = $null; $finish = $null; $done = $false
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($done -or -not $line.StartsWith('data: ', [StringComparison]::Ordinal)) { return $false }
+        $data = $line.Substring(6)
+        if ($data -ceq '[DONE]') { $done = $true; continue }
+        try { $event = $data | ConvertFrom-Json -ErrorAction Stop } catch { return $false }
+        if ($null -eq $event -or $null -ne $event.error) { return $false }
+        if ($null -ne $event.parux_event) { if ($event.parux_event -like '*error*') { return $false }; continue }
+        $choices = @($event.choices)
+        if ($null -eq $event.choices -or $choices.Count -eq 0) { continue } # Usage-only trailer.
+        $choice = $choices[0]
+        if ($choices.Count -ne 1 -or -not ($choice.index -is [int] -or $choice.index -is [long]) -or $choice.index -ne 0) { return $false }
+        if ($null -ne $choice.delta.role) {
+            if ($choice.delta.role -cne 'assistant') { return $false }
+            $role = $choice.delta.role
+        }
+        if ($null -ne $choice.delta.content) {
+            if ($choice.delta.content -isnot [string] -or $null -ne $finish) { return $false }
+            $answer += $choice.delta.content
+        }
+        if ($null -ne $choice.finish_reason) {
+            if ($null -ne $finish) { return $false }
+            $finish = $choice.finish_reason
+        }
+    }
+    return ($done -and $role -ceq 'assistant' -and $finish -ceq 'stop' -and $answer.Trim() -match '^(?i:ready)[.!]?$')
+}
+
 function Test-LowMemoryReadyAnswer($Response) {
-    if ($Response.Status -ne 200 -or $null -eq $Response.Json -or $null -ne $Response.Json.error) { return $false }
+    if ($Response.Status -ne 200) { return $false }
+    if ($null -eq $Response.Json) { return (Test-LowMemoryReadyStream ([string]$Response.Text)) }
+    if ($null -ne $Response.Json.error) { return $false }
     $choices = $Response.Json.choices
     if ($choices -isnot [array] -or $choices.Count -ne 1) { return $false }
     $choice = $choices[0]
