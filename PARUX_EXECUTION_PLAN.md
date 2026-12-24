@@ -14,14 +14,15 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 
 **PARTIAL — software gaps listed below; PHYSICAL_PC_ACCEPTANCE_REQUIRED for the owner-only checks**
 
-- **Published:** `v5.0.0` (2026-12-08), tag on `24aaa1fe`: signed MSI, signed update manifest, signed APK, Windows SBOM.
-  Every gate passed on that exact commit (numbers in HANDOFF.md); the release notes list every owner-only check as NOT
-  RUN. Corporate Lite (3.5 GB ZIP) passed acceptance but is not a GitHub asset (over the 2 GB limit).
-- **Local-AI completeness batch (2026-12-23, source on `main`, not a release):** the complete throttled Windows server suite
+- **Published:** `v5.1.0` (2026-12-24), tag on `17eb280f`: signed MSI, signed update manifest, signed APK, Windows SBOM.
+  Results are in HANDOFF.md and `docs/RELEASE_NOTES_5.1.0.md`; owner-only checks are NOT RUN. Corporate Lite is not a
+  GitHub asset; its acceptance is PARTIAL (outside-write check found no change but could not read one protected folder).
+  Previous release: `v5.0.0` (2026-12-08), tag on `24aaa1fe`.
+- **Local-AI completeness batch (2026-12-23, included in 5.1.0):** the complete throttled Windows server suite
   (Release x64, small batches) finished with 44,120 results, 43,979 passed, zero failed, 141 skipped (NOT RUN). A real Chat and a
   document-grounded answer passed through the desktop UI with a local Qwen3.5-4B on Vulkan (AMD Radeon 780M). All workspaces
   were captured in Italian in Light and Dark and the visible defects fixed. NOT RUN: NVIDIA media engines, real third-party
-  clients of the new provider routes, a theme switch with a page open, and every release gate. The full FlaUI suite ran in
+  clients of the new provider routes and a theme switch with a page open. The full FlaUI suite ran in
   groups on the Debug app: every failure was fixed and its class rerun, except the driverless-pad test, which needs the
   native shim that this local layout does not contain (NOT RUN).
 - **Latest valid managed diagnostic (not a Windows gate):** exact `834c899`, six instrumented type patterns,

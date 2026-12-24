@@ -1,3 +1,19 @@
+## 2026-12-24 — Release 5.1.0
+
+Tag `v5.1.0` on `17eb280f`. On that commit: server suite 43,979 passed, 0 failed, 141 skipped; critical branch coverage
+90.46 % (7,153/7,907, lower bound); sandbox smoke PASS_WITH_SKIPS; FlaUI 337 passed, 1 failed, 8 opt-in tests skipped;
+Android 890 results, 0 failures, lint and 16 KiB alignment passed; VS Code 76/76; audits, SBOM and `verify-release-assets`
+passed. MSI payload matches 5.0.0 plus `Acornima.dll`. APK certificate is unchanged.
+
+The FlaUI failure was the webhook test clicking a dialog button before it appeared; it passed 4/4 reruns unchanged and 3/3
+after the test was made to wait. The Corporate low-memory check expected a buffered reply from a route that always streams;
+the harness now reads the complete stream and that stage passed on the same ZIP. Corporate acceptance still exits 1, so it is
+PARTIAL: outside writes showed no change, but `ElevatedDiagnostics` under local app data cannot be listed without elevation.
+
+Building the MSI from PowerShell 7 needs the Windows PowerShell module folder first in `PSModulePath`; otherwise
+`Expand-Archive` in `stage-msi-runtime.ps1` fails. NOT RUN: MSI install, upgrade, repair and uninstall, physical phone,
+NVIDIA media, live third-party clients, clean and corporate PCs.
+
 ## 2026-12-23 — Local-AI completeness batch
 
 Saved-chat write guard, code and LaTeX rendering, simpler first run, provider compatibility routes, Italian texts, Light theme and

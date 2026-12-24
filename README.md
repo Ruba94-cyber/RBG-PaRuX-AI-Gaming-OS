@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-5.0.0-blue" alt="Version 5.0.0">
+  <img src="https://img.shields.io/badge/version-5.1.0-blue" alt="Version 5.1.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2B%20x64-0078D6" alt="Windows 10+ x64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--MIT-blue" alt="FSL-1.1-MIT license"></a>
 </p>
@@ -27,7 +27,7 @@ PaRuX is one Windows application for chatting with local AI models, asking quest
 
 ## Project status
 
-**PARTIAL — v5.0.0 is published (MSI, Android APK, update manifest); PHYSICAL_PC_ACCEPTANCE_REQUIRED for the checks that need real hardware (see [Not yet verified](#not-yet-verified)).** The single source for what is done, partial or missing is [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Older "software complete" notes elsewhere in the repository are historical, not the status of the current code.
+**PARTIAL — v5.1.0 is published (MSI, Android APK, update manifest); PHYSICAL_PC_ACCEPTANCE_REQUIRED for the checks that need real hardware (see [Not yet verified](#not-yet-verified)).** The single source for what is done, partial or missing is [PARUX_EXECUTION_PLAN.md](PARUX_EXECUTION_PLAN.md). Older "software complete" notes elsewhere in the repository are historical, not the status of the current code.
 
 ## Features
 
@@ -75,18 +75,18 @@ Media generation needs extra engines and, for some, an NVIDIA GPU. The MSI downl
 
 There are two distributions: the **MSI** (normal install, signed in-app updates) and **Corporate Lite** (portable, offline, for managed company PCs).
 
-1. From [Releases](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases) download `PaRuX-5.0.0-win-x64.msi` and `PaRuX-5.0.0-win-x64.sha256.txt` into the same folder.
+1. From [Releases](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases) download `PaRuX-5.1.0-win-x64.msi` and `PaRuX-5.1.0-win-x64.sha256.txt` into the same folder.
 2. Verify the file in PowerShell. The two hashes must be identical:
 
    ```powershell
-   (Get-FileHash .\PaRuX-5.0.0-win-x64.msi -Algorithm SHA256).Hash
-   Get-Content .\PaRuX-5.0.0-win-x64.sha256.txt
+   (Get-FileHash .\PaRuX-5.1.0-win-x64.msi -Algorithm SHA256).Hash
+   Get-Content .\PaRuX-5.1.0-win-x64.sha256.txt
    ```
 
 3. Check the signer:
 
    ```powershell
-   (Get-AuthenticodeSignature .\PaRuX-5.0.0-win-x64.msi).SignerCertificate.Thumbprint
+   (Get-AuthenticodeSignature .\PaRuX-5.1.0-win-x64.msi).SignerCertificate.Thumbprint
    ```
 
    Expected: `F73FDA46DD3A0A7DE82C0E479AE1F1E5091416F8`. The certificate is self-signed, so Windows may report it as untrusted and SmartScreen may warn. If the hash or thumbprint differs, do not run the file.

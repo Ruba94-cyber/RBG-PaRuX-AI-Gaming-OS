@@ -116,7 +116,11 @@ public sealed class SimulatedExternalsUiTests
                 }
                 return false;
             }, "the signing secret is shown", TimeSpan.FromSeconds(60));
-            app.MainWindow.FindAllDescendants().First(e => Text(e) == "I copied it").Click();
+            // The dialog button can enter the automation tree a moment after the secret field.
+            AutomationElement? copied = null;
+            UiWait.For(() => (copied = app.MainWindow.FindAllDescendants().FirstOrDefault(e => Text(e) == "I copied it")) != null,
+                "the secret dialog can be confirmed", TimeSpan.FromSeconds(10));
+            copied!.Click();
 
             UiWait.For(() => app.MainWindow.FindAllDescendants().Any(e => (e.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("Settings_Webhooks_Test_", StringComparison.Ordinal)), "the hook is listed", TimeSpan.FromSeconds(30));
             var test = app.MainWindow.FindAllDescendants().First(e => (e.Properties.AutomationId.ValueOrDefault ?? "").StartsWith("Settings_Webhooks_Test_", StringComparison.Ordinal));

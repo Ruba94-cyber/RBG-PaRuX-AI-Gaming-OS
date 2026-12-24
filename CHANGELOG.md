@@ -1,6 +1,11 @@
 ## Unreleased development
 
-Source only: no installer has been built from these changes.
+Nothing user-visible yet after 5.1.0.
+
+## 5.1.0 (release, 2026-12-24)
+
+Supersedes `5.0.0` (signed MSI, signed update manifest, signed Android APK, Windows SBOM). Built from `17eb280f`.
+Summary, results and the checks that are NOT RUN: `docs/RELEASE_NOTES_5.1.0.md`.
 
 - Chat highlights code blocks and renders common LaTeX formulas.
 - An older window can no longer overwrite or bring back a saved chat. Work it could not save goes to a visible recovered copy.
